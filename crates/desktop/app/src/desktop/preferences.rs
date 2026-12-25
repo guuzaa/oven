@@ -496,6 +496,10 @@ impl Desktop {
         }
         self.preferences.section = Some(section);
         match section {
+            Section::Models => {
+                self.preferences.expanded_provider =
+                    self.active_session().and_then(|s| s.current_model_group());
+            }
             Section::Keybindings => self.open_shortcuts(oven_app::keybindings::Client::Desktop, cx),
             Section::Mcp | Section::Skills => self.load_extensions(section, cx),
             Section::Memory => self.reload_notes(cx),

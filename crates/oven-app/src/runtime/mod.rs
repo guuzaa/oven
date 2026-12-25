@@ -702,17 +702,35 @@ impl Runtime {
 
     async fn set_provider(&mut self, mut overlay: ProviderConfig) {
         overlay.normalize();
+        let replacing_key = overlay.api_key.is_some();
+        let mut model_edit = None;
         if let Some(name) = overlay.name.clone() {
-            if let Some(saved) = self.control.config.providers.get(&name).cloned() {
-                overlay.fill_missing(&saved);
+            if let Some(saved) = self.control.config.providers.get(&name) {
+                if overlay.model.is_some()
+                    && overlay.model != saved.model
+                    && let Some(previous) = saved.model.as_deref()
+                {
+                    overlay.remember_model(previous);
+                }
+                if overlay.model.is_some()
+                    && !saved.needs_setup()
+                    && !replacing_key
+                    && overlay.base_url.is_none()
+                    && overlay.alternate_urls.is_none()
+                    && overlay.protocol.is_none()
+                {
+                    model_edit = Some(overlay.clone());
+                }
+                overlay.fill_missing(saved);
             }
-            // Explicit setup values take priority, even on first use of a vendor.
-            let mut presets = ProviderConfig {
-                name: Some(name),
-                ..Default::default()
-            };
-            presets.apply_name_presets();
-            overlay.fill_missing(&presets);
+            if model_edit.is_none() {
+                let mut presets = ProviderConfig {
+                    name: Some(name),
+                    ..Default::default()
+                };
+                presets.apply_name_presets();
+                overlay.fill_missing(&presets);
+            }
         } else if let Some(current) = self.control.config.active_provider_config().cloned() {
             overlay.fill_missing(&current);
             overlay.name = current.name;
@@ -723,7 +741,7 @@ impl Runtime {
             ));
             return;
         }
-        if overlay.reasoning_effort.is_none() {
+        if model_edit.is_none() && overlay.reasoning_effort.is_none() {
             overlay.reasoning_effort = Some(ReasoningEffort::Medium);
         }
         if overlay.needs_setup() {
@@ -740,21 +758,24 @@ impl Runtime {
                 return;
             }
         };
-        // Probe only the provider being edited. A different saved provider may
-        // reject discovery and must not decide whether this change is accepted.
-        let timeout = self.control.config.request_timeout();
-        let mut dynamic = match self
-            .control
-            .drive(discover_models(candidate.as_ref(), timeout))
-            .await
-        {
-            Ok(models) => models,
-            Err(()) => {
-                self.shared.events.emit_report(Report::new(
-                    Code::CredentialRejected,
-                    AgentError::API_KEY_REJECTED,
-                ));
-                return;
+        // Adding a model to an unchanged connection needs no network round trip.
+        let mut dynamic = if model_edit.is_some() {
+            Vec::new()
+        } else {
+            let timeout = self.control.config.request_timeout();
+            match self
+                .control
+                .drive(discover_models(candidate.as_ref(), timeout))
+                .await
+            {
+                Ok(models) => models,
+                Err(()) => {
+                    self.shared.events.emit_report(Report::new(
+                        Code::CredentialRejected,
+                        AgentError::API_KEY_REJECTED,
+                    ));
+                    return;
+                }
             }
         };
         // A live switch during discovery may have edited another vendor.
@@ -786,9 +807,10 @@ impl Runtime {
         let mut models = merge_model_choices(router.known_models(), dynamic, &model, &vendor);
         let mut seen: HashSet<_> = models.iter().map(|m| m.id.clone()).collect();
         for choice in &self.shared.state.borrow().levels.models {
-            if ModelId::from(choice.id.as_str())
-                .vendor()
-                .is_some_and(|v| !vendor.matches_vendor(v))
+            if (model_edit.is_some()
+                || ModelId::from(choice.id.as_str())
+                    .vendor()
+                    .is_some_and(|v| !vendor.matches_vendor(v)))
                 && seen.insert(choice.id.clone())
             {
                 models.push(choice.clone());
@@ -806,7 +828,14 @@ impl Runtime {
             levels.models = models;
             true
         });
-        let saved = self.control.save_overlay(overlay.clone()).await;
+        // A reused key may come from the project or have changed on disk.
+        if !replacing_key {
+            overlay.api_key = None;
+        }
+        let saved = self
+            .control
+            .save_overlay(model_edit.unwrap_or_else(|| overlay.clone()))
+            .await;
         self.emit(AppEventKind::Notification {
             text: summarize_setup(&overlay, saved.as_deref()),
         });

@@ -99,7 +99,8 @@ pub(crate) async fn run(ctx: &Context, args: &Args) -> Result<String, AppError> 
 
 async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, AppError> {
     let slug = resolve_slug(p, ctx, args)?;
-    let mut provider = ctx.config.providers.get(&slug).cloned().unwrap_or_default();
+    let existing = ctx.config.providers.get(&slug);
+    let mut provider = existing.cloned().unwrap_or_default();
     provider.name = Some(slug.clone());
     let preset = !provider.is_custom_vendor();
 
@@ -107,7 +108,16 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
     provider.protocol = resolve_protocol(p, &provider, args, preset)?;
     // The key the user file holds. A key the project file holds stays there:
     // copying it into the user file would carry it out of the project.
-    let user_key = resolve_key(p, ctx.user_key(&slug), &provider, args, preset)?;
+    let saved = ctx.user_key(&slug).filter(|key| !key.is_empty());
+    let user_key = if args.api_key.is_none()
+        && !args.api_key_env
+        && existing.is_some_and(|previous| {
+            previous.has_api_key() && previous.base_url == provider.base_url
+        }) {
+        saved.map(str::to_owned)
+    } else {
+        resolve_key(p, saved, &provider, args, preset)?
+    };
     // The key that will run: the project file takes precedence over the user one.
     provider.api_key = provider
         .api_key
@@ -345,7 +355,6 @@ fn resolve_key(
     if let Some(key) = &args.api_key {
         return Ok(Some(check_key(key)));
     }
-    let saved = saved.filter(|key| !key.is_empty());
     let prompt = if saved.is_some() {
         "api_key (empty keeps the saved key)"
     } else {
@@ -620,6 +629,27 @@ mod tests {
         let id = resolve_model(&mut p, &provider, &args("my-proxy"), &remote).unwrap();
         assert_eq!(id, "my-model-mini");
         assert!(p.said.iter().any(|line| line.contains("my-model")));
+    }
+
+    #[tokio::test]
+    async fn adding_another_model_skips_the_saved_key_prompt() {
+        let ctx = context(
+            r#"[providers.deepseek]
+api_key = "shared"
+base_url = "https://proxy.example/v1"
+model = "deepseek-v4-flash""#,
+        );
+        let mut args = args("deepseek");
+        args.model = Some("deepseek-v4-pro".into());
+        let mut p = Scripted::new();
+        let saved = plan(&mut p, &ctx, &args).await.unwrap();
+        assert_eq!(saved.provider.api_key.as_deref(), Some("shared"));
+        args.base_url = saved.provider.base_url;
+        let same_url = plan(&mut p, &ctx, &args).await.unwrap();
+        assert_eq!(same_url.provider.api_key.as_deref(), Some("shared"));
+        args.api_key = Some("replacement".into());
+        let replaced = plan(&mut p, &ctx, &args).await.unwrap();
+        assert_eq!(replaced.provider.api_key.as_deref(), Some("replacement"));
     }
 
     #[tokio::test]

@@ -7,6 +7,7 @@ use crate::core::config::{AppConfig, ProviderConfig};
 
 use oven_errors::{Code, Report};
 use oven_llm::{ModelId, ReasoningEffort, Router};
+use oven_proto::ProviderView;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -122,25 +123,30 @@ impl Control {
         let mut next = self.selection();
         next.switch_model(id, outcome.reasoning_effort);
         self.update_selection(next, |levels| {
-            let provider = outcome.overlay.view();
-            if levels.provider == provider {
+            if levels.provider == outcome.provider {
                 return false;
             }
-            levels.provider = provider;
+            levels.provider = outcome.provider.clone();
             true
         });
         let mut text = format_model_switched(&outcome.model, outcome.reasoning_effort);
         if let Some(warning) = effort_warning(&router, &outcome.model, outcome.reasoning_effort) {
             let _ = write!(text, "\n{warning}");
         }
-        (text, outcome.overlay)
+        let overlay = ProviderConfig {
+            name: outcome.provider.name,
+            model: outcome.provider.model,
+            reasoning_effort: outcome.reasoning_effort,
+            ..Default::default()
+        };
+        (text, overlay)
     }
 }
 
 struct ModelSwitchOutcome {
     model: String,
     reasoning_effort: Option<ReasoningEffort>,
-    overlay: ProviderConfig,
+    provider: ProviderView,
 }
 
 /// Resolves a `/model` switch against `router`/`config` without touching
@@ -176,12 +182,12 @@ fn resolve_model_switch(
     }
     provider.normalize();
     let reasoning_effort = provider.reasoning_effort;
-    let overlay = provider.clone();
+    let provider = provider.view();
     config.active_provider.name = name;
     ModelSwitchOutcome {
         model,
         reasoning_effort,
-        overlay,
+        provider,
     }
 }
 
@@ -203,10 +209,10 @@ mod tests {
         let original = config.active_provider.name.clone();
         let mut router = Router::new();
         let fallback = resolve_model_switch(&router, &mut config, "local".into(), None);
-        assert_eq!(fallback.overlay.name.as_ref(), Some(&original));
+        assert_eq!(fallback.provider.name.as_ref(), Some(&original));
         router.register(Box::new(MockProvider::new(vec![])));
         let routed = resolve_model_switch(&router, &mut config, "local".into(), None);
-        assert_eq!(routed.overlay.name.as_deref(), Some("mock"));
+        assert_eq!(routed.provider.name.as_deref(), Some("mock"));
         assert_eq!(config.active_provider.name, "mock");
     }
 }

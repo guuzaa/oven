@@ -201,7 +201,6 @@ catalog! {
     EffortExtra:"极高","Extra high","非常に高い","매우 높음";
     EffortMax:"最高","Max","最大","최대";
     ModelKeys:"↑ ↓ 选择模型，Enter 切换","↑ ↓ to select a model, Enter to switch","↑ ↓ でモデルを選択、Enter で切り替え","↑ ↓ 모델 선택, Enter 전환";
-    EditModelKeys:"↑ ↓ 选择模型，Enter 编辑配置","↑ ↓ to select a model, Enter to edit settings","↑ ↓ でモデルを選択、Enter で設定を編集","↑ ↓ 모델 선택, Enter 설정 편집";
     NoteStart:"还没有工作区记忆。可导入工作区指令或参考资料","No workspace notes yet. Import workspace instructions or reference material.","ワークスペースメモはまだありません。指示や参考資料を取り込めます。","작업 공간 메모가 없습니다. 작업 공간 지침이나 참고 자료를 가져올 수 있습니다.";
     Image:"图片","Image","画像","이미지";
     ClosePreview:"关闭图片预览","Close image preview","画像プレビューを閉じる","이미지 미리보기 닫기";
@@ -318,8 +317,6 @@ catalog! {
     ModifiedSetting:"已修改，恢复默认值","Modified. Reset to default","変更済み。既定値に戻す","변경됨. 기본값으로 재설정";
     BrowserAccess:"浏览器权限","Browser permissions","ブラウザの権限","브라우저 권한";
     BrowserPaused:"重新允许智能体控制浏览器后，将恢复以下权限设置","Re-enabling browser control restores the permissions below.","ブラウザ操作を再び許可すると、以下の権限が復元されます。","브라우저 제어를 다시 켜면 아래 권한 설정이 복원됩니다.";
-    ModelManagement:"模型管理","Manage models","モデル管理","모델 관리";
-    CurrentModel:"当前模型","Current model","現在のモデル","현재 모델";
     ShortcutEditing:"输入与编辑","Input and editing","入力と編集","입력 및 편집";
     ShortcutNavigation:"工作区与会话","Workspaces and sessions","ワークスペースとセッション","작업 공간 및 세션";
     General:"通用设置","General","一般設定","일반 설정";
@@ -478,7 +475,12 @@ catalog! {
     InvalidModel:"请输入此服务商的模型 ID，不要包含空格","Enter a model ID for this provider without spaces.","スペースを含まないモデル ID を入力してください。","공백 없이 모델 ID를 입력하세요.";
     InvalidLimits:"Token 限制必须为正整数，最大输出不能超过上下文窗口","Token limits must be positive integers. Output cannot exceed the context window.","トークン上限は正の整数で、最大出力はコンテキスト長以下にしてください。","토큰 한도는 양의 정수여야 하며 최대 출력은 컨텍스트 크기를 초과할 수 없습니다.";
     SaveModel:"保存并使用","Save and use","保存して使用","저장 후 사용";
-    SavedDefaults:"模型 ID 或服务地址留空时，沿用已保存的配置","Blank model and URL fields keep saved values.","モデルと URL は空欄にすると保存済みの値を使用します。","모델과 URL을 비워 두면 저장된 값을 사용합니다.";
+    AddProvider:"添加服务商","Add provider","プロバイダーを追加","제공업체 추가";
+    ProviderSettings:"服务商设置","Provider settings","プロバイダー設定","제공업체 설정";
+    ProviderKeyHint:"每个服务商只需配置一次 API 密钥，所有模型共用。","Set up one API key per provider for all its models.","プロバイダーごとに API キーを一度設定すると、すべてのモデルで共有されます。","제공업체마다 API 키를 한 번 설정하면 모든 모델이 공유합니다.";
+    ReuseConnection:"此模型将使用该服务商已配置的 API 密钥和服务地址。","This model uses the provider’s existing API key and base URL.","このモデルでは設定済みの API キーとベース URL を使用します。","이 모델은 제공업체에 설정된 API 키와 기본 URL을 사용합니다.";
+    SavedDefaults:"更改将应用于此服务商的所有模型。留空的字段保留原值。","Changes apply to all models from this provider. Leave fields blank to keep their values.","変更はこのプロバイダーの全モデルに適用されます。空欄の項目は現在の値を維持します。","변경 사항은 이 제공업체의 모든 모델에 적용됩니다. 비워 두면 기존 값이 유지됩니다.";
+    ReplaceKey:"更换 API 密钥（可选）","Replace API key (optional)","API キーを変更（任意）","API 키 변경(선택 사항)";
     BaseUrl:"服务地址","Base URL","ベース URL","기본 URL";
     SetupHint:"桌面版和命令行共用此配置","The desktop app and CLI share these settings.","この設定はデスクトップアプリと CLI で共通です。","데스크톱 앱과 CLI에서 이 설정을 함께 사용합니다.";
     Provider:"例如 my-proxy","e.g. my-proxy","例：my-proxy","예: my-proxy";

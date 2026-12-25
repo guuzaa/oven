@@ -170,7 +170,11 @@ so a model id can always be typed by hand. It is a `Prompter` trait, so the
 whole flow is testable with scripted answers and a session with no terminal
 answers nothing — every question is also a flag, and a missing required one
 fails naming it (`--base-url is required (stdin is not a terminal)`). The API
-key is read with the terminal in raw mode and echoed as `*`.
+key is read with the terminal in raw mode and echoed as `*`. When a provider
+already has a key in the configuration, adding a model on the same connection
+skips the key prompt. For example, `oven model add deepseek --model deepseek-v4-pro`
+reuses the DeepSeek key. Use `--api-key` to replace the user key or
+`--api-key-env` to use the environment.
 
 `add` deliberately does not switch models: it selects the provider only when
 `--activate` is passed or when nothing usable is selected already. A shipped

@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::preferences::provider::configured;
 use oven_app::ModelChoice;
 use oven_llm::{ModelId, ProviderName};
 use std::collections::BTreeMap;
@@ -9,7 +10,25 @@ pub(in crate::desktop::view) struct ModelPicker<'a> {
     pub groups: Vec<(&'a str, Vec<&'a ModelChoice>)>,
 }
 
+fn group_name(choice: &ModelChoice) -> &str {
+    choice
+        .provider
+        .strip_prefix("Custom(")
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(&choice.provider)
+}
+
 impl Session {
+    pub(in crate::desktop) fn current_model_group(&self) -> Option<String> {
+        let levels = &self.frame.levels;
+        let active = levels.model.split(':').next()?;
+        levels
+            .models
+            .iter()
+            .find(|m| m.id == active)
+            .map(|m| group_name(m).to_owned())
+    }
+
     pub(in crate::desktop::view) fn model_picker<'a>(&'a self, query: &'a str) -> ModelPicker<'a> {
         let levels = &self.frame.levels;
         ModelPicker::new(&levels.models, &levels.model, query)
@@ -25,12 +44,7 @@ impl<'a> ModelPicker<'a> {
         for m in models {
             if m.id.to_lowercase().contains(&filter) || m.provider.to_lowercase().contains(&filter)
             {
-                let provider = m
-                    .provider
-                    .strip_prefix("Custom(")
-                    .and_then(|s| s.strip_suffix(')'))
-                    .unwrap_or(&m.provider);
-                groups.entry(provider).or_default().push(m);
+                groups.entry(group_name(m)).or_default().push(m);
             }
         }
         let mut groups: Vec<_> = groups.into_iter().collect();
@@ -172,14 +186,56 @@ impl Desktop {
                 return;
             }
             let model = ModelId::from(choice.id.as_str());
-            let provider = ProviderName::from(model.vendor().unwrap_or(&choice.provider));
-            session.prepare_setup(provider, Some(model.wire_id()), cx);
-            self.open_panel(Panel::Setup, cx);
+            let provider = ProviderName::from(model.vendor().unwrap_or_else(|| group_name(choice)));
+            if !configured(&session.frame.levels, &provider) {
+                session.prepare_setup(provider, Some(model.wire_id()), cx);
+                self.open_panel(Panel::Setup, cx);
+                return;
+            }
+            if session.slash("model", choice.id.clone()) {
+                self.preferences.expanded_provider = Some(group_name(choice).to_owned());
+                if session.in_settings() {
+                    self.dismiss_settings_dialog(cx);
+                }
+            }
         } else {
             session.select_model(choice.id.clone());
-            self.refocus = true;
-            cx.notify();
         }
+        self.refocus = true;
+        cx.notify();
+    }
+
+    fn provider_actions(&self, provider: ProviderName, cx: &Context<Self>) -> Div {
+        let active = self.active;
+        let mut actions = bar().gap_2();
+        for (id, label, icon) in [
+            ("add-model", Key::Configure, Icon::Plus),
+            ("edit-provider", Key::ProviderSettings, Icon::Gear),
+        ] {
+            let provider = provider.clone();
+            actions = actions.child(
+                self.theme
+                    .nav(id, icon, self.t(label))
+                    .debug_selector(move || id.into())
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active != active {
+                            return;
+                        }
+                        let Some(session) = s.active_session_mut() else {
+                            return;
+                        };
+                        if session.setup.configuring {
+                            return;
+                        }
+                        session.prepare_setup(provider.clone(), None, cx);
+                        if label == Key::ProviderSettings {
+                            session.setup.manage_connection(cx);
+                        }
+                        s.open_panel(Panel::Setup, cx);
+                    })),
+            );
+        }
+        actions
     }
 
     pub(super) fn model_list(
@@ -289,14 +345,19 @@ impl Desktop {
                         cx.notify();
                     })),
             );
-            if expanded {
-                rows = rows.child(
-                    column()
-                        .pl_3()
-                        .flex_shrink_0()
-                        .children(choices.into_iter().map(|m| self.model_row(m, active, cx))),
-                );
+            if !expanded {
+                continue;
             }
+            let mut group = column().pl_3().flex_shrink_0();
+            if settings_page && let Some(first) = choices.first() {
+                let model = ModelId::from(first.id.as_str());
+                let provider = ProviderName::from(model.vendor().unwrap_or(name));
+                if configured(&self.sessions[&id].frame.levels, &provider) {
+                    group = group.child(self.provider_actions(provider, cx));
+                }
+            }
+            rows = rows
+                .child(group.children(choices.into_iter().map(|m| self.model_row(m, active, cx))));
         }
         rows
     }
@@ -339,13 +400,7 @@ impl Desktop {
                         b.child(self.action("switch", self.t(Key::Switch), true, cx, Session::send))
                     }),
             )
-            .when(has_matches, |b| {
-                b.child(t.muted(self.t(if c.in_settings() {
-                    Key::EditModelKeys
-                } else {
-                    Key::ModelKeys
-                })))
-            })
+            .when(has_matches, |b| b.child(t.muted(self.t(Key::ModelKeys))))
             .child(rows)
     }
 }

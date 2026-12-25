@@ -77,7 +77,7 @@ impl Desktop {
             Step::Welcome => unreachable!(),
             Step::Providers => self.guide_choices(w, guide, cx),
             Step::Setup => self
-                .provider_form(w, &guide.form, &[], cx)
+                .provider_form(w, &guide.form, cx)
                 .when_some(guide.issue, |b, issue| {
                     b.child(
                         div()

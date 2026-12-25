@@ -713,16 +713,25 @@ use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
 includes appearance, font size, work steps and collapsed replies.
 Esc goes back one level.
 
-You can change the language before opening a workspace. With a workspace open, expand a provider under
-**Model settings** to switch models. The current provider appears first.
-**Select a model** searches across providers and accepts a full model ID.
+You can change the language before opening a workspace. With a workspace
+open, **Model settings** shows the current provider first and expands its
+model list. Select a model to switch immediately. **Select a model** searches
+across providers and accepts a full model ID.
 
-Choose **Add model** for a list of built-in providers and saved custom
-providers. Built-in services offer their default model and endpoint when
-available. Anthropic requires an OpenAI-compatible proxy. For a **Custom
-provider**, enter a distinct name, choose Chat Completions or Responses,
-and supply the API key, model ID and base URL. Optional context and output
-limits apply to this model only. Esc returns to the provider list.
+Each provider shares one API key and connection across its models.
+
+- Choose **Add provider** to connect a service. Built-in services offer their
+  default model and endpoint when available. Anthropic requires an
+  OpenAI-compatible proxy. For a **Custom provider**, enter a distinct name,
+  choose Chat Completions or Responses, and supply the API key, model ID and
+  base URL.
+- Under a connected provider, choose **Add model**. Select a suggestion or
+  enter its ID, then choose **Save and use**. Optional context and output
+  limits apply to this model only. Adding an ID uses the existing connection
+  without fetching the model list. Send a message to confirm access.
+- Choose **Provider settings** to replace the shared key or edit the endpoint.
+  Leave the key blank to keep it. Verify the address before saving because
+  the selected endpoint receives the shared key.
 
 Use **Add alternate URL** to store more addresses for a provider. The up
 arrow swaps an alternate with the current base URL. Check the selected

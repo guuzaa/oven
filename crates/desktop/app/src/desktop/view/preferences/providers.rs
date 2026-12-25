@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::preferences::provider::{ProviderForm, SetupMode, configured};
 use oven_llm::{ProviderKind, ProviderName};
 
 pub(in crate::desktop::view) fn provider_choices(
@@ -10,6 +11,7 @@ pub(in crate::desktop::view) fn provider_choices(
         &c.frame.levels.configured_providers,
         &c.provider_filter.read(cx).text,
     );
+    choices.sort_by_key(|provider| !configured(&c.frame.levels, provider));
     choices.push(ProviderName::Custom(String::new()));
     choices
 }
@@ -28,7 +30,6 @@ impl Desktop {
                 .p_6()
                 .child(t.muted(self.t(Key::Connecting)));
         }
-        let configured = &c.frame.levels.configured_providers;
         let mut list = column()
             .id("providers")
             .track_scroll(&c.provider_scroll)
@@ -40,7 +41,7 @@ impl Desktop {
         for (i, provider) in providers.into_iter().enumerate() {
             let focused = c.provider_cursor.as_ref() == Some(&provider);
             let custom = provider.slug().is_empty();
-            let saved = configured.iter().any(|s| s == provider.slug());
+            let saved = configured(&c.frame.levels, &provider);
             let label = if custom {
                 self.t(Key::CustomProvider).to_owned()
             } else {
@@ -86,7 +87,7 @@ impl Desktop {
             .when(!c.in_settings(), |b| {
                 b.child(heading(self.t(Key::Providers)))
             })
-            .child(t.muted(self.t(Key::SetupHint)))
+            .child(t.muted(self.t(Key::ProviderKeyHint)))
             .child(t.field(&c.provider_filter, w, cx))
             .child(list)
             .child(
@@ -103,36 +104,35 @@ impl Desktop {
     ) -> Div {
         let t = self.theme;
         let setup = &c.setup;
-        self.provider_form(w, setup, &c.frame.levels.configured_providers, cx)
-            .child(
-                bar()
-                    .border_t_1()
-                    .border_color(rgb(t.line))
-                    .px_6()
-                    .py_3()
-                    .justify_end()
-                    .flex_shrink_0()
-                    .when(c.in_settings() && !setup.configuring, |b| {
-                        b.child(
-                            t.button("cancel-setup", self.t(Key::CancelDelete), false)
-                                .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
-                        )
-                    })
-                    .when(setup.configuring, |b| {
-                        b.child(t.muted(self.t(Key::Connecting)))
-                    })
-                    .when(!c.frame.levels.phase.is_idle(), |b| {
-                        b.child(t.muted(self.t(Key::WaitForTurn)))
-                    })
-                    .when(!setup.configuring && c.frame.levels.phase.is_idle(), |b| {
-                        let label = if c.error().is_some() {
-                            Key::Retry
-                        } else {
-                            Key::SaveModel
-                        };
-                        b.child(self.action("save", self.t(label), true, cx, Session::send))
-                    }),
-            )
+        self.provider_form(w, setup, cx).child(
+            bar()
+                .border_t_1()
+                .border_color(rgb(t.line))
+                .px_6()
+                .py_3()
+                .justify_end()
+                .flex_shrink_0()
+                .when(c.in_settings() && !setup.configuring, |b| {
+                    b.child(
+                        t.button("cancel-setup", self.t(Key::CancelDelete), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
+                    )
+                })
+                .when(setup.configuring, |b| {
+                    b.child(t.muted(self.t(Key::Connecting)))
+                })
+                .when(!c.frame.levels.phase.is_idle(), |b| {
+                    b.child(t.muted(self.t(Key::WaitForTurn)))
+                })
+                .when(!setup.configuring && c.frame.levels.phase.is_idle(), |b| {
+                    let label = if c.error().is_some() {
+                        Key::Retry
+                    } else {
+                        Key::SaveModel
+                    };
+                    b.child(self.action("save", self.t(label), true, cx, Session::send))
+                }),
+        )
     }
 
     fn protocol_button(
@@ -142,19 +142,21 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         if self.guide.is_none() {
-            return self.action(label, label, false, cx, move |c, _| c.setup.protocol = kind);
+            return self.action(label, label, false, cx, move |c, _| {
+                c.setup.protocol = Some(kind)
+            });
         }
         self.theme
             .button(label, label, false)
             .on_click(cx.listener(move |s, _, _, cx| {
                 if let Some(g) = &mut s.guide {
-                    g.form.protocol = kind;
+                    g.form.protocol = Some(kind);
                     cx.notify();
                 }
             }))
     }
 
-    fn protocol_choices(&self, current: ProviderKind, cx: &Context<Self>) -> Div {
+    fn protocol_choices(&self, current: Option<ProviderKind>, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut protocols = bar().gap_1();
         for (kind, label) in [
@@ -163,9 +165,9 @@ impl Desktop {
         ] {
             protocols = protocols.child(
                 self.protocol_button(kind, label, cx)
-                    .aria_selected(current == kind)
+                    .aria_selected(current == Some(kind))
                     .bg(rgb(t.faint))
-                    .when(current == kind, |b| {
+                    .when(current == Some(kind), |b| {
                         b.bg(rgb(t.selected))
                             .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
                     }),
@@ -212,11 +214,45 @@ impl Desktop {
         cx.notify();
     }
 
+    fn model_suggestions(
+        &self,
+        setup: &ProviderForm,
+        catalog: &oven_models::Catalog,
+        cx: &App,
+    ) -> Option<Div> {
+        let provider = ProviderName::from(setup.provider.read(cx).text.trim());
+        let query = setup.model.read(cx).text.trim();
+        let query = if catalog.connection(&provider).model == Some(query) {
+            ""
+        } else {
+            query
+        };
+        let models = catalog.suggestions(&provider, query);
+        if models.is_empty() {
+            return None;
+        }
+        let t = self.theme;
+        let mut choices = bar().flex_wrap().gap_1();
+        for (i, id) in models.into_iter().enumerate() {
+            let model = setup.model.clone();
+            choices = choices.child(
+                t.button(("suggest", i), id.clone(), false)
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |f, cx| f.set(id.clone(), cx));
+                    })
+                    .bg(rgb(t.surface))
+                    .text_size(px(12.))
+                    .h(px(28.))
+                    .px_2(),
+            );
+        }
+        Some(choices)
+    }
+
     pub(in crate::desktop::view) fn provider_form(
         &self,
         w: &Window,
-        setup: &crate::desktop::preferences::provider::ProviderForm,
-        configured: &[String],
+        setup: &ProviderForm,
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
@@ -242,12 +278,19 @@ impl Desktop {
             .flex_shrink_0()
             .gap_3()
             .child(heading(name))
-            .child(t.muted(self.t(Key::SetupHint)));
-        if custom {
+            .child(t.muted(self.t(match setup.mode {
+                SetupMode::Connect => Key::SetupHint,
+                SetupMode::AddModel => Key::ReuseConnection,
+                SetupMode::Manage { .. } => Key::SavedDefaults,
+            })));
+        let connection = setup.mode != SetupMode::AddModel;
+        if custom && connection {
             let protocols = self.protocol_choices(setup.protocol, cx);
             if preset.is_none() {
                 form = form.child(field(Key::ProviderName, &setup.provider));
-            } else if preset.is_some_and(|p| catalog.connection(p).protocol.is_none()) {
+            } else if setup.mode == SetupMode::Connect
+                && preset.is_some_and(|p| catalog.connection(p).protocol.is_none())
+            {
                 form = form.child(t.muted(self.t(Key::ProxyHint)));
             }
             form = form.child(
@@ -256,72 +299,70 @@ impl Desktop {
                     .child(t.muted(self.t(Key::Protocol)))
                     .child(protocols),
             );
-        } else if preset == Some(&ProviderName::Anthropic) {
+        } else if setup.mode == SetupMode::Connect && preset == Some(&ProviderName::Anthropic) {
             form = form.child(
                 t.muted(self.t(Key::ProxyHint))
                     .bg(rgb(t.surface))
                     .p_2()
                     .rounded(px(ui::RADIUS)),
             );
-        } else if preset.is_some_and(|p| configured.iter().any(|n| n == p.slug())) {
-            form = form.child(t.muted(self.t(Key::SavedDefaults)));
         }
-        form = form
-            .child(field(Key::ApiCredential, &setup.key))
-            .child(field(Key::ModelId, &setup.model));
-        let provider = ProviderName::from(setup.provider.read(cx).text.trim());
-        let query = setup.model.read(cx).text.trim();
-        let query = if catalog.connection(&provider).model == Some(query) {
-            ""
-        } else {
-            query
-        };
-        let models = catalog.suggestions(&provider, query);
-        if !models.is_empty() {
-            let mut choices = bar().flex_wrap().gap_1();
-            for (i, id) in models.into_iter().enumerate() {
-                let model = setup.model.clone();
-                choices = choices.child(
-                    t.button(("suggest", i), id.clone(), false)
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |f, cx| f.set(id.clone(), cx));
-                        })
-                        .bg(rgb(t.surface))
-                        .text_size(px(12.))
-                        .h(px(28.))
-                        .px_2(),
+        if connection {
+            let key = if matches!(setup.mode, SetupMode::Manage { .. }) {
+                Key::ReplaceKey
+            } else {
+                Key::ApiCredential
+            };
+            form = form.child(field(key, &setup.key));
+        }
+        if setup.edits_model() {
+            form = form.child(field(Key::ModelId, &setup.model));
+            form = form.children(self.model_suggestions(setup, &catalog, cx));
+        }
+        if connection {
+            form = form.child(field(Key::BaseUrl, &setup.endpoint));
+            for (i, url) in setup.alternates.iter().enumerate() {
+                let button = |id: &'static str, key, icon: Icon| {
+                    t.icon_button((id, i), self.t(key), icon.draw(16.))
+                        .debug_selector(move || format!("{id}-{i}"))
+                        .w(px(ui::CONTROL))
+                        .on_click(cx.listener(move |s, _, w, cx| s.endpoint_action(key, i, w, cx)))
+                };
+                form = form.child(
+                    bar()
+                        .items_end()
+                        .gap_1()
+                        .child(field(Key::AlternateUrl, url).flex_1().min_w_0())
+                        .child(button("use-url", Key::ActivateUrl, Icon::Up))
+                        .child(button("remove-url", Key::RemoveUrl, Icon::Trash)),
                 );
             }
-            form = form.child(choices);
-        }
-        form = form.child(field(Key::BaseUrl, &setup.endpoint));
-        for (i, url) in setup.alternates.iter().enumerate() {
-            let button = |id: &'static str, key, icon: Icon| {
-                t.icon_button((id, i), self.t(key), icon.draw(16.))
-                    .debug_selector(move || format!("{id}-{i}"))
-                    .w(px(ui::CONTROL))
-                    .on_click(cx.listener(move |s, _, w, cx| s.endpoint_action(key, i, w, cx)))
-            };
             form = form.child(
-                bar()
-                    .items_end()
-                    .gap_1()
-                    .child(field(Key::AlternateUrl, url).flex_1().min_w_0())
-                    .child(button("use-url", Key::ActivateUrl, Icon::Up))
-                    .child(button("remove-url", Key::RemoveUrl, Icon::Trash)),
+                t.nav("add-url", Icon::Plus, self.t(Key::AddUrl))
+                    .debug_selector(|| "add-url".into())
+                    .on_click(cx.listener(|s, _, w, cx| s.endpoint_action(Key::AddUrl, 0, w, cx))),
             );
         }
-        form = form.child(
-            t.nav("add-url", Icon::Plus, self.t(Key::AddUrl))
-                .debug_selector(|| "add-url".into())
-                .on_click(cx.listener(|s, _, w, cx| s.endpoint_action(Key::AddUrl, 0, w, cx))),
-        );
-        if custom {
+        if custom && setup.edits_model() {
             form = form.child(
                 bar()
                     .gap_3()
                     .child(field(Key::WindowLimit, &setup.window).flex_1())
                     .child(field(Key::OutputLimit, &setup.output).flex_1()),
+            );
+        }
+        if !connection && !setup.configuring {
+            form = form.child(
+                t.nav("manage-provider", Icon::Gear, self.t(Key::ProviderSettings))
+                    .debug_selector(|| "manage-provider".into())
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(session) = s.active_session_mut() {
+                            session.dismiss_error();
+                            session.setup.manage_connection(cx);
+                            s.refocus = true;
+                            cx.notify();
+                        }
+                    })),
             );
         }
         column().flex_1().min_h_0().child(

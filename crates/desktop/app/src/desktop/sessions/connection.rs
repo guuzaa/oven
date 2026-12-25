@@ -286,6 +286,7 @@ impl Desktop {
         }
         session.update(frame, cx);
         if self.active == Some(i) && settings_dialog && !session.in_settings() {
+            self.preferences.expanded_provider = session.current_model_group();
             self.preferences.open = true;
             self.refocus = true;
         }

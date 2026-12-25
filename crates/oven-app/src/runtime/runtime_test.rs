@@ -1157,6 +1157,16 @@ async fn setup_retries_rejected_provider_and_keeps_other_discovered_models() {
     assert!(handle.configured_providers().is_empty());
     wait_setup(&handle, &setup("good")).await;
     assert_eq!(handle.state().levels.model, "fixture/local");
+    wait_setup(&handle, "/setup name=fixture model=another").await;
+    assert_eq!(handle.state().levels.model, "fixture/another");
+    assert!(
+        handle
+            .state()
+            .levels
+            .models
+            .iter()
+            .any(|m| m.id == "fixture/extra")
+    );
     wait_setup(
         &handle,
         "/setup name=deepseek api_key=dummy base_url=http://127.0.0.1:1/v1",
@@ -1411,6 +1421,78 @@ async fn setup_persists_multiple_vendors_and_reuses_saved_key() {
         "{switched}"
     );
     handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn setup_keeps_manual_models_and_reuses_only_the_target_providers_key() {
+    let tmp = tempdir::TempDir::new("app-setup-shared").unwrap();
+    let path = tmp.path().join("config.toml");
+    let config: AppConfig = toml::from_str(
+        r#"
+active = "other"
+[providers.other]
+api_key = "other-key"
+base_url = "http://127.0.0.1:1"
+model = "first"
+[providers.gateway]
+api_key = "gateway-key"
+base_url = "http://127.0.0.1:1/v1"
+alternate_urls = ["http://127.0.0.1:1/backup"]
+protocol = "responses"
+model = "original"
+context_window = 64000
+"#,
+    )
+    .unwrap();
+    AppConfig::save_at(&path, &config).await.unwrap();
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_path_buf(),
+        config,
+        Some(path.clone()),
+    );
+    wait_setup(&handle, "/setup name=gateway model=second").await;
+    wait_setup(
+        &handle,
+        "/setup name=gateway model=third context_window=128000",
+    )
+    .await;
+    let levels = handle.state().levels;
+    for id in ["gateway/original", "gateway/second", "gateway/third"] {
+        assert!(levels.models.iter().any(|m| m.id == id), "{id}");
+    }
+    assert_eq!(levels.model, "gateway/third");
+    assert_eq!(levels.context_window, Some(128000));
+    assert!(levels.provider.has_api_key);
+    let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+    let provider = &saved.providers["gateway"];
+    assert_eq!(provider.api_key.as_deref(), Some("gateway-key"));
+    assert_eq!(provider.view(), levels.provider);
+    assert_eq!(provider.models.len(), 3);
+    assert_eq!(
+        provider.view().alternate_urls,
+        ["http://127.0.0.1:1/backup"]
+    );
+    assert_eq!(provider.protocol, Some(oven_llm::ProviderKind::Responses));
+    assert_eq!(
+        saved.providers["other"].api_key.as_deref(),
+        Some("other-key")
+    );
+
+    let mut rotated = saved;
+    rotated.providers.get_mut("gateway").unwrap().api_key = Some("rotated".into());
+    AppConfig::save_at(&path, &rotated).await.unwrap();
+    handle.prompt("/model gateway/second").await.unwrap();
+    assert_eq!(handle.state().levels.context_window, Some(64000));
+    wait_setup(&handle, "/setup name=gateway model=fourth").await;
+    handle.shutdown().await;
+    let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+    assert_eq!(
+        saved.providers["gateway"].api_key.as_deref(),
+        Some("rotated")
+    );
 }
 
 #[tokio::test]

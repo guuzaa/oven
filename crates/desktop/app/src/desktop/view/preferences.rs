@@ -7,7 +7,7 @@ pub(super) use providers::provider_choices;
 
 use super::*;
 use crate::desktop::preferences::{
-    ABOUT_LINKS, BROWSER_OPTIONS, GeneralControl, Setting, browser_values,
+    ABOUT_LINKS, BROWSER_OPTIONS, GeneralControl, Setting, browser_values, provider::SetupMode,
 };
 use runtime::preferences::{Appearance, General};
 
@@ -79,7 +79,14 @@ impl Desktop {
                 match c.panel() {
                     Panel::Providers => (Key::Providers, self.providers(w, c, cx), true),
                     Panel::Models => (Key::Models, self.models(w, c, cx), true),
-                    Panel::Setup => (Key::Configure, self.setup(w, c, cx), true),
+                    Panel::Setup => {
+                        let title = match c.setup.mode {
+                            SetupMode::Connect => Key::AddProvider,
+                            SetupMode::AddModel => Key::Configure,
+                            SetupMode::Manage { .. } => Key::ProviderSettings,
+                        };
+                        (title, self.setup(w, c, cx), true)
+                    }
                     _ => unreachable!("unexpected settings panel"),
                 }
             } else if let Some(id) = self.memory_session() {
@@ -778,39 +785,32 @@ impl Desktop {
         let t = self.theme;
         let mut model = column().gap_2();
         if let Some(i) = self.active {
-            let mut buttons = bar();
-            for (id, key, panel) in [
-                ("settings-model", Key::Models, Panel::Models),
-                ("settings-provider", Key::Configure, Panel::Providers),
-            ] {
-                buttons = buttons.child(
-                    self.panel_button(id, self.t(key), panel, cx)
-                        .bg(rgb(t.faint)),
-                );
-            }
             let session = &self.sessions[&i];
-            if !session.frame.levels.provider.needs_setup() {
-                let current = &session.frame.levels.model;
-                if !current.is_empty() {
-                    model = model
-                        .child(self.group_title(Key::CurrentModel))
-                        .child(div().truncate().child(t.marquee(current.clone())))
-                        .child(
-                            self.group_title(Key::ModelManagement)
-                                .mt_3()
-                                .pt_4()
-                                .border_t_1()
-                                .border_color(rgb(t.line)),
-                        );
-                }
-                let picker = session.model_picker("");
-                if !picker.groups.is_empty() {
-                    return model
-                        .child(buttons)
-                        .child(self.model_groups(picker, true, cx));
-                }
+            let levels = &session.frame.levels;
+            let connected = !levels.configured_providers.is_empty() || levels.provider.has_api_key;
+            let buttons = bar()
+                .gap_2()
+                .child(
+                    self.panel_button(
+                        "settings-provider",
+                        self.t(Key::AddProvider),
+                        Panel::Providers,
+                        cx,
+                    )
+                    .bg(rgb(t.faint)),
+                )
+                .when(connected, |b| {
+                    b.child(
+                        self.panel_button("settings-model", self.t(Key::Models), Panel::Models, cx)
+                            .bg(rgb(t.faint)),
+                    )
+                });
+            model = model
+                .child(self.settings_hint(Key::ProviderKeyHint))
+                .child(buttons);
+            if connected {
+                model = model.child(self.model_groups(session.model_picker(""), true, cx));
             }
-            model = model.child(buttons);
         } else {
             model = model
                 .child(self.settings_hint(Key::SetupHint))

@@ -7,7 +7,10 @@ pub(super) mod panels;
 mod patch;
 pub(super) mod trace;
 
-use super::preferences::{memory::Notes, provider::ProviderForm};
+use super::preferences::{
+    memory::Notes,
+    provider::{ProviderForm, SetupMode},
+};
 use super::{
     Desktop, Dock, Field, FileList, NOTICE_DURATION, Reading, Tool, runtime,
     view::session_view::Transcript,
@@ -549,7 +552,13 @@ impl Session {
     fn finish_setup(&mut self, frame: &Frame, cx: &mut App) {
         self.setup.configuring = false;
         if let Some(error) = frame.error.as_deref() {
-            if matches!(error, Caption::Local(Key::CredentialRejected)) {
+            if matches!(
+                error,
+                Caption::Local(Key::CredentialRejected | Key::CredentialMissing)
+            ) {
+                if self.setup.mode == SetupMode::AddModel {
+                    self.setup.manage_connection(cx);
+                }
                 self.setup.invalid = Some(self.setup.key.clone());
             }
             return;

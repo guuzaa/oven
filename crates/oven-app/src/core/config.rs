@@ -219,11 +219,7 @@ impl Serialize for ProviderConfig {
         map.serialize_entry("supports_streaming", &self.metadata.supports_streaming)?;
         map.serialize_entry("supports_vision", &self.metadata.supports_vision)?;
         if !self.models.is_empty() {
-            let models = ModelsRef {
-                models: &self.models,
-                inheriting: !self.metadata.is_empty(),
-            };
-            map.serialize_entry("models", &models)?;
+            map.serialize_entry("models", &self.models)?;
         }
         map.end()
     }
@@ -276,6 +272,20 @@ impl ProviderConfig {
             renamed.entry(wire_model(&id)).or_insert(metadata);
         }
         self.models = renamed;
+    }
+
+    /// A manually added ID remains selectable after the provider changes models,
+    /// even when the endpoint has no model listing and the ID has no overrides.
+    pub(crate) fn remember_model(&mut self, id: &str) {
+        if !self.models.contains_key(id)
+            && !self
+                .effective_provider_name()
+                .known_models()
+                .iter()
+                .any(|info| info.id == id)
+        {
+            self.models.insert(id.to_owned(), ModelMetadata::default());
+        }
     }
 
     pub fn is_custom_vendor(&self) -> bool {
@@ -581,26 +591,6 @@ struct RawAppConfig {
     subagents: SubagentConfig,
     #[serde(default)]
     mcps: BTreeMap<String, McpServerConfig>,
-}
-
-/// Model declarations, written as a map keyed by wire id. An entry that sets
-/// nothing of its own is dropped when the provider declares metadata to
-/// inherit; without such metadata it is what makes the id known.
-struct ModelsRef<'a> {
-    models: &'a BTreeMap<String, ModelMetadata>,
-    inheriting: bool,
-}
-
-impl Serialize for ModelsRef<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        for (id, metadata) in self.models {
-            if !self.inheriting || !metadata.is_empty() {
-                map.serialize_entry(id, metadata)?;
-            }
-        }
-        map.end()
-    }
 }
 
 /// The canonical on-disk shape: `active` at the root and providers keyed by
@@ -1385,15 +1375,14 @@ supports_vision = true
     }
 
     #[test]
-    fn a_model_that_only_inherits_is_dropped_on_save() {
+    fn a_model_that_only_inherits_remains_selectable_after_save() {
         let cfg: AppConfig = toml::from_str(
             "active = \"p\"\n\n[providers.p]\ncontext_window = 200000\n\n[providers.p.models.\"m\"]\n",
         )
         .unwrap();
         let text = toml::to_string_pretty(&cfg).unwrap();
-        assert!(!text.contains("models."), "{text}");
         let reloaded: AppConfig = toml::from_str(&text).unwrap();
-        assert!(reloaded.providers["p"].models.is_empty());
+        assert!(reloaded.providers["p"].models["m"].is_empty());
         assert_eq!(
             reloaded.providers["p"].metadata.context_window,
             Some(200_000)

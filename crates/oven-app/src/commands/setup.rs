@@ -83,6 +83,11 @@ impl Setup {
             cfg.models.insert(model.to_owned(), limits);
         }
         cfg.normalize();
+        if cfg.name.is_some()
+            && let Some(id) = cfg.model.clone()
+        {
+            cfg.remember_model(&id);
+        }
         Ok(cfg)
     }
 }

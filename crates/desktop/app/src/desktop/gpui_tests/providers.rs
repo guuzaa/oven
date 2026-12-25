@@ -476,3 +476,137 @@ fn provider_alternates_validate_switch_and_round_trip(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn saved_provider_switches_without_setup_and_adds_models_without_connection_fields(
+    cx: &mut TestAppContext,
+) {
+    use oven_llm::ProviderName;
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.session(|session, _, _| {
+        session.tx = tx;
+        let levels = &mut session.frame.levels;
+        levels.provider.name = Some("openai".into());
+        levels.provider.has_api_key = true;
+        levels.configured_providers = vec!["openai".into(), "gateway".into()];
+        levels.models = vec![oven_app::ModelChoice {
+            id: "gateway/local".into(),
+            provider: "Custom(gateway)".into(),
+            effort_support: Default::default(),
+        }];
+    });
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Models, cx);
+        d.open_panel(Panel::Models, cx);
+    });
+    ui.step(|d, w, cx| {
+        d.key(&key("down"), w, cx);
+        d.key(&key("enter"), w, cx);
+        assert!(d.preferences.open);
+        assert_eq!(d.preferences.expanded_provider.as_deref(), Some("gateway"));
+        assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+            input: oven_app::Input::Slash { name, args },
+        }) if name == "model" && args == "gateway/local"));
+        d.open_panel(Panel::Providers, cx);
+    });
+    ui.session(|session, _, cx| {
+        session
+            .provider_filter
+            .update(cx, |f, cx| f.set("gateway".into(), cx));
+    });
+    ui.step(|d, w, cx| d.key(&key("enter"), w, cx));
+    ui.session(|session, w, cx| {
+        let form = &session.setup;
+        assert!(form.model.read(cx).focus.is_focused(w));
+        assert_eq!(form.fields(), [&form.model, &form.window, &form.output]);
+        assert_eq!(form.arguments(cx).unwrap_err().0, Key::InvalidModel);
+        form.model.update(cx, |f, cx| f.set("second".into(), cx));
+        form.window.update(cx, |f, cx| f.set("64000".into(), cx));
+        assert_eq!(
+            setup_command(session, cx).as_deref(),
+            Some("name=gateway model=second context_window=64000")
+        );
+        let mut frame = session.frame.clone();
+        frame.commands_processed += 2;
+        frame.error = Some(Arc::new(Key::CredentialRejected.into()));
+        session.update(frame, cx);
+        let form = &session.setup;
+        assert!(form.invalid.as_ref() == Some(&form.key));
+        assert!(form.fields().contains(&&form.key));
+        form.key.update(cx, |f, cx| f.set("replacement".into(), cx));
+        assert_eq!(
+            form.arguments(cx).unwrap(),
+            "name=gateway api_key=replacement model=second context_window=64000"
+        );
+        session.configure(ProviderName::DeepSeek, cx);
+        assert!(session.setup.key.read(cx).text.is_empty());
+        assert_eq!(
+            session.setup.arguments(cx).unwrap_err().0,
+            Key::InvalidCredential
+        );
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, _| {
+        let levels = &mut session.frame.levels;
+        levels.provider.name = Some("openai".into());
+        levels.provider.has_api_key = true;
+        levels.provider.base_url = Some("https://proxy.example/v1".into());
+        levels.provider.alternate_urls = vec!["https://other.example/v1".into()];
+        levels.configured_providers = vec!["openai".into()];
+        levels.models = vec![oven_app::ModelChoice {
+            id: levels.model.clone(),
+            provider: "OpenAI".into(),
+            effort_support: Default::default(),
+        }];
+    });
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Models, cx);
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+            let add = ui.cx.debug_bounds("add-model").unwrap();
+            let edit = ui.cx.debug_bounds("edit-provider").unwrap();
+            assert!(add.right() <= edit.left() && edit.right() <= size.width);
+            assert!(edit.bottom() <= size.height);
+        }
+    }
+    let add = ui.cx.debug_bounds("add-model").unwrap();
+    ui.cx.simulate_click(add.center(), Default::default());
+    ui.session(|session, w, cx| {
+        let form = &session.setup;
+        assert_eq!(form.fields(), [&form.model]);
+        assert!(form.model.read(cx).focus.is_focused(w));
+        form.model.update(cx, |f, cx| f.set("next".into(), cx));
+        assert_eq!(form.arguments(cx).unwrap(), "name=openai model=next");
+    });
+    ui.step(|d, _, cx| d.navigate_back(cx));
+    let edit = ui.cx.debug_bounds("edit-provider").unwrap();
+    ui.cx.simulate_click(edit.center(), Default::default());
+    ui.session(|session, w, cx| {
+        let form = &session.setup;
+        assert!(form.key.read(cx).focus.is_focused(w));
+        assert!(!form.fields().contains(&&form.model));
+        assert!(form.key.read(cx).text.is_empty());
+        let cfg = oven_app::parse_provider_setup(&form.arguments(cx).unwrap()).unwrap();
+        assert!(cfg.api_key.is_none());
+        assert_eq!(cfg.base_url.as_deref(), Some("https://proxy.example/v1"));
+        assert_eq!(cfg.view().alternate_urls, ["https://other.example/v1"]);
+    });
+}

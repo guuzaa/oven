@@ -2,7 +2,15 @@ use crate::desktop::{Field, Key, Panel, Session};
 use gpui::{App, Entity, ScrollHandle, Window, px};
 use oven_llm::{ModelId, ProviderKind, ProviderName};
 
+#[derive(PartialEq, Eq)]
+pub(in crate::desktop) enum SetupMode {
+    Connect,
+    AddModel,
+    Manage { with_model: bool },
+}
+
 pub(in crate::desktop) struct ProviderForm {
+    pub mode: SetupMode,
     pub preset: Option<ProviderName>,
     pub provider: Entity<Field>,
     pub key: Entity<Field>,
@@ -12,7 +20,7 @@ pub(in crate::desktop) struct ProviderForm {
     pub model: Entity<Field>,
     pub window: Entity<Field>,
     pub output: Entity<Field>,
-    pub protocol: ProviderKind,
+    pub protocol: Option<ProviderKind>,
     pub configuring: bool,
     pub invalid: Option<Entity<Field>>,
     pub scroll: ScrollHandle,
@@ -21,6 +29,7 @@ pub(in crate::desktop) struct ProviderForm {
 impl ProviderForm {
     pub fn new(cx: &mut App) -> Self {
         Self {
+            mode: SetupMode::Connect,
             preset: None,
             provider: Field::new(Key::Provider, false, cx),
             key: Field::new(Key::ApiCredential, true, cx),
@@ -30,7 +39,7 @@ impl ProviderForm {
             model: Field::new(Key::ModelId, false, cx),
             window: Field::new(Key::Optional, false, cx),
             output: Field::new(Key::Optional, false, cx),
-            protocol: ProviderKind::Completions,
+            protocol: None,
             configuring: false,
             invalid: None,
             scroll: ScrollHandle::new(),
@@ -41,14 +50,35 @@ impl ProviderForm {
         matches!(self.preset, None | Some(ProviderName::Custom(_)))
     }
 
+    pub fn edits_model(&self) -> bool {
+        !matches!(self.mode, SetupMode::Manage { with_model: false })
+    }
+
+    pub fn manage_connection(&mut self, cx: &App) {
+        self.mode = SetupMode::Manage {
+            with_model: [&self.model, &self.window, &self.output]
+                .iter()
+                .any(|f| !f.read(cx).text.is_empty()),
+        };
+        self.scroll.set_offset(Default::default());
+    }
+
     pub fn fields(&self) -> Vec<&Entity<Field>> {
         let mut fields = Vec::new();
         if self.preset.is_none() {
             fields.push(&self.provider);
         }
-        fields.extend([&self.key, &self.model, &self.endpoint]);
-        fields.extend(&self.alternates);
-        if self.custom_protocol() {
+        if self.mode != SetupMode::AddModel {
+            fields.push(&self.key);
+        }
+        if self.edits_model() {
+            fields.push(&self.model);
+        }
+        if self.mode != SetupMode::AddModel {
+            fields.push(&self.endpoint);
+            fields.extend(&self.alternates);
+        }
+        if self.edits_model() && self.custom_protocol() {
             fields.extend([&self.window, &self.output]);
         }
         fields
@@ -79,31 +109,29 @@ impl ProviderForm {
 
     pub fn arguments(&self, cx: &App) -> Result<String, (Key, &Entity<Field>)> {
         let name = self.provider.read(cx).text.trim();
-        let key = self.key.read(cx).text.trim();
         let model = self.model.read(cx).text.trim();
-        let endpoint = self.endpoint.read(cx).text.trim();
         if name.is_empty() || name.contains(['/', ':', '=']) || name.contains(char::is_whitespace) {
             return Err((Key::InvalidProvider, &self.provider));
-        }
-        if key.is_empty() || key.contains(char::is_whitespace) {
-            return Err((Key::InvalidCredential, &self.key));
         }
         let custom = self.custom_protocol();
         if custom && !matches!(ProviderName::from(name), ProviderName::Custom(_)) {
             return Err((Key::ReservedProvider, &self.provider));
         }
-        let required = self
-            .preset
-            .as_ref()
-            .and_then(ProviderName::base_url)
-            .is_none();
-        if ((required || !self.alternates.is_empty()) && endpoint.is_empty())
-            || (!endpoint.is_empty() && !valid_url(endpoint))
-        {
-            return Err((Key::InvalidUrl, &self.endpoint));
+        let required = self.mode == SetupMode::Connect
+            && self
+                .preset
+                .as_ref()
+                .and_then(ProviderName::base_url)
+                .is_none();
+        let mut args = format!("name={name}");
+        if self.mode != SetupMode::AddModel {
+            self.connection_arguments(&mut args, required, cx)?;
+        }
+        if !self.edits_model() {
+            return Ok(args);
         }
         let nested = model.contains('/') && oven_models::snapshot().metadata(name, model).is_some();
-        if (required && model.is_empty())
+        if ((required || self.mode != SetupMode::Connect) && model.is_empty())
             || model.contains(char::is_whitespace)
             || !nested
                 && ModelId::from(model)
@@ -112,13 +140,53 @@ impl ProviderForm {
         {
             return Err((Key::InvalidModel, &self.model));
         }
-        let mut args = format!("name={name} api_key={key}");
         if !model.is_empty() {
             if nested {
                 args.push_str(&format!(" model={name}/{model}"));
             } else {
                 args.push_str(&format!(" model={model}"));
             }
+        }
+        if custom {
+            let window = limit(&self.window.read(cx).text).map_err(|e| (e, &self.window))?;
+            let output = limit(&self.output.read(cx).text).map_err(|e| (e, &self.output))?;
+            if matches!((window, output), (Some(w), Some(o)) if o > w) {
+                return Err((Key::InvalidLimits, &self.output));
+            }
+            if let Some(n) = window {
+                args.push_str(&format!(" context_window={n}"));
+            }
+            if let Some(n) = output {
+                args.push_str(&format!(" max_output_tokens={n}"));
+            }
+        }
+        Ok(args)
+    }
+
+    fn connection_arguments(
+        &self,
+        args: &mut String,
+        required: bool,
+        cx: &App,
+    ) -> Result<(), (Key, &Entity<Field>)> {
+        let key = self.key.read(cx).text.trim();
+        if (self.mode == SetupMode::Connect && key.is_empty()) || key.contains(char::is_whitespace)
+        {
+            return Err((Key::InvalidCredential, &self.key));
+        }
+        if !key.is_empty() {
+            args.push_str(&format!(" api_key={key}"));
+        }
+        if self.custom_protocol()
+            && let Some(protocol) = self.protocol
+        {
+            args.push_str(&format!(" protocol={protocol}"));
+        }
+        let endpoint = self.endpoint.read(cx).text.trim();
+        if ((required || !self.alternates.is_empty()) && endpoint.is_empty())
+            || (!endpoint.is_empty() && !valid_url(endpoint))
+        {
+            return Err((Key::InvalidUrl, &self.endpoint));
         }
         if !endpoint.is_empty() {
             args.push_str(&format!(" base_url={endpoint}"));
@@ -139,21 +207,7 @@ impl ProviderForm {
         if self.alternates.is_empty() && self.had_alternates {
             args.push_str(" alternate_url=-");
         }
-        if custom {
-            args.push_str(&format!(" protocol={}", self.protocol));
-            let window = limit(&self.window.read(cx).text).map_err(|e| (e, &self.window))?;
-            let output = limit(&self.output.read(cx).text).map_err(|e| (e, &self.output))?;
-            if matches!((window, output), (Some(w), Some(o)) if o > w) {
-                return Err((Key::InvalidLimits, &self.output));
-            }
-            if let Some(n) = window {
-                args.push_str(&format!(" context_window={n}"));
-            }
-            if let Some(n) = output {
-                args.push_str(&format!(" max_output_tokens={n}"));
-            }
-        }
-        Ok(args)
+        Ok(())
     }
 }
 
@@ -184,6 +238,17 @@ fn limit(value: &str) -> Result<Option<u32>, Key> {
         .filter(|n| *n > 0)
         .map(Some)
         .ok_or(Key::InvalidLimits)
+}
+
+pub(in crate::desktop) fn configured(
+    levels: &oven_app::AppLevels,
+    provider: &ProviderName,
+) -> bool {
+    levels
+        .configured_providers
+        .iter()
+        .any(|n| n == provider.slug())
+        || levels.provider.has_api_key && levels.provider.name.as_deref() == Some(provider.slug())
 }
 
 impl Session {
@@ -221,13 +286,18 @@ impl ProviderForm {
         let active = levels
             .map(|l| &l.provider)
             .filter(|p| p.name.as_deref() == Some(name));
-        let saved = levels.is_some_and(|l| l.configured_providers.iter().any(|n| n == name));
+        let saved = levels.is_some_and(|l| configured(l, &provider));
+        self.mode = if saved {
+            SetupMode::AddModel
+        } else {
+            SetupMode::Connect
+        };
         // Don't overwrite another saved provider's endpoint or model with catalog defaults.
         let endpoint = active
             .and_then(|p| p.base_url.as_deref())
             .or_else(|| connection.endpoint.filter(|_| !saved));
         let model = selected
-            .or_else(|| active.and_then(|p| p.model.as_deref()))
+            .or_else(|| active.filter(|_| !saved).and_then(|p| p.model.as_deref()))
             .or_else(|| connection.model.filter(|_| !saved));
         self.alternates.clear();
         if let Some(provider) = active {
@@ -250,11 +320,16 @@ impl ProviderForm {
         ] {
             field.update(cx, |f, cx| f.set(value.to_owned(), cx));
         }
-        self.protocol = active
-            .and_then(|p| p.protocol)
-            .or(connection.protocol)
-            .unwrap_or(ProviderKind::Completions);
-        self.preset = (!matches!(provider, ProviderName::Custom(_))
+        self.protocol = if saved {
+            active.and_then(|p| p.protocol)
+        } else {
+            active
+                .and_then(|p| p.protocol)
+                .or(connection.protocol)
+                .or(Some(ProviderKind::Completions))
+        };
+        self.preset = (saved
+            || !matches!(provider, ProviderName::Custom(_))
             || catalog.provider(name).is_some()
             || connection.endpoint.is_some())
         .then_some(provider);
