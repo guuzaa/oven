@@ -189,11 +189,15 @@ fn check_picker(mut ui: Ui) {
 #[gpui::test]
 fn slash_commands(cx: &mut TestAppContext) {
     let text = "/";
-    let menu = "command-0";
+    let menu = "command-list";
     let mut ui = active(cx);
     let (recording, baseline) = observe(&mut ui);
+    let transcript = ui.session(|c, _, _| c.list.viewport_bounds());
     ui.cx.simulate_input(text);
-    assert!(bounds(&mut ui.cx, menu).bottom() <= baseline.top());
+    let popup = bounds(&mut ui.cx, menu);
+    assert!(popup.bottom() <= bounds(&mut ui.cx, "composer").top());
+    assert!(bounds(&mut ui.cx, "command-0").is_contained_within(&popup));
+    ui.session(|c, _, _| assert_eq!(c.list.viewport_bounds(), transcript));
     recording.stable("show suggestions", baseline);
     ui.cx.simulate_keystrokes("escape");
     assert!(ui.cx.debug_bounds(menu).is_none());
@@ -203,6 +207,62 @@ fn slash_commands(cx: &mut TestAppContext) {
         assert!(draft.focus.is_focused(w));
     });
     recording.stable("dismiss suggestions", baseline);
+}
+
+#[gpui::test]
+fn slash_commands_scroll_and_complete(cx: &mut TestAppContext) {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
+            let mut ui = Ui::new(cx);
+            ui.cx.simulate_resize(window);
+            ui.step(|d, _, cx| {
+                cx.set_global(General {
+                    appearance,
+                    ..Default::default()
+                });
+                d.observe_composer(d.active.unwrap(), cx);
+            });
+            ui.session(|c, _, _| {
+                c.frame.bundled_commands = Arc::new(
+                    (1..=12)
+                        .map(|i| {
+                            (
+                                format!("example-command-{i}"),
+                                "Long description ".repeat(12),
+                            )
+                        })
+                        .collect(),
+                );
+            });
+            let card = bounds(&mut ui.cx, "composer");
+            ui.cx.simulate_input("/");
+            let popup = bounds(&mut ui.cx, "command-list");
+            assert!(popup.bottom() <= card.top());
+            assert!(popup.size.height <= window.height * 0.4);
+            assert!(bounds(&mut ui.cx, "command-0").is_contained_within(&popup));
+            ui.cx.simulate_keystrokes("up");
+            ui.session(|c, _, _| {
+                assert_eq!(c.composer.command_cursor, Some(12));
+                assert_eq!(c.composer.suggestion_scroll.bottom_item(), 12);
+            });
+            ui.cx.simulate_input("ex");
+            ui.session(|c, _, _| {
+                assert_eq!(c.composer.command_cursor, None);
+                assert_eq!(c.composer.suggestion_scroll.top_item(), 0);
+            });
+            ui.cx.simulate_keystrokes("up");
+            let last = bounds(&mut ui.cx, "command-11");
+            assert!(last.is_contained_within(&bounds(&mut ui.cx, "command-list")));
+            ui.cx.simulate_click(last.center(), Default::default());
+            ui.session(|c, w, cx| {
+                let draft = c.composer.draft.read(cx);
+                assert_eq!(draft.text, "/example-command-12 ");
+                assert!(draft.focus.is_focused(w));
+            });
+            assert!(ui.cx.debug_bounds("command-list").is_none());
+            assert_eq!(bounds(&mut ui.cx, "composer"), card);
+        }
+    }
 }
 
 #[gpui::test]

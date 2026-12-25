@@ -717,7 +717,7 @@ fn file_suggestions_keep_composer_fixed(cx: &mut TestAppContext) {
             let id = d.active.unwrap();
             let session = &d.sessions[&id];
             assert_eq!(session.composer.draft.read(cx).bounds(), bounds);
-            let menu = session.composer.mentions.scroll.bounds();
+            let menu = session.composer.suggestion_scroll.bounds();
             assert!(
                 menu.size.height > px(0.) && menu.bottom() <= bounds.top() && menu.top() >= px(0.),
                 "{menu:?}"

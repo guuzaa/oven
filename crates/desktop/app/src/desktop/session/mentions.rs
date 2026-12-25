@@ -1,5 +1,5 @@
 use crate::desktop::{Desktop, Key, LocalSessionId, Locale, Panel, Session, keyboard};
-use gpui::{App, Context, KeyDownEvent, ScrollHandle, Task, Window};
+use gpui::{App, Context, KeyDownEvent, Task, Window};
 use oven_app::FileMentions;
 use std::{
     ops::Range,
@@ -68,7 +68,6 @@ pub(in crate::desktop) struct Mentions {
     token: Option<Token>,
     index: Arc<Mutex<Option<FileMentions>>>,
     task: Option<Task<()>>,
-    pub scroll: ScrollHandle,
     pub matches: Vec<String>,
     pub selected: usize,
     pub loading: bool,
@@ -81,7 +80,6 @@ impl Mentions {
     fn close(&mut self) {
         self.token = None;
         self.task = None;
-        self.scroll = ScrollHandle::new();
         self.matches.clear();
         self.selected = 0;
         self.loading = false;
@@ -125,7 +123,6 @@ impl Session {
         std::iter::once(("plugins", lang.get(Key::ManagePlugins)))
             .chain(commands)
             .filter(|(name, _)| oven_app::complete::slash_matches(name, prefix))
-            .take(5)
             .collect()
     }
 }
@@ -143,6 +140,7 @@ impl Desktop {
         };
         if self.active != Some(id)
             || c.panel() != Panel::Session
+            || c.model_menu
             || c.mode_cursor.is_some()
             || !c
                 .command_suggestions(self.lang, cx)
@@ -175,7 +173,10 @@ impl Desktop {
         match key {
             "escape" => c.composer.commands_hidden = true,
             "up" | "down" => {
-                c.composer.command_cursor = keyboard::next_index(n, cursor, key == "up")
+                c.composer.command_cursor = keyboard::next_index(n, cursor, key == "up");
+                if let Some(index) = c.composer.command_cursor {
+                    c.composer.suggestion_scroll.scroll_to_item(index);
+                }
             }
             "tab" | "enter" if key == "tab" || cursor.is_some() => {
                 if !e.is_held
@@ -206,6 +207,12 @@ impl Desktop {
             .caret()
             .and_then(|cursor| Token::at(&field.text, cursor));
         let m = &mut session.composer.mentions;
+        if token != m.token || (token.is_none() && field.text.starts_with('/')) {
+            session
+                .composer
+                .suggestion_scroll
+                .set_offset(Default::default());
+        }
         if token == m.token {
             return;
         }
@@ -319,6 +326,7 @@ impl Desktop {
             || self.menu.is_some()
             || c.panel() != Panel::Session
             || c.pending().is_some()
+            || c.model_menu
             || c.mode_cursor.is_some()
             || !field.focus.is_focused(w)
             || field.composing()
@@ -358,7 +366,7 @@ impl Desktop {
             _ => return,
         }
         if m.open() && n > 0 {
-            m.scroll.scroll_to_item(m.selected);
+            c.composer.suggestion_scroll.scroll_to_item(m.selected);
         }
         cx.stop_propagation();
         cx.notify();

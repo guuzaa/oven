@@ -84,6 +84,7 @@ struct Submission {
 pub(super) struct Composer {
     pub(super) expanded: bool,
     pub(super) edit: Option<MessageEdit>,
+    pub(super) suggestion_scroll: ScrollHandle,
     pub(super) command_cursor: Option<usize>,
     pub(super) commands_hidden: bool,
     pub(super) mentions: mentions::Mentions,
@@ -217,6 +218,7 @@ impl Session {
             },
             composer: Composer {
                 expanded: false,
+                suggestion_scroll: ScrollHandle::new(),
                 command_cursor: None,
                 commands_hidden: false,
                 mentions: Default::default(),

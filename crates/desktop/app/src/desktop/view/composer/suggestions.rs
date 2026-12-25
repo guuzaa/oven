@@ -1,0 +1,130 @@
+use super::{
+    Context, Desktop, Div, FontWeight, Icon, Key, Panel, Session, Window, column, div, px,
+    relative, rgb, ui,
+};
+use gpui::{SharedString, prelude::*};
+
+const COMMAND_WIDTH: f32 = 128.;
+
+impl Desktop {
+    pub(super) fn suggestion_popup(
+        &self,
+        w: &Window,
+        c: &Session,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if !c.showing_draft() || c.mode_cursor.is_some() || c.model_menu {
+            return None;
+        }
+        let t = self.theme;
+        let m = &c.composer.mentions;
+        let (id, rows, keys) = if m.open() {
+            (
+                "mention-list",
+                self.mention_rows(c, cx),
+                (!m.matches.is_empty()).then_some(Key::MentionKeys),
+            )
+        } else {
+            if c.background_panel() != Panel::Session {
+                return None;
+            }
+            (
+                "command-list",
+                self.command_rows(c, cx)?,
+                Some(Key::CommandKeys),
+            )
+        };
+        let menu = column()
+            .debug_selector(move || id.into())
+            .occlude()
+            .text_color(rgb(t.ink))
+            .p_1()
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded(px(ui::RADIUS))
+            .shadow_sm()
+            .max_h(self.picker_height(w))
+            .child(
+                rows.id(id)
+                    .overflow_y_scroll()
+                    .track_scroll(&c.composer.suggestion_scroll),
+            )
+            .when_some(keys, |menu, keys| {
+                menu.child(t.muted(self.t(keys)).flex_shrink_0().px_2().py_1())
+            });
+        let popup = div()
+            .absolute()
+            .bottom(Self::popup_bottom(c))
+            .left_0()
+            .right_0()
+            .mb_2();
+        Some(if cx.reduce_motion() {
+            popup.child(menu)
+        } else {
+            popup.child(ui::reveal(menu, "suggestions-enter"))
+        })
+    }
+
+    fn mention_rows(&self, c: &Session, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let id = self.active.unwrap();
+        let m = &c.composer.mentions;
+        if m.matches.is_empty() {
+            return column().child(
+                t.muted(self.t(if m.loading {
+                    Key::FindingFiles
+                } else {
+                    Key::NoFiles
+                }))
+                .px_2()
+                .py_1(),
+            );
+        }
+        column().children(m.matches.iter().enumerate().map(|(i, path)| {
+            let chosen = path.clone();
+            let icon = if path.ends_with('/') {
+                Icon::Folder
+            } else {
+                Icon::Files
+            };
+            t.choice_row(t.nav(("mention", i), icon, path.clone()), m.selected == i)
+                .on_click(cx.listener(move |s, _, w, cx| s.fill_mention(id, &chosen, w, cx)))
+        }))
+    }
+
+    fn command_rows(&self, c: &Session, cx: &Context<Self>) -> Option<Div> {
+        let commands = c.command_suggestions(self.lang, cx);
+        if commands.is_empty() {
+            return None;
+        }
+        let t = self.theme;
+        let id = self.active?;
+        Some(
+            column().children(commands.into_iter().enumerate().map(|(i, (name, hint))| {
+                let chosen = name.to_owned();
+                let label = SharedString::from(format!("/{name}"));
+                let hint = SharedString::from(hint.to_owned());
+                let row = t
+                    .control(("plugin-command", i))
+                    .debug_selector(move || format!("command-{i}"))
+                    .aria_label(label.clone())
+                    .aria_description(hint.clone())
+                    .justify_start()
+                    .px_2()
+                    .gap_3()
+                    .child(
+                        div()
+                            .w(px(COMMAND_WIDTH))
+                            .max_w(relative(0.4))
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(t.marquee(label)),
+                    )
+                    .child(t.muted_marquee(hint).flex_1().min_w_0().truncate());
+                t.choice_row(row, c.composer.command_cursor == Some(i))
+                    .on_click(cx.listener(move |s, _, w, cx| s.fill_command(id, &chosen, w, cx)))
+            })),
+        )
+    }
+}

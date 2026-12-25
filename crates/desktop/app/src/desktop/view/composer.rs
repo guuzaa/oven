@@ -1,6 +1,7 @@
 mod model_menu;
 mod model_picker;
 mod request;
+mod suggestions;
 mod usage;
 
 use super::*;
@@ -121,45 +122,6 @@ impl Desktop {
             .occlude()
     }
 
-    fn mention_list(&self, c: &Session, cx: &Context<Self>) -> Div {
-        let t = self.theme;
-        let id = self.active.unwrap();
-        let m = &c.composer.mentions;
-        let mut menu = column()
-            .text_color(rgb(t.ink))
-            .p_1()
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .rounded(px(ui::RADIUS))
-            .shadow_sm();
-        if m.matches.is_empty() {
-            return menu.child(
-                t.muted(self.t(if m.loading {
-                    Key::FindingFiles
-                } else {
-                    Key::NoFiles
-                }))
-                .px_2()
-                .py_1(),
-            );
-        }
-        for (i, path) in m.matches.iter().enumerate() {
-            let chosen = path.clone();
-            let icon = if path.ends_with('/') {
-                Icon::Folder
-            } else {
-                Icon::Files
-            };
-            menu = menu.child(
-                t.choice_row(t.nav(("mention", i), icon, path.clone()), m.selected == i)
-                    .flex_shrink_0()
-                    .on_click(cx.listener(move |s, _, w, cx| s.fill_mention(id, &chosen, w, cx))),
-            );
-        }
-        menu.child(t.muted(self.t(Key::MentionKeys)).px_2().py_1())
-    }
-
     fn plugin_review(
         &self,
         footer: Div,
@@ -220,7 +182,7 @@ impl Desktop {
             .child(buttons)
     }
 
-    fn composer_footer(&self, c: &Session, cx: &Context<Self>) -> Div {
+    fn composer_footer(&self, c: &Session, has_popup: bool, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
         c.reading.glass.latest.set(None);
@@ -258,41 +220,12 @@ impl Desktop {
         {
             footer = self.plugin_review(footer, c, review, cx);
         }
-        let commands = c.command_suggestions(self.lang, cx);
-        let has_commands = !commands.is_empty();
-        if has_commands {
-            let id = self.active.unwrap();
-            for (i, (name, hint)) in commands.into_iter().enumerate() {
-                let chosen = name.to_owned();
-                let selected = c.composer.command_cursor == Some(i);
-                footer = footer.child(
-                    t.button(("plugin-command", i), format!("/{name}"), false)
-                        .debug_selector(move || format!("command-{i}"))
-                        .justify_start()
-                        .aria_selected(selected)
-                        .when(selected, |b| b.bg(rgb(t.selected)))
-                        .child(
-                            t.muted_marquee(hint.to_owned())
-                                .flex_1()
-                                .min_w_0()
-                                .truncate(),
-                        )
-                        .on_click(
-                            cx.listener(move |s, _, w, cx| s.fill_command(id, &chosen, w, cx)),
-                        ),
-                );
-            }
-            footer = footer.child(t.muted(self.t(Key::CommandKeys)));
-        }
         if !c.composer.expanded
             && self.session_layout.editor.fraction() == 0.
             && !c.list.is_following_tail()
             && c.list.item_count() > 0
             && pending.is_none()
-            && !c.model_menu
-            && c.mode_cursor.is_none()
-            && !c.composer.mentions.open()
-            && !has_commands
+            && !has_popup
         {
             let label = self.t(Key::Latest);
             let glass = c.reading.glass.clone();
@@ -606,25 +539,6 @@ impl Desktop {
         }
         controls
     }
-    fn mention_popup(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
-        div()
-            .absolute()
-            .bottom(Self::popup_bottom(c))
-            .left_0()
-            .right_0()
-            .mb_2()
-            .child(ui::reveal(
-                self.mention_list(c, cx)
-                    .id("mention-list")
-                    .debug_selector(|| "mention-list".into())
-                    .occlude()
-                    .max_h(self.picker_height(w))
-                    .overflow_y_scroll()
-                    .track_scroll(&c.composer.mentions.scroll),
-                "mentions-enter",
-            ))
-    }
-
     fn popup_bottom(c: &Session) -> Length {
         if c.composer.expanded {
             px(ui::CONTROL + 8.).into()
@@ -738,7 +652,9 @@ impl Desktop {
     pub(super) fn composer(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
-        let footer = self.composer_footer(c, cx);
+        let suggestions = self.suggestion_popup(w, c, cx);
+        let has_popup = c.model_menu || c.mode_cursor.is_some() || suggestions.is_some();
+        let footer = self.composer_footer(c, has_popup, cx);
         let progress = self.session_layout.editor.fraction();
         let expanded = progress > 0.;
         let session = self.active.unwrap();
@@ -755,7 +671,6 @@ impl Desktop {
         let input = c.composer_field();
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
         let top = self.session_layout.composer_top.clone();
-        let has_popup = c.model_menu || c.mode_cursor.is_some() || c.composer.mentions.open();
         let footer = footer
             .on_children_prepainted(move |children, w, _| {
                 // The composer sits immediately before the usage bar. Its position
@@ -845,13 +760,7 @@ impl Desktop {
                                 .occlude(),
                         )
                     })
-                    .when(
-                        c.showing_draft()
-                            && c.mode_cursor.is_none()
-                            && !c.model_menu
-                            && c.composer.mentions.open(),
-                        |card| card.child(self.mention_popup(w, c, cx)),
-                    )
+                    .children(suggestions)
                     .when(c.model_menu || c.mode_cursor.is_some(), |card| {
                         let popup = div()
                             .text_color(rgb(t.ink))
