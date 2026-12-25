@@ -205,7 +205,7 @@ impl Ui {
                     self.status.set_reply("Keyboard shortcuts reloaded.".into());
                 }
             }
-            Err(e) => self.report(Report::new(Code::ShortcutLoad, e)),
+            Err(e) => self.report(Report::new(Code::ShortcutLoad, e.to_string())),
         }
     }
 

@@ -287,7 +287,7 @@ impl TurnContext {
         "tool execution was not performed: the user declined permission";
 
     /// Ask about one concrete operation inside an already running tool.
-    pub async fn approve_operation(&self, name: &str, view: ToolView) -> Result<(), String> {
+    pub async fn approve_operation(&self, name: &str, view: ToolView) -> Result<(), AgentError> {
         let id = self.call_id.ok_or("approval requires a running call")?;
         match self.approve(id, name.to_owned(), view).await {
             Some(ApprovalDecision::Approved) => Ok(()),
@@ -297,7 +297,7 @@ impl TurnContext {
                 }
                 Err(Self::DECLINED.into())
             }
-            None => Err("cancelled".into()),
+            None => Err(AgentError::cancelled()),
         }
     }
 

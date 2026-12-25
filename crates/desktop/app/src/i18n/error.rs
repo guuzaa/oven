@@ -68,17 +68,8 @@ pub fn describe(action: Key, error: impl Into<anyhow::Error>) -> Caption {
     caption(report, action)
 }
 
-pub fn attachment(message: &str) -> Caption {
-    rejected_image(Code::Unknown, message)
-}
-
-pub fn rejected_image(code: Code, message: &str) -> Caption {
-    let report = oven_app::errors::rejected_image(code, message);
-    caption(report, Key::AttachmentFailed)
-}
-
 pub fn request(code: Code, message: &str) -> Caption {
-    caption(Report::new(code, message), Key::RequestFailed)
+    caption(Report::from_wire(code, message), Key::RequestFailed)
 }
 
 #[cfg(test)]
@@ -187,26 +178,18 @@ mod tests {
             request(Code::CredentialRejected, "private-value"),
             Caption::Local(Key::CredentialRejected)
         );
-        assert_eq!(
-            request(Code::Unknown, "provider: authentication failed: secret"),
-            Caption::Local(Key::CredentialRejected)
-        );
-        for (message, key) in [
-            ("Oven connection lost: closed", Key::ConnectionLost),
-            (
-                "agent error: provider: rate limited: retry later",
-                Key::ServiceBusy,
-            ),
-            ("provider: transport error: down", Key::ServiceUnreachable),
-            (
-                "Message too long. Estimated input is 30 tokens",
-                Key::MessageTooLong,
-            ),
-            ("unrecognized", Key::RequestFailed),
+        for detail in [
+            "provider: authentication failed: secret",
+            "request timeout",
+            "unrecognized",
         ] {
             assert_eq!(
-                request(Code::Unknown, message),
-                Caption::Diagnostic(key, message.into())
+                request(Code::Unknown, detail),
+                Caption::Local(Key::RequestFailed)
+            );
+            assert_eq!(
+                request(Code::ServiceBusy, detail).render(Locale::Zh),
+                Locale::Zh.get(Key::ServiceBusy)
             );
         }
     }

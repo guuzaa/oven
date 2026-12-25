@@ -10,7 +10,7 @@ use oven_llm::{
     CallOptions, Delta, ModelId, ModelInfo, ProviderError, ProviderName, Result as LlmResult,
     RetryPolicy, StopReason, StreamEvent as LlmStreamEvent,
 };
-use oven_proto::ToolCallId;
+use oven_proto::{Code, ToolCallId};
 use oven_proto::{InputId, TurnId};
 use oven_proto::{NullSink, VecEventSink};
 use std::time::Duration;
@@ -484,7 +484,7 @@ async fn final_request_validation_rolls_back_only_the_rejected_prompt() {
     let usage = agent.last_turn_usage();
     let rejected = "x".repeat(42_000);
     let result = run_plain(&mut agent, &rejected, &mut NullSink).await;
-    assert!(result.err().unwrap().message.contains("context_window"));
+    assert_eq!(result.err().unwrap().code, Code::SessionFull);
     assert_eq!(agent.history().len(), 2);
     assert_eq!(agent.last_turn_usage(), usage);
     assert_eq!(run_text(&mut agent, "again").await, "next");
@@ -1807,7 +1807,7 @@ async fn loop_limit_without_sender_fails() {
     assert!(matches!(
         sink.events.last(),
         Some(AgentEvent::Turn(TurnEvent::Failed { error, .. }))
-            if error.message == MAX_ITERS_EXCEEDED
+            if error.code == Code::IterationLimit
     ));
 }
 
@@ -1873,7 +1873,7 @@ async fn loop_limit_exit_fails() {
     assert!(matches!(
         sink.events.last(),
         Some(AgentEvent::Turn(TurnEvent::Failed { error, .. }))
-            if error.message == MAX_ITERS_EXCEEDED
+            if error.code == Code::IterationLimit
     ));
 }
 

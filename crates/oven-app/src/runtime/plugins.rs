@@ -5,6 +5,7 @@ mod storage;
 use super::Runtime;
 use futures::FutureExt;
 pub(super) use host::Active;
+use oven_errors::{Code, Report};
 use oven_plugin::{Registration, Runtime as PluginRuntime};
 use oven_proto::{AppEventKind, Input, PluginInfo, QueuedInput, TurnId};
 use serde_json::{Value, json};
@@ -307,7 +308,7 @@ impl Runtime {
         let (mut entries, errors) = match result {
             Ok(r) => r,
             Err(e) => {
-                self.emit_error(e.to_string());
+                self.emit_error(crate::errors::report(&e, Code::RequestFailed));
                 return;
             }
         };
@@ -329,7 +330,7 @@ impl Runtime {
         for id in ids {
             if let Err(error) = self.activate(&id, false).await {
                 self.plugins.entries.get_mut(&id).unwrap().info.error = Some(error.clone());
-                self.emit_error(error);
+                self.emit_error(Report::new(Code::RequestFailed, error));
             }
         }
         self.publish_plugins();
@@ -561,13 +562,13 @@ impl Runtime {
                 });
                 self.shared.notify(message)
             }
-            Err(e) => self.emit_error(e),
+            Err(e) => self.emit_error(Report::new(Code::RequestFailed, e)),
         }
     }
 
     async fn reload_plugins(&mut self) {
         let Some(home) = self.plugins.home.clone() else {
-            self.emit_error("plugins disabled");
+            self.emit_error(Report::new(Code::RequestFailed, "plugins disabled"));
             return;
         };
         let grants: Vec<_> = self
@@ -593,7 +594,7 @@ impl Runtime {
         let (mut next, errors, revoked) = match result {
             Ok(v) => v,
             Err(e) => {
-                self.emit_error(e.to_string());
+                self.emit_error(crate::errors::report(&e, Code::RequestFailed));
                 return;
             }
         };
@@ -610,7 +611,7 @@ impl Runtime {
         }
         self.plugins.diagnostics = (!errors.is_empty()).then(|| errors.join("\n"));
         if let Some(errors) = &self.plugins.diagnostics {
-            self.emit_error(errors.clone());
+            self.emit_error(Report::new(Code::RequestFailed, errors.clone()));
             return;
         }
         self.plugins.pending.clear();
@@ -770,13 +771,19 @@ impl Runtime {
                 .find(|p| p.info.generation == Some(generation))
                 .and_then(|p| p.handle.clone())
             else {
-                self.emit_error(format!("Expired plugin command /{name}"));
+                self.emit_error(Report::new(
+                    Code::RequestFailed,
+                    format!("Expired plugin command /{name}"),
+                ));
                 return;
             };
             handle
         } else {
             let Some(source) = oven_js::command_source(name) else {
-                self.emit_error(format!("Unknown bundled command /{name}"));
+                self.emit_error(Report::new(
+                    Code::RequestFailed,
+                    format!("Unknown bundled command /{name}"),
+                ));
                 return;
             };
             let backend = oven_js::JsRuntime;
@@ -787,7 +794,7 @@ impl Runtime {
             {
                 Ok(handle) => Active::bundled_command(handle, &self.shared, &self.root),
                 Err(error) => {
-                    self.emit_error(error);
+                    self.emit_error(Report::new(Code::RequestFailed, error));
                     return;
                 }
             }
@@ -797,13 +804,13 @@ impl Runtime {
             .iter()
             .find(|r| r.name == name && matches!(r.kind.as_str(), "command" | "prompt"))
         else {
-            self.emit_error("Unknown plugin command");
+            self.emit_error(Report::new(Code::RequestFailed, "Unknown plugin command"));
             return;
         };
         if generation.is_none() {
             for tool in plugin.registrations().iter().filter(|r| r.kind == "tool") {
                 if let Err(error) = self.check_tool_name(&tool.name) {
-                    self.emit_error(error);
+                    self.emit_error(Report::new(Code::RequestFailed, error));
                     return;
                 }
             }
@@ -819,7 +826,7 @@ impl Runtime {
             match self.control.drive(read).await {
                 Ok(data) => ctx["usage"] = data["usage"].clone(),
                 Err(error) => {
-                    self.emit_error(error.to_string());
+                    self.emit_error(crate::errors::report(&error, Code::TraceFailed));
                     return;
                 }
             }
@@ -832,7 +839,10 @@ impl Runtime {
         let output = match result {
             Ok(v) => v,
             Err(e) => {
-                self.emit_error(format!("plugin {}: {e}", plugin.manifest().id));
+                self.emit_error(Report::new(
+                    Code::RequestFailed,
+                    format!("plugin {}: {e}", plugin.manifest().id),
+                ));
                 return;
             }
         };
@@ -842,7 +852,10 @@ impl Runtime {
                 .as_str()
                 .filter(|s| !s.trim().is_empty() && s.len() <= 65536)
             else {
-                self.emit_error("Expected nonempty display content up to 64 KiB");
+                self.emit_error(Report::new(
+                    Code::RequestFailed,
+                    "Expected nonempty display content up to 64 KiB",
+                ));
                 return;
             };
             self.shared.state.send_modify(|state| {
@@ -857,17 +870,26 @@ impl Runtime {
         }
         let input = output.as_str().or_else(|| output["user_input"].as_str());
         let Some(input) = input.filter(|s| !s.trim().is_empty() && s.len() <= 65536) else {
-            self.emit_error("Expected a nonempty plugin prompt up to 64 KiB");
+            self.emit_error(Report::new(
+                Code::RequestFailed,
+                "Expected a nonempty plugin prompt up to 64 KiB",
+            ));
             return;
         };
         let instructions = if let Some(value) = output.get("instructions") {
             let Ok(lines) = serde_json::from_value::<Vec<String>>(value.clone()) else {
-                self.emit_error("Expected instructions array");
+                self.emit_error(Report::new(
+                    Code::RequestFailed,
+                    "Expected instructions array",
+                ));
                 return;
             };
             let text = lines.join("\n");
             if !plugin.manifest().capabilities.contains("prompt") || text.len() > 16384 {
-                self.emit_error("Invalid prompt capability or size");
+                self.emit_error(Report::new(
+                    Code::RequestFailed,
+                    "Invalid prompt capability or size",
+                ));
                 return;
             }
             text

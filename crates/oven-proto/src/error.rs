@@ -3,7 +3,7 @@
 use std::fmt;
 
 use oven_errors::{Code, Report};
-use oven_llm::ProviderError;
+use oven_llm::{ProviderError, ValidationError};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_ITERS_EXCEEDED: &str = "agent loop exceeded max iterations";
@@ -11,6 +11,7 @@ const CANCELLED: &str = "cancelled";
 
 /// A turn failed, and the frontend is told why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Report")]
 pub struct AgentError {
     pub message: String,
     #[serde(default, skip_serializing_if = "Code::is_unknown")]
@@ -29,24 +30,36 @@ impl AgentError {
     pub const API_KEY_REJECTED: &str = oven_errors::CREDENTIAL_REJECTED;
 
     pub fn new(message: impl Into<String>) -> Self {
-        Self::with_code(Code::Unknown, message)
+        Self::with_code(Code::RequestFailed, message)
     }
 
     pub fn with_code(code: Code, message: impl Into<String>) -> Self {
-        let (code, message) = Report::new(code, message).into_parts();
-        Self { code, message }
+        Report::new(code, message).into()
     }
 
     pub fn cancelled() -> Self {
-        Self::new(CANCELLED)
+        Self::with_code(Code::TaskCancelled, CANCELLED)
     }
 
     pub fn max_iters_exceeded() -> Self {
-        Self::new(MAX_ITERS_EXCEEDED)
+        Self::with_code(Code::IterationLimit, MAX_ITERS_EXCEEDED)
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.message == CANCELLED
+        self.code == Code::TaskCancelled
+    }
+}
+
+impl From<Report> for AgentError {
+    fn from(report: Report) -> Self {
+        let (code, message) = report.into_parts();
+        Self { code, message }
+    }
+}
+
+impl From<AgentError> for Report {
+    fn from(error: AgentError) -> Self {
+        Self::from_wire(error.code, error.message)
     }
 }
 
@@ -62,15 +75,26 @@ impl From<&str> for AgentError {
     }
 }
 
-impl From<ProviderError> for AgentError {
-    fn from(err: ProviderError) -> Self {
-        let code = match &err {
+impl AgentError {
+    pub fn provider_code(error: &ProviderError) -> Code {
+        match error {
             ProviderError::Auth(_)
             | ProviderError::Api {
                 status: 401 | 403, ..
             } => Code::CredentialRejected,
-            ProviderError::UnknownModel(_)
+            ProviderError::InvalidRequest(ValidationError::ContextOverflow { .. }) => {
+                Code::SessionFull
+            }
+            ProviderError::InvalidRequest(ValidationError::VisionUnsupported) => {
+                Code::VisionUnavailable
+            }
+            ProviderError::InvalidRequest(ValidationError::MaxTokensExceeded { .. }) => {
+                Code::OutputLimitInvalid
+            }
+            ProviderError::InvalidRequest(_)
+            | ProviderError::UnknownModel(_)
             | ProviderError::NoProviderRegistered
+            | ProviderError::UnsupportedProvider { .. }
             | ProviderError::InvalidProviderConfig(_) => Code::ModelUnavailable,
             ProviderError::RateLimit { .. }
             | ProviderError::Api {
@@ -80,9 +104,17 @@ impl From<ProviderError> for AgentError {
             ProviderError::Transport(e) if e.is_timeout() => Code::RequestTimeout,
             ProviderError::Transport(_) => Code::ServiceUnreachable,
             _ => Code::RequestFailed,
-        };
+        }
+    }
+}
+
+impl From<ProviderError> for AgentError {
+    fn from(err: ProviderError) -> Self {
+        let code = Self::provider_code(&err);
+        if code == Code::CredentialRejected {
+            return Self::with_code(code, "");
+        }
         let message = match &err {
-            ProviderError::Auth(_) => Self::API_KEY_REJECTED.to_owned(),
             ProviderError::UnknownModel(model) => {
                 format!("model '{model}' is not available; run /setup to configure that provider")
             }
@@ -132,16 +164,49 @@ mod tests {
     }
 
     #[test]
+    fn provider_status_wins_over_misleading_response_text() {
+        for (status, expected) in [
+            (401, Code::CredentialRejected),
+            (403, Code::CredentialRejected),
+            (429, Code::ServiceBusy),
+            (503, Code::ServiceBusy),
+            (400, Code::RequestFailed),
+        ] {
+            for body in [
+                "request timeout",
+                "private-value",
+                "API key rejected: private-value",
+                "服务不可用",
+            ] {
+                let err = AgentError::from(ProviderError::Api {
+                    status,
+                    body: body.into(),
+                });
+                assert_eq!(err.code, expected);
+                if expected == Code::CredentialRejected {
+                    assert_eq!(err.message, AgentError::API_KEY_REJECTED);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_cancelled_error_says_so() {
         assert!(AgentError::cancelled().is_cancelled());
-        assert!(!AgentError::new("boom").is_cancelled());
+        assert!(!AgentError::new("cancelled").is_cancelled());
+        assert!(AgentError::with_code(Code::TaskCancelled, "已中止").is_cancelled());
+        assert_eq!(AgentError::max_iters_exceeded().code, Code::IterationLimit);
+        assert_ne!(
+            AgentError::new(MAX_ITERS_EXCEEDED).code,
+            Code::IterationLimit
+        );
     }
 
     #[test]
     fn the_error_survives_the_wire() {
         let error = AgentError::new("boom");
         let json = serde_json::to_string(&error).unwrap();
-        assert_eq!(json, r#"{"message":"boom"}"#);
+        assert_eq!(json, r#"{"message":"boom","code":"request_failed"}"#);
         assert_eq!(serde_json::from_str::<AgentError>(&json).unwrap(), error);
     }
 
@@ -166,6 +231,7 @@ mod tests {
             },
         ));
 
+        assert_eq!(error.code, Code::OutputLimitInvalid);
         assert_eq!(
             error.message,
             "provider: invalid request: max_tokens 100 exceeds model's max_output_tokens 50"

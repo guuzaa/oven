@@ -5,6 +5,7 @@ use image::{
 };
 use oven_errors::{Code, Report};
 use oven_llm::{ContentBlock, ImageReader, ImageRef, ImageSource};
+use oven_proto::read_attachment;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -44,50 +45,52 @@ fn read_file(path: &Path) -> Result<Vec<u8>, Report> {
 }
 
 pub fn load_attachment(path: &Path) -> Result<ImageRef, Report> {
-    from_bytes(&read_file(path)?).map_err(|message| crate::errors::attachment(&message))
+    from_bytes(&read_file(path)?)
 }
 
-pub fn from_file(path: &Path) -> Result<ImageRef, String> {
-    load_attachment(path).map_err(|e| e.to_string())
+pub use load_attachment as from_file;
+
+fn decode_error(error: image::ImageError) -> Report {
+    Report::new(Code::ImageFormat, error.to_string())
 }
 
-fn dimensions(width: u32, height: u32) -> Result<(), String> {
+fn dimensions(width: u32, height: u32) -> Result<(), Report> {
     if !(1..=MAX_PIXELS).contains(&(u64::from(width) * u64::from(height)))
         || width.max(height) > 16384
     {
-        return Err(DIMENSION_LIMIT.into());
+        return Err(Report::new(Code::ImageDimensions, DIMENSION_LIMIT));
     }
     Ok(())
 }
 
 // Attachments accept only PNG and JPEG. Select their codecs directly so
 // building with Desktop does not pull unrelated image codecs into the CLI.
-fn decoder(bytes: &[u8]) -> Result<(ImageFormat, Box<dyn ImageDecoder + '_>), String> {
-    let format = image::guess_format(bytes).map_err(|_| UNSUPPORTED_FORMAT)?;
+fn decoder(bytes: &[u8]) -> Result<(ImageFormat, Box<dyn ImageDecoder + '_>), Report> {
+    let format = image::guess_format(bytes).map_err(decode_error)?;
     let reader = Cursor::new(bytes);
     let mut decoder: Box<dyn ImageDecoder + '_> = match format {
         ImageFormat::Png => {
-            let decoder = png::PngDecoder::with_limits(reader, Limits::default())
-                .map_err(|e| e.to_string())?;
-            if decoder.is_apng().map_err(|e| e.to_string())? {
-                return Err(ANIMATED_PNG.into());
+            let decoder =
+                png::PngDecoder::with_limits(reader, Limits::default()).map_err(decode_error)?;
+            if decoder.is_apng().map_err(decode_error)? {
+                return Err(Report::new(Code::ImageFormat, ANIMATED_PNG));
             }
             Box::new(decoder)
         }
-        ImageFormat::Jpeg => Box::new(jpeg::JpegDecoder::new(reader).map_err(|e| e.to_string())?),
-        _ => return Err(UNSUPPORTED_FORMAT.into()),
+        ImageFormat::Jpeg => Box::new(jpeg::JpegDecoder::new(reader).map_err(decode_error)?),
+        _ => return Err(Report::new(Code::ImageFormat, UNSUPPORTED_FORMAT)),
     };
     decoder
         .set_limits(Limits::default())
-        .map_err(|e| e.to_string())?;
+        .map_err(decode_error)?;
     let (w, h) = decoder.dimensions();
     dimensions(w, h)?;
     Ok((format, decoder))
 }
 
-pub fn from_bytes(bytes: &[u8]) -> Result<ImageRef, String> {
+pub fn from_bytes(bytes: &[u8]) -> Result<ImageRef, Report> {
     if bytes.len() > MAX_BYTES {
-        return Err(SIZE_LIMIT.into());
+        return Err(Report::new(Code::ImageSizeLimit, SIZE_LIMIT));
     }
     let (format, decoder) = decoder(bytes)?;
     decode_snapshot(decoder, format)
@@ -96,50 +99,48 @@ pub fn from_bytes(bytes: &[u8]) -> Result<ImageRef, String> {
 // GPUI can supply uncompressed TIFF on macOS and BMP on Windows. Keep these
 // clipboard-only formats out of file import and persisted attachment decoding.
 #[cfg(feature = "clipboard-bitmaps")]
-fn from_clipboard(bytes: &[u8]) -> Result<ImageRef, String> {
+fn from_clipboard(bytes: &[u8]) -> Result<ImageRef, Report> {
     use image::codecs::{bmp::BmpDecoder, tiff::TiffDecoder};
 
     let reader = Cursor::new(bytes);
     let mut bitmap: Box<dyn ImageDecoder + '_> = match image::guess_format(bytes) {
-        Ok(ImageFormat::Tiff) => Box::new(TiffDecoder::new(reader).map_err(|e| e.to_string())?),
-        Ok(ImageFormat::Bmp) => Box::new(BmpDecoder::new(reader).map_err(|e| e.to_string())?),
+        Ok(ImageFormat::Tiff) => Box::new(TiffDecoder::new(reader).map_err(decode_error)?),
+        Ok(ImageFormat::Bmp) => Box::new(BmpDecoder::new(reader).map_err(decode_error)?),
         _ => return from_bytes(bytes),
     };
     let (width, height) = bitmap.dimensions();
     dimensions(width, height)?;
-    bitmap
-        .set_limits(Limits::default())
-        .map_err(|e| e.to_string())?;
+    bitmap.set_limits(Limits::default()).map_err(decode_error)?;
     decode_snapshot(bitmap, ImageFormat::Png)
 }
 
 fn decode_snapshot(
     mut decoder: impl ImageDecoder,
     format: ImageFormat,
-) -> Result<ImageRef, String> {
-    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut pixels = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+) -> Result<ImageRef, Report> {
+    let orientation = decoder.orientation().map_err(decode_error)?;
+    let mut pixels = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
     pixels.apply_orientation(orientation);
     snapshot(pixels, format)
 }
 
-pub fn from_rgba(width: u32, height: u32, bytes: Vec<u8>) -> Result<ImageRef, String> {
+pub fn from_rgba(width: u32, height: u32, bytes: Vec<u8>) -> Result<ImageRef, Report> {
     dimensions(width, height)?;
-    let pixels =
-        image::RgbaImage::from_raw(width, height, bytes).ok_or("Invalid clipboard image")?;
+    let pixels = image::RgbaImage::from_raw(width, height, bytes)
+        .ok_or_else(|| Report::new(Code::ImageFormat, "Invalid clipboard image"))?;
     snapshot(DynamicImage::ImageRgba8(pixels), ImageFormat::Png)
 }
 
-fn snapshot(pixels: DynamicImage, format: ImageFormat) -> Result<ImageRef, String> {
+fn snapshot(pixels: DynamicImage, format: ImageFormat) -> Result<ImageRef, Report> {
     let mut data = Vec::new();
     match format {
         ImageFormat::Png => pixels.write_with_encoder(png::PngEncoder::new(&mut data)),
         ImageFormat::Jpeg => pixels.write_with_encoder(jpeg::JpegEncoder::new(&mut data)),
-        _ => return Err(UNSUPPORTED_FORMAT.into()),
+        _ => return Err(Report::new(Code::ImageFormat, UNSUPPORTED_FORMAT)),
     }
-    .map_err(|e| e.to_string())?;
+    .map_err(decode_error)?;
     if data.len() > MAX_BYTES {
-        return Err(SIZE_LIMIT.into());
+        return Err(Report::new(Code::ImageSizeLimit, SIZE_LIMIT));
     }
     Ok(ImageRef {
         id: format!("{:x}", Sha256::digest(&data)),
@@ -166,9 +167,7 @@ impl ImageReader for Draft {
     }
 }
 
-pub fn validate(images: &[ImageRef]) -> Result<(), String> {
-    validate_attachments(images).map_err(|e| e.to_string())
-}
+pub use validate_attachments as validate;
 
 pub fn validate_attachments(images: &[ImageRef]) -> Result<(), Report> {
     if !(1..=MAX_IMAGES).contains(&images.len()) {
@@ -192,62 +191,96 @@ pub(crate) fn valid_digest(id: &str) -> bool {
 
 struct Assets(PathBuf);
 impl Assets {
-    fn path(&self, image: &ImageRef) -> Result<PathBuf, String> {
+    fn load(&self, image: &ImageRef) -> Result<Arc<[u8]>, Report> {
+        let path = self.path(image)?;
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+        if !meta.is_file() {
+            return Err(Report::new(
+                Code::RegularFileOnly,
+                "Invalid attachment file",
+            ));
+        }
+        let data = read_file(&path)?;
+        verify(image, &data)?;
+        Ok(data.into())
+    }
+
+    fn path(&self, image: &ImageRef) -> Result<PathBuf, Report> {
         if !valid_digest(&image.id) || image.bytes > MAX_BYTES {
-            return Err("Invalid attachment ID or size".into());
+            return Err(Report::new(
+                Code::AttachmentFailed,
+                "Invalid attachment ID or size",
+            ));
         }
         dimensions(image.width, image.height)?;
         let ext = match image.media_type.as_str() {
             "image/png" => "png",
             "image/jpeg" => "jpg",
-            _ => return Err("Unsupported attachment type".into()),
+            _ => {
+                return Err(Report::new(
+                    Code::ImageFormat,
+                    "Unsupported attachment type",
+                ));
+            }
         };
-        if !fs::symlink_metadata(&self.0).is_ok_and(|m| m.is_dir()) {
-            return Err("Missing or invalid attachment directory".into());
+        let meta = fs::symlink_metadata(&self.0)
+            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+        if !meta.is_dir() {
+            return Err(Report::new(
+                Code::AttachmentFailed,
+                "Invalid attachment directory",
+            ));
         }
         Ok(self.0.join(format!("{}.{ext}", image.id)))
     }
 }
 
-fn verify(image: &ImageRef, data: &[u8]) -> Result<(), String> {
+fn verify(image: &ImageRef, data: &[u8]) -> Result<(), Report> {
     if image.bytes != data.len() || image.id != format!("{:x}", Sha256::digest(data)) {
-        return Err("Image attachment checksum mismatch".into());
+        return Err(Report::new(
+            Code::AttachmentFailed,
+            "Image attachment checksum mismatch",
+        ));
     }
     let (format, decoder) = decoder(data)?;
     if format.to_mime_type() != image.media_type
         || decoder.dimensions() != (image.width, image.height)
     {
-        return Err("Image attachment metadata mismatch".into());
+        return Err(Report::new(
+            Code::AttachmentFailed,
+            "Image attachment metadata mismatch",
+        ));
     }
     Ok(())
 }
 
 impl ImageReader for Assets {
     fn read(&self, image: &ImageRef) -> Result<Arc<[u8]>, String> {
-        let path = self.path(image)?;
-        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-            return Err(format!(
-                "Missing image {}. Restore the attachment or rewind.",
-                image.id
-            ));
-        }
-        let data = read_file(&path).map_err(|e| e.to_string())?;
-        verify(image, &data)?;
-        Ok(data.into())
+        self.load(image).map_err(|e| e.to_string())
+    }
+
+    fn read_with_error(
+        &self,
+        image: &ImageRef,
+    ) -> Result<Arc<[u8]>, Box<dyn std::error::Error + Send + Sync>> {
+        self.load(image).map_err(Into::into)
     }
 }
 
 /// Bind already persisted assets to the local session store without
 /// transferring the entire image history for every new subscriber.
-pub fn bind_history(state: &mut oven_proto::AppState) -> Result<(), String> {
+pub fn bind_history(state: &mut oven_proto::AppState) -> Result<(), Report> {
     let Some(id) = &state.levels.session.id else {
         return Ok(());
     };
     if state.history.is_empty() {
         return Ok(());
     }
-    let dir = crate::dirs::sessions_dir().ok_or("missing session store")?;
-    let path = crate::session::Session::file_path(&dir, id).map_err(|e| e.to_string())?;
+    let dir = crate::dirs::sessions_dir()
+        .ok_or_else(|| Report::new(Code::NoStore, "missing session store"))?;
+    let path = crate::session::Session::file_path(&dir, id)
+        .map_err(|e| crate::errors::report(&e, Code::HistoryFailed))?;
     for row in Arc::make_mut(&mut state.history) {
         bind(&path, &mut Arc::make_mut(&mut row.message).content);
     }
@@ -255,11 +288,14 @@ pub fn bind_history(state: &mut oven_proto::AppState) -> Result<(), String> {
 }
 
 /// Verify the original encoded snapshot, without re-encoding lossy JPEGs.
-pub fn bind_draft(image: &mut ImageRef, bytes: Vec<u8>) -> Result<(), String> {
+pub fn bind_draft(image: &mut ImageRef, bytes: Vec<u8>) -> Result<(), Report> {
     validate(std::slice::from_ref(image))?;
     dimensions(image.width, image.height)?;
     if !matches!(image.media_type.as_str(), "image/jpeg" | "image/png") {
-        return Err("Unsupported attachment type".into());
+        return Err(Report::new(
+            Code::ImageFormat,
+            "Unsupported attachment type",
+        ));
     }
     verify(image, &bytes)?;
     image.reader = Some(Arc::new(Draft(bytes.into())));
@@ -277,7 +313,7 @@ pub(crate) fn bind(path: &Path, blocks: &mut [ContentBlock]) {
     }
 }
 
-pub(crate) fn save(path: &Path, images: &mut [ImageRef]) -> Result<(), String> {
+pub(crate) fn save(path: &Path, images: &mut [ImageRef]) -> Result<(), Report> {
     validate(images)?;
     let dir = path.with_extension("assets");
     #[cfg(unix)]
@@ -290,21 +326,26 @@ pub(crate) fn save(path: &Path, images: &mut [ImageRef]) -> Result<(), String> {
     if let Err(e) = created
         && e.kind() != std::io::ErrorKind::AlreadyExists
     {
-        return Err(e.to_string());
+        return Err(crate::errors::report(&e, Code::AttachmentFailed));
     }
     let store = Arc::new(Assets(dir));
     for image in images {
         let dest = store.path(image)?;
-        if dest.try_exists().map_err(|e| e.to_string())? {
-            store.read(image)?;
+        if dest
+            .try_exists()
+            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?
+        {
+            store.load(image)?;
         } else {
-            let bytes = image.read()?;
+            let bytes = read_attachment(image)?;
             verify(image, &bytes)?;
-            let mut tmp = tempfile::NamedTempFile::new_in(&store.0).map_err(|e| e.to_string())?;
+            let mut tmp = tempfile::NamedTempFile::new_in(&store.0)
+                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
             tmp.write_all(&bytes)
                 .and_then(|_| tmp.as_file().sync_all())
-                .map_err(|e| e.to_string())?;
-            tmp.persist_noclobber(dest).map_err(|e| e.to_string())?;
+                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+            tmp.persist_noclobber(dest)
+                .map_err(|e| crate::errors::report(&e.error, Code::AttachmentFailed))?;
         }
         image.reader = Some(store.clone());
     }
@@ -317,14 +358,16 @@ pub fn preview_pixels(
     height: u32,
 ) -> Result<image::RgbImage, String> {
     let data = image.read()?;
-    Ok(DynamicImage::from_decoder(decoder(&data)?.1)
-        .map_err(|e| e.to_string())?
-        .resize(width, height, image::imageops::FilterType::Triangle)
-        .to_rgb8())
+    Ok(
+        DynamicImage::from_decoder(decoder(&data).map_err(|e| e.to_string())?.1)
+            .map_err(|e| e.to_string())?
+            .resize(width, height, image::imageops::FilterType::Triangle)
+            .to_rgb8(),
+    )
 }
 
 pub fn thumbnail(bytes: &[u8], size: u32) -> Result<Vec<u8>, String> {
-    let thumb = DynamicImage::from_decoder(decoder(bytes)?.1)
+    let thumb = DynamicImage::from_decoder(decoder(bytes).map_err(|e| e.to_string())?.1)
         .map_err(|e| e.to_string())?
         .thumbnail(size, size);
     let mut output = Vec::new();
@@ -427,17 +470,22 @@ mod tests {
     fn image_limit_messages_identify_which_limit_was_exceeded() {
         let mut image = from_rgba(1, 1, vec![255; 4]).unwrap();
         assert_eq!(
-            validate(&vec![image.clone(); MAX_IMAGES + 1]).unwrap_err(),
-            COUNT_LIMIT
+            validate(&vec![image.clone(); MAX_IMAGES + 1])
+                .unwrap_err()
+                .code(),
+            Code::ImageCountLimit
         );
         image.bytes = MAX_BYTES + 1;
         assert_eq!(
-            validate(std::slice::from_ref(&image)).unwrap_err(),
-            SIZE_LIMIT
+            validate(std::slice::from_ref(&image)).unwrap_err().code(),
+            Code::ImageSizeLimit
         );
         image.bytes = MAX_BYTES;
         assert!(validate(&[image.clone(), image.clone()]).is_ok());
-        assert_eq!(validate(&vec![image; 3]).unwrap_err(), TOTAL_LIMIT);
+        assert_eq!(
+            validate(&vec![image; 3]).unwrap_err().code(),
+            Code::ImageTotalLimit
+        );
     }
 
     #[test]

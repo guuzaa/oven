@@ -1,6 +1,7 @@
 use super::{Runtime, record_recent_path, should_persist_todos};
 use crate::core::session::Session;
 use oven_agent::History;
+use oven_errors::{Code, Report};
 use oven_proto::{HistoryChangeReason, Record, TodoList, TurnId};
 
 pub(super) struct Edit {
@@ -16,7 +17,7 @@ impl Runtime {
         history_len: usize,
         question: Option<String>,
         text: String,
-    ) -> Result<(), String> {
+    ) -> Result<(), Report> {
         let Some((message, _, _)) = self
             .agent
             .history_timed()
@@ -24,7 +25,10 @@ impl Runtime {
             .filter(|(_, time, _)| *time == timestamp)
             .filter(|_| self.agent.history().len() == history_len && !text.trim().is_empty())
         else {
-            return Err("Conversation changed. Reopen the message to edit it.".into());
+            return Err(Report::new(
+                Code::BranchMissing,
+                "Conversation changed. Reopen the message to edit it.",
+            ));
         };
         let images = message.image_refs().cloned().collect::<Vec<_>>();
         if !images.is_empty() {
@@ -32,17 +36,20 @@ impl Runtime {
         }
         self.sync_selection();
         let mut records = self.agent.history_records();
-        Session::retain_prefix(&mut records, index, question).map_err(|e| e.to_string())?;
+        Session::retain_prefix(&mut records, index, question)
+            .map_err(|e| crate::errors::report(&e, Code::BranchMissing))?;
         let prefix = records.iter().filter_map(|r| match r {
             Record::Message { message, .. } => Some(message),
             _ => None,
         });
         if self
             .agent
-            .needs_compaction(&text, images.len(), prefix.clone())
-            .map_err(|e| e.message)?
+            .needs_compaction(&text, images.len(), prefix.clone())?
         {
-            return Err("Edited conversation exceeds the model context window. Shorten the message or edit an earlier turn.".into());
+            return Err(Report::new(
+                Code::MessageTooLong,
+                "Edited conversation exceeds the model context window. Shorten the message or edit an earlier turn.",
+            ));
         }
         let todos = TodoList::from_history(prefix).unwrap_or_default();
         let mut next = History::new();
@@ -87,12 +94,14 @@ impl Runtime {
                     self.persisted_rev = self.agent.history_revision();
                     self.persisted_messages = count;
                     if let Err(error) = self.control.drive(record_recent_path(store)).await {
-                        self.emit_error(error.to_string());
+                        self.emit_error(crate::errors::report(&error, Code::SessionSaveFailed));
                     }
                     self.save_session_plugins().await;
                     return true;
                 }
-                Err(error) => self.emit_error(error.to_string()),
+                Err(error) => {
+                    self.emit_error(crate::errors::report(&error, Code::SessionSaveFailed))
+                }
             }
         }
         self.agent.replace_history(edit.original);

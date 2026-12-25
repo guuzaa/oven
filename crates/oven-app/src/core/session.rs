@@ -35,6 +35,7 @@ pub(crate) use title::session_title;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 
+use oven_errors::Report;
 use oven_llm::Usage;
 use oven_proto::{Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
 use thiserror::Error;
@@ -44,6 +45,8 @@ const SESSION_SPAN_ID_FIELD: &str = "id";
 
 #[derive(Debug, Error)]
 pub enum SessionError {
+    #[error(transparent)]
+    Attachment(#[from] Report),
     #[error("The session has no editable metadata.")]
     MissingMeta,
     #[error("The selected message is no longer available for branching.")]

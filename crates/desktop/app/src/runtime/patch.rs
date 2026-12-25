@@ -23,6 +23,37 @@ pub async fn branch(root: &Path) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+// Query repository state only after a failed diff. Git's stderr is localized.
+async fn failure_key(root: &Path) -> Key {
+    async fn status(root: &Path, args: &[&str]) -> Option<i32> {
+        let mut git = tokio::process::Command::new("git");
+        #[cfg(windows)]
+        git.creation_flags(0x08000000);
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            git.current_dir(root).kill_on_drop(true).args(args).output(),
+        )
+        .await
+        .ok()?
+        .ok()?
+        .status
+        .code()
+    }
+    match status(root, &["rev-parse", "--git-dir"]).await {
+        Some(128)
+            if !root
+                .ancestors()
+                .any(|p| p.join(".git").try_exists().unwrap_or(true)) =>
+        {
+            Key::NotRepository
+        }
+        Some(0) if status(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).await == Some(1) => {
+            Key::NoCommit
+        }
+        _ => Key::PatchFailed,
+    }
+}
+
 pub async fn load(root: &Path) -> anyhow::Result<Vec<String>> {
     let mut git = tokio::process::Command::new("git");
     #[cfg(windows)]
@@ -31,7 +62,6 @@ pub async fn load(root: &Path) -> anyhow::Result<Vec<String>> {
         Duration::from_secs(30),
         git.current_dir(root)
             .kill_on_drop(true)
-            .env("LC_ALL", "C")
             .args([
                 "-c",
                 "core.quotePath=false",
@@ -56,18 +86,7 @@ pub async fn load(root: &Path) -> anyhow::Result<Vec<String>> {
     })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let key = if stderr.starts_with("fatal: not a git repository")
-            // Outside a repository Git may fall back to comparing two paths.
-            || stderr.trim() == "error: Could not access 'HEAD'"
-        {
-            Key::NotRepository
-        } else if stderr.starts_with("fatal: bad revision 'HEAD'")
-            || stderr.starts_with("fatal: ambiguous argument 'HEAD'")
-        {
-            Key::NoCommit
-        } else {
-            Key::PatchFailed
-        };
+        let key = failure_key(root).await;
         return Err(
             anyhow::anyhow!("git diff ({}): {}", output.status, stderr.trim())
                 .context(Localized(key)),

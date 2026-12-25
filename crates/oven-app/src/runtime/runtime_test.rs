@@ -407,7 +407,7 @@ async fn wait_settled(sub: &mut mpsc::UnboundedReceiver<Arc<AppEvent>>) {
                 {
                     return;
                 }
-                Some(ev) if matches!(ev.kind, AppEventKind::Error { .. }) => return,
+                Some(ev) if matches!(ev.kind, AppEventKind::Error(_)) => return,
                 Some(_) => {}
                 None => panic!("channel closed before settle"),
             }
@@ -589,8 +589,8 @@ async fn stop_controls_report_missing_and_empty_subagents_to_the_subscriber() {
         let mut missing = false;
         while let Some(event) = events.recv().await {
             match &event.kind {
-                AppEventKind::Error { message, .. } => {
-                    assert_eq!(message, &format!("no subagent {id:?} to stop"));
+                AppEventKind::Error(message) => {
+                    assert_eq!(message.to_string(), format!("no subagent {id:?} to stop"));
                     missing = true;
                 }
                 AppEventKind::Notification { text } if text == "cancelled 0 subagents" => {
@@ -1178,7 +1178,7 @@ async fn setup_slash_persists_and_registers_provider() {
                     out.push_str(text);
                     break;
                 }
-                if matches!(ev.kind, AppEventKind::Error { .. }) {
+                if matches!(ev.kind, AppEventKind::Error(_)) {
                     panic!("setup failed: {ev:?}");
                 }
             }
@@ -1314,7 +1314,7 @@ async fn setup_uses_target_provider_reasoning_effort() {
     loop {
         match rx.recv().await {
             Some(ev)
-                if notification(&ev).is_some() || matches!(ev.kind, AppEventKind::Error { .. }) =>
+                if notification(&ev).is_some() || matches!(ev.kind, AppEventKind::Error(_)) =>
             {
                 break;
             }
@@ -1338,7 +1338,7 @@ async fn wait_setup(handle: &App, input: &str) -> String {
                 if let Some(text) = notification(&ev) {
                     return text.to_string();
                 }
-                if let AppEventKind::Error { message, .. } = &ev.kind {
+                if let AppEventKind::Error(message) = &ev.kind {
                     panic!("setup failed: {message}");
                 }
             }
@@ -2166,7 +2166,7 @@ async fn cancel_during_turn_returns_idle() {
                 saw_cancelled = true;
                 break;
             }
-            Ok(Some(ev)) if matches!(ev.kind, AppEventKind::Error { .. }) => saw_error = true,
+            Ok(Some(ev)) if matches!(ev.kind, AppEventKind::Error(_)) => saw_error = true,
             Ok(Some(_)) => {}
             Ok(None) => break,
             Err(_) => panic!("timeout waiting for cancel"),
@@ -6337,8 +6337,8 @@ impl CancelReport {
         if matches!(compaction_of(ev), Some(CompactionEvent::Cancelled)) {
             self.cancel_count += 1;
         }
-        if let AppEventKind::Error { message, .. } = &ev.kind {
-            self.errors.push(message.clone());
+        if let AppEventKind::Error(message) = &ev.kind {
+            self.errors.push(message.to_string());
         }
         if let Some(text) = notification(ev) {
             self.notes.push(text.to_string());

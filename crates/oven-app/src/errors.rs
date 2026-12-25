@@ -1,32 +1,10 @@
 //! Shared conversions for app, session, trace and attachment failures.
-use crate::{AppError, config::ConfigError, images, session::SessionError, trace::TraceError};
+use crate::{AppError, config::ConfigError, session::SessionError, trace::TraceError};
 use oven_errors::{Code, Report};
+use oven_llm::ProviderError;
 use oven_mem::MemoryError;
+use oven_proto::AgentError;
 use std::{error::Error, io};
-
-pub fn rejected_image(code: Code, message: &str) -> Report {
-    if code.is_unknown() {
-        attachment(message)
-    } else {
-        Report::new(code, message)
-    }
-}
-
-pub fn attachment(message: &str) -> Report {
-    let code = match message {
-        images::COUNT_LIMIT => Code::ImageCountLimit,
-        images::SIZE_LIMIT => Code::ImageSizeLimit,
-        images::TOTAL_LIMIT => Code::ImageTotalLimit,
-        images::DIMENSION_LIMIT => Code::ImageDimensions,
-        images::UNSUPPORTED_FORMAT | images::ANIMATED_PNG => Code::ImageFormat,
-        "This model does not support images. Select a vision model." => Code::VisionUnavailable,
-        _ => match Code::legacy(message) {
-            Code::Unknown => Code::AttachmentFailed,
-            code => code,
-        },
-    };
-    Report::new(code, message)
-}
 
 pub fn report(error: &(dyn Error + 'static), fallback: Code) -> Report {
     let mut cause = Some(error);
@@ -38,26 +16,40 @@ pub fn report(error: &(dyn Error + 'static), fallback: Code) -> Report {
             return report.clone();
         }
         if let Some(code) = classify(e, fallback) {
+            if code == Code::CredentialRejected {
+                return Report::new(code, "");
+            }
             return Report::new(code, error.to_string());
         }
         cause = e.source();
     }
-    let message = error.to_string();
-    let code = match Code::legacy(&message) {
-        Code::Unknown => fallback,
-        code => code,
-    };
-    Report::new(code, message)
+    Report::new(fallback, error.to_string())
 }
 
 fn classify(error: &(dyn Error + 'static), fallback: Code) -> Option<Code> {
+    if let Some(provider) = error.downcast_ref::<ProviderError>() {
+        return Some(AgentError::provider_code(provider));
+    }
+    if let Some(agent) = error.downcast_ref::<AgentError>() {
+        return Some(agent.code);
+    }
     let app = error.downcast_ref::<AppError>();
     match app {
         Some(AppError::ChannelClosed) => return Some(Code::ConnectionLost),
         Some(AppError::AgentBusy) => return Some(Code::AgentBusy),
-        Some(AppError::Config(_)) => return Some(Code::InvalidConfig),
         Some(AppError::Agent(e)) if !e.code.is_unknown() => return Some(e.code),
         _ => {}
+    }
+    let config = match app {
+        Some(AppError::Config(e)) => Some(e),
+        _ => error.downcast_ref::<ConfigError>(),
+    };
+    if let Some(e) = config {
+        return Some(match e {
+            ConfigError::Write(_, e) => Code::ConfigSaveFailed.for_io(e.kind()),
+            ConfigError::Serialize(..) => Code::ConfigSaveFailed,
+            _ => Code::InvalidConfig,
+        });
     }
     let session = match app {
         Some(AppError::Session(e)) => Some(e),
@@ -65,6 +57,7 @@ fn classify(error: &(dyn Error + 'static), fallback: Code) -> Option<Code> {
     };
     if let Some(e) = session {
         return Some(match e {
+            SessionError::Attachment(report) => report.code(),
             SessionError::Busy(_) | SessionError::ReadOnly => Code::SessionLocked,
             SessionError::InvalidBranch => Code::BranchMissing,
             SessionError::UnknownProject(_) => Code::ProjectUnknown,
@@ -86,9 +79,6 @@ fn classify(error: &(dyn Error + 'static), fallback: Code) -> Option<Code> {
             _ => fallback,
         });
     }
-    if error.is::<ConfigError>() {
-        return Some(Code::InvalidConfig);
-    }
     if let Some(e) = error.downcast_ref::<MemoryError>() {
         return Some(match e {
             MemoryError::MissingDescription => Code::NoteNeedsSummary,
@@ -105,7 +95,8 @@ fn classify(error: &(dyn Error + 'static), fallback: Code) -> Option<Code> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppError, Code, SessionError, attachment, images, report};
+    use super::{AppError, Code, SessionError, report};
+    use crate::images;
     use oven_errors::{Recovery, Report};
 
     #[test]
@@ -120,14 +111,49 @@ mod tests {
     }
 
     #[test]
-    fn attachment_checks_cover_os_and_legacy_errors() {
+    fn message_text_cannot_override_a_type_or_the_operation() {
+        use crate::config::ConfigError;
+        use std::io;
+        for detail in [
+            "request timeout",
+            "read-only session",
+            "cancelled",
+            "diagnostic",
+        ] {
+            let unknown = AppError::Runtime(detail.into());
+            assert_eq!(
+                report(&unknown, Code::RenameFailed).code(),
+                Code::RenameFailed
+            );
+            let config =
+                ConfigError::Write("config.toml".into(), io::Error::other(detail.to_owned()));
+            assert_eq!(
+                report(&config, Code::RequestFailed).code(),
+                Code::ConfigSaveFailed
+            );
+            let provider = oven_llm::ProviderError::Auth(detail.to_owned());
+            let failure = report(&provider, Code::RequestFailed);
+            assert_eq!(failure.code(), Code::CredentialRejected);
+            assert!(failure.diagnostic().is_none());
+        }
+    }
+
+    #[test]
+    fn attachment_checks_cover_os_and_validation_errors() {
         let root = tempfile::tempdir().unwrap();
+        assert_eq!(
+            images::from_bytes(b"not an image").unwrap_err().code(),
+            Code::ImageFormat
+        );
+        assert_eq!(
+            images::from_rgba(80_000, 2, vec![]).unwrap_err().code(),
+            Code::ImageDimensions
+        );
         let missing = images::load_attachment(&root.path().join("missing.png")).unwrap_err();
         assert_eq!(missing.code(), Code::AttachmentMissing);
         assert_eq!(
-            images::validate_attachments(&[]).unwrap_err(),
-            attachment(images::COUNT_LIMIT)
+            images::validate_attachments(&[]).unwrap_err().code(),
+            Code::ImageCountLimit
         );
-        assert_eq!(attachment("Message too long.").code(), Code::MessageTooLong);
     }
 }

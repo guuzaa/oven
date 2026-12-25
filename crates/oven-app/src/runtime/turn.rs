@@ -24,12 +24,8 @@ impl Runtime {
         mut images: Vec<oven_llm::ImageRef>,
     ) -> Result<Vec<oven_llm::ImageRef>, Report> {
         crate::images::validate_attachments(&images)?;
-        self.shared
-            .check_vision()
-            .map_err(|e| Report::new(Code::VisionUnavailable, e))?;
-        self.make_room(text, images.len())
-            .await
-            .map_err(|e| crate::errors::attachment(&e))?;
+        self.shared.check_vision()?;
+        self.make_room(text, images.len()).await?;
         let bytes = images.iter().map(|i| i.bytes).sum::<usize>();
         self.agent
             .check_image_budget(bytes)
@@ -50,8 +46,7 @@ impl Runtime {
         let images = self
             .control
             .drive(tokio::task::spawn_blocking(move || {
-                crate::images::save(session.path(), &mut images)
-                    .map_err(|e| crate::errors::attachment(&e))?;
+                crate::images::save(session.path(), &mut images)?;
                 Ok::<_, Report>(images)
             }))
             .await
@@ -216,8 +211,7 @@ impl Runtime {
                     .history()
                     .skip(start)
                     .any(|message| message.role == Role::Tool)
-                || hooks
-                    .is_some_and(|h| h.aborted() || error.message == oven_proto::MAX_ITERS_EXCEEDED)
+                || hooks.is_some_and(|h| h.aborted() || error.code == Code::IterationLimit)
         });
         self.sync_selection();
         let mut auto_compact = result.is_ok().then(|| self.arm_auto_compact()).flatten();
@@ -251,7 +245,7 @@ impl Runtime {
                 tracing::info!(target: AGENT_TARGET, name, "slash command");
                 self.apply_slash(outcome).await;
             }
-            Err(e) => self.emit_error(e.to_string()),
+            Err(e) => self.emit_error(crate::errors::report(&e, Code::RequestFailed)),
         }
     }
 

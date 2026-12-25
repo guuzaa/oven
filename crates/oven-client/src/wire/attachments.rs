@@ -1,7 +1,7 @@
 //! Draft bytes follow the update or action frame in metadata order.
 //! Persisted messages are always metadata-only and read from the shared store.
 use super::{HEADER, HistorySync, LIMIT, frame, history, read, write_frame};
-use anyhow::{Error, Result};
+use anyhow::Result;
 use oven_app::{AppEventKind, Command, CommandResult, Input, QueuedInput, images};
 use oven_llm::ImageRef;
 use oven_proto::{
@@ -52,28 +52,31 @@ fn update_images(update: &mut Update) -> Vec<&mut [ImageRef]> {
 
 fn checked<'a>(
     groups: impl IntoIterator<Item = &'a mut [ImageRef]>,
-) -> Result<Vec<&'a mut ImageRef>, String> {
+) -> Result<Vec<&'a mut ImageRef>, Report> {
     let mut refs = Vec::new();
     let mut remaining = LIMIT;
     for group in groups {
         images::validate(group)?;
         for image in group {
-            remaining = remaining
-                .checked_sub(image.bytes)
-                .ok_or("attachment payload too large")?;
+            remaining = remaining.checked_sub(image.bytes).ok_or_else(|| {
+                Report::new(Code::AttachmentFailed, "attachment payload too large")
+            })?;
             refs.push(image);
         }
     }
     Ok(refs)
 }
 
-fn prepare<'a>(groups: impl IntoIterator<Item = &'a mut [ImageRef]>) -> Result<Data, String> {
+fn prepare<'a>(groups: impl IntoIterator<Item = &'a mut [ImageRef]>) -> Result<Data, Report> {
     checked(groups)?
         .into_iter()
         .map(|image| {
-            let bytes = image.read()?;
+            let bytes = oven_proto::read_attachment(image)?;
             if bytes.len() != image.bytes {
-                return Err("Image attachment length mismatch".into());
+                return Err(Report::new(
+                    Code::AttachmentFailed,
+                    "Image attachment length mismatch",
+                ));
             }
             Ok(bytes)
         })
@@ -86,7 +89,7 @@ pub(crate) struct Packet {
 }
 
 pub(crate) fn prepare_action(action: &mut Action) -> Result<Packet, Report> {
-    let data = prepare(action_images(action)).map_err(|e| oven_app::errors::attachment(&e))?;
+    let data = prepare(action_images(action))?;
     let mut buf = frame();
     serde_json::to_writer(&mut buf, action)
         .map_err(|e| Report::new(Code::RequestFailed, e.to_string()))?;
@@ -121,7 +124,7 @@ impl HistorySync {
         w: &mut (impl AsyncWrite + Unpin),
         mut update: Update,
     ) -> Result<()> {
-        let data = prepare(update_images(&mut update)).map_err(Error::msg)?;
+        let data = prepare(update_images(&mut update))?;
         let mut buf = frame();
         self.prepare(&mut update, &mut buf)?;
         codec::encode_update(&mut buf, update)?;
@@ -134,10 +137,10 @@ async fn receive<'a>(
     r: &mut (impl AsyncRead + Unpin),
     groups: impl IntoIterator<Item = &'a mut [ImageRef]>,
 ) -> Result<()> {
-    for image in checked(groups).map_err(Error::msg)? {
+    for image in checked(groups)? {
         let mut bytes = vec![0; image.bytes];
         r.read_exact(&mut bytes).await?;
-        images::bind_draft(image, bytes).map_err(Error::msg)?;
+        images::bind_draft(image, bytes)?;
     }
     Ok(())
 }
@@ -166,7 +169,7 @@ impl HistorySync {
             same_history: false,
         } = &mut update
         {
-            images::bind_history(state).map_err(Error::msg)?;
+            images::bind_history(state)?;
         }
         self.restore(&mut update, prefix)?;
         Ok(update)
@@ -208,10 +211,9 @@ mod tests {
     async fn replay_and_rejection_carry_verified_drafts() {
         let image = images::from_rgba(1, 1, vec![10, 40, 20, 255]).unwrap();
         let event = AppEventKind::ImagesRejected {
-            code: oven_proto::Code::AttachmentFailed,
+            report: oven_proto::Report::new(oven_proto::Code::AttachmentFailed, "rejected"),
             text: "retry".into(),
             images: vec![image.clone()],
-            message: "rejected".into(),
         };
         let mut packet = Vec::new();
         send_update(&mut packet, Update::Event { seq: 1, event })

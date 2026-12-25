@@ -5,6 +5,7 @@ use super::shared::{Shared, effort_warning};
 use crate::commands::{Model, ModelDirective};
 use crate::core::config::{AppConfig, ProviderConfig};
 
+use oven_errors::{Code, Report};
 use oven_llm::{ModelId, ReasoningEffort, Router};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -52,9 +53,10 @@ impl Control {
             .writer
             .get_or_insert_with(|| OverlayWriter::new(self.shared.clone()));
         if writer.tx.send(write).is_err() {
-            self.shared
-                .events
-                .emit_error("provider config writer stopped");
+            self.shared.events.emit_report(Report::new(
+                Code::ConfigSaveFailed,
+                "provider config writer stopped",
+            ));
         }
     }
 
@@ -92,7 +94,10 @@ impl Control {
                     done: None,
                 });
             }
-            Err(error) => self.shared.events.emit_error(error.to_string()),
+            Err(error) => self
+                .shared
+                .events
+                .emit_report(crate::errors::report(&error, Code::RequestFailed)),
         }
     }
 

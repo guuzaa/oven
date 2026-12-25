@@ -61,7 +61,8 @@ macro_rules! catalog {
 }
 
 catalog! {
-    @shared [SessionElsewhere, CredentialMissing, ReplyEmpty, ReplyCutOff,
+    @shared [SessionClosing, TaskCancelled, IterationLimit, OutputLimitInvalid, ImageContextFull, ConfigSaveFailed, SessionSaveFailed,
+        SessionElsewhere, CredentialMissing, ReplyEmpty, ReplyCutOff,
         ImageMissing, FileMissing, FolderMissing, FileOpenFailed, FolderOpenFailed, AttachmentMissing,
         NoDirectory, NoStore, OriginalMissing, FileSaveFailed, SaveDenied,
         NoteSaveFailed, NoteChanged, ReadDenied, FolderDenied, AccessDenied,

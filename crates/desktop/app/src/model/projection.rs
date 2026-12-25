@@ -3,7 +3,7 @@ use super::{
 };
 use crate::i18n::{
     Key,
-    error::{describe, diagnostic, rejected_image, request},
+    error::{caption, describe, diagnostic, request},
 };
 use oven_app::{
     AgentEvent, AppError, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
@@ -117,11 +117,11 @@ impl Projection {
                 self.first_request = self.scheduled.remove(&queued.id);
                 self.start_input(queued.clone());
             }
-            AppEventKind::ImagesRejected { message, code, .. } => {
-                self.frame.error = Some(Arc::new(rejected_image(*code, message)))
+            AppEventKind::ImagesRejected { report, .. } => {
+                self.frame.error = Some(Arc::new(caption(report.clone(), Key::AttachmentFailed)))
             }
-            AppEventKind::Error { code, message } => {
-                self.frame.error = Some(Arc::new(request(*code, message)))
+            AppEventKind::Error(report) => {
+                self.frame.error = Some(Arc::new(caption(report.clone(), Key::RequestFailed)))
             }
             AppEventKind::Notification { text } => {
                 self.frame.notice = Some((text.clone(), Instant::now()))
@@ -392,7 +392,7 @@ mod tests {
         );
         assert_eq!(
             request(oven_errors::Code::Unknown, "request timeout"),
-            Caption::Diagnostic(Key::RequestTimeout, "request timeout".into())
+            Caption::Local(Key::RequestFailed)
         );
     }
 }

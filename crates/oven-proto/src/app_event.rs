@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use oven_errors::{Code, Report};
+use oven_errors::Report;
 use serde::{Deserialize, Serialize};
 
 use crate::{AgentEventEnvelope, AgentId, HistoryChangeReason, QueuedInput, UserRequestId};
@@ -56,15 +56,10 @@ pub enum AppEventKind {
     ImagesRejected {
         text: String,
         images: Vec<oven_llm::ImageRef>,
-        message: String,
-        #[serde(default, skip_serializing_if = "Code::is_unknown")]
-        code: Code,
+        #[serde(flatten)]
+        report: Report,
     },
-    Error {
-        message: String,
-        #[serde(default, skip_serializing_if = "Code::is_unknown")]
-        code: Code,
-    },
+    Error(Report),
     Exited,
 }
 
@@ -121,13 +116,8 @@ impl AppEvent {
         Self::new(AppEventKind::Notification { text: text.into() })
     }
 
-    pub fn error(message: impl Into<String>) -> Self {
-        Self::reported(Report::new(Code::Unknown, message))
-    }
-
     pub fn reported(error: Report) -> Self {
-        let (code, message) = error.into_parts();
-        Self::new(AppEventKind::Error { message, code })
+        Self::new(AppEventKind::Error(error))
     }
 
     pub fn exited() -> Self {

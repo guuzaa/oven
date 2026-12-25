@@ -1,6 +1,7 @@
 //! Local image paste and text copy, with an OSC52 fallback for copying.
 
 use oven_app::images::{self, ClipboardImages};
+use oven_errors::{Code, Report};
 use oven_llm::ImageRef;
 
 #[cfg(not(test))]
@@ -15,14 +16,18 @@ use std::time::Duration;
 const COPY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Called from the blocking import task, never from the terminal event loop.
-pub(crate) fn paste_images() -> Result<Vec<ImageRef>, String> {
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|e| format!("Cannot open clipboard: {e}"))?;
+pub(crate) fn paste_images() -> Result<Vec<ImageRef>, Report> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| {
+        Report::new(
+            Code::AttachmentFailed,
+            format!("Cannot open clipboard: {e}"),
+        )
+    })?;
     if let Ok(paths) = clipboard.get().file_list()
         && !paths.is_empty()
     {
         return ClipboardImages::from_paths(paths)
-            .ok_or("Choose PNG or JPEG files to paste")?
+            .ok_or_else(|| Report::new(Code::ImageFormat, "Choose PNG or JPEG files to paste"))?
             .load();
     }
     // arboard only reads TIFF on macOS. Use the original PNG/JPEG when available.
@@ -30,9 +35,12 @@ pub(crate) fn paste_images() -> Result<Vec<ImageRef>, String> {
     if let Some(bitmaps) = ClipboardImages::macos_bitmaps() {
         return bitmaps.load();
     }
-    let image = clipboard
-        .get_image()
-        .map_err(|_| "No clipboard image. Use /attach <path> instead.")?;
+    let image = clipboard.get_image().map_err(|_| {
+        Report::new(
+            Code::AttachmentFailed,
+            "No clipboard image. Use /attach <path> instead.",
+        )
+    })?;
     let image = images::from_rgba(
         image.width as u32,
         image.height as u32,

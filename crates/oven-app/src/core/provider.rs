@@ -33,9 +33,11 @@ pub(crate) fn build_router(config: &AppConfig) -> Result<Router, AppError> {
     }
     if registered == 0 {
         return Err(last_err.unwrap_or_else(|| {
-            AppError::Provider(
-                "no API key for any provider; set provider.api_key or run /setup".into(),
+            Report::new(
+                Code::CredentialMissing,
+                "no API key for any provider; set provider.api_key or run /setup",
             )
+            .into()
         }));
     }
     Ok(router)
@@ -120,20 +122,25 @@ fn build_client_with(
 
     match &provider_name {
         ProviderName::Anthropic if base_url.is_none() => {
-            return Err(AppError::Provider(format!(
+            let detail = format!(
                 "model '{model}' needs an OpenAI-compatible proxy; set OVEN_BASE_URL or provider.base_url"
-            )));
+            );
+            return Err(Report::new(Code::ModelUnavailable, detail).into());
         }
         ProviderName::Custom(_) if base_url.is_none() => {
-            return Err(AppError::Provider(format!(
+            let detail = format!(
                 "unknown provider for model '{model}'; set provider.base_url or OVEN_BASE_URL to use an OpenAI-compatible endpoint"
-            )));
+            );
+            return Err(Report::new(Code::ModelUnavailable, detail).into());
         }
         _ => {}
     }
     if base_url.is_none() && api_key.is_empty() {
-        return Err(AppError::Provider(format!(
-            "no API key for model '{model}'; set the matching API key env var or provider.api_key"
+        return Err(AppError::Reported(Report::new(
+            Code::CredentialMissing,
+            format!(
+                "no API key for model '{model}'; set the matching API key env var or provider.api_key"
+            ),
         )));
     }
 
@@ -153,7 +160,7 @@ fn build_client_with(
     }
     let client = oven_host::environment::http(reqwest::Client::builder())
         .build()
-        .map_err(|e| AppError::Provider(e.to_string()))?;
+        .map_err(|e| AppError::Reported(Report::new(Code::ServiceUnreachable, e.to_string())))?;
     Ok(builder.http_client(client).build()?)
 }
 

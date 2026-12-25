@@ -102,7 +102,7 @@ pub(in crate::desktop) struct Editor {
     pub change: Option<Change>,
     pub busy: bool,
     pub status: Option<Key>,
-    pub error: Option<String>,
+    pub error: Option<keybindings::KeymapError>,
     pub recovery: bool,
     pub selected: Option<S>,
 }
@@ -333,7 +333,9 @@ impl Desktop {
             && editor.error.is_none()
             && &editor.map != bindings::current(cx)
         {
-            editor.error = bindings::apply(editor.map.clone(), cx).err();
+            editor.error = bindings::apply(editor.map.clone(), cx)
+                .err()
+                .map(keybindings::KeymapError::Invalid);
             self.bar = None;
         }
         self.preferences.shortcuts = Some(editor);
@@ -535,7 +537,9 @@ impl Desktop {
             match result {
                 Ok(map) => {
                     if map.client == Client::Desktop {
-                        editor.error = bindings::apply(map.clone(), cx).err();
+                        editor.error = bindings::apply(map.clone(), cx)
+                            .err()
+                            .map(keybindings::KeymapError::Invalid);
                         s.bar = None;
                     }
                     let mut undo = map.clone();

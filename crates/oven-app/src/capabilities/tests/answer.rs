@@ -120,6 +120,7 @@ async fn malformed_question_is_rejected_before_contacting_the_user() {
     let host = Invocation {
         tool: &tool,
         cx: &cx,
+        cancelled: Default::default(),
     };
     let error = host
         .session(Operation::Ask, &json!({"options":[]}))
@@ -274,6 +275,16 @@ async fn without_a_frontend_the_tool_fails() {
         .await
         .unwrap_err();
     assert_eq!(error.message, NO_USER_TO_ANSWER);
+}
+
+#[tokio::test]
+async fn closing_the_question_channel_cancels_the_tool() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let pending = run_with(&tx, json!({"question": QUESTION}), test_context());
+    let (result, ()) = tokio::join!(pending, async {
+        drop(rx.recv().await.unwrap());
+    });
+    assert!(result.unwrap_err().is_cancelled());
 }
 
 #[tokio::test]

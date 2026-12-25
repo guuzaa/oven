@@ -75,10 +75,18 @@ macro_rules! catalog {
         }
 
         #[test]
-        fn translations_cover_all_codes() {
+        fn every_code_keeps_its_guidance_across_diagnostics_and_wire_formats() {
             for code in [$(Code::$name,)+] {
-                for lang in [Language::Zh, Language::En, Language::Ja, Language::Ko] {
-                    assert!(!code.text(lang).trim().is_empty());
+                for detail in ["", "authentication failed: secret", "request timeout", "cancelled", "任意诊断"] {
+                    let report = crate::Report::new(code, detail);
+                    let encoded = serde_json::to_vec(&report).unwrap();
+                    let received: crate::Report = serde_json::from_slice(&encoded).unwrap();
+                    assert_eq!(received.code(), code);
+                    assert_eq!(received.code().recovery(), code.recovery());
+                    for lang in [Language::Zh, Language::En, Language::Ja, Language::Ko] {
+                        assert!(!code.text(lang).trim().is_empty());
+                        assert_eq!(received.code().text(lang), code.text(lang));
+                    }
                 }
             }
         }
@@ -86,6 +94,13 @@ macro_rules! catalog {
 }
 
 catalog! {
+    SessionClosing => RetryLater, "会话正在关闭，请稍后重新打开","Session closing. Open it again shortly.","セッションを閉じています。しばらくしてから開き直してください。","세션을 닫는 중입니다. 잠시 후 다시 여세요.";
+    TaskCancelled => ReviewResults, "任务已取消，请先检查已完成的操作","Task cancelled. Check completed actions before continuing.","タスクをキャンセルしました。完了した操作を確認してください。","작업을 취소했습니다. 완료된 작업을 확인하세요.";
+    IterationLimit => ReviewResults, "已达到任务执行次数上限，请检查执行结果再继续","Step limit reached. Check the results before continuing.","実行回数の上限に達しました。結果を確認してから続行してください。","실행 횟수 제한에 도달했습니다. 결과를 확인한 후 계속하세요.";
+    OutputLimitInvalid => CheckSettings, "最大输出长度超出模型上限，请调低后重试","The output length exceeds the model limit. Lower it and try again.","最大出力長がモデルの上限を超えています。値を下げて再試行してください。","최대 출력 길이가 모델 한도를 초과합니다. 값을 낮춘 후 다시 시도하세요.";
+    ImageContextFull => CorrectInput, "会话中的图片总大小已超过 32 MiB，请压缩会话或新建会话","Images in this session exceed 32 MiB. Compact the session or start a new one.","画像の合計が32 MiBを超えました。セッションを要約するか、新規作成してください。","세션의 이미지가 32 MiB를 초과합니다. 세션을 압축하거나 새로 시작하세요.";
+    ConfigSaveFailed => CheckSettings, "设置未保存，请检查配置文件的写入权限","Settings weren’t saved. Check write access to the configuration file.","設定を保存できません。設定ファイルの書き込み権限を確認してください。","설정을 저장하지 못했습니다. 구성 파일의 쓰기 권한을 확인하세요.";
+    SessionSaveFailed => ReviewResults, "会话记录未能完整保存，请先保留重要内容","Couldn’t save the full session. Keep a copy of important content.","セッションを完全に保存できませんでした。重要な内容をコピーしてください。","세션 전체를 저장하지 못했습니다. 중요한 내용을 복사하세요.";
     SessionElsewhere => CheckLocation, "此会话来自其他工作区，请先确认当前工作区","This session started elsewhere. Check the current workspace before continuing.","別のワークスペースで開始したセッションです。現在のワークスペースを確認してください。","다른 작업 공간에서 시작한 세션입니다. 현재 작업 공간을 확인하세요.";
     CredentialMissing => CheckCredentials, "请先为当前服务商设置 API 密钥","Set an API key for the current provider.","現在のプロバイダの API キーを設定してください。","현재 제공업체의 API 키를 설정하세요.";
     ReplyEmpty => RetryLater, "模型没有返回内容，请稍后重试","The model returned no answer. Try again later.","モデルから回答がありません。しばらくしてから再試行してください。","모델이 응답하지 않았습니다. 잠시 후 다시 시도하세요.";

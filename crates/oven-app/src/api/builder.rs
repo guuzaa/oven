@@ -5,6 +5,7 @@ use oven_agent::{
     Agent, InstructionDoc, ModeSpec, RoleSpec, Tool, load_instructions, router_handle,
     subagent_preamble,
 };
+use oven_errors::{Code, Report};
 use oven_js::profile::{self, Profile};
 #[cfg(test)]
 use oven_llm::Provider;
@@ -347,7 +348,9 @@ impl AppBuilder {
         self.config
             .active_provider_config()
             .map(ProviderConfig::effective_model)
-            .ok_or_else(|| AppError::Provider("no active provider configured".into()))
+            .ok_or_else(|| {
+                Report::new(Code::ModelUnavailable, "no active provider configured").into()
+            })
     }
 
     #[cfg(test)]

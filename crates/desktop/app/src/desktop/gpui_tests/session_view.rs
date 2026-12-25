@@ -1079,7 +1079,10 @@ fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContex
                 elapsed_ms: 0,
                 at: 0,
                 event: AgentEvent::Turn(TurnEvent::Failed {
-                    error: AgentError::from(AgentError::API_KEY_REJECTED),
+                    error: AgentError::with_code(
+                        oven_errors::Code::CredentialRejected,
+                        "opaque diagnostic",
+                    ),
                     duration_ms: 0,
                 }),
             }));

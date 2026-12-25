@@ -15,8 +15,8 @@ use lifecycle::Control;
 pub use lifecycle::serve;
 use oven_app::{App, AppBuilder};
 use oven_client::wire::{self, read, send};
-use oven_proto::Code;
 use oven_proto::local::{Action, Open, Update, VERSION};
+use oven_proto::{Code, Report};
 use session::Request;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
@@ -112,7 +112,7 @@ impl Server {
         };
         tx.send(Request::Join(client, output))
             .await
-            .map_err(|_| anyhow::anyhow!("session closing, reconnect"))?;
+            .map_err(|_| Report::new(Code::SessionClosing, "session closing, reconnect"))?;
         Ok(tx)
     }
     async fn connection<S: AsyncRead + AsyncWrite + Unpin>(

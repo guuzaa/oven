@@ -15,10 +15,10 @@ use super::Agent;
 use super::notify::{ThinkingSpan, thinking_span};
 use crate::core::prompt_template;
 use oven_plugin::checklist::Phase;
-use oven_proto::AGENT_TARGET;
 use oven_proto::AgentError;
 use oven_proto::AgentMode;
 use oven_proto::EventSink;
+use oven_proto::{AGENT_TARGET, Code};
 use oven_proto::{AgentEvent, StreamEvent, TurnEvent};
 
 /// Some models write a tool call as text instead of a structured call. The
@@ -152,9 +152,12 @@ impl Agent {
         let base = InputEstimate::new(&req);
         let alone = base.with_draft(text, images);
         if alone > window {
-            return Err(format!(
-                "Message too long. Estimated input with system and tools is {alone} tokens, model window is {window}. Shorten or split the message."
-            ).into());
+            return Err(AgentError::with_code(
+                Code::MessageTooLong,
+                format!(
+                    "Message too long. Estimated input with system and tools is {alone} tokens, model window is {window}. Shorten or split the message."
+                ),
+            ));
         }
         let history = history.filter(|m| m.role != Role::System);
         Ok(base.with_messages(history).with_draft(text, images) > window)
@@ -211,9 +214,12 @@ impl Agent {
                 remaining = remaining.and_then(|n| n.checked_sub(image.bytes));
             }
         }
-        remaining
-            .map(|_| ())
-            .ok_or_else(|| "Image context exceeds 32 MiB. Compact or start a new session.".into())
+        remaining.map(|_| ()).ok_or_else(|| {
+            AgentError::with_code(
+                Code::ImageContextFull,
+                "Image context exceeds 32 MiB. Compact or start a new session.",
+            )
+        })
     }
 
     /// Only the temporary request may contain inline data. History and events
@@ -247,13 +253,19 @@ impl Agent {
             .resolve_model(model)
             .is_some_and(|m| !m.capabilities.supports_vision)
         {
-            return Err("This model does not support images. Select a vision model.".into());
+            return Err(AgentError::with_code(
+                Code::VisionUnavailable,
+                "This model does not support images. Select a vision model.",
+            ));
         }
         tokio::task::spawn_blocking(move || {
             for (m, b, image) in assets {
-                let bytes = image.read()?;
+                let bytes = oven_proto::read_attachment(&image)?;
                 if bytes.len() != image.bytes {
-                    return Err(AgentError::from("Invalid attachment length"));
+                    return Err(AgentError::with_code(
+                        Code::AttachmentFailed,
+                        "Invalid attachment length",
+                    ));
                 }
                 Arc::make_mut(&mut req.messages[m]).content[b] = ContentBlock::Image {
                     source: ImageSource::Base64 {
@@ -265,7 +277,7 @@ impl Agent {
             Ok(req)
         })
         .await
-        .map_err(|e| AgentError::from(e.to_string()))?
+        .map_err(|e| AgentError::with_code(Code::AttachmentFailed, e.to_string()))?
     }
 
     fn step_request(&mut self, instructions: &str, context: &crate::StepOptions) -> Request {
@@ -328,7 +340,8 @@ impl Agent {
         let router = self.router();
         let model = router.resolve_model(&options.model);
         if has_screenshot && !model.is_some_and(|info| info.capabilities.supports_vision) {
-            return Err(AgentError::from(
+            return Err(AgentError::with_code(
+                Code::VisionUnavailable,
                 "Screenshot not sent. The selected model no longer supports images.",
             ));
         }

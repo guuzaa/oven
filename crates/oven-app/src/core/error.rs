@@ -27,8 +27,6 @@ pub enum AppError {
     AgentBusy,
     #[error("{0}")]
     Runtime(String),
-    #[error("provider: {0}")]
-    Provider(String),
     #[error("mcp: {0}")]
     Mcp(String),
 }
@@ -36,6 +34,6 @@ pub enum AppError {
 impl From<ProviderError> for AppError {
     fn from(err: ProviderError) -> Self {
         let failure = AgentError::from(err);
-        Self::Reported(Report::new(failure.code, failure.message))
+        Self::Reported(failure.into())
     }
 }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use oven_agent::{Agent, CancellationToken, CompactStats, RunPolicy};
 use oven_errors::{Code, Report};
-use oven_llm::{ModelId, ModelInfo, Provider, ProviderError, ProviderName, ReasoningEffort};
+use oven_llm::{ModelId, ModelInfo, Provider, ProviderName, ReasoningEffort};
 use oven_mem::MemoryStore;
 use oven_proto::{
     AgentError, HistoryChangeReason, Input, ModelChoice, QueuedInput, Record,
@@ -251,10 +251,13 @@ impl Runtime {
                         Ok(()) => self
                             .shared
                             .notify(format!("mode switched to {}", mode.label())),
-                        Err(e) => self.emit_error(e.to_string()),
+                        Err(e) => self.emit_error(crate::errors::report(&e, Code::RequestFailed)),
                     }
                 } else {
-                    self.emit_error(format!("unavailable mode {}", args.trim()));
+                    self.emit_error(Report::new(
+                        Code::RequestFailed,
+                        format!("unavailable mode {}", args.trim()),
+                    ));
                 }
             }
             Input::Slash { name, args } if name == "plugins" => self.manage_plugins(&args).await,
@@ -273,12 +276,10 @@ impl Runtime {
                 match self.prepare_images(&text, images.clone()).await {
                     Ok(images) => self.start_turn(Some((text, images))).await,
                     Err(report) => {
-                        let (code, message) = report.into_parts();
                         self.emit(AppEventKind::ImagesRejected {
                             text,
                             images,
-                            code,
-                            message,
+                            report,
                         });
                     }
                 }
@@ -315,13 +316,13 @@ impl Runtime {
                     )
                     .await
                     {
-                        errors.push(error.to_string());
+                        errors.push(crate::errors::report(&error, Code::SessionSaveFailed));
                     }
                 }
                 if should_persist_todos(self.agent.todos(), self.agent.todo_written_this_turn())
                     && let Err(error) = persist_todo_snapshot(store, self.agent.todos()).await
                 {
-                    errors.push(error.to_string());
+                    errors.push(crate::errors::report(&error, Code::SessionSaveFailed));
                 }
                 errors
             })
@@ -372,23 +373,26 @@ impl Runtime {
         self.emit(AppEventKind::HistoryChanged { reason });
     }
 
-    pub(crate) fn emit_error(&self, message: impl Into<String>) {
-        self.shared.events.emit_error(message);
+    pub(crate) fn emit_error(&self, report: Report) {
+        self.shared.events.emit_report(report);
     }
 
     /// The incoming message must never be part of the history being summarized.
-    async fn make_room(&mut self, text: &str, images: usize) -> Result<(), String> {
+    async fn make_room(&mut self, text: &str, images: usize) -> Result<(), Report> {
         self.sync_selection();
         let over_window = |agent: &Agent| {
             agent
                 .needs_compaction(text, images, agent.history())
-                .map_err(|e| e.message)
+                .map_err(Report::from)
         };
         if !over_window(&self.agent)? {
             return Ok(());
         }
         if self.control.config.compact_threshold <= 0.0 {
-            return Err("Session history exceeds the model context window. Shorten the message, use /compact or start a new session.".into());
+            return Err(Report::new(
+                Code::SessionFull,
+                "Session history exceeds the model context window. Shorten the message, use /compact or start a new session.",
+            ));
         }
         let cancel = self.control.begin_compaction();
         self.emit(AppEventKind::Compaction(CompactionEvent::Started));
@@ -396,7 +400,10 @@ impl Runtime {
             .await?;
         self.sync_selection();
         if over_window(&self.agent)? {
-            return Err("Session history still exceeds the model context window after compaction. Shorten the message or start a new session.".into());
+            return Err(Report::new(
+                Code::SessionFull,
+                "Session history still exceeds the model context window after compaction. Shorten the message or start a new session.",
+            ));
         }
         Ok(())
     }
@@ -453,7 +460,7 @@ impl Runtime {
         &mut self,
         cancel: CancellationToken,
         mode: Compaction,
-    ) -> Result<(), String> {
+    ) -> Result<(), Report> {
         // A failed lock must leave the old history and writer intact.
         let next = match self
             .control
@@ -463,7 +470,11 @@ impl Runtime {
             Ok(next) => next,
             Err(error) => {
                 return self
-                    .finish_compaction(Err(AgentError::from(error.to_string())), Vec::new(), mode)
+                    .finish_compaction(
+                        Err(crate::errors::report(&error, Code::SessionOpenFailed).into()),
+                        Vec::new(),
+                        mode,
+                    )
                     .await;
             }
         };
@@ -517,7 +528,7 @@ impl Runtime {
         outcome: Result<CompactStats, AgentError>,
         saved: Vec<String>,
         mode: Compaction,
-    ) -> Result<(), String> {
+    ) -> Result<(), Report> {
         let result = match outcome {
             Ok(stats) => {
                 if let Some(store) = &self.session {
@@ -543,7 +554,10 @@ impl Runtime {
                 tracing::info!("compaction cancelled");
                 self.emit(AppEventKind::Compaction(CompactionEvent::Cancelled));
                 if mode == Compaction::BeforePrompt {
-                    Err("Compaction cancelled. Message not sent.".into())
+                    Err(Report::new(
+                        Code::TaskCancelled,
+                        "Compaction cancelled. Message not sent.",
+                    ))
                 } else {
                     if !self.shared.shutdown.is_cancelled() {
                         self.emit(AppEventKind::Notification {
@@ -557,7 +571,10 @@ impl Runtime {
                 self.emit(AppEventKind::Compaction(CompactionEvent::Failed {
                     error: error.message.clone(),
                 }));
-                Err(format!("compact failed: {}", error.message))
+                Err(Report::new(
+                    error.code,
+                    format!("compact failed: {}", error.message),
+                ))
             }
         };
         if mode == Compaction::BeforePrompt && !self.shared.shutdown.is_cancelled() {
@@ -565,7 +582,10 @@ impl Runtime {
         } else {
             self.control.end_compaction();
             if mode == Compaction::BeforePrompt {
-                return Err("Shutting down. Message not sent.".into());
+                return Err(Report::new(
+                    Code::TaskCancelled,
+                    "Shutting down. Message not sent.",
+                ));
             }
         }
         result
@@ -591,12 +611,12 @@ impl Runtime {
                     )
                     .await
                     {
-                        errors.push(error.to_string());
+                        errors.push(crate::errors::report(&error, Code::SessionSaveFailed));
                     }
                     if !self.agent.todos().is_empty()
                         && let Err(e) = persist_todo_snapshot(store, self.agent.todos()).await
                     {
-                        errors.push(e.to_string());
+                        errors.push(crate::errors::report(&e, Code::SessionSaveFailed));
                     }
                 }
                 errors
@@ -650,7 +670,7 @@ impl Runtime {
             CommandOutcome::ProviderChanged { provider } => self.set_provider(provider).await,
             CommandOutcome::ModeChanged { mode } => {
                 if let Err(e) = self.control.set_mode(mode) {
-                    self.emit_error(e.to_string());
+                    self.emit_error(crate::errors::report(&e, Code::RequestFailed));
                     return;
                 }
 
@@ -683,7 +703,7 @@ impl Runtime {
         {
             Ok(next) => self.switch_session(next),
             Err(error) => {
-                self.emit_error(error.to_string());
+                self.emit_error(crate::errors::report(&error, Code::SessionOpenFailed));
                 return;
             }
         }
@@ -740,7 +760,7 @@ impl Runtime {
         let candidate = match crate::core::provider::build_client(&overlay) {
             Ok(client) => client,
             Err(e) => {
-                self.emit_error(e.to_string());
+                self.emit_error(crate::errors::report(&e, Code::RequestFailed));
                 return;
             }
         };
@@ -778,7 +798,7 @@ impl Runtime {
         let router = match crate::core::provider::build_router(&next) {
             Ok(router) => router,
             Err(e) => {
-                self.emit_error(e.to_string());
+                self.emit_error(crate::errors::report(&e, Code::RequestFailed));
                 return;
             }
         };
@@ -836,7 +856,7 @@ impl Runtime {
                         true
                     }
                     Err(e) => {
-                        self.emit_error(e.to_string());
+                        self.emit_error(crate::errors::report(&e, Code::SessionSaveFailed));
                         false
                     }
                 }
@@ -1029,7 +1049,7 @@ async fn discover_models(provider: &dyn Provider, timeout: Duration) -> Result<V
     let timeout = timeout.min(Duration::from_secs(5));
     match tokio::time::timeout(timeout, provider.list_models()).await {
         Ok(Ok(list)) => Ok(list),
-        Ok(Err(ProviderError::Auth(_))) => Err(()),
+        Ok(Err(error)) if AgentError::provider_code(&error) == Code::CredentialRejected => Err(()),
         _ => Ok(Vec::new()),
     }
 }

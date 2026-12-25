@@ -234,8 +234,8 @@ pub async fn run(
                         continue;
                     }
                     SessionEvent::Published(event) => {
-                        if scheduled.done.is_some() && let AppEventKind::Error { message, .. } = &event.kind {
-                            scheduled.error = Some(message.clone());
+                        if scheduled.done.is_some() && let AppEventKind::Error(report) = &event.kind {
+                            scheduled.error = Some(report.to_string());
                         }
                         if let AppEventKind::Agent(a) = &event.kind
                             && a.agent_id == last.levels.agent_id

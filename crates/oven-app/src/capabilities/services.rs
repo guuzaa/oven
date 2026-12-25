@@ -10,9 +10,17 @@ use oven_agent::{ModelCatalog, RoleSpec, SpawnRequest, SubagentSpawner, TurnCont
 use oven_host::{Operation, Services, Workspace};
 use oven_llm::ModelId;
 use oven_mem::MemoryStore;
-use oven_proto::{AgentMode, TodoList, ToolAccess, ToolView};
+use oven_proto::{AgentError, AgentMode, TodoList, ToolAccess, ToolView};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 #[derive(Clone)]
 pub(crate) struct Resources {
@@ -55,6 +63,18 @@ impl Resources {
 pub(super) struct Invocation<'a> {
     pub tool: &'a JsTool,
     pub cx: &'a TurnContext,
+    pub cancelled: AtomicBool,
+}
+
+impl Invocation<'_> {
+    // The JS host boundary carries strings. Preserve a dropped question or
+    // approval channel separately from text supplied by a script.
+    fn host_error(&self, error: AgentError) -> String {
+        if error.is_cancelled() {
+            self.cancelled.store(true, Ordering::Relaxed);
+        }
+        error.message
+    }
 }
 
 #[async_trait]
@@ -82,7 +102,9 @@ impl Services for Invocation<'_> {
         if cx.check_operation(name, permission)? == ToolAccess::RequiresApproval {
             let command = args["command"].as_str().ok_or("missing command")?;
             let view = ToolView::named(format!("run {command}"));
-            cx.approve_operation(name, view).await?;
+            cx.approve_operation(name, view)
+                .await
+                .map_err(|e| self.host_error(e))?;
             cx.check_operation(name, permission)?;
         }
         Ok(())
@@ -96,7 +118,9 @@ impl Services for Invocation<'_> {
         match op {
             Ask => {
                 let question = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
-                Ok(json!(cx.ask(question).await.map_err(|e| e.message)?))
+                Ok(json!(
+                    cx.ask(question).await.map_err(|e| self.host_error(e))?
+                ))
             }
             Todos => Ok(json!(TodoList::parse(args)?.items)),
             Skill => {

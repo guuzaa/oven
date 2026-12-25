@@ -102,8 +102,7 @@ impl Session {
             let path = self.path.clone();
             tokio::task::spawn_blocking(move || crate::images::save(&path, &mut images))
                 .await
-                .map_err(|e| SessionError::Io(self.path.clone(), std::io::Error::other(e)))?
-                .map_err(|e| SessionError::Io(self.path.clone(), std::io::Error::other(e)))?;
+                .map_err(|e| SessionError::Io(self.path.clone(), std::io::Error::other(e)))??;
         }
         self.overwrite(records).await
     }
@@ -150,7 +149,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             session.branch(dir, 1, Some("done".into())).await,
-            Err(SessionError::Io(..))
+            Err(SessionError::Attachment(report)) if report.code()==oven_errors::Code::AttachmentMissing
         ));
         let entries = summaries(dir, &[root.into()]).await.unwrap();
         assert_eq!(entries.len(), 1);

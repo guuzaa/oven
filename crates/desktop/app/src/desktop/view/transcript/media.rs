@@ -8,6 +8,7 @@ use crate::{
     Desktop,
     desktop::{Item, images},
 };
+use oven_errors::{Code, Report};
 use oven_llm::ImageRef;
 use std::{path::Path, time::Duration};
 
@@ -60,14 +61,12 @@ impl Cache {
     }
 }
 
-fn image_error(message: String) -> Caption {
-    match message.as_str() {
-        oven_app::images::SIZE_LIMIT => Key::ImageOversize.into(),
-        oven_app::images::DIMENSION_LIMIT => Key::ImageDimensions.into(),
-        oven_app::images::UNSUPPORTED_FORMAT | oven_app::images::ANIMATED_PNG => {
-            Key::ImageFormat.into()
-        }
-        _ => diagnostic(Key::ImageMissing, message),
+fn image_error(report: Report) -> Caption {
+    match report.code() {
+        Code::ImageSizeLimit => Key::ImageOversize.into(),
+        Code::ImageDimensions => Key::ImageDimensions.into(),
+        Code::ImageFormat => Key::ImageFormat.into(),
+        _ => diagnostic(Key::ImageMissing, report.to_string()),
     }
 }
 

@@ -1,6 +1,7 @@
 //! `Role` / `ContentBlock` / `Message`：provider 无关的消息模型。
 
 use serde::{Deserialize, Serialize};
+use std::{error::Error as StdError, sync::Arc};
 use thiserror::Error;
 
 const MIN_RESERVATION: usize = 1024 * 1024;
@@ -205,7 +206,16 @@ impl ContentBlock {
 
 /// Runtime-only access to a draft or a session attachment. Never serialized.
 pub trait ImageReader: Send + Sync {
-    fn read(&self, image: &ImageRef) -> Result<std::sync::Arc<[u8]>, String>;
+    fn read(&self, image: &ImageRef) -> Result<Arc<[u8]>, String>;
+
+    /// Retain the storage error when available. Existing readers can keep
+    /// implementing only the original text interface.
+    fn read_with_error(
+        &self,
+        image: &ImageRef,
+    ) -> Result<Arc<[u8]>, Box<dyn StdError + Send + Sync>> {
+        self.read(image).map_err(Into::into)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]

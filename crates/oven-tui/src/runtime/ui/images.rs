@@ -23,7 +23,7 @@ impl Ui {
         }
         self.importing = Some(tokio::task::spawn_blocking(move || match path {
             Some(path) => images::load_attachment(&path).map(|image| vec![image]),
-            None => clipboard::paste_images().map_err(|e| oven_app::errors::attachment(&e)),
+            None => clipboard::paste_images(),
         }));
     }
 

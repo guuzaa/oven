@@ -37,7 +37,7 @@ pub use event::{
     StreamEvent, ToolEvent, ToolOutputStream, ToolResult, TurnEvent,
 };
 pub use id::{AgentId, InputId, ToolCallId, TurnId, UserRequestId};
-pub use input::{Delivery, Input, QueuedInput, QueuedInputView};
+pub use input::{Delivery, Input, QueuedInput, QueuedInputView, read_attachment};
 pub use interaction::{
     AnswerResponse, ApprovalDecision, LoopLimitDecision, Question, QuestionOption, UserResponse,
 };

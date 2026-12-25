@@ -3,6 +3,7 @@
 use super::model::OverlayWriter;
 use crate::core::state::context_window_of;
 use oven_agent::Selection;
+use oven_errors::{Code, Report};
 use oven_proto::{
     AgentId, AgentMode, AppEventKind, AppLevels, Command, CommandResult, Delivery, Input,
     QueuedInput,
@@ -35,9 +36,10 @@ pub(super) struct Control {
 impl Control {
     fn stop_subagent(&mut self, id: AgentId) {
         if !self.shared.subagents.cancel(id) {
-            self.shared
-                .events
-                .emit_error(format!("no subagent {id:?} to stop"));
+            self.shared.events.emit_report(Report::new(
+                Code::RequestFailed,
+                format!("no subagent {id:?} to stop"),
+            ));
         }
         self.sync_subagents();
     }
@@ -197,13 +199,15 @@ impl Control {
         }
         let input = &queued.input;
         if matches!(input, Input::Edit { .. }) && !self.lifecycle.phase().is_idle() {
-            return Err(AppError::Runtime(
-                "Wait for the current turn to finish before editing.".into(),
-            ));
+            return Err(Report::new(
+                Code::AgentBusy,
+                "Wait for the current turn to finish before editing.",
+            )
+            .into());
         }
         if let Input::Images { images, .. } = input {
-            crate::images::validate(images).map_err(AppError::Runtime)?;
-            self.shared.check_vision().map_err(AppError::Runtime)?;
+            crate::images::validate_attachments(images)?;
+            self.shared.check_vision()?;
         }
         if self.lifecycle.phase().is_active() {
             if let Input::Slash { name, args } = input

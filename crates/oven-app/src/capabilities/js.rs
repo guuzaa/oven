@@ -110,12 +110,16 @@ impl JsTool {
         })
     }
 
-    async fn execute(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, String> {
+    async fn execute(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
         let mut context = json!({"mode":cx.mode().label(),"roles":self.resources.roles});
         if let Some(timeout) = self.resources.timeout {
             context["timeout_ms"] = json!(timeout.as_millis());
         }
-        let host = &Invocation { tool: self, cx };
+        let host = &Invocation {
+            tool: self,
+            cx,
+            cancelled: Default::default(),
+        };
         let request = |name: String, input: Value| async move {
             let op = self
                 .operations
@@ -134,7 +138,16 @@ impl JsTool {
             render: self.binding.as_ref().is_some_and(|b| b.custom_render),
         }
         .execute(args, &context, &cx.cancellation, request)
-        .await?;
+        .await
+        .map_err(|error| {
+            if cx.cancellation.is_cancelled()
+                || host.cancelled.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                AgentError::cancelled()
+            } else {
+                AgentError::new(error)
+            }
+        })?;
         Ok(ToolOutcome { output, detail })
     }
 
@@ -218,10 +231,7 @@ macro_rules! impl_js_tool {
                 }
             }
             async fn run(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
-                self.inner()
-                    .execute(args, cx)
-                    .await
-                    .map_err(AgentError::from)
+                self.inner().execute(args, cx).await
             }
         }
     };

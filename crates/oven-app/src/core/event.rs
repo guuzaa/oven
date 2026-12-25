@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use oven_errors::{Code, Report};
+use oven_errors::Report;
 use oven_proto::{
     AgentEvent, AgentEventEnvelope, AgentId, AppEvent, AppEventKind, EventSink, StreamEvent,
     ToolEvent, TurnEvent, TurnId,
@@ -296,10 +296,6 @@ impl EventBus {
         };
         trace::project(&envelope);
         self.emit(AppEvent::agent(envelope).kind);
-    }
-
-    pub(crate) fn emit_error(&self, message: impl Into<String>) {
-        self.emit_report(Report::new(Code::Unknown, message));
     }
 
     pub(crate) fn emit_report(&self, report: Report) {

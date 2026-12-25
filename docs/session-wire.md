@@ -34,10 +34,11 @@ pending command on reconnect.
 
 `AgentError`, `Error` events and `ImagesRejected` events keep their message
 and add an optional snake_case `code`. Older readers ignore the field. New
-readers treat missing or unrecognized codes as `Unknown`, recognize known
-legacy messages and otherwise use a localized fallback for the operation.
-The diagnostic is separate from the localized copy. Authentication rejections
-discard the provider response body.
+readers treat missing or unrecognized codes as `Unknown`, discard the
+unclassified remote diagnostic and use a localized fallback for the operation.
+This also applies to legacy string rejections. Authentication rejections
+discard the provider response body. A typed `session_closing` rejection can
+retry the opening handshake. Error text never triggers a retry.
 
 ## Frame layout
 

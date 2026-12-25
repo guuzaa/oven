@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::snapshot::Publisher;
 use crate::commands::SlashRegistry;
 use oven_agent::{Agent, CancellationToken, RouterHandle};
+use oven_errors::{Code, Report};
 use oven_llm::{EffortSupport, ModelId, ReasoningEffort, Router, clamp_level};
 
 use crate::capabilities::subagent::Subagents;
@@ -90,14 +91,17 @@ impl Shared {
         }
     }
 
-    pub(crate) fn check_vision(&self) -> Result<(), String> {
+    pub(crate) fn check_vision(&self) -> Result<(), Report> {
         if self
             .router
             .load()
             .resolve_model(&ModelId::from(self.state.borrow().levels.model.as_str()))
             .is_some_and(|m| !m.capabilities.supports_vision)
         {
-            return Err("This model does not support images. Select a vision model.".into());
+            return Err(Report::new(
+                Code::VisionUnavailable,
+                "This model does not support images. Select a vision model.",
+            ));
         }
         Ok(())
     }

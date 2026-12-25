@@ -1,8 +1,25 @@
 //! What the user submitted, classified once at the frontend boundary so the
 //! runtime never sniffs the same text for the same syntax.
 
-use crate::InputId;
+use crate::{Code, InputId, Report};
+use oven_llm::ImageRef;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// Keep typed failures from local storage through the ImageReader interface.
+/// Third-party readers can supply only a diagnostic.
+pub fn read_attachment(image: &ImageRef) -> Result<Arc<[u8]>, Report> {
+    let reader = image
+        .reader
+        .as_ref()
+        .ok_or_else(|| Report::new(Code::AttachmentMissing, "image attachment unavailable"))?;
+    reader
+        .read_with_error(image)
+        .map_err(|error| match error.downcast::<Report>() {
+            Ok(report) => *report,
+            Err(error) => Report::new(Code::AttachmentFailed, error.to_string()),
+        })
+}
 
 /// A queue row never contains image bytes or slash command arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

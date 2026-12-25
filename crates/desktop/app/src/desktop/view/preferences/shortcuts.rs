@@ -1,7 +1,7 @@
 use super::*;
 use crate::desktop::preferences::shortcuts::{Change, Editor, group, label};
 use crate::i18n::error::diagnostic;
-use oven_app::keybindings::{Client, Keymap as UserMap, Shortcut as S};
+use oven_app::keybindings::{Client, Keymap as UserMap, KeymapError, Shortcut as S};
 
 fn summary(map: &UserMap, id: S, lang: Locale) -> String {
     if map.keys(id).is_empty() {
@@ -125,12 +125,13 @@ impl Desktop {
         )
     }
 
-    fn shortcut_error(&self, e: &Editor, error: &str, cx: &Context<Self>) -> Div {
+    fn shortcut_error(&self, e: &Editor, error: &KeymapError, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let client = e.map.client;
         let mut panel = column().gap_2();
 
-        panel = panel.child(self.inline_error(&diagnostic(Key::ShortcutLoad, error), cx));
+        panel =
+            panel.child(self.inline_error(&diagnostic(Key::ShortcutLoad, error.to_string()), cx));
         if let Some(status) = e.status {
             panel = panel.child(t.muted(self.t(status)));
         }
@@ -160,17 +161,14 @@ impl Desktop {
                     t.button("reload-keys", self.t(Key::Reload), false)
                         .on_click(cx.listener(move |s, _, _, cx| s.open_shortcuts(client, cx))),
                 )
-                .when(
-                    !error.contains("Unsupported keybindings.toml version"),
-                    |row| {
-                        row.child(
-                            t.button("recover-keys", self.t(Key::ShortcutBackup), false)
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.edit_shortcuts(cx, |editor| editor.recovery = true)
-                                })),
-                        )
-                    },
-                ),
+                .when(error.can_recover(), |row| {
+                    row.child(
+                        t.button("recover-keys", self.t(Key::ShortcutBackup), false)
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.edit_shortcuts(cx, |editor| editor.recovery = true)
+                            })),
+                    )
+                }),
         )
     }
 

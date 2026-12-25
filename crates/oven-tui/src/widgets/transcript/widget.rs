@@ -1,4 +1,4 @@
-use oven_errors::Report;
+use oven_errors::{Code, Report};
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -747,9 +747,9 @@ impl Transcript {
         self.rewrap_row(row);
     }
 
-    fn finish_error(&mut self, report: Report) {
+    fn finish_error(&mut self, report: &Report) {
         self.settle_pending();
-        self.push_report(&report);
+        self.push_report(report);
         self.push_separator();
     }
 
@@ -1949,7 +1949,7 @@ impl Transcript {
                     error, duration_ms, ..
                 }) => {
                     self.settle_pending();
-                    self.push_report(&Report::new(error.code, &error.message));
+                    self.push_report(&Report::from_wire(error.code, &error.message));
                     self.push_outcome(Outcome::Failed, *duration_ms);
                 }
             },
@@ -1981,10 +1981,12 @@ impl Transcript {
             | AppEventKind::Notification { .. }
             | AppEventKind::InputStarted(_)
             | AppEventKind::RequestResolved { .. } => {}
-            AppEventKind::ImagesRejected { code, message, .. } => {
-                self.finish_error(oven_app::errors::rejected_image(*code, message))
+            AppEventKind::ImagesRejected { report, .. } if report.code().is_unknown() => {
+                self.finish_error(&Report::new(Code::AttachmentFailed, ""))
             }
-            AppEventKind::Error { code, message } => self.finish_error(Report::new(*code, message)),
+            AppEventKind::ImagesRejected { report, .. } | AppEventKind::Error(report) => {
+                self.finish_error(report)
+            }
         }
     }
 

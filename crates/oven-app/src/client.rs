@@ -81,7 +81,7 @@ impl Headless {
                     }
                     AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
                         self.app.wait_until_idle().await;
-                        return Err(AppError::Runtime(error.message.clone()));
+                        return Err(AppError::Reported(error.clone().into()));
                     }
                     AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id, .. }) => {
                         self.app
@@ -111,9 +111,8 @@ impl Headless {
                     }
                 },
                 AppEventKind::Notification { text: note } if !in_turn => return Ok(note.clone()),
-                AppEventKind::ImagesRejected { message, .. }
-                | AppEventKind::Error { message, .. } => {
-                    return Err(AppError::Runtime(message.clone()));
+                AppEventKind::ImagesRejected { report, .. } | AppEventKind::Error(report) => {
+                    return Err(AppError::Reported(report.clone()));
                 }
                 AppEventKind::Exited if !in_turn => {
                     return Ok(if text.is_empty() {

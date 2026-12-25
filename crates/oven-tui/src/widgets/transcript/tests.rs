@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use oven_app::{
-    AgentError, AgentEvent, AppEvent, COMPACTION_CANCELLED, CompactionEvent, LocalShell,
-    NOTICE_MARK, ShellEvent, StepStop, StreamEvent, ToolCallId, ToolEvent, ToolResult, ToolView,
-    TurnEvent, UserRequestId, present_tool,
+    AgentError, AgentEvent, AppEvent, AppEventKind, COMPACTION_CANCELLED, CompactionEvent,
+    LocalShell, NOTICE_MARK, ShellEvent, StepStop, StreamEvent, ToolCallId, ToolEvent, ToolResult,
+    ToolView, TurnEvent, UserRequestId, present_tool,
 };
 use oven_llm::{ContentBlock, Message, ToolUse};
 use ratatui::Terminal;
@@ -798,7 +798,10 @@ fn an_error_seals_the_activity_before_the_next_tool() {
         serde_json::json!({ "command": "ls" }),
     ));
     t.on_event(&tool_end(1, true, "ok"));
-    t.on_event(&AppEvent::error("boom"));
+    t.on_event(&AppEvent::reported(oven_errors::Report::new(
+        oven_errors::Code::RequestFailed,
+        "boom",
+    )));
     t.on_event(&tool_start(
         2,
         "bash",
@@ -5073,10 +5076,13 @@ fn select_rows(t: &mut Transcript, from: usize, to: usize) {
 
 #[test]
 fn a_failed_turn_says_it_failed_and_how_long_it_ran() {
-    const REASON: &str = "the model returned no answer";
+    const REASON: &str = "diagnostic in another language";
     let mut t = Transcript::new();
     t.start_user_turn("do the thing");
-    t.on_event(&failed(REASON, 1_547));
+    t.on_event(&agent(AgentEvent::Turn(TurnEvent::Failed {
+        error: AgentError::with_code(oven_errors::Code::ReplyEmpty, REASON),
+        duration_ms: 1_547,
+    })));
     wide(&mut t);
 
     assert_eq!(
@@ -5106,15 +5112,43 @@ fn structured_errors_keep_safe_details_and_hide_authentication_bodies() {
         t.rows[0].collapsible.as_ref().unwrap().body(),
         "opaque reason"
     );
-    t.on_event(&AppEvent::error(
-        "provider: authentication failed: private-value",
-    ));
+    t.on_event(&AppEvent::reported(Report::new(
+        Code::CredentialRejected,
+        "private-value",
+    )));
     let auth = t
         .rows
         .iter()
         .find(|r| r.text == crate::errors::message(Code::CredentialRejected))
         .unwrap();
     assert!(auth.collapsible.is_none());
+    for detail in [
+        "session closing, reconnect",
+        "request timeout",
+        "unrecognized",
+    ] {
+        let mut t = Transcript::new();
+        t.on_event(&AppEvent::reported(Report::new(
+            Code::SessionLocked,
+            detail,
+        )));
+        assert_eq!(t.rows[0].text, crate::errors::message(Code::SessionLocked));
+    }
+    let mut t = Transcript::new();
+    t.on_event(&AppEvent::reported(Report::unclassified()));
+    assert_eq!(t.rows[0].text, crate::errors::message(Code::RequestFailed));
+    assert!(t.rows[0].collapsible.is_none());
+    let mut t = Transcript::new();
+    t.on_event(&AppEvent::new(AppEventKind::ImagesRejected {
+        text: "draft".into(),
+        images: vec![],
+        report: Report::unclassified(),
+    }));
+    assert_eq!(
+        t.rows[0].text,
+        crate::errors::message(Code::AttachmentFailed)
+    );
+    assert!(t.rows[0].collapsible.is_none());
 }
 
 #[test]

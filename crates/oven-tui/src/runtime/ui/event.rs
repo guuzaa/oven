@@ -116,7 +116,7 @@ impl Ui {
             | AppEventKind::Compaction(_)
             | AppEventKind::Plugin { .. }
             | AppEventKind::Notification { .. }
-            | AppEventKind::Error { .. } => {}
+            | AppEventKind::Error(_) => {}
         }
         self.transcript.on_event(ev);
         self.status.on_event(ev);

@@ -230,7 +230,7 @@ async fn run() {
         {
             break request_id;
         }
-        if let oven_app::AppEventKind::Error { message, .. } = &ev.kind {
+        if let oven_app::AppEventKind::Error(message) = &ev.kind {
             panic!("{message}")
         }
     };
@@ -426,6 +426,18 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
                 "live": [], "state": snapshot, "notice": null, "slash": [], "seq": seq
             }});
             send(&mut io, &ready).await.unwrap();
+            if seq == 10 {
+                assert!(matches!(
+                    read::<_, Action>(&mut io).await.unwrap(),
+                    Action::Rename { .. }
+                ));
+                send(
+                    &mut io,
+                    &json!({"Reply":{"Err":"authentication failed: private-value"}}),
+                )
+                .await
+                .unwrap();
+            }
             let action = read::<_, Action>(&mut io).await.unwrap();
             if seq == 10 {
                 assert!(matches!(action, Action::Apply(Command::Rewind)));
@@ -445,6 +457,14 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
         .await
         .unwrap();
     let mut events = client.subscribe();
+    let failure = client
+        .rename_session(id, Some("rename".into()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(failure,oven_app::AppError::Reported(ref report) if report.code().is_unknown() && report.diagnostic().is_none())
+    );
+    assert!(!failure.to_string().contains("private-value"));
     assert!(client.rewind().await.is_err());
     assert!(matches!(
         events.recv().await.unwrap().kind,
@@ -647,9 +667,10 @@ async fn rejected_image_ends_preparation(root: &std::path::Path) {
     .await
     .unwrap();
     loop {
-        if let AppEventKind::ImagesRejected { text, code, .. } = &events.recv().await.unwrap().kind
+        if let AppEventKind::ImagesRejected { text, report, .. } =
+            &events.recv().await.unwrap().kind
         {
-            assert_eq!(*code, oven_proto::Code::AttachmentFailed);
+            assert_eq!(report.code(), oven_proto::Code::AttachmentFailed);
             assert_eq!(text, "reject me");
             break;
         }

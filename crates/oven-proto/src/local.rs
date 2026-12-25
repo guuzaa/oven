@@ -141,12 +141,61 @@ mod tests {
             assert_eq!(serde_json::to_value(update).unwrap(), json);
         }
         let old = json!({"kind":"error","data":{"message":"request timeout"}});
-        let AppEventKind::Error { message, code } = serde_json::from_value(old).unwrap() else {
+        let AppEventKind::Error(report) = serde_json::from_value(old).unwrap() else {
             panic!()
         };
-        assert_eq!(Report::new(code, message).code(), Code::RequestTimeout);
+        assert_eq!(report.code(), Code::Unknown);
+        assert!(report.diagnostic().is_none());
         let old: AgentError = serde_json::from_value(json!({"message":"legacy"})).unwrap();
         assert_eq!(old.code, Code::Unknown);
+    }
+
+    #[test]
+    fn legacy_and_future_errors_drop_untrusted_details_without_losing_drafts() {
+        for mut payload in [json!({}), json!({"code":"future_code"})] {
+            payload["message"] = json!("authentication failed: private-value");
+            let agent: AgentError = serde_json::from_value(payload.clone()).unwrap();
+            assert_eq!(agent.code, Code::Unknown);
+            assert!(!agent.message.contains("private-value"));
+            for kind in ["error", "images_rejected"] {
+                payload["text"] = json!("keep draft");
+                payload["images"] = json!([]);
+                let value = json!({"kind":kind, "data":payload});
+                let event: AppEventKind = serde_json::from_value(value).unwrap();
+                let report = match &event {
+                    AppEventKind::ImagesRejected { report, text, .. } => {
+                        assert_eq!(text, "keep draft");
+                        report
+                    }
+                    AppEventKind::Error(report) => report,
+                    _ => panic!(),
+                };
+                assert!(report.code().is_unknown());
+                assert!(report.diagnostic().is_none());
+                assert!(
+                    !serde_json::to_string(&event)
+                        .unwrap()
+                        .contains("private-value")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn structured_events_keep_the_flat_v2_shape() {
+        let event = AppEventKind::ImagesRejected {
+            report: Report::new(Code::ImageFormat, "opaque"),
+            images: vec![],
+            text: "draft".into(),
+        };
+        let expected = json!({"kind":"images_rejected","data":{
+            "message":"opaque","code":"image_format","images":[],"text":"draft"
+        }});
+        assert_eq!(serde_json::to_value(&event).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_value::<AppEventKind>(expected).unwrap(),
+            event
+        );
     }
 
     #[test]

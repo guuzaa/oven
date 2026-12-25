@@ -2,7 +2,7 @@
 use async_trait::async_trait;
 use oven_agent::{Tool, ToolCaps, ToolOutcome, TurnContext};
 pub use oven_proto::browser::{BrowserAction, BrowserOutput, BrowserResult};
-use oven_proto::{AgentError, ToolPermission, ToolView};
+use oven_proto::{AgentError, Code, ToolPermission, ToolView};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -86,11 +86,13 @@ impl Tool for BrowserTool {
         if args.to_string().len() > 16384 {
             return Err("Browser request too large".into());
         }
-        let action: BrowserAction =
-            serde_json::from_value(args.clone()).map_err(|e| AgentError::from(e.to_string()))?;
+        let action: BrowserAction = serde_json::from_value(args.clone())?;
         let screenshot = matches!(action, BrowserAction::Screenshot);
         if screenshot && !cx.supports_vision() {
-            return Err("Use snapshot or switch to a vision model".into());
+            return Err(AgentError::with_code(
+                Code::VisionUnavailable,
+                "Use snapshot or switch to a vision model",
+            ));
         }
         // Browser calls run exclusively. Refuse before asking for another capture.
         if screenshot && cx.has_pending_image() {

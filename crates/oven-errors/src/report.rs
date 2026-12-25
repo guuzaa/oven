@@ -5,11 +5,21 @@ use std::{error::Error, fmt, io::ErrorKind};
 /// Safe to send to older clients where the message is the only available field.
 pub const CREDENTIAL_REJECTED: &str =
     "API key rejected. Check the key, endpoint and provider permissions.";
-const REDACTED: &str = "[redacted]";
 
+/// Construct a report with an explicit classification. Ordinary diagnostics
+/// cannot be converted to reports implicitly.
+///
+/// ```compile_fail
+/// let _: oven_errors::Report = "request timeout".into();
+/// ```
+///
+/// ```compile_fail
+/// let _: oven_errors::Report = String::from("request timeout").into();
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Incoming")]
 pub struct Report {
+    #[serde(skip_serializing_if = "Code::is_unknown")]
     code: Code,
     message: String,
 }
@@ -23,29 +33,36 @@ struct Incoming {
 
 impl From<Incoming> for Report {
     fn from(value: Incoming) -> Self {
-        Self::new(value.code, value.message)
+        Self::from_wire(value.code, value.message)
     }
 }
 
 impl Report {
     pub fn new(code: Code, message: impl Into<String>) -> Self {
         let message = message.into();
-        let code = if code == Code::Unknown {
-            Code::legacy(&message)
-        } else {
-            code
-        };
         let message = if code == Code::CredentialRejected {
             CREDENTIAL_REJECTED.to_owned()
-        } else if sensitive(&message)
-            || message.contains("authentication failed:")
-            || message.contains("API key rejected:")
-        {
-            REDACTED.to_owned()
+        } else if sensitive(&message) {
+            String::new()
         } else {
             message
         };
         Self { code, message }
+    }
+
+    /// Unclassified remote text may include the entire provider response.
+    pub fn from_wire(code: Code, message: impl Into<String>) -> Self {
+        if code.is_unknown() {
+            return Self::unclassified();
+        }
+        Self::new(code, message)
+    }
+
+    pub fn unclassified() -> Self {
+        Self {
+            code: Code::Unknown,
+            message: String::new(),
+        }
     }
 
     pub fn code(&self) -> Code {
@@ -62,8 +79,7 @@ impl Report {
                 | Code::ImageDimensions
                 | Code::ImageFormat
                 | Code::VisionUnavailable
-        ) && self.message != REDACTED
-            && !self.message.is_empty())
+        ) && !self.message.is_empty())
         .then_some(self.message.as_str())
     }
 
@@ -74,6 +90,9 @@ impl Report {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.message.is_empty() {
+            return f.write_str(self.code.text(crate::Language::En));
+        }
         f.write_str(&self.message)
     }
 }
@@ -84,6 +103,9 @@ impl Error for Report {}
 fn sensitive(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     [
+        "[redacted]",
+        "authentication failed:",
+        "api key rejected:",
         "authorization:",
         "bearer ",
         "api_key=",
@@ -139,64 +161,6 @@ impl Code {
             _ => self,
         }
     }
-
-    /// Compatibility for older senders and APIs that only return strings.
-    pub fn legacy(message: &str) -> Self {
-        let detail = message.strip_prefix("agent error: ").unwrap_or(message);
-        let detail = detail.strip_prefix("provider: ").unwrap_or(detail);
-        if detail == CREDENTIAL_REJECTED
-            || detail.starts_with("authentication failed:")
-            || detail.starts_with("API key rejected:")
-            || detail.starts_with("api error (401)")
-            || detail.starts_with("api error (403)")
-        {
-            Self::CredentialRejected
-        } else if detail.starts_with("api_key required")
-            || detail.starts_with("no API key for model")
-        {
-            Self::CredentialMissing
-        } else if detail == "the model returned no answer" {
-            Self::ReplyEmpty
-        } else if detail == "the reply was cut off by the model's output token limit" {
-            Self::ReplyCutOff
-        } else if detail.starts_with("Message too long.")
-            || detail.starts_with("Message exceeds the local ")
-        {
-            Self::MessageTooLong
-        } else if detail.starts_with("Session history exceeds") {
-            Self::SessionFull
-        } else if detail.starts_with("Oven connection lost:") || detail == "app channel closed" {
-            Self::ConnectionLost
-        } else if detail.starts_with("session is read-only.")
-            || detail == "read-only session"
-            || detail.ends_with(
-                "is already open for writing. Close it in the other window or terminal first.",
-            )
-        {
-            Self::SessionLocked
-        } else if detail.starts_with("rate limited:")
-            || detail.starts_with("api error (5")
-            || detail.starts_with("api error (429)")
-        {
-            Self::ServiceBusy
-        } else if detail.starts_with("request timeout")
-            || detail.starts_with("request timed out")
-            || detail.starts_with("no response within ")
-        {
-            Self::RequestTimeout
-        } else if detail.starts_with("transport error:") {
-            Self::ServiceUnreachable
-        } else if detail.starts_with("no provider registered")
-            || detail == "no active provider configured"
-            || detail.ends_with("is not available; run /setup to configure that provider")
-        {
-            Self::ModelUnavailable
-        } else if detail.starts_with("parse config ") || detail.starts_with("read config ") {
-            Self::InvalidConfig
-        } else {
-            Self::Unknown
-        }
-    }
 }
 
 #[cfg(test)]
@@ -226,7 +190,7 @@ mod tests {
             serde_json::from_value::<Report>(json!({"code":"future", "message":"unknown detail"}))
                 .unwrap();
         assert_eq!(future.code(), Code::Unknown);
-        assert_eq!(future.diagnostic(), Some("unknown detail"));
+        assert!(future.diagnostic().is_none());
     }
 
     #[test]

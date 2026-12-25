@@ -158,7 +158,20 @@ fn transient(error: &anyhow::Error) -> bool {
             e.kind(),
             ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
         )
-    }) || error.to_string() == "session closing, reconnect"
+    }) || error
+        .downcast_ref::<Report>()
+        .is_some_and(|r| r.code() == Code::SessionClosing)
+}
+
+#[test]
+fn only_typed_session_closure_retries_open() {
+    assert!(transient(
+        &Report::new(Code::SessionClosing, "different text").into()
+    ));
+    assert!(!transient(
+        &Report::new(Code::SessionLocked, "session closing, reconnect").into()
+    ));
+    assert!(!transient(&anyhow::anyhow!("session closing, reconnect")));
 }
 
 async fn open_once(
@@ -188,7 +201,7 @@ async fn open_once(
         first = wire::read_update(&mut socket).await?;
     }
     match first {
-        Update::Error(error) => return Err(Report::new(Code::Unknown, error).into()),
+        Update::Error(_) => return Err(Report::unclassified().into()),
         Update::Rejected(error) => return Err(error.into()),
         _ => {}
     }
@@ -418,14 +431,14 @@ async fn pump(
                 }
                 Some(Update::Echo(input)) => bridge.event(AppEventKind::InputStarted(input)),
                 Some(Update::Reply(result)) => if let Some(reply) = pending.take() {
-                    let _ = reply.send(result.map_err(|e| Report::new(Code::Unknown,e)));
+                    let _ = reply.send(result.map_err(|_| Report::unclassified()));
                 },
                 Some(Update::Rejected(error)) => {
                     let Some(reply) = pending.take() else { return Err(error.into()) };
                     let _ = reply.send(Err(error));
                 },
                 Some(Update::Closed) => return Ok(()),
-                Some(Update::Error(err)) => bail!(err),
+                Some(Update::Error(_)) => return Err(Report::unclassified().into()),
                 _ => bail!("session disconnected"),
             }
         }

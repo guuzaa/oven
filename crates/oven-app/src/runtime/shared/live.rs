@@ -1,6 +1,7 @@
 //! View commands that can run without borrowing the conversation driver.
 use crate::commands::CommandOutcome;
 use crate::core::config::{AppConfig, ProviderConfig};
+use oven_errors::{Code, Report};
 use oven_llm::Client;
 use oven_proto::Input;
 use oven_proto::{AppEventKind, SubagentEvent};
@@ -35,7 +36,8 @@ impl Shared {
             }
             Ok(None) => false,
             Err(error) => {
-                self.events.emit_error(error.to_string());
+                self.events
+                    .emit_report(crate::errors::report(&error, Code::RequestFailed));
                 true
             }
         }
@@ -46,8 +48,10 @@ impl Shared {
     /// doing more than waiting.
     fn apply_shared_outcome(&self, name: &str, outcome: CommandOutcome) {
         if !apply_without_driver(self, &outcome) {
-            self.events
-                .emit_error(format!("/{name} has to wait for the current reply"));
+            self.events.emit_report(Report::new(
+                Code::AgentBusy,
+                format!("/{name} has to wait for the current reply"),
+            ));
         }
     }
 
@@ -60,7 +64,8 @@ impl Shared {
         match AppConfig::save_provider_at(path, overlay).await {
             Ok(()) => Some(path.to_path_buf()),
             Err(e) => {
-                self.events.emit_error(e.to_string());
+                self.events
+                    .emit_report(crate::errors::report(&e, Code::ConfigSaveFailed));
                 None
             }
         }

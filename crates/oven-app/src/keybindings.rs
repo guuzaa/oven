@@ -264,6 +264,22 @@ pub struct Keymap {
     bindings: BTreeMap<Shortcut, Vec<Chord>>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum KeymapError {
+    #[error("Unsupported keybindings.toml version")]
+    UnsupportedVersion,
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Read(#[from] io::Error),
+}
+
+impl KeymapError {
+    pub fn can_recover(&self) -> bool {
+        matches!(self, Self::Invalid(_))
+    }
+}
+
 impl Keymap {
     pub fn defaults(client: Client) -> Self {
         let bindings = Shortcut::for_client(client)
@@ -323,24 +339,26 @@ impl Keymap {
         Ok(())
     }
 
-    pub fn parse(client: Client, source: &str) -> Result<Self, String> {
+    pub fn parse(client: Client, source: &str) -> Result<Self, KeymapError> {
         let mut map = Self::defaults(client);
         if source.is_empty() {
             return Ok(map);
         }
-        let doc = source.parse::<toml::Table>().map_err(|e| e.to_string())?;
+        let doc = source
+            .parse::<toml::Table>()
+            .map_err(|e| KeymapError::Invalid(e.to_string()))?;
         if doc
             .get("version")
             .is_some_and(|v| v.as_integer() != Some(1))
         {
-            return Err("Unsupported keybindings.toml version".into());
+            return Err(KeymapError::UnsupportedVersion);
         }
         let Some(section) = doc.get(client.table()) else {
             return Ok(map);
         };
         let table = section
             .as_table()
-            .ok_or_else(|| client.table().to_owned())?;
+            .ok_or_else(|| KeymapError::Invalid(client.table().to_owned()))?;
         for action in Shortcut::for_client(client) {
             if let Some(value) = table.get(action.id()) {
                 let keys = value
@@ -350,22 +368,24 @@ impl Keymap {
                             .map(|k| Chord::parse(client, k.as_str()?))
                             .collect::<Option<Vec<_>>>()
                     })
-                    .ok_or_else(|| format!("{} · {}", client.table(), action.id()))?;
+                    .ok_or_else(|| {
+                        KeymapError::Invalid(format!("{} · {}", client.table(), action.id()))
+                    })?;
                 map.set(action, keys);
             }
         }
-        map.validate()?;
+        map.validate().map_err(KeymapError::Invalid)?;
         Ok(map)
     }
 
-    pub fn load(client: Client) -> Result<Self, String> {
+    pub fn load(client: Client) -> Result<Self, KeymapError> {
         let Some(path) = path() else {
             return Ok(Self::defaults(client));
         };
         match fs::read_to_string(path) {
             Ok(source) => Self::parse(client, &source),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::defaults(client)),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(e.into()),
         }
     }
 }
@@ -373,6 +393,20 @@ impl Keymap {
 #[cfg(test)]
 mod tests {
     use super::{Client, Keymap, Shortcut};
+    #[test]
+    fn recovery_depends_on_the_failure_kind() {
+        assert!(
+            !Keymap::parse(Client::Desktop, "version = 2")
+                .unwrap_err()
+                .can_recover()
+        );
+        assert!(
+            super::KeymapError::Invalid("Unsupported keybindings.toml version".into())
+                .can_recover()
+        );
+        assert!(!super::KeymapError::Read(std::io::Error::other("broken")).can_recover());
+    }
+
     #[test]
     fn defaults_and_scopes() {
         for client in [Client::Desktop, Client::Tui] {

@@ -1,13 +1,18 @@
 use crate::desktop::{Caption, Desktop, Key, LocalSessionId, Panel};
-use crate::i18n::error::{attachment as attachment_error, describe};
+use crate::i18n::error::{caption, describe};
 use crate::ui::input::inline::{Fragment, Item};
 use gpui::{Context, PathPromptOptions};
 use oven_app::{Input, images};
+use oven_errors::Report;
 use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
 };
+
+fn attachment_error(report: Report) -> Caption {
+    caption(report, Key::AttachmentFailed)
+}
 
 impl Fragment {
     fn load(paths: Vec<PathBuf>) -> Result<Self, Caption> {
@@ -32,9 +37,9 @@ impl Fragment {
                 if batch.images().count() == images::MAX_IMAGES {
                     return Err(Key::ImageCountLimit.into());
                 }
-                batch.push(Item::Image(images::load_attachment(&path).map_err(
-                    |e| crate::i18n::error::caption(e, Key::AttachmentFailed),
-                )?));
+                batch.push(Item::Image(
+                    images::load_attachment(&path).map_err(attachment_error)?,
+                ));
             } else if path.to_str().is_none() {
                 return Err(Key::AttachmentName.into());
             } else {
@@ -171,7 +176,7 @@ impl Desktop {
                     return Fragment::load(paths);
                 }
                 let mut batch = Fragment::default();
-                for image in paste.load().map_err(|e| attachment_error(&e))? {
+                for image in paste.load().map_err(attachment_error)? {
                     batch.push(Item::Image(image));
                 }
                 Ok(batch)
@@ -212,19 +217,22 @@ mod tests {
 
     #[test]
     fn image_warnings_stay_localizable_and_keep_unknown_diagnostics() {
-        for (error, key) in [
-            (images::COUNT_LIMIT, Key::ImageCountLimit),
-            (images::SIZE_LIMIT, Key::ImageSizeLimit),
-            (images::TOTAL_LIMIT, Key::ImageTotalLimit),
-            (images::DIMENSION_LIMIT, Key::ImageDimensions),
-            (images::UNSUPPORTED_FORMAT, Key::ImageFormat),
-            (images::ANIMATED_PNG, Key::ImageFormat),
+        use oven_errors::{Code, Report};
+        for (code, key) in [
+            (Code::ImageCountLimit, Key::ImageCountLimit),
+            (Code::ImageSizeLimit, Key::ImageSizeLimit),
+            (Code::ImageTotalLimit, Key::ImageTotalLimit),
+            (Code::ImageDimensions, Key::ImageDimensions),
+            (Code::ImageFormat, Key::ImageFormat),
         ] {
-            assert_eq!(attachment_error(error), Caption::Local(key));
+            assert_eq!(
+                attachment_error(Report::new(code, "changed")),
+                Caption::Local(key)
+            );
         }
         let diagnostic = "file.png: permission denied";
         assert_eq!(
-            attachment_error(diagnostic),
+            attachment_error(Report::new(Code::AttachmentFailed, diagnostic)),
             Caption::Diagnostic(Key::AttachmentFailed, diagnostic.into())
         );
     }
