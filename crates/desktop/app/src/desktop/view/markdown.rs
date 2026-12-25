@@ -15,6 +15,7 @@ pub(super) type Styles = Vec<(Range<usize>, HighlightStyle)>;
 
 #[derive(Default)]
 pub(super) struct RichText {
+    pub streaming: bool,
     pub text: String,
     pub styles: Styles,
     pub files: Vec<(Range<usize>, PathBuf)>,

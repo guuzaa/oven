@@ -5,14 +5,17 @@ use crate::{
     model::{Block, BlockKind, Frame, Page},
 };
 use gpui::ListState;
+use oven_app::AppPhase;
 pub(in crate::desktop) use slices::RenderSlice;
 use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::desktop) enum Item {
     Block(usize),
+    Folded(usize),
     Slice(usize, RenderSlice),
     Compacting,
+    Waiting,
     Summary {
         first: usize,
         duration_ms: Option<u64>,
@@ -107,28 +110,9 @@ impl Activity {
             self.collapsed.insert(index);
         }
         let top = list.logical_scroll_top();
-        self.refresh(rows, list);
-        let start = rows[..index]
-            .iter()
-            .rposition(|row| row.kind == BlockKind::User)
-            .unwrap_or_default();
-        let first = self
-            .items
-            .iter()
-            .position(|item| {
-                let i = item.raw();
-                (start..=index).contains(&i)
-                    && rows[i].in_answer(&rows[index], i == index)
-                    && matches!(item, Item::Block(_) | Item::Slice(..))
-            })
-            .unwrap();
-        let end = self
-            .items
-            .iter()
-            .rposition(|item| item.raw() == index)
-            .unwrap()
-            + 1;
-        list.remeasure_items(first..end);
+        // A folded row replaces the entire answer, including its final block.
+        // The first replacement is also the scroll anchor in either direction.
+        let first = self.refresh(rows, list);
         if top.item_ix >= first || list.is_following_tail() {
             list.scroll_to(gpui::ListOffset {
                 item_ix: first,
@@ -223,7 +207,8 @@ impl Activity {
                     && self.collapsed.contains(&(start + last))
                     && turn[i].in_answer(&turn[last], i == last)
                 {
-                    self.items.extend((i == last).then_some(Item::Block(index)));
+                    self.items
+                        .extend((i == last).then_some(Item::Folded(index)));
                     continue;
                 }
                 if slices::candidate(&turn[i]) {
@@ -262,13 +247,13 @@ impl Activity {
         self.refresh(rows, list);
     }
 
-    fn refresh(&mut self, rows: &[Arc<Block>], list: &ListState) {
+    fn refresh(&mut self, rows: &[Arc<Block>], list: &ListState) -> usize {
         let old = std::mem::take(&mut self.items);
         self.rebuild(rows);
-        Self::splice_changed(list, 0, &old, &self.items);
+        Self::splice_changed(list, 0, &old, &self.items)
     }
 
-    fn splice_changed(list: &ListState, base: usize, old: &[Item], new: &[Item]) {
+    fn splice_changed(list: &ListState, base: usize, old: &[Item], new: &[Item]) -> usize {
         let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
         let suffix = old[prefix..]
             .iter()
@@ -280,6 +265,7 @@ impl Activity {
             base + prefix..base + old.len() - suffix,
             new.len() - prefix - suffix,
         );
+        base + prefix
     }
 
     pub fn len(&self) -> usize {
@@ -375,7 +361,7 @@ impl Activity {
             .chain(slices.iter().filter_map(move |item| match item {
                 Item::Slice(_, slice) => Some(*slice),
                 Item::Block(_) => Some(whole),
-                Item::Summary { .. } | Item::Compacting => None,
+                Item::Folded(_) | Item::Summary { .. } | Item::Compacting | Item::Waiting => None,
             }))
     }
 
@@ -391,6 +377,24 @@ impl Activity {
         self.update_live(f, 0, None);
         Self::splice_changed(list, self.items.len(), &old, &self.live);
         self.revision += 1;
+    }
+
+    fn status(f: &Frame) -> Option<Item> {
+        if matches!(f.levels.phase, AppPhase::Compacting { .. }) {
+            return Some(Item::Compacting);
+        }
+        let waiting = match f.levels.phase {
+            AppPhase::Idle => f.awaiting_turn,
+            AppPhase::Preparing | AppPhase::Running { .. } => true,
+            _ => false,
+        };
+        (waiting
+            && f.pending.is_none()
+            && f.live
+                .last()
+                .or_else(|| f.history.blocks.last())
+                .is_some_and(|row| row.kind == BlockKind::User))
+        .then_some(Item::Waiting)
     }
 
     fn update_live(&mut self, f: &Frame, shared: usize, previous: Option<&Block>) -> usize {
@@ -443,9 +447,7 @@ impl Activity {
                 }
             }
         }
-        if matches!(f.levels.phase, oven_app::AppPhase::Compacting { .. }) {
-            self.live.push(Item::Compacting);
-        }
+        self.live.extend(Self::status(f));
         preserved
     }
 
@@ -501,9 +503,7 @@ impl Activity {
         };
         let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
             let shared = shared_prefix(&previous.live, &f.live);
-            // Compaction can start and finish without changing any message.
-            let phase_changed = matches!(f.levels.phase, oven_app::AppPhase::Compacting { .. })
-                != matches!(previous.levels.phase, oven_app::AppPhase::Compacting { .. });
+            let phase_changed = Self::status(f) != Self::status(previous);
             if !phase_changed && shared == f.live.len() && shared == previous.live.len() {
                 return None;
             }
@@ -577,9 +577,12 @@ impl Activity {
 impl Item {
     fn raw(&self) -> usize {
         match *self {
-            Self::Block(i) | Self::Slice(i, _) | Self::Summary { first: i, .. } => i,
+            Self::Block(i)
+            | Self::Folded(i)
+            | Self::Slice(i, _)
+            | Self::Summary { first: i, .. } => i,
             // Transient status follows every real row and belongs to no message.
-            Self::Compacting => usize::MAX,
+            Self::Compacting | Self::Waiting => usize::MAX,
         }
     }
 }

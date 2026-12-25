@@ -2752,6 +2752,34 @@ async fn rejected_edit_keeps_the_entire_conversation_and_saved_file() {
 }
 
 #[tokio::test]
+async fn failed_grep_can_retry_inside_workspace_and_finish_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tmp.path().parent().unwrap().join("Reader.zig");
+    std::fs::write(tmp.path().join("local.zig"), "needle").unwrap();
+    let mock = MockProvider::new(vec![
+        tool_response(
+            "outside",
+            "grep",
+            serde_json::json!({"path":outside,"pattern":"needle"}),
+        ),
+        tool_response(
+            "inside",
+            "grep",
+            serde_json::json!({"path":"local.zig","pattern":"needle"}),
+        ),
+        text_response("found locally"),
+    ]);
+    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(mock)).await;
+    assert_eq!(app.prompt("find needle").await.unwrap(), "found locally");
+    assert!(has_text(&app, |s| s
+        .starts_with("Tool grep failed: path escapes root")
+        && s.contains("relative path")));
+    assert!(has_text(&app, |s| s.contains("local.zig:1:needle")));
+    assert_replayable(&history(&app));
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn committed_tool_steps_survive_a_later_provider_failure() {
     for editing in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
@@ -7361,7 +7389,7 @@ oven.on("before_finish",async function(ctx) {
         assert!(second.contains("characters=2"), "{second}");
         assert!(second.contains("denied_by_plugin"));
         assert!(
-            second.contains("count: count: invalid type for text"),
+            second.contains("Tool count failed: invalid type for text"),
             "{second}"
         );
         assert!(!second.contains("temporary_1"));

@@ -94,16 +94,74 @@ async fn spawn_app(app: &AppBuilder, provider: Box<dyn Provider>) -> crate::App 
     )
 }
 
-#[tokio::test]
-async fn non_object_arguments_never_reach_the_server() {
+fn tool_context() -> TurnContext {
     use oven_agent::{CancellationToken, Selection};
     use oven_llm::ModelId;
     use oven_proto::{AgentMode, TurnId};
-    let cx = TurnContext::new(
+    TurnContext::new(
         TurnId::next(),
         CancellationToken::new(),
         Selection::new(AgentMode::Agent, ModelId::from("test"), None),
+    )
+}
+
+struct SilentCaller;
+
+#[async_trait]
+impl McpCaller for SilentCaller {
+    async fn call_tool(&self, _: CallToolRequestParams) -> Result<CallToolResult, String> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_server_times_out_only_its_call() {
+    let cx = tool_context();
+    let tool = McpTool::new(
+        "local",
+        "echo",
+        "",
+        Arc::new(serde_json::json!({})),
+        Arc::new(SilentCaller),
     );
+    let start = tokio::time::Instant::now();
+    let error = tokio::time::timeout(
+        CALL_TIMEOUT + Duration::from_secs(1),
+        tool.run(&serde_json::json!({}), &cx),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(error.message.contains("timed out"), "{error}");
+    assert!(start.elapsed() >= CALL_TIMEOUT);
+    assert!(!cx.cancellation.is_cancelled());
+}
+
+#[tokio::test]
+async fn remote_error_is_a_failed_tool_result() {
+    let mut caller = MockCaller::new();
+    caller.expect_call_tool().times(1).returning(|_| {
+        Ok(CallToolResult::error(vec![ContentBlock::text(
+            "unavailable",
+        )]))
+    });
+    let tool = McpTool::new(
+        "local",
+        "echo",
+        "",
+        Arc::new(serde_json::json!({})),
+        Arc::new(caller),
+    );
+    let error = tool
+        .run(&serde_json::json!({}), &tool_context())
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("unavailable"));
+}
+
+#[tokio::test]
+async fn non_object_arguments_never_reach_the_server() {
+    let cx = tool_context();
     let tool = McpTool::new(
         "local",
         "echo",

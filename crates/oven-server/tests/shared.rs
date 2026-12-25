@@ -916,6 +916,8 @@ async fn background_schedule(root: &std::path::Path) {
         .await
         .unwrap();
     assert!(!app.is_read_only());
+    // The question may arrive after the initial snapshot. Start the remote update stream.
+    let _events = app.subscribe();
     app.watch_state()
         .wait_for(|s| s.pending_request.is_some())
         .await

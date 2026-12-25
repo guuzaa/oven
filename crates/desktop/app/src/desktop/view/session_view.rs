@@ -465,13 +465,22 @@ fn loading_history(c: &Session, index: usize, style: TranscriptContext) -> AnyEl
         .into_any_element()
 }
 
-fn compacting(index: usize, style: TranscriptContext) -> AnyElement {
+fn status(index: usize, style: TranscriptContext, waiting: bool) -> AnyElement {
     let t = style.theme;
-    let label = style.lang.get(Key::Compacting);
+    let (id, key) = if waiting {
+        ("waiting-for-reply", Key::Activity)
+    } else {
+        ("compacting", Key::Compacting)
+    };
+    let label = style.lang.get(key);
     transcript::activity_preview()
-        .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)))
-        .id("compacting")
-        .debug_selector(|| "compacting".into())
+        .when_else(
+            waiting,
+            |b| b.child(hover_toggle::cycle(t.muted, 1.)),
+            |b| b.child(div().size(px(6.)).rounded_full().bg(rgb(t.accent))),
+        )
+        .id(id)
+        .debug_selector(move || id.into())
         .role(Role::Status)
         .aria_label(label)
         .text_size(px(ui::LABEL))
@@ -492,8 +501,8 @@ fn transcript_item(
     let t = style.theme;
     let item = c.activity.item(index);
     match item {
-        Item::Compacting => compacting(index, style),
-        Item::Block(raw) | Item::Slice(raw, _) => {
+        Item::Compacting | Item::Waiting => status(index, style, item == Item::Waiting),
+        Item::Block(raw) | Item::Folded(raw) | Item::Slice(raw, _) => {
             let Some(row) = Activity::block(&c.frame, raw) else {
                 return div().into_any_element();
             };
@@ -523,7 +532,14 @@ fn transcript_item(
             let target = view.clone();
             let clear = view.clone();
             let content = div()
-                .id(("reply-slice", index))
+                .id((
+                    if matches!(item, Item::Folded(_)) {
+                        "reply-preview"
+                    } else {
+                        "reply-slice"
+                    },
+                    index,
+                ))
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = clear.update(cx, |app, cx| {
                         if let Some(session) = style.current(app)

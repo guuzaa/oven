@@ -196,7 +196,7 @@ impl RenderOnce for HoverMenu {
     }
 }
 
-fn cycle(color: u32, opacity: f32) -> impl IntoElement {
+pub(super) fn cycle(color: u32, opacity: f32) -> impl IntoElement {
     const ICONS: [(Icon, &str); 4] = [
         (Icon::Layers, "process-layers"),
         (Icon::Search, "process-search"),

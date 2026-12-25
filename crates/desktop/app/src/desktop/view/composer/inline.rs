@@ -342,6 +342,7 @@ impl Desktop {
         ui::backdrop(0x00000066)
             .id("text-preview")
             .debug_selector(|| "text-preview".into())
+            .flex()
             .items_center()
             .justify_center()
             .on_click(cx.listener(|s, _, _, cx| {
@@ -351,6 +352,8 @@ impl Desktop {
             .child(
                 column()
                     .id("preview-body")
+                    .debug_selector(|| "preview-body".into())
+                    .shadow_lg()
                     .occlude()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .max_w(px(640.))

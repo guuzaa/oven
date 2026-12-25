@@ -4,12 +4,13 @@
 //! are the loop policy that keeps stepping until the provider stops asking
 //! for tools.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Instant;
 
-use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use oven_llm::{ContentBlock, ContextBreakdown, Message, Response, StopReason, Usage};
+use futures::{FutureExt, StreamExt};
+use oven_llm::{ContentBlock, ContextBreakdown, Message, Response, StopReason, ToolUse, Usage};
 
 use super::Agent;
 use super::notify::{MAX_TOOL_OUTPUT_BYTES, call_duration, truncate};
@@ -29,6 +30,7 @@ use oven_proto::{AGENT_TARGET, AgentError, Code, MAX_ITERS_EXCEEDED};
 use oven_proto::{AgentEvent, CallOutcome, ToolEvent, ToolResult, TurnEvent};
 use oven_proto::{ApprovalDecision, LoopLimitDecision};
 
+const TOOL_PANIC: &str = "internal tool error";
 /// Prefix of the tool error returned when a call's arguments are not JSON.
 pub(super) const INVALID_JSON_ARGUMENTS: &str = "invalid JSON arguments";
 /// The reply was cut off by the model's output token limit.
@@ -258,55 +260,72 @@ impl Agent {
         response
             .tool_calls()
             .map(|call| {
-                let mut name = call.name().to_owned();
-                let mut input = call.input().clone();
-                let resolved = call
-                    .arguments()
-                    .map_err(|_| INVALID_JSON_ARGUMENTS.to_string())
-                    .and_then(|_| self.resolve_discovery(&mut name, &mut input, options));
-                let argument_error = resolved.as_ref().err().cloned();
-                let tool = resolved.ok().and_then(|gateway| {
-                    gateway.or_else(|| {
-                        self.tools
-                            .iter()
-                            .find(|t| t.name() == name && self.visible(t.as_ref(), options))
-                            .cloned()
-                    })
-                });
-                let suggestion = if tool.is_none() && argument_error.is_none() {
-                    suggest(
-                        &name,
-                        self.tools
-                            .iter()
-                            .filter(|t| self.visible(t.as_ref(), options))
-                            .map(|t| t.name()),
-                    )
-                } else {
-                    None
-                };
-                let caps = tool.as_ref().map(|tool| tool.caps());
-                let todos = tool
-                    .as_ref()
-                    .and_then(|tool| tool.effect(&input))
-                    .map(|effect| match effect {
-                        ToolEffect::Todos(list) => list,
-                    });
-                PlannedCall {
-                    id: call.id().to_string(),
-                    call_id: ToolCallId::next(),
-                    view: tool
-                        .as_ref()
-                        .map_or_else(|| ToolView::named(&name), |tool| tool.view(&input)),
-                    name,
-                    input,
-                    todos,
-                    exclusive: caps.is_some_and(|caps| caps.exclusive),
-                    argument_error,
-                    suggestion: suggestion.map(str::to_string),
-                    tool,
-                }
+                catch_unwind(AssertUnwindSafe(|| self.plan_call(call, options))).unwrap_or_else(
+                    |_| PlannedCall {
+                        id: call.id().to_string(),
+                        call_id: ToolCallId::next(),
+                        name: call.name().to_owned(),
+                        input: serde_json::Value::Null,
+                        view: ToolView::named(call.name()),
+                        todos: None,
+                        exclusive: false,
+                        argument_error: Some(tool_panic(call.name(), "plan")),
+                        suggestion: None,
+                        tool: None,
+                    },
+                )
             })
             .collect()
+    }
+
+    fn plan_call(&self, call: &ToolUse, options: &crate::StepOptions) -> PlannedCall {
+        let mut name = call.name().to_owned();
+        let mut input = call.input().clone();
+        let resolved = call
+            .arguments()
+            .map_err(|_| INVALID_JSON_ARGUMENTS.to_string())
+            .and_then(|_| self.resolve_discovery(&mut name, &mut input, options));
+        let argument_error = resolved.as_ref().err().cloned();
+        let tool = resolved.ok().and_then(|gateway| {
+            gateway.or_else(|| {
+                self.tools
+                    .iter()
+                    .find(|t| t.name() == name && self.visible(t.as_ref(), options))
+                    .cloned()
+            })
+        });
+        let suggestion = if tool.is_none() && argument_error.is_none() {
+            suggest(
+                &name,
+                self.tools
+                    .iter()
+                    .filter(|t| self.visible(t.as_ref(), options))
+                    .map(|t| t.name()),
+            )
+        } else {
+            None
+        };
+        let caps = tool.as_ref().map(|tool| tool.caps());
+        let todos = tool
+            .as_ref()
+            .and_then(|tool| tool.effect(&input))
+            .map(|effect| match effect {
+                ToolEffect::Todos(list) => list,
+            });
+        PlannedCall {
+            id: call.id().to_string(),
+            call_id: ToolCallId::next(),
+            view: tool
+                .as_ref()
+                .map_or_else(|| ToolView::named(&name), |tool| tool.view(&input)),
+            name,
+            input,
+            todos,
+            exclusive: caps.is_some_and(|caps| caps.exclusive),
+            argument_error,
+            suggestion: suggestion.map(str::to_string),
+            tool,
+        }
     }
 
     /// Writes what each call left behind, in the order the model asked for it:
@@ -594,13 +613,46 @@ enum Gate {
     Refused(ToolResult),
 }
 
+fn tool_panic(name: &str, stage: &str) -> String {
+    tracing::error!(target: AGENT_TARGET, tool = name, stage, "tool panicked");
+    format!("{TOOL_PANIC} in {name} during {stage}")
+}
+
+fn failed(error: String) -> ToolResult {
+    ToolResult::Failed {
+        output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
+        error,
+    }
+}
+
 /// Runs a tool and says when it started, so the time it is credited with is
 /// the time it worked, not the time it waited for its turn.
 async fn run_tool(
+    name: &str,
     tool: &Arc<dyn Tool>,
     input: &serde_json::Value,
     cx: &mut TurnContext,
     approved: bool,
+) -> (ToolResult, Option<String>, u64) {
+    let started = Instant::now();
+    AssertUnwindSafe(execute_tool(tool, input, cx, approved, started))
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| {
+            (
+                failed(tool_panic(name, "execution")),
+                None,
+                call_duration(started),
+            )
+        })
+}
+
+async fn execute_tool(
+    tool: &Arc<dyn Tool>,
+    input: &serde_json::Value,
+    cx: &mut TurnContext,
+    approved: bool,
+    started: Instant,
 ) -> (ToolResult, Option<String>, u64) {
     // An earlier approval or an exclusive tool can delay this call. Recheck
     // after acquiring its execution slot, before any side effects.
@@ -634,9 +686,13 @@ async fn run_tool(
             0,
         );
     }
-    let started = Instant::now();
     cx.rejection = tool.approval_at_host().then(Default::default);
-    let (result, detail) = match tool.run(input, cx).await {
+    let outcome = cx
+        .cancellation
+        .run_until_cancelled(tool.run(input, cx))
+        .await
+        .unwrap_or_else(|| Err(AgentError::cancelled()));
+    let (result, detail) = match outcome {
         Ok(ToolOutcome { output, detail }) => (
             ToolResult::Success {
                 output: truncate(output, MAX_TOOL_OUTPUT_BYTES),
@@ -649,13 +705,23 @@ async fn run_tool(
             },
             None,
         ),
-        Err(error) => (
-            ToolResult::Failed {
-                error: error.to_string(),
-                output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
-            },
-            None,
-        ),
+        Err(error) => {
+            let name = tool.name();
+            let reason = error
+                .message
+                .trim_start_matches(format!("{name}: ").as_str());
+            let output = truncate(
+                format!("Tool {name} failed: {reason}"),
+                MAX_TOOL_OUTPUT_BYTES,
+            );
+            (
+                ToolResult::Failed {
+                    error: error.message,
+                    output: Some(output),
+                },
+                None,
+            )
+        }
     };
     (result, detail, call_duration(started))
 }
@@ -685,67 +751,78 @@ impl CallRecord {
 async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Gate>, AgentError> {
     let mut gates = Vec::with_capacity(planned.len());
     for call in planned {
-        if let Some(error) = call.argument_error.clone() {
-            tracing::warn!(target: AGENT_TARGET, tool = %call.name, %error, "tool call rejected before dispatch");
-            gates.push(Gate::Refused(ToolResult::Failed {
-                output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
-                error,
-            }));
-            continue;
+        let gate = AssertUnwindSafe(gate_call(call, ctx))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|_| Gate::Refused(failed(tool_panic(&call.name, "approval"))));
+        if ctx.cancellation.is_cancelled() {
+            return Err(AgentError::cancelled());
         }
-        // A gate that runs carries the tool it runs, so no later stage has to
-        // go looking for one again — and an unmounted tool cannot run.
-        let Some(tool) = call.tool.clone() else {
-            let reason = match &call.suggestion {
-                Some(suggestion) => {
-                    format!("unknown tool: {}. Did you mean {}?", call.name, suggestion)
-                }
-                None => format!("unknown tool: {}", call.name),
-            };
-            gates.push(Gate::Refused(ToolResult::Rejected { reason }));
-            continue;
-        };
-        if let Some(hooks) = &ctx.hooks
-            && let Err(reason) = hooks.before_tool(ctx, &call.name, &call.input).await
-        {
-            gates.push(Gate::Refused(ToolResult::Rejected { reason }));
-            continue;
-        }
-        let gate = match ctx.mode().tool_access(tool.caps().permission) {
-            ToolAccess::Hidden => Gate::Refused(ToolResult::Rejected {
-                reason: format!("tool '{}' is unavailable in Ask mode", call.name),
-            }),
-            ToolAccess::RequiresApproval if tool.approval_at_host() => Gate::Run {
-                tool,
-                approved: false,
-            },
-            ToolAccess::RequiresApproval => {
-                match ctx
-                    .approve(
-                        call.call_id,
-                        call.name.clone(),
-                        tool.request_view(&call.input),
-                    )
-                    .await
-                {
-                    Some(ApprovalDecision::Approved) => Gate::Run {
-                        tool,
-                        approved: true,
-                    },
-                    Some(ApprovalDecision::Rejected) => Gate::Refused(ToolResult::Rejected {
-                        reason: TurnContext::DECLINED.into(),
-                    }),
-                    None => return Err(AgentError::cancelled()),
-                }
-            }
-            ToolAccess::Allowed => Gate::Run {
-                tool,
-                approved: false,
-            },
-        };
         gates.push(gate);
     }
     Ok(gates)
+}
+
+async fn gate_call(call: &PlannedCall, ctx: &TurnContext) -> Gate {
+    if let Some(error) = &call.argument_error {
+        tracing::warn!(target: AGENT_TARGET, tool = %call.name, %error, "tool call rejected before dispatch");
+        return Gate::Refused(failed(error.clone()));
+    }
+    let Some(tool) = call.tool.clone() else {
+        let reason = match &call.suggestion {
+            Some(suggestion) => {
+                format!("unknown tool: {}. Did you mean {}?", call.name, suggestion)
+            }
+            None => format!("unknown tool: {}", call.name),
+        };
+        return Gate::Refused(ToolResult::Rejected { reason });
+    };
+    if let Some(hooks) = &ctx.hooks {
+        let hook = ctx.for_tool(call.call_id);
+        let decision = hook
+            .cancellation
+            .run_until_cancelled(hooks.before_tool(&hook, &call.name, &call.input))
+            .await;
+        match decision {
+            Some(Ok(())) if !hook.cancellation.is_cancelled() => {}
+            Some(Err(reason)) => return Gate::Refused(ToolResult::Rejected { reason }),
+            _ => {
+                return Gate::Refused(ToolResult::Rejected {
+                    reason: "tool approval cancelled".into(),
+                });
+            }
+        }
+    }
+    match ctx.mode().tool_access(tool.caps().permission) {
+        ToolAccess::Hidden => Gate::Refused(ToolResult::Rejected {
+            reason: format!("tool '{}' is unavailable in Ask mode", call.name),
+        }),
+        ToolAccess::RequiresApproval if !tool.approval_at_host() => {
+            match ctx
+                .approve(
+                    call.call_id,
+                    call.name.clone(),
+                    tool.request_view(&call.input),
+                )
+                .await
+            {
+                Some(ApprovalDecision::Approved) => Gate::Run {
+                    tool,
+                    approved: true,
+                },
+                Some(ApprovalDecision::Rejected) => Gate::Refused(ToolResult::Rejected {
+                    reason: TurnContext::DECLINED.into(),
+                }),
+                None => Gate::Refused(ToolResult::Rejected {
+                    reason: "tool execution was not performed: approval unavailable".into(),
+                }),
+            }
+        }
+        ToolAccess::RequiresApproval | ToolAccess::Allowed => Gate::Run {
+            tool,
+            approved: false,
+        },
+    }
 }
 
 /// Runs everything the gates allowed. `Started` is reported for all of them
@@ -791,17 +868,16 @@ async fn run_calls(
             }
             Gate::Run { tool, approved } => {
                 let input = &call.input;
-                let mut cx = ctx.clone();
-                cx.call_id = Some(call.call_id);
+                let mut cx = ctx.for_tool(call.call_id);
                 let exclusive = call.exclusive;
                 let lock = Arc::clone(&lock);
                 running.push(async move {
                     let outcome = if exclusive {
                         let _guard = lock.write().await;
-                        run_tool(&tool, input, &mut cx, approved).await
+                        run_tool(&call.name, &tool, input, &mut cx, approved).await
                     } else {
                         let _guard = lock.read().await;
-                        run_tool(&tool, input, &mut cx, approved).await
+                        run_tool(&call.name, &tool, input, &mut cx, approved).await
                     };
                     (index, outcome)
                 });
@@ -848,7 +924,7 @@ impl TurnContext {
         input: &serde_json::Value,
     ) -> Result<String, String> {
         let (tool, mut ctx) = self.gate_read(name, input).await?;
-        let (result, _, _) = run_tool(tool, input, &mut ctx, false).await;
+        let (result, _, _) = run_tool(name, tool, input, &mut ctx, false).await;
         match result {
             ToolResult::Success { output } => Ok(output),
             other => Err(other.output().to_owned()),
@@ -871,8 +947,7 @@ impl TurnContext {
         {
             return Err(format!("unavailable plugin read: {name}"));
         }
-        let mut ctx = self.clone();
-        ctx.call_id = Some(ToolCallId::next());
+        let mut ctx = self.for_tool(ToolCallId::next());
         ctx.check_operation(name, oven_proto::ToolPermission::Read)?;
         if let Some(hooks) = &ctx.hooks {
             hooks.before_tool(&ctx, name, input).await?;
@@ -900,9 +975,8 @@ impl TurnContext {
         {
             return Err("expected a nonexclusive read tool and object arguments".into());
         }
-        let mut ctx = self.clone();
+        let mut ctx = self.for_tool(ToolCallId::next());
         ctx.refresh().map_err(|e| e.to_string())?;
-        ctx.call_id = Some(ToolCallId::next());
         if let Some(hooks) = &ctx.hooks {
             hooks.before_tool(&ctx, name, input).await?;
         }

@@ -227,6 +227,15 @@ impl TurnContext {
         }
     }
 
+    // Parent cancellation reaches every call. A tool can only cancel its own work.
+    pub(crate) fn for_tool(&self, call_id: ToolCallId) -> Self {
+        Self {
+            call_id: Some(call_id),
+            cancellation: self.cancellation.child_token(),
+            ..self.clone()
+        }
+    }
+
     pub fn with_policy(mut self, policy: RunPolicy) -> Self {
         self.policy = policy;
         self

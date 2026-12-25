@@ -29,6 +29,7 @@ use super::registry::McpRegistry;
 use crate::core::config::McpServerConfig;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_TOOL_NAME: usize = 64;
 
 /// One `tools/call` on a connected MCP server.
@@ -379,6 +380,10 @@ impl Tool for McpTool {
             biased;
             () = cx.cancellation.cancelled() => return Err(AgentError::cancelled()),
             res = self.caller.call_tool(request) => res,
+            () = tokio::time::sleep(CALL_TIMEOUT) => Err(format!(
+                "timed out after {}s. Remote completion is unknown. Check before retrying.",
+                CALL_TIMEOUT.as_secs()
+            )),
         };
         let result = result.map_err(|e| {
             AgentError::from(format!(
@@ -386,7 +391,11 @@ impl Tool for McpTool {
                 self.server_id, self.remote_name, e
             ))
         })?;
-        Ok(format_result(&result).into())
+        let text = format_result(&result);
+        if result.is_error == Some(true) {
+            return Err(AgentError::from(text));
+        }
+        Ok(text.into())
     }
 }
 

@@ -13,7 +13,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub enum PathError {
     #[error("missing path argument")]
     MissingPath,
-    #[error("path escapes root: {path}")]
+    #[error("path escapes root: {path}. Use a relative path inside the workspace.")]
     EscapesRoot { path: String },
 }
 

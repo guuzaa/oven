@@ -837,6 +837,141 @@ fn calls_response(calls: &[(&str, &str)]) -> Response {
     }
 }
 
+struct FaultyTool(&'static str);
+
+#[async_trait]
+impl Tool for FaultyTool {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn description(&self) -> &str {
+        "fault injection"
+    }
+
+    fn schema(&self) -> Arc<serde_json::Value> {
+        Arc::new(json!({"type":"object"}))
+    }
+
+    fn caps(&self) -> ToolCaps {
+        ToolCaps {
+            permission: if matches!(self.0, "bash" | "bad_approval") {
+                ToolPermission::Execute
+            } else {
+                ToolPermission::Read
+            },
+            ..Default::default()
+        }
+    }
+
+    fn request_view(&self, input: &serde_json::Value) -> oven_proto::ToolView {
+        assert_ne!(self.0, "bad_approval");
+        self.view(input)
+    }
+
+    fn view(&self, _: &serde_json::Value) -> oven_proto::ToolView {
+        assert_ne!(self.0, "bad_view");
+        oven_proto::ToolView::named(self.0)
+    }
+
+    async fn run(
+        &self,
+        _: &serde_json::Value,
+        cx: &TurnContext,
+    ) -> Result<ToolOutcome, AgentError> {
+        tokio::task::yield_now().await;
+        match self.0 {
+            "cancel_self" => {
+                cx.cancellation.cancel();
+                Err(AgentError::cancelled())
+            }
+            "cancel_pending" => {
+                cx.cancellation.cancel();
+                std::future::pending().await
+            }
+            "bad_run" => panic!("internal detail"),
+            _ => Ok("unexpected execution".into()),
+        }
+    }
+}
+
+async fn check_tool_isolation(fault: &'static str) {
+    let (mock, seen) = CaptureRequests::new(vec![
+        calls_response(&[("bad", fault), ("good", "sibling")]),
+        text_response("recovered"),
+    ]);
+    let mut agent = Agent::new(
+        router_with(Box::new(mock)),
+        vec![
+            Arc::new(FaultyTool(fault)),
+            Arc::new(StubTool::new("sibling", "ok")),
+        ],
+    );
+    agent.set_mode(AgentMode::Ask);
+    let (requests, receiver) = tokio::sync::mpsc::unbounded_channel();
+    drop(receiver);
+    let ctx = turn_ctx(&agent).with_requests(Arc::new(requests));
+    let mut sink = VecEventSink::default();
+    let answer = agent.run("go", &ctx, &mut sink).await.unwrap();
+    assert_eq!(answer.text(), "recovered");
+    assert!(!ctx.cancellation.is_cancelled());
+    assert_valid_event_sequence(&sink.events);
+    assert_eq!(
+        sink.events
+            .iter()
+            .filter(|event| matches!(event, AgentEvent::Tool(ToolEvent::Finished { .. })))
+            .count(),
+        2
+    );
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let results: Vec<_> = requests[1]
+        .messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult {
+                tool_use_id,
+                is_error,
+                ..
+            } => Some((tool_use_id.as_str(), *is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results, [("bad", true), ("good", false)]);
+}
+
+#[tokio::test]
+async fn tool_isolation_closed_approval() {
+    check_tool_isolation("bash").await;
+}
+
+#[tokio::test]
+async fn tool_isolation_local_cancellation() {
+    check_tool_isolation("cancel_self").await;
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        check_tool_isolation("cancel_pending"),
+    )
+    .await
+    .expect("a cancelled tool must release its slot");
+}
+
+#[tokio::test]
+async fn tool_isolation_panicking_view() {
+    check_tool_isolation("bad_view").await;
+}
+
+#[tokio::test]
+async fn tool_isolation_panicking_approval() {
+    check_tool_isolation("bad_approval").await;
+}
+
+#[tokio::test]
+async fn tool_isolation_panicking_execution() {
+    check_tool_isolation("bad_run").await;
+}
+
 /// Finishes only once the other one has: whichever runs second lets the
 /// first one go.
 struct PairedTool {
@@ -2130,7 +2265,7 @@ async fn todo_write_error_leaves_sot_unchanged() {
         AgentEvent::Tool(ToolEvent::Finished {
             result: ToolResult::Failed { output: Some(output), .. },
             ..
-        }) if output.starts_with("error: agent error: todo_write:")
+        }) if output.starts_with("Tool todo_write failed:")
     )));
 }
 
