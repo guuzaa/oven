@@ -2,9 +2,50 @@ use super::{
     Context, Desktop, Div, FontWeight, Icon, Key, Panel, Session, Window, column, div, px,
     relative, rgb, ui,
 };
-use gpui::{SharedString, prelude::*};
+use crate::ui::input::Field;
+use gpui::{AvailableSpace, Entity, Pixels, SharedString, canvas, point, prelude::*, size};
 
 const COMMAND_WIDTH: f32 = 128.;
+const MENU_WIDTH: f32 = 420.;
+const CARET_GAP: f32 = 5.;
+const MENU_INSET: f32 = 6.;
+
+fn at_caret(draft: Entity<Field>, menu: Div, limit: Pixels) -> Div {
+    let overlay = canvas(
+        move |_, w, cx| {
+            let field = draft.read(cx);
+            let bounds = field.bounds();
+            let caret = field.caret_bounds()?;
+            if !bounds.contains(&caret.center()) {
+                return None;
+            }
+            let bounds = bounds.inset(px(MENU_INSET));
+            let above = caret.top() - bounds.top() - px(CARET_GAP);
+            let below = bounds.bottom() - caret.bottom() - px(CARET_GAP);
+            let height = limit.min(above.max(below));
+            if height < px(ui::CONTROL) {
+                return None;
+            }
+            let width = bounds.size.width.min(px(MENU_WIDTH));
+            let mut menu = menu.w(width).max_h(height).into_any_element();
+            let actual = menu.layout_as_root(size(width.into(), AvailableSpace::MaxContent), w, cx);
+            let x = caret.left().min(bounds.right() - width).max(bounds.left());
+            let y = if actual.height <= below {
+                caret.bottom() + px(CARET_GAP)
+            } else {
+                caret.top() - px(CARET_GAP) - actual.height
+            };
+            menu.prepaint_at(point(x, y), w, cx);
+            Some(menu)
+        },
+        |_, menu, w, cx| {
+            if let Some(mut menu) = menu {
+                menu.paint(w, cx);
+            }
+        },
+    );
+    div().absolute().inset_0().child(overlay.size_full())
+}
 
 impl Desktop {
     pub(super) fn suggestion_popup(
@@ -44,7 +85,6 @@ impl Desktop {
             .border_color(rgb(t.line))
             .rounded(px(ui::RADIUS))
             .shadow_sm()
-            .max_h(self.picker_height(w))
             .child(
                 rows.id(id)
                     .overflow_y_scroll()
@@ -53,6 +93,11 @@ impl Desktop {
             .when_some(keys, |menu, keys| {
                 menu.child(t.muted(self.t(keys)).flex_shrink_0().px_2().py_1())
             });
+        let limit = self.picker_height(w);
+        if c.composer.expanded {
+            return Some(at_caret(c.composer.draft.clone(), menu, limit));
+        }
+        let menu = menu.max_h(limit);
         let popup = div()
             .absolute()
             .bottom(Self::popup_bottom(c))

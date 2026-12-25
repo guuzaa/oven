@@ -143,7 +143,8 @@ impl Presentation {
                 Event::Start(Tag::BlockQuote(_)) => {
                     quote_depth += 1;
                     if fold {
-                        quote_marks(&mut marks, value, r.start, quote_depth);
+                        quote_marks(&mut marks, &mut result.styles, value, r.start, quote_depth);
+                        continue;
                     }
                     (Style::Quote, 0)
                 }
@@ -238,7 +239,13 @@ fn heading_marks(marks: &mut Vec<(Range<usize>, Mark)>, value: &str, start: usiz
 
 // A nested quote starts at its own '>' on the first line. Continuation
 // lines include all ancestor prefixes, and lazy continuations may omit them.
-fn quote_marks(marks: &mut Vec<(Range<usize>, Mark)>, value: &str, mut start: usize, depth: usize) {
+fn quote_marks(
+    marks: &mut Vec<(Range<usize>, Mark)>,
+    styles: &mut Vec<(Range<usize>, Style)>,
+    value: &str,
+    mut start: usize,
+    depth: usize,
+) {
     for (i, line) in value.split_inclusive('\n').enumerate() {
         let mut body = line.trim_start();
         for _ in 1..if i == 0 { 1 } else { depth } {
@@ -250,6 +257,12 @@ fn quote_marks(marks: &mut Vec<(Range<usize>, Mark)>, value: &str, mut start: us
         if body.starts_with('>') {
             let at = start + line.len() - body.len();
             marks.push((at..at + 1, Mark::Quote));
+            // A literal line break leaves the quote in the rich editor, even
+            // when CommonMark treats the unmarked line as a lazy continuation.
+            styles.push((
+                at..start + line.trim_end_matches(['\r', '\n']).len(),
+                Style::Quote,
+            ));
         }
         start += line.len();
     }

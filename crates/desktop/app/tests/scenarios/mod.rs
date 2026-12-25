@@ -9,6 +9,7 @@ use oven_app::AgentMode;
 use std::time::{Duration, Instant};
 
 mod branching;
+mod e2e;
 mod first_session;
 mod image_review;
 mod language;

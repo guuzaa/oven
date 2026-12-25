@@ -1,0 +1,413 @@
+use super::{Scenario, common, isolated};
+use crate::{model::BlockKind, ui::input::Field};
+use anyhow::{Result, ensure};
+use fixture::{Model, Script};
+use gpui::{TestAppContext, px};
+use std::fs;
+
+#[path = "../../../../../tests/e2e/fixture.rs"]
+mod fixture;
+
+macro_rules! scenario {
+    ($name:ident, $script:expr, $steps:expr) => {
+        #[gpui::test]
+        fn $name(cx: &mut TestAppContext) {
+            isolated(
+                cx,
+                module_path!(),
+                async |test| prepare(test, $script).await,
+                |run| drive(run, $steps),
+            );
+        }
+    };
+}
+
+include!("../../../../../tests/e2e/cases.rs");
+
+async fn prepare(test: &str, script: Script) -> Result<()> {
+    let home = common::test_home(".first-chat-test")?;
+    let project = home.path().join("project");
+    fs::create_dir(&project)?;
+    fs::write(project.join("README.md"), "# Project")?;
+    let model = Model::start(home.path(), script).await?;
+    let mut cmd = common::window(test, home.path(), &project)?;
+    common::launch(&mut cmd, home.path(), false).await?;
+    model.verify(home.path())
+}
+
+struct Composer<'a> {
+    run: &'a mut Scenario,
+    replies: usize,
+}
+
+fn drive(run: &mut Scenario, steps: impl FnOnce(&mut Composer) -> Result<()>) -> Result<()> {
+    run.app
+        .update(|_, cx| crate::desktop::commands::install(cx));
+    run.step("focus the composer", |desktop, w, cx| {
+        let session = desktop.sessions.get(&desktop.active?)?;
+        let draft = session.composer.draft.read(cx);
+        (session.idle() && draft.focus.is_focused(w) && draft.bounds().size.width > px(0.))
+            .then_some(())
+    })?;
+    steps(&mut Composer { run, replies: 0 })
+}
+
+impl Composer<'_> {
+    fn press(&mut self, keys: &str) {
+        self.run.app.simulate_keystrokes(keys);
+    }
+
+    fn input(&mut self, text: &str) -> Result<()> {
+        self.run.app.simulate_input(text);
+        self.expect_before_caret(text)
+    }
+
+    fn newline(&mut self) -> Result<()> {
+        self.press("shift-enter");
+        self.expect_before_caret("\n")
+    }
+
+    fn inspect<T>(&mut self, check: impl Fn(&Field) -> Result<T>) -> Result<T> {
+        self.run.step("inspect draft", |desktop, _, cx| {
+            let session = desktop.sessions.get(&desktop.active?)?;
+            Some(check(session.composer.draft.read(cx)))
+        })?
+    }
+
+    fn expect_before_caret(&mut self, text: &str) -> Result<()> {
+        self.inspect(|draft| {
+            ensure!(
+                draft
+                    .caret()
+                    .is_some_and(|i| draft.text[..i].ends_with(text)),
+                "expected {text:?} before caret, got {:?} at {:?}",
+                draft.text,
+                draft.selection()
+            );
+            Ok(())
+        })
+    }
+
+    fn expect_selection(&mut self, expected: &str) -> Result<()> {
+        self.inspect(|draft| {
+            let selected = &draft.text[draft.selection()];
+            ensure!(
+                selected == expected,
+                "expected selection {expected:?}, got {selected:?}"
+            );
+            Ok(())
+        })
+    }
+
+    fn expect_draft(&mut self, expected: &str) -> Result<()> {
+        self.inspect(|draft| {
+            ensure!(
+                draft.text == expected,
+                "expected draft {expected:?}, got {:?}",
+                draft.text
+            );
+            Ok(())
+        })
+    }
+
+    fn send(&mut self) -> Result<()> {
+        self.press("enter");
+        self.expect_draft("")
+    }
+
+    fn send_expect_busy(&mut self) -> Result<()> {
+        // A fast 503 can restore the draft before the next frame.
+        self.press("enter");
+        self.run.step("service busy", |desktop, _, _| {
+            let session = desktop.sessions.get(&desktop.active?)?;
+            let error = session.error()?;
+            assert_eq!(
+                error.render(desktop.lang),
+                desktop.lang.get(crate::i18n::Key::ServiceBusy)
+            );
+            session.idle().then_some(())
+        })
+    }
+
+    fn retry(&mut self, text: &str) -> Result<()> {
+        self.expect_draft(text)?;
+        self.send()
+    }
+
+    fn expect_compacted(&mut self, summary: &str) -> Result<()> {
+        self.run.step("automatic compaction", |desktop, _, _| {
+            let session = desktop.sessions.get(&desktop.active?)?;
+            if !session.idle() {
+                return None;
+            }
+            let archive = session.frame.levels.session.archive.as_ref()?;
+            assert_eq!(archive.segments, 1);
+            // The transcript may already include the preceding read-only page.
+            let row = session.frame.history.blocks.last()?;
+            assert!(
+                row.summary && row.body.contains(summary),
+                "expected summary, got {:?}",
+                row.body
+            );
+            Some(())
+        })?;
+        self.replies = 0;
+        Ok(())
+    }
+
+    fn expect_reply(&mut self, expected: &str) -> Result<()> {
+        self.replies += 1;
+        self.run
+            .step(&format!("wait for reply {expected:?}"), |desktop, _, _| {
+                let session = desktop.sessions.get(&desktop.active?)?;
+                assert!(
+                    session.error().is_none(),
+                    "reply failed: {:?}",
+                    session.error()
+                );
+                let rows = &session.frame.history.blocks;
+                if !session.idle() || rows.len() < 2 * self.replies {
+                    return None;
+                }
+                let last = rows.last()?;
+                assert_eq!(last.kind, BlockKind::Assistant);
+                assert_eq!(last.body, expected);
+                session
+                    .list
+                    .bounds_for_item(session.list.item_count().checked_sub(1)?)?;
+                Some(())
+            })
+    }
+}
+
+#[cfg(debug_assertions)]
+const PARAGRAPH: &str = "# 一级标题\n>引用内容\n\n正常文本";
+
+#[cfg(debug_assertions)]
+scenario!(
+    markdown_expanded,
+    &[Chat(PARAGRAPH, "Paragraph received")],
+    |ui| {
+        ui.click("expand-composer")?;
+        ui.input("# 一级标题")?;
+        ui.press("enter");
+        ui.input(">引用内容")?;
+        ui.press("enter");
+        ui.expect_draft("# 一级标题\n>引用内容\n>")?;
+        ui.press("enter");
+        ui.expect_draft("# 一级标题\n>引用内容\n")?;
+        ui.newline()?;
+        ui.input("正常文本")?;
+        ui.expect_draft(PARAGRAPH)?;
+        let h1 = ui.bounds("draft-0-Heading(H1)")?;
+        let quote = ui.bounds("draft-1-Quote")?;
+        let body = ui.bounds("draft-2-Paragraph")?;
+        ensure!(
+            h1.bottom() <= quote.top() && quote.bottom() <= body.top(),
+            "overlapping Markdown blocks"
+        );
+        ensure!(
+            h1.size.height > quote.size.height,
+            "heading lost its larger type"
+        );
+        ui.click("send")?;
+        ui.expect_draft("")?;
+        ui.expect_reply("Paragraph received")
+    }
+);
+
+#[cfg(debug_assertions)]
+impl Composer<'_> {
+    fn bounds(&mut self, selector: &'static str) -> Result<gpui::Bounds<gpui::Pixels>> {
+        self.run
+            .app
+            .debug_bounds(selector)
+            .ok_or_else(|| anyhow::anyhow!("missing {selector}"))
+    }
+
+    fn click(&mut self, selector: &'static str) -> Result<()> {
+        let bounds = self.bounds(selector)?;
+        self.run
+            .app
+            .simulate_click(bounds.center(), Default::default());
+        Ok(())
+    }
+
+    fn expect_popup_after_resize(&mut self, selector: &'static str) -> Result<()> {
+        use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
+
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            self.run.app.dispatch_action(ThemeChoice(appearance));
+            for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+                self.run.app.simulate_resize(size);
+                self.expect_popup(selector, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn expect_popup(&mut self, selector: &'static str, above: bool) -> Result<()> {
+        let (field, caret) = self.run.step("layout visible caret", |desktop, _, cx| {
+            let draft = desktop
+                .sessions
+                .get(&desktop.active?)?
+                .composer
+                .draft
+                .read(cx);
+            let field = draft.bounds();
+            let caret = draft.caret_bounds()?;
+            (field.size.height > px(200.) && field.contains(&caret.center()))
+                .then_some((field, caret))
+        })?;
+        let menu = self.bounds(selector)?;
+        let gap = if above {
+            caret.top() - menu.bottom()
+        } else {
+            menu.top() - caret.bottom()
+        };
+        ensure!(
+            (px(0.)..=px(10.)).contains(&gap)
+                && menu.is_contained_within(&field)
+                && menu.size.height > px(20.)
+                && menu.left() <= caret.left() + px(1.)
+                && menu.right() >= caret.left() - px(1.),
+            "{selector} misplaced: {menu:?}, caret {caret:?}, field {field:?}"
+        );
+        Ok(())
+    }
+}
+
+const BOLD: &str = "一二**三四**五六";
+
+scenario!(bold_suffix, &[Chat(BOLD, "Formatting received")], |ui| {
+    ui.input("一二三四")?;
+    ui.press("shift-left shift-left");
+    ui.expect_selection("三四")?;
+    ui.press("secondary-b");
+    ui.expect_draft("一二**三四**")?;
+    ui.expect_selection("三四")?;
+
+    ui.press("right");
+    ui.input("五六")?;
+    ui.expect_draft("一二**三四五六**")?;
+    ui.press("shift-left shift-left");
+    ui.expect_selection("五六")?;
+    ui.press("secondary-b");
+    ui.expect_draft(BOLD)?;
+    ui.expect_selection("五六")?;
+
+    ui.press("secondary-z");
+    ui.expect_draft("一二**三四五六**")?;
+    ui.press("secondary-shift-z");
+    ui.expect_draft(BOLD)?;
+    ui.send()?;
+    ui.expect_reply("Formatting received")
+});
+
+const SPLIT: &str = "**甲乙**丙丁**戊己**";
+const JOINED: &str = "**甲乙丙丁戊己**";
+
+scenario!(bold_middle, &[Chat(JOINED, "Selection received")], |ui| {
+    ui.input("甲乙丙丁戊己")?;
+    ui.press("shift-home secondary-b");
+    ui.expect_draft(JOINED)?;
+    ui.press("right left left shift-left shift-left");
+    ui.expect_selection("丙丁")?;
+    ui.press("secondary-b");
+    ui.expect_draft(SPLIT)?;
+    ui.expect_selection("丙丁")?;
+    ui.press("secondary-b");
+    ui.expect_draft(JOINED)?;
+    ui.expect_selection("丙丁")?;
+
+    ui.press("home shift-right shift-right secondary-b");
+    ui.expect_draft("甲乙**丙丁戊己**")?;
+    ui.expect_selection("甲乙")?;
+    ui.press("secondary-b");
+    ui.expect_draft(JOINED)?;
+    ui.press("end shift-left shift-left secondary-b");
+    ui.expect_draft("**甲乙丙丁**戊己")?;
+    ui.expect_selection("戊己")?;
+    ui.press("secondary-b");
+    ui.expect_draft(JOINED)?;
+    ui.send()?;
+    ui.expect_reply("Selection received")
+});
+
+#[cfg(debug_assertions)]
+scenario!(suggestions, &[Chat("Finished", "Confirmed")], |ui| {
+    ui.input("/")?;
+    ensure!(
+        ui.bounds("command-list")?.bottom() <= ui.bounds("composer")?.top(),
+        "compact command menu must stay above the card"
+    );
+    ui.press("escape backspace");
+    ui.click("expand-composer")?;
+    ui.input("/")?;
+    ui.expect_popup_after_resize("command-list")?;
+    ui.click("command-0")?;
+    ui.expect_draft("/plugins ")?;
+    ui.press("secondary-a backspace");
+
+    ui.input("# 标题")?;
+    ui.newline()?;
+    ui.input("参考 @READ")?;
+    ui.expect_popup_after_resize("mention-list")?;
+    ui.press("escape end");
+    for _ in 0..36 {
+        ui.press("shift-enter");
+    }
+    ui.input("@READ")?;
+    ui.run.step("README suggestion", |desktop, _, _| {
+        let mentions = &desktop.sessions.get(&desktop.active?)?.composer.mentions;
+        (mentions.matches.first()?.as_str() == "README.md").then_some(())
+    })?;
+    ui.expect_popup("mention-list", true)?;
+    ui.press("tab");
+    ui.inspect(|draft| {
+        ensure!(draft.items.len() == 1, "missing file chip");
+        Ok(())
+    })?;
+    ui.press("secondary-a backspace");
+    ui.input("Finished")?;
+    ui.press("secondary-enter");
+    ui.expect_reply("Confirmed")
+});
+
+#[cfg(debug_assertions)]
+const LONG_ANSWER: &str = "## Checklist\n\n- Build\n- Test\n- Verify\n- Review\n- Sign\n- Upload\n- Deploy\n- Monitor\n- Document\n- Close";
+
+#[cfg(debug_assertions)]
+scenario!(
+    fold_answer,
+    &[
+        Chat("Show steps", LONG_ANSWER),
+        Chat("Continue", "Checklist complete")
+    ],
+    |ui| {
+        ui.input("Show steps")?;
+        ui.send()?;
+        ui.expect_reply(LONG_ANSWER)?;
+        ui.input("Continue")?;
+        for _ in 0..12 {
+            for folded in [true, false] {
+                ui.click("fold-answer-1")?;
+                ensure!(
+                    ui.run.app.debug_bounds("folded-answer-1").is_some() == folded,
+                    "wrong answer preview state"
+                );
+                ui.run
+                    .step("check transcript after folding", |desktop, _, _| {
+                        let session = desktop.sessions.get(&desktop.active?)?;
+                        assert_eq!(session.activity.collapsed(1), folded);
+                        assert_eq!(session.list.item_count(), session.activity.len());
+                        assert_eq!(session.frame.history.blocks[1].body, LONG_ANSWER);
+                        Some(())
+                    })?;
+                ui.expect_draft("Continue")?;
+            }
+        }
+        ui.send()?;
+        ui.expect_reply("Checklist complete")
+    }
+);

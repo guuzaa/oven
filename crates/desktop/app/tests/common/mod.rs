@@ -16,13 +16,13 @@ mod process;
 use process::{check_recent, run};
 
 // The parent owns the directory across child exits, including app restarts.
-fn test_home(marker: &str) -> Result<TempDir> {
+pub(super) fn test_home(marker: &str) -> Result<TempDir> {
     let home = tempfile::tempdir()?;
     fs::write(home.path().join(marker), "")?;
     Ok(home)
 }
 
-fn window(test: &str, home: &Path, project: &Path) -> Result<Command> {
+pub(super) fn window(test: &str, home: &Path, project: &Path) -> Result<Command> {
     let mut cmd = Command::new(std::env::current_exe()?);
     cmd.current_dir(project)
         .args(["--exact", test, "--nocapture"])
@@ -50,7 +50,7 @@ pub fn receipt(restart: bool) -> &'static str {
 }
 
 // libtest exits successfully even when an exact filter matches zero tests.
-async fn launch(cmd: &mut Command, home: &Path, restart: bool) -> Result<()> {
+pub(super) async fn launch(cmd: &mut Command, home: &Path, restart: bool) -> Result<()> {
     if restart {
         cmd.env("OVEN_SCENARIO_RESTART", "1");
     }

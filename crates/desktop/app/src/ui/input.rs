@@ -254,6 +254,16 @@ impl Field {
         self.history.boundary();
         self.text.clone()
     }
+    pub(crate) fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
+        let layout = self.layout.as_ref()?;
+        let index = self.visual(self.cursor);
+        let origin = layout.position_for_index(index)?;
+        Some(Bounds::new(
+            origin,
+            size(px(1.5), layout.line_height(index)),
+        ))
+    }
+
     pub fn caret(&self) -> Option<usize> {
         (!self.composing() && self.cursor == self.anchor).then_some(self.cursor)
     }
@@ -993,8 +1003,12 @@ impl Render for Field {
             .children(self.inline_overlay(&layout, cx))
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |bounds, _, w, cx| {
+                    move |_, _, cx| {
+                        // Later siblings position suggestions from this frame's text layout.
+                        entity.update(cx, |s, _| s.layout = Some(layout));
+                        entity
+                    },
+                    move |bounds, entity, w, cx| {
                         Self::track_drag(&entity, w, cx);
                         w.handle_input(
                             &focus,
@@ -1002,18 +1016,17 @@ impl Render for Field {
                             cx,
                         );
                         if focus.is_focused(w)
-                            && let Some(p) = layout.position_for_index(cursor)
+                            && let Some(mut caret) = entity.read(cx).caret_bounds()
                         {
-                            let height = layout.line_height(cursor);
-                            w.paint_quad(fill(
-                                Bounds::new(p, size(px(1.5), height - px(1.))),
-                                rgb(theme.accent),
-                            ));
+                            let height = caret.size.height;
+                            caret.size.height -= px(1.);
+                            w.paint_quad(fill(caret, rgb(theme.accent)));
                             if reveal {
-                                entity.read(cx).reveal_cursor(p, cursor, height, w);
+                                entity
+                                    .read(cx)
+                                    .reveal_cursor(caret.origin, cursor, height, w);
                             }
                         }
-                        entity.update(cx, |s, _| s.layout = Some(layout));
                     },
                 )
                 .absolute()

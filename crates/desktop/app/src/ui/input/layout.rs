@@ -137,6 +137,8 @@ pub(super) fn input_blocks(
             BlockKind::Item | BlockKind::Quote => row.line_height(px(24.)),
             _ => row,
         };
+        #[cfg(test)]
+        let row = row.debug_selector(|| format!("draft-{}-{kind:?}", layouts.len() - 1));
         column = column.child(row.child(text));
     }
     let (_, first) = layouts.remove(0);

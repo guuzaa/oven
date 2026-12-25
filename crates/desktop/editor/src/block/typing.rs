@@ -83,8 +83,10 @@ pub fn backspace(text: &str, at: usize) -> Option<Edit> {
     } else if at == start && body.starts_with('#') {
         let marker = Marker::parse(body)?;
         start..start + marker.prefix.len()
-    } else if at == start && raw[..start - line.start].ends_with("> ") {
-        at - 2..at
+    } else if at == start
+        && let Some(quote) = raw[..start - line.start].rfind('>')
+    {
+        line.start + quote..at
     } else {
         return None;
     };

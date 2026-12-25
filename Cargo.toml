@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "xtask",
     "crates/oven-errors",
     "crates/oven-agent",
     "crates/oven-app",

@@ -13,6 +13,28 @@ fn apply(format: Format, text: &mut String, range: Range<usize>) -> Range<usize>
 }
 
 #[test]
+fn removing_bold_from_a_suffix_preserves_the_selected_text() {
+    for (original, suffix, expected, bold) in [
+        ("一二**三四五六**", "五六", "一二**三四**五六", "三四"),
+        ("**first last**", "last", "**first** last", "first"),
+    ] {
+        let mut text = original.to_owned();
+        let start = text.find(suffix).unwrap();
+        let selected = apply(Format::Bold, &mut text, start..start + suffix.len());
+        assert_eq!(text, expected);
+        assert_eq!(&text[selected], suffix);
+        let view = Presentation::new(text);
+        let runs: Vec<_> = view
+            .styles
+            .iter()
+            .filter(|(_, style)| *style == Style::Bold)
+            .map(|(range, _)| &view.text[range.clone()])
+            .collect();
+        assert_eq!(runs, [bold]);
+    }
+}
+
+#[test]
 fn toggle_formats_across_lines_and_objects() {
     let original = "开始\n需求🦀 \n\n  \u{fffc}继续\n末尾";
     for format in [
@@ -145,6 +167,11 @@ fn continued_lists_keep_their_delimiter_and_quote_depth() {
         ("> 9. [X] 好", "> 9. [X] 好\n> 10. [ ] "),
         ("> > 1. ", "> > "),
         ("> > ", "> "),
+        (">引用", ">引用\n>"),
+        (">", ""),
+        (">>引用", ">>引用\n>>"),
+        (">>", ">"),
+        (">- ", ">"),
         ("+ [x] item", "+ [x] item\n+ [ ] "),
         ("~~~text\n1. raw", "~~~text\n1. raw\n"),
         ("    1. code", "    1. code\n"),
@@ -439,6 +466,8 @@ fn typed_prefixes_only_convert_at_block_boundaries() {
     }
     assert!(fence_enter("```rs\nbody\n```", 5).is_none());
     assert!(backspace("```\n1. text", 7).is_none());
+    assert_eq!(backspace(">引用", 1).unwrap().range, 0..1);
+    assert_eq!(backspace(">>引用", 2).unwrap().range, 1..2);
     assert_eq!(backspace("> 12. **one**", 6).unwrap().range, 2..6);
     assert_eq!(backspace("## 标题", 3).unwrap().range, 0..3);
 }
@@ -476,4 +505,45 @@ fn indent_moves_descendants_and_keeps_selection_and_object_positions() {
     }
     assert!(indent_list("```\n- code\n```", 6..6, false).is_none());
     assert!(indent_list("plain", 0..0, false).is_none());
+}
+
+#[test]
+fn partial_inline_toggles_split_and_rejoin_unicode_runs() {
+    for (format, mark) in [
+        (Format::Bold, "**"),
+        (Format::Italic, "*"),
+        (Format::Strike, "~~"),
+    ] {
+        for (selection, split) in [
+            ("甲乙", "甲乙|丙丁戊己|"),
+            ("丙丁", "|甲乙|丙丁|戊己|"),
+            ("戊己", "|甲乙丙丁|戊己"),
+        ] {
+            let original = format!("{mark}甲乙丙丁戊己{mark}");
+            let mut text = original.clone();
+            let start = text.find(selection).unwrap();
+            let r = apply(format, &mut text, start..start + selection.len());
+            assert_eq!(text, split.replace('|', mark));
+            assert_eq!(&text[r.clone()], selection);
+            assert_eq!(Presentation::new(text.clone()).text, "甲乙丙丁戊己");
+            let r = apply(format, &mut text, r);
+            assert_eq!(text, original);
+            assert_eq!(&text[r], selection);
+        }
+    }
+}
+
+#[test]
+fn literal_newline_stops_rich_quote_styling_without_changing_source() {
+    let source = "# 一级标题\n> 引用内容\n正常文本\n>第二段引用";
+    let draft = Presentation::new(source.into());
+    assert_eq!(draft.text, "一级标题\n│ 引用内容\n正常文本\n│第二段引用");
+    let quotes: Vec<_> = draft
+        .styles
+        .iter()
+        .filter(|(_, style)| *style == Style::Quote)
+        .map(|(r, _)| &draft.text[r.clone()])
+        .collect();
+    assert_eq!(quotes, ["│ 引用内容", "│第二段引用"]);
+    assert_eq!(Presentation::source(source.into()).text, source);
 }

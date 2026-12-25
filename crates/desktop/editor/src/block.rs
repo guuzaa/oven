@@ -10,10 +10,16 @@ struct Marker<'a> {
 
 impl<'a> Marker<'a> {
     fn parse(body: &'a str) -> Option<Self> {
+        if body.starts_with('>') {
+            return Some(Self {
+                kind: Format::Quote,
+                prefix: &body[..quote_width(body)],
+                task: false,
+            });
+        }
         let (token, rest) = body.split_once([' ', '\t'])?;
         let kind = match token {
             "-" | "*" | "+" => Format::Bullet,
-            ">" => Format::Quote,
             _ if token.bytes().all(|b| b == b'#') => {
                 Format::Heading(HeadingLevel::try_from(token.len()).ok()?)
             }
@@ -58,10 +64,18 @@ impl<'a> Marker<'a> {
     }
 }
 
+fn quote_width(marker: &str) -> usize {
+    if marker.starts_with("> ") || marker.starts_with(">\t") {
+        2
+    } else {
+        1
+    }
+}
+
 fn content(line: &str, skip_quotes: bool) -> &str {
     let mut body = line.trim_start_matches([' ', '\t']);
     if skip_quotes {
-        while let Some(rest) = body.strip_prefix("> ") {
+        while let Some(rest) = body.strip_prefix('>') {
             body = rest.trim_start_matches([' ', '\t']);
         }
     }
@@ -182,7 +196,9 @@ pub fn newline(text: &str, r: Range<usize>) -> Edit {
         } else {
             outer.rfind('>').unwrap()
         };
-        let keep = outer[..keep].rfind("> ").map_or(0, |i| i + 2);
+        let keep = outer[..keep]
+            .rfind('>')
+            .map_or(0, |i| i + quote_width(&outer[i..keep]));
         return remove(line.start + keep..line.end);
     }
     let next = marker.map_or_else(String::new, |m| m.next());

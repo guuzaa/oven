@@ -24,6 +24,12 @@ The default workspace includes `oven-llm`. Running its tests separately
 from desktop smoke avoids changing the dependency features between the
 desktop tests and the render benchmark.
 
+## Client end-to-end tests
+
+The CLI and Desktop jobs run the [shared Rust scenarios](e2e.md) through
+their regular Cargo tests. The quick job tests the Rust task runner.
+Run `cargo xtask e2e markdown` to check the composer on both clients locally.
+
 ## Full coverage
 
 A qualifying push to `master` or a manual Rust CI run checks the CLI on

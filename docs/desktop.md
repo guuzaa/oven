@@ -532,6 +532,11 @@ after the opening fence for syntax highlighting. Choose **MD** in the
 expanded editor to edit the source with all markers visible. Choose it
 again to return to rich text. Both views send the same Markdown source.
 
+Select part of a bold, italic or struck-through phrase and toggle that
+format to remove it from just the selection. For example, in
+`一二**三四五六**`, select 五六 and toggle bold to get `一二**三四**五六`.
+The selection stays on 五六. Undo restores the formatting in one step.
+
 Use **Expand editor** in the upper right to float the draft over the
 session up to its header. The editor and the Git and token usage bar
 use solid white backgrounds in light mode and the current page color in dark mode.
@@ -544,7 +549,9 @@ a space to start a task. A space after `1。` starts a numbered list and
 a space after `》` starts a quote. Undo restores the typed prefix.
 Backspace at the start of the content removes one level of formatting.
 Use Tab and Shift+Tab to move a list item with its children. File and
-command completion take priority when their menus are open.
+command completion take priority when their menus are open. In the expanded
+editor, the menus for `@` and a leading `/` follow the caret. They open
+above the line when there is too little room below it.
 
 In the expanded rich text editor, type three backticks, optionally followed
 by a language name, and press Enter to insert a matching closing fence.
@@ -553,7 +560,10 @@ stay off and Enter inserts a plain line break.
 
 In expanded rich text, Enter continues a list or quote, increments
 numbered items and starts new tasks unchecked. Press Enter on an empty
-item to exit, or Shift+Enter for a plain line break. Send with **⌘Enter** on macOS or **Ctrl+Enter** on
+item to exit, or Shift+Enter for a plain line break. Both `>quote` and
+`> quote` work. Rich text styles lines with an explicit quote marker.
+Leave a blank line before a new paragraph to end the quote in other
+Markdown renderers. Send with **⌘Enter** on macOS or **Ctrl+Enter** on
 Windows and Linux. **Esc** returns to the compact draft. Both views share
 the selection, attachments and undo history.
 

@@ -1,6 +1,7 @@
 //! The host owns text, inline objects, IME and undo. All offsets are UTF-8 bytes.
 //! Formatting only inserts or removes Markdown punctuation, never the payload.
 mod block;
+mod emphasis;
 mod index;
 mod presentation;
 pub use block::typing::{backspace, fence_enter, indent_list, space_shortcut};
@@ -138,6 +139,9 @@ fn inline(text: &str, mut r: Range<usize>, mark: &str) -> Change {
     // toggle the inner lines already contain both of their delimiters.
     let n = mark.len();
     let wrapped = text[..r.start].ends_with(mark) && text[r.end..].starts_with(mark);
+    if !wrapped && let Some(change) = emphasis::adjust(text, &r, mark) {
+        return change;
+    }
     let all = if wrapped {
         r.start - n..r.end + n
     } else {
