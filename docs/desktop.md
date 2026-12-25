@@ -53,7 +53,8 @@ Desktop. The session server continues running independently.
    tool or stop a turn. You can also run a task immediately, pause or resume
    its schedule, edit it or delete it. Pausing only affects future runs.
 
-The server stores schedules and their latest run in `~/.oven/schedules.json`.
+The server stores schedules and their execution history in [`~/.oven/state.db`](storage.md).
+Desktop shows the latest run. Deleting a schedule removes its run records.
 Previous chats remain in the workspace history. One task can have only one
 active run. If several occurrences pass during sleep or downtime, the server
 runs the overdue task once and calculates its next time from there.
@@ -410,7 +411,7 @@ chat_width = 880.0
 The existing preference keys remain valid. `sidebar_open` controls the left
 sidebar. `workspace_open` and `workspace_width` control the right workbench,
 and `chat_width` sets the width of the session. The recent workspace list
-still uses `desktop-projects.json`.
+and pinned chats live in `~/.oven/state.db`.
 
 On exit, Desktop saves `window_width` and `window_height` in the same file.
 Oven always restores these dimensions. The existing `restore_window` key
@@ -591,7 +592,7 @@ relative paths. For files outside the workspace, the full path goes into
 the message and session history. Hover over a file to check its path.
 
 The folder-plus icon opens a directory picker. The desktop remembers up
-to 12 recent workspaces in `~/.oven/desktop-projects.json`. If there is room,
+to 12 recent workspaces in `~/.oven/state.db`. If there is room,
 the sidebar also lists up to six recent CLI workspaces. The sidebar and search
 results order workspaces by the most recent session modification, newest first.
 Workspaces without sessions appear last. Full paths break ties. Opening or

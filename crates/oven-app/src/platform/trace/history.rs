@@ -233,16 +233,96 @@ async fn read(
     Ok(out)
 }
 
-/// List segments by session, combining successive flushes of the same run.
-/// Listing skips event deserialization, including potentially large tool output.
+/// Combine successive flushes of the same run, without decoding event bodies.
+fn segments(path: &Path, id: &str) -> std::io::Result<Vec<(String, u64, u64)>> {
+    use std::io::BufRead;
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
+    let mut indices = HashMap::new();
+    let mut rows = Vec::new();
+    let mut current = None;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line)?;
+        if n == 0 {
+            break;
+        }
+        if let Some(run) = header(&line) {
+            current = None;
+            if run.session_id() != Some(id) {
+                continue;
+            }
+            current = Some(*indices.entry(run.id().to_owned()).or_insert_with(|| {
+                rows.push((run.id().to_owned(), run.started_at(), 0));
+                rows.len() - 1
+            }));
+        }
+        if let Some(i) = current {
+            rows[i].2 += n as u64;
+        }
+    }
+    Ok(rows)
+}
+
+fn summary(session: String, run: String, started: u64, bytes: u64) -> super::TraceSummary {
+    super::TraceSummary {
+        id: run,
+        session_id: Some(session),
+        started_at: Some(started),
+        modified: std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(started)),
+        bytes,
+    }
+}
+
+fn indexed_catalog(dir: &Path) -> oven_store::Result<Vec<super::TraceSummary>> {
+    use oven_store::{index, store_root};
+    index::query(store_root(dir, "traces"), |tx| {
+        let mut insert = tx.prepare("INSERT INTO trace_runs VALUES(?1,?2,?3,?4)")?;
+        index::refresh(tx, dir, "runs", |source, id, path, _| {
+            if !is_safe_id(id) {
+                return Err(std::io::Error::other("invalid trace id").into());
+            }
+            for (run, at, bytes) in segments(path, id)? {
+                insert.execute((source, run, at as i64, bytes as i64))?;
+            }
+            Ok(())
+        })?;
+        let mut query=tx.prepare("SELECT name,run,started,bytes FROM trace_runs JOIN sources ON sources.id=trace_runs.source")?;
+        let mut result = query.query([])?;
+        let mut rows = Vec::new();
+        while let Some(row) = result.next()? {
+            rows.push(summary(
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<_, i64>(2)? as u64,
+                row.get::<_, i64>(3)? as u64,
+            ));
+        }
+        Ok(rows)
+    })
+}
+
 pub async fn catalog(
     dir: &Path,
     query: Option<&str>,
 ) -> Result<Vec<super::TraceSummary>, TraceError> {
+    let mut rows = vec![];
+    if query.is_none() {
+        rows = reader::list_traces(&dir.join("runs")).await?;
+        let root = dir.to_owned();
+        match oven_store::blocking(move || indexed_catalog(&root)).await {
+            Ok(runs) => {
+                rows.extend(runs);
+                rows.sort_by_key(|r| std::cmp::Reverse(r.started_at));
+                return Ok(rows);
+            }
+            Err(error) => tracing::warn!(%error,"reading trace catalog without the index"),
+        }
+    }
     let mut files = reader::list_traces(dir).await?;
     if let Some(id) = query {
         if files.iter().any(|f| f.id == id) {
-            files.retain(|f| f.id == id)
+            files.retain(|f| f.id == id);
         } else {
             files.retain(|f| reader::session_matches(&f.id, id));
             if files.len() > 1 {
@@ -250,46 +330,16 @@ pub async fn catalog(
             }
         }
     }
-    let mut rows = if query.is_none() {
-        reader::list_traces(&dir.join("runs")).await?
-    } else {
-        vec![]
-    };
     for file in files {
         let path = path(dir, &file.id)?;
-        let mut reader = BufReader::new(fs::File::open(&path).await.map_err(|e| io(&path, e))?);
-        let mut indices = HashMap::new();
-        let mut current = None;
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            let n = reader
-                .read_until(b'\n', &mut line)
-                .await
-                .map_err(|e| io(&path, e))?;
-            if n == 0 {
-                break;
-            }
-            if let Some(run) = header(&line) {
-                current = None;
-                if run.session_id() != Some(file.id.as_str()) {
-                    continue;
-                }
-                current = Some(*indices.entry(run.id().to_owned()).or_insert_with(|| {
-                    rows.push(super::TraceSummary {
-                        id: run.id().into(),
-                        session_id: Some(file.id.clone()),
-                        started_at: Some(run.started_at()),
-                        modified: std::time::UNIX_EPOCH
-                            .checked_add(std::time::Duration::from_millis(run.started_at())),
-                        bytes: 0,
-                    });
-                    rows.len() - 1
-                }));
-            }
-            if let Some(i) = current {
-                rows[i].bytes += n as u64
-            }
+        let source = path.clone();
+        let id = file.id.clone();
+        let runs = tokio::task::spawn_blocking(move || segments(&source, &id))
+            .await
+            .map_err(|e| io(&path, e.into()))?
+            .map_err(|e| io(&path, e))?;
+        for (run, at, bytes) in runs {
+            rows.push(summary(file.id.clone(), run, at, bytes));
         }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.started_at));

@@ -1,6 +1,5 @@
 use anyhow::{Context, Result, ensure};
 use std::{
-    fs,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -27,8 +26,7 @@ pub async fn run(cmd: &mut Command, seconds: u64, expected: i32) -> Result<()> {
 }
 
 pub fn check_recent(home: &Path, project: &Path) -> Result<()> {
-    let paths: Vec<PathBuf> =
-        serde_json::from_slice(&fs::read(home.join(".oven/desktop-projects.json"))?)?;
+    let paths: Vec<PathBuf> = oven_store::desktop::projects(&home.join(".oven"), None)?;
     ensure!(
         paths
             .first()

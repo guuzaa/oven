@@ -19,6 +19,7 @@ name = "render"
 harness = false
 
 [dependencies]
+oven-store.workspace = true
 oven-errors.workspace = true
 icu_segmenter.workspace = true
 base64.workspace = true

@@ -2,15 +2,16 @@ use super::{TRACE_FORMAT_VERSION, TraceError, history, io, list_traces, trace_pa
 use crate::AppError;
 use oven_plugin::{Host, Request, Runtime};
 use oven_proto::{AgentEvent, AgentEventEnvelope, TurnEvent};
+use oven_store::{index, store_root};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
 };
-use tokio::{
+use std::{
     fs::File,
-    io::{AsyncBufReadExt, BufReader},
+    io::{BufRead, BufReader},
 };
 
 const DAY: u64 = 86_400_000;
@@ -30,8 +31,11 @@ struct Bucket {
     missing_cache: bool,
 }
 
-async fn collect(path: &Path, now: u64, totals: &mut Totals) -> Result<(), TraceError> {
-    let file = match File::open(path).await {
+fn collect(
+    path: &Path,
+    mut emit: impl FnMut(u64, &str, oven_llm::Usage) -> Result<(), TraceError>,
+) -> Result<(), TraceError> {
+    let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(io(path, e)),
@@ -45,7 +49,6 @@ async fn collect(path: &Path, now: u64, totals: &mut Totals) -> Result<(), Trace
         line.clear();
         if reader
             .read_until(b'\n', &mut line)
-            .await
             .map_err(|e| io(path, e))?
             == 0
         {
@@ -82,37 +85,114 @@ async fn collect(path: &Path, now: u64, totals: &mut Totals) -> Result<(), Trace
             }) => usage,
             _ => continue,
         };
-        let Some(age) = now.checked_sub(event.at) else {
-            continue;
-        };
-        let bucket = [7, 30, 365].partition_point(|days| age > days * DAY);
-        let model = models.get(&key).map_or("unknown", String::as_str);
-        let counts = &mut totals.models.entry(model.to_owned()).or_default()[bucket];
-        // Rolling days use the same inclusive upper age as the period filters.
-        let tokens = u64::from(usage.input_tokens) + u64::from(usage.output_tokens);
-        if tokens > 0 {
-            *totals.daily.entry(age.saturating_sub(1) / DAY).or_default() += tokens;
-        }
-        counts.input += u64::from(usage.input_tokens);
-        counts.output += u64::from(usage.output_tokens);
-        if let Some(cached) = usage.cache_read_tokens {
-            *counts.cached.get_or_insert(0) += u64::from(cached);
-        } else if usage.input_tokens > 0 {
-            counts.missing_cache = true;
-        }
+        emit(
+            event.at,
+            models.get(&key).map_or("unknown", String::as_str),
+            usage,
+        )?;
     }
     Ok(())
 }
 
+impl Totals {
+    fn add(&mut self, day: u64, model: String, usage: Bucket) {
+        let bucket = [7, 30, 365].partition_point(|days| day >= *days);
+        let counts = &mut self.models.entry(model).or_default()[bucket];
+        let tokens = usage.input + usage.output;
+        if tokens > 0 {
+            *self.daily.entry(day).or_default() += tokens;
+        }
+        counts.input += usage.input;
+        counts.output += usage.output;
+        if let Some(cached) = usage.cached {
+            *counts.cached.get_or_insert(0) += cached;
+        }
+        counts.missing_cache |= usage.missing_cache;
+    }
+}
+
+fn indexed(dir: &Path, now: u64) -> oven_store::Result<Totals> {
+    index::query(store_root(dir, "traces"), |tx| {
+        let mut insert = tx.prepare("INSERT INTO usage_events VALUES(?1,?2,?3,?4,?5,?6)")?;
+        for (kind, root) in [("usage", dir), ("temporary", &dir.join("runs"))] {
+            index::refresh(tx, root, kind, |source, _, path, _| {
+                collect(path, |at, model, u| {
+                    insert
+                        .execute((
+                            source,
+                            at as i64,
+                            model,
+                            u.input_tokens,
+                            u.output_tokens,
+                            u.cache_read_tokens,
+                        ))
+                        .map_err(|e| io(path, std::io::Error::other(e)))?;
+                    Ok(())
+                })
+                .map_err(std::io::Error::other)?;
+                Ok(())
+            })?;
+        }
+        // Periods include an event exactly N days old. Never cache relative ages.
+        let mut query = tx.prepare(
+            "SELECT max(0,?1-at-1)/?2 AS day, model,sum(input),sum(output),
+             sum(cached),max(cached IS NULL AND input>0)
+             FROM usage_events WHERE at<=?1 GROUP BY day,model",
+        )?;
+        let mut rows = query.query([now as i64, DAY as i64])?;
+        let mut totals = Totals::default();
+        while let Some(r) = rows.next()? {
+            totals.add(
+                r.get::<_, i64>(0)? as u64,
+                r.get(1)?,
+                Bucket {
+                    input: r.get::<_, i64>(2)? as u64,
+                    output: r.get::<_, i64>(3)? as u64,
+                    cached: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
+                    missing_cache: r.get(5)?,
+                },
+            );
+        }
+        Ok(totals)
+    })
+}
+
 async fn read_totals(dir: Option<&Path>, now: u64) -> Result<Totals, AppError> {
     let dir = dir.ok_or_else(|| AppError::Runtime("No trace directory available".into()))?;
-    let mut totals = Totals::default();
+    let root = dir.to_owned();
+    match oven_store::blocking(move || indexed(&root, now)).await {
+        Ok(totals) => return Ok(totals),
+        Err(error) => tracing::warn!(%error,"reading usage without the index"),
+    }
+    let mut paths = Vec::new();
     for root in [dir, &dir.join("runs")] {
         for file in list_traces(root).await? {
-            collect(&trace_path(root, &file.id), now, &mut totals).await?;
+            paths.push(trace_path(root, &file.id));
         }
     }
-    Ok(totals)
+    tokio::task::spawn_blocking(move || {
+        let mut totals = Totals::default();
+        for path in paths {
+            collect(&path, |at, model, u| {
+                if let Some(age) = now.checked_sub(at) {
+                    totals.add(
+                        age.saturating_sub(1) / DAY,
+                        model.into(),
+                        Bucket {
+                            input: u.input_tokens.into(),
+                            output: u.output_tokens.into(),
+                            cached: u.cache_read_tokens.map(u64::from),
+                            missing_cache: u.cache_read_tokens.is_none() && u.input_tokens > 0,
+                        },
+                    );
+                }
+                Ok(())
+            })?;
+        }
+        Ok(totals)
+    })
+    .await
+    .map_err(|e| AppError::Runtime(e.to_string()))?
 }
 
 pub(crate) async fn usage_context(dir: Option<&Path>, now: u64) -> Result<Value, AppError> {
@@ -342,6 +422,12 @@ mod tests {
             }
         }
         assert_usage_summaries(summaries(Some(dir), now).await.unwrap(), now);
+        let indexed_ctx = || json!({"usage": indexed(dir,now).unwrap().models});
+        assert_eq!(indexed_ctx(), ctx);
+        fs::remove_file(dir.join("runs/temp.jsonl")).unwrap();
+        assert_eq!(indexed_ctx()["usage"]["beta"][3]["input"], 0);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(indexed_ctx(), json!({"usage":{}}));
         assert!(render(ctx, "today").await.unwrap_err().contains("Usage:"));
     }
 

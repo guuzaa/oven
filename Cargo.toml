@@ -11,6 +11,7 @@ members = [
     "crates/desktop/ui",
     "crates/desktop/icons",
     "crates/oven-host",
+    "crates/oven-store",
     "crates/oven-llm",
     "crates/oven-js",
     "crates/oven-plugin",
@@ -28,6 +29,7 @@ default-members = [
     "crates/oven-client",
     "crates/oven-server",
     "crates/oven-host",
+    "crates/oven-store",
     "crates/oven-llm",
     "crates/oven-js",
     "crates/oven-plugin",
@@ -50,6 +52,8 @@ too_many_arguments = "warn"
 type_complexity = "warn"
 
 [workspace.dependencies]
+oven-store = { path = "./crates/oven-store" }
+rusqlite = { version = "0.40", features = ["bundled"] }
 oven-errors = { path = "./crates/oven-errors" }
 oven-server = { path = "./crates/oven-server" }
 oven-client = { path = "./crates/oven-client" }

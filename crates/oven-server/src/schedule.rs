@@ -1,5 +1,6 @@
 //! The scheduler serializes changes and reserves each occurrence on disk before
 //! handing the prompt to a fresh, attachable session.
+mod persistence;
 use super::{Server, runtime::Launch, session::Request};
 use anyhow::{Context, Result, ensure};
 use chrono::{Local, TimeZone};
@@ -59,22 +60,17 @@ fn next(timing: &Timing, now: i64) -> Result<i64> {
 
 impl Scheduler {
     pub async fn load(path: PathBuf) -> Self {
-        let data = match tokio::fs::read(&path).await {
-            Ok(bytes) => serde_json::from_slice::<Vec<Schedule>>(&bytes).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
-            Err(e) => Err(e.to_string()),
-        };
-        let (mut tasks, error) = match data {
+        let source = path.clone();
+        let (tasks, error) = match oven_store::blocking(move || persistence::load(&source)).await {
             Ok(tasks) => (tasks, None),
-            Err(e) => (vec![], Some(format!("Cannot read {}: {e}", path.display()))),
+            Err(e) => (
+                vec![],
+                Some(format!(
+                    "Cannot load schedules from {}: {e}",
+                    path.parent().unwrap().display()
+                )),
+            ),
         };
-        for task in &mut tasks {
-            if let Some(run) = &mut task.last
-                && run.outcome == Outcome::Running
-            {
-                run.outcome = Outcome::Interrupted;
-            }
-        }
         Self {
             path,
             tasks,
@@ -109,8 +105,19 @@ impl Scheduler {
         Duration::from_secs(wake.map_or(3600, |at| at.saturating_sub(now).clamp(0, 30) as u64))
     }
 
-    async fn persist(&self, tasks: &[Schedule]) -> Result<()> {
-        oven_host::write_atomic(&self.path, serde_json::to_vec_pretty(tasks)?).await?;
+    async fn persist(
+        &self,
+        tasks: &[Schedule],
+        launch: Option<&Schedule>,
+        removed: Option<String>,
+    ) -> Result<()> {
+        let path = self.path.clone();
+        let launch = launch.map(|s| s.id.clone());
+        let tasks = tasks.to_vec();
+        oven_store::blocking(move || {
+            persistence::save(&path, &tasks, launch.as_deref(), removed.as_deref())
+        })
+        .await?;
         Ok(())
     }
 
@@ -124,6 +131,7 @@ impl Scheduler {
         let now = Local::now().timestamp();
         let mut tasks = self.tasks.clone();
         let mut launch = None;
+        let mut removed = None;
         match op {
             Operation::List => unreachable!(),
             Operation::Save { id, mut task } => {
@@ -161,6 +169,7 @@ impl Scheduler {
             Operation::Delete(id) => {
                 ensure!(!find(&mut tasks, &id)?.running(), "Task is running");
                 tasks.retain(|s| s.id != id);
+                removed = Some(id);
             }
             Operation::Run(id) => {
                 let item = find(&mut tasks, &id)?;
@@ -179,7 +188,7 @@ impl Scheduler {
                 launch = Some(item.clone());
             }
         }
-        self.persist(&tasks).await?;
+        self.persist(&tasks, launch.as_ref(), removed).await?;
         self.tasks = tasks;
         self.retry = None;
         if let Some(item) = launch {
@@ -199,7 +208,7 @@ impl Scheduler {
     }
 
     async fn flush(&mut self) {
-        self.retry = match self.persist(&self.tasks).await {
+        self.retry = match self.persist(&self.tasks, None, None).await {
             Ok(()) => None,
             Err(error) => {
                 eprintln!("Failed to persist schedule status: {error}");

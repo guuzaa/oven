@@ -106,6 +106,7 @@ impl Session {
         out.as_file().set_modified(modified).map_err(io_error)?;
         out.as_file().sync_all().map_err(io_error)?;
         out.persist(path).map_err(|e| io_error(e.error))?;
+        catalog::invalidate(path);
         Ok(())
     }
 }

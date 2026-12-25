@@ -100,30 +100,17 @@ pub(super) async fn existing_session(id: String) -> Option<(String, SystemTime)>
         .then(|| (id, meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
 }
 
-fn index_path() -> std::io::Result<PathBuf> {
-    dirs::config_home()
-        .map(|p| p.join("desktop-projects.json"))
-        .ok_or(std::io::ErrorKind::NotFound.into())
+async fn projects(change: Option<(PathBuf, bool)>) -> std::io::Result<Vec<PathBuf>> {
+    let home = dirs::config_home().ok_or(std::io::ErrorKind::NotFound)?;
+    oven_store::blocking(move || oven_store::desktop::projects(&home, change))
+        .await
+        .map_err(std::io::Error::other)
 }
 async fn desktop_roots() -> Vec<PathBuf> {
-    let Ok(path) = index_path() else {
-        return vec![];
-    };
-    let Ok(bytes) = tokio::fs::read(path).await else {
-        return vec![];
-    };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    projects(None).await.unwrap_or_default()
 }
 pub async fn update_recent(root: PathBuf, remember: bool) -> std::io::Result<()> {
-    let path = index_path()?;
-    let mut roots = desktop_roots().await;
-    roots.retain(|p| p != &root);
-    if remember {
-        roots.insert(0, root);
-    }
-    roots.truncate(12);
-    tokio::fs::create_dir_all(path.parent().unwrap()).await?;
-    tokio::fs::write(path, serde_json::to_vec(&roots)?).await
+    projects(Some((root, remember))).await.map(drop)
 }
 
 pub async fn recent() -> Vec<PathBuf> {

@@ -523,11 +523,12 @@ oven mem stale --days 90
 oven mem stale --days 90 --delete
 ```
 
-Pins and approximate recall counts live under `~/.oven/memory-stats/`.
-Workspace data uses a hash of the workspace path. Old `.stats/` files inside
-the bundle remain readable. Without a home directory pins use the workspace
-and counts stay in memory. Explicit recalls outside Ask mode count as reads.
-Concurrent processes can lose counter updates.
+Oven stores pins, recall counts and last read times in [`~/.oven/state.db`](storage.md).
+Workspace data uses a hash of the workspace path. The first access imports
+`memory-stats/` and older `.stats/` files for that scope. Reads increment
+the stored count in a transaction. Without a home directory pins use the
+workspace and counts stay in memory. Explicit recalls outside Ask mode count
+as reads.
 
 `oven mem stale` previews stable facts in both scopes. For OKF notes it
 uses the absolute `stale_after` instant. Date-only values mean midnight UTC.

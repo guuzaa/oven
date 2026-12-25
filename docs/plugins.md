@@ -177,7 +177,7 @@ oven.registerTool({
 
 ### Plugin storage
 
-Oven keeps plaintext JSON under `~/.oven/plugin-data/`. Keep secrets out of storage. Each namespace has its own 64 KiB limit including keys and JSON syntax. The runtime, plugin source path and plugin ID identify the plugin. Workspace data also depends on the canonical project root. Changing the source in place preserves data after reapproval. Moving the plugin or renaming its ID selects another namespace.
+Oven keeps unencrypted JSON values in [`~/.oven/state.db`](storage.md). Keep secrets out of storage. Each namespace has its own 64 KiB limit including keys and JSON syntax. The runtime, plugin source path and plugin ID identify the plugin. Workspace data also depends on the canonical project root. Changing the source in place preserves data after reapproval. Moving the plugin or renaming its ID selects another namespace.
 
 Declare `kv` for workspace data. Declare `kv_global` only when the same installation should share data across projects. Adding either capability requires reviewing the changed plugin. Both scopes support these methods inside callbacks.
 
@@ -186,9 +186,9 @@ Declare `kv` for workspace data. Declare `kv_global` only when the same installa
 | `await oven.kv.get("theme")` | Returns the stored JSON value. Missing keys and JSON null both return `null`. |
 | `await oven.kv.set("theme", "dark")` | Stores or replaces a JSON value. |
 | `await oven.kv.delete("theme")` | Removes one key if present. |
-| `await oven.kv.increment("checks", 1)` | Adds the delta under one file lock and returns the new value. The default delta is 1. A missing counter starts at zero. The counter, delta and result must be JavaScript safe integers. Negative deltas work. |
+| `await oven.kv.increment("checks", 1)` | Adds the delta in one transaction and returns the new value. The default delta is 1. A missing counter starts at zero. The counter, delta and result must be JavaScript safe integers. Negative deltas work. |
 | `await oven.kv.keys()` | Returns key names sorted in ASCII order, including keys containing JSON null. |
-| `await oven.kv.clear()` | Removes all data in this scope, including a damaged file. |
+| `await oven.kv.clear()` | Clears this namespace even if the legacy file cannot be decoded. |
 
 Use `oven.kv.global` in place of `oven.kv` for the shared scope. Keys and event names accept 1–64 ASCII letters, digits, underscores or hyphens.
 
@@ -201,11 +201,11 @@ Use these commands with an installed plugin ID, even while the plugin is disable
 | `/plugins storage readme-check global` | Inspect shared data |
 | `/plugins storage readme-check global clear` | Clear shared data across projects |
 
-Oven serializes each operation across clients. Lock contention can return `plugin storage busy` after 250 ms. Use `increment` for counters because other clients may write between separate `get` and `set` calls. Normal updates replace the file atomically. A malformed or oversized file remains intact until explicitly cleared.
+Oven serializes each operation across clients. Lock contention can return `plugin storage busy` after 250 ms. Use `increment` for counters because other clients may write between separate `get` and `set` calls. Updates commit atomically. On first access Oven imports the old namespace file from `~/.oven/plugin-data/`. A malformed or oversized file blocks import until repaired or explicitly cleared. Clearing prevents future import and leaves the legacy backup on disk.
 
-Cancellation, timeout or worker exit signals pending storage operations to stop. The host checks cancellation while waiting for the lock and immediately before file replacement or removal. Once that final check passes, a write can commit even if the plugin never receives a reply. Read the current value before deciding whether to retry an increment. Clearing a conversation, disabling a plugin or restarting Oven preserves committed storage.
+Cancellation, timeout or worker exit signals pending storage operations to stop. The host checks cancellation before and after waiting for the transaction and immediately before commit. Once that final check passes, a write can commit even if the plugin never receives a reply. Read the current value before deciding whether to retry an increment. Clearing a conversation, disabling a plugin or restarting Oven preserves committed storage.
 
-To measure lock and file I/O latency locally, run `cargo test --release -p oven-app --lib bench_plugin_storage -- --ignored --nocapture`. The benchmark uses temporary files and excludes JavaScript and IPC overhead.
+To measure transaction latency locally, run `cargo test --release -p oven-app --lib bench_plugin_storage -- --ignored --nocapture`. The benchmark uses temporary files and excludes JavaScript and IPC overhead.
 
 ### Hooks
 
@@ -224,7 +224,7 @@ To measure lock and file I/O latency locally, run `cargo test --release -p oven-
 
 Declare `notify` for notices. Guard continuations with a turn flag as in [plan-execute.js](../examples/plugins/plan-execute.js). Full traces retain up to 1,024 bytes per decision reason. Default traces keep plugin IDs only.
 
-A session's `<session-id>.plugins.json` records IDs and digests for version warnings on resume. Reopening starts fresh plugin state and checks local approvals.
+The `session_plugins` table in `state.db` records IDs and digests for version warnings on resume. Reopening starts fresh plugin state and checks local approvals.
 
 ## Packages and changes
 

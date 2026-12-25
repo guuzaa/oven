@@ -103,29 +103,17 @@ impl WindowState {
 }
 
 pub fn pins() -> std::collections::BTreeSet<String> {
-    load_state("desktop-pins.json")
-}
-
-fn load_state<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
-    state_path(name)
-        .ok()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    oven_app::dirs::config_home()
+        .and_then(|home| oven_store::desktop::pins(&home).ok())
         .unwrap_or_default()
 }
 
 pub async fn save_pins(ids: &std::collections::BTreeSet<String>) -> std::io::Result<()> {
-    save_state("desktop-pins.json", ids).await
-}
-
-async fn save_state(name: &str, value: &impl serde::Serialize) -> std::io::Result<()> {
-    let path = state_path(name)?;
-    let parent = path.parent().unwrap();
-    tokio::fs::create_dir_all(parent).await?;
-    let temp = tempfile::NamedTempFile::new_in(parent)?;
-    tokio::fs::write(temp.path(), serde_json::to_vec(value)?).await?;
-    temp.persist(path)?;
-    Ok(())
+    let home = oven_app::dirs::config_home().ok_or(std::io::ErrorKind::NotFound)?;
+    let ids = ids.clone();
+    oven_store::blocking(move || oven_store::desktop::save_pins(&home, &ids))
+        .await
+        .map_err(std::io::Error::other)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -265,7 +253,10 @@ pub fn load_desktop() -> ((Locale, General, Layout), Onboarding, WindowState) {
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| text.parse::<toml::Table>().ok())
         .unwrap_or_default();
-    let returning = state_path("desktop-projects.json").is_ok_and(|path| path.exists());
+    let returning = state_path("desktop-projects.json").is_ok_and(|path| path.exists())
+        || oven_app::dirs::config_home().is_some_and(|home| {
+            oven_store::desktop::projects(&home, None).is_ok_and(|roots| !roots.is_empty())
+        });
     let onboarding = Onboarding::from_layout(&table, returning);
     let language = table
         .get("language")

@@ -886,12 +886,27 @@ async fn background_schedule(root: &std::path::Path) {
     // No client connected when the timer fires.
     let session = loop {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let bytes = std::fs::read(root.join(".oven/schedules.json")).unwrap();
-        let rows: Vec<oven_proto::schedule::Schedule> = serde_json::from_slice(&bytes).unwrap();
-        if let Some(run) = &rows[0].last {
-            assert_eq!(run.outcome, Outcome::Running);
-            assert_eq!(rows[0].next, None);
-            if let Some(id) = &run.session {
+        let status = oven_store::state(&root.join(".oven"), |tx| {
+            use oven_store::OptionalExtension;
+            let sql = "SELECT outcome,next,session FROM schedules s
+                       JOIN schedule_runs r ON r.schedule=s.id
+                       WHERE s.id=?1 ORDER BY r.id DESC LIMIT 1";
+            let row = tx.query_row(sql, [&id], |r| {
+                let outcome: String = r.get(0)?;
+                let next: Option<i64> = r.get(1)?;
+                let session: Option<String> = r.get(2)?;
+                Ok((outcome, next, session))
+            });
+            Ok(row.optional()?)
+        })
+        .unwrap();
+        if let Some((outcome, next, session)) = status {
+            assert_eq!(
+                serde_json::from_str::<Outcome>(&outcome).unwrap(),
+                Outcome::Running
+            );
+            assert_eq!(next, None);
+            if let Some(id) = &session {
                 break id.clone();
             }
         }

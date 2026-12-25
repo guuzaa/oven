@@ -12,6 +12,7 @@ workspace = true
 clipboard-bitmaps = ["image/bmp", "image/tiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
+oven-store.workspace = true
 oven-errors.workspace = true
 reqwest.workspace = true
 # rmcp uses the 0.13 client for streamable HTTP.

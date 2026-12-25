@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::time::SystemTime;
-use usage::{is_pinned, stats_paths};
+use usage::is_pinned;
 
 use tokio::fs;
 use tracing::warn;
@@ -407,9 +407,10 @@ impl MemoryStore {
     }
 
     async fn remove_index(&self, scope: MemoryScope, id: &MemoryId) {
-        for path in stats_paths(&self.roots, scope, id) {
-            let _ = fs::remove_file(path.with_extension("pin")).await;
-            let _ = fs::remove_file(path).await;
+        let db = usage::stats(&self.roots, scope);
+        let note = id.as_str().to_owned();
+        if let Err(err) = oven_store::blocking(move || db.remove(&note)).await {
+            warn!(%err,"could not remove memory usage");
         }
         let mut guard = self
             .index
@@ -1361,8 +1362,11 @@ mod tests {
         assert!(entry.pinned && entry.reads == 4);
         store.record_read(entry.scope, &entry.id).await;
         assert_eq!(
-            std::fs::read_to_string(tmp.path().join("memory-stats/note.reads")).unwrap(),
-            "5"
+            super::usage::stats(&store.roots, entry.scope)
+                .load()
+                .unwrap()["note"]
+                .reads,
+            5
         );
     }
 

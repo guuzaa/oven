@@ -324,9 +324,10 @@ so `oven --continue` lands on it next time.
 file mid-session, and reports the session id only once the file has content —
 a session that was opened but never persisted stays invisible to `/continue`.
 
-`cwd_latest.json` sits next to the session files: a map of canonical workspace
-root to the session id most recently used there, so `--continue` answers one
-question with one read.
+The `recent_sessions` table in [`~/.oven/state.db`](storage.md) maps each
+canonical workspace root to the session last used there. Desktop gets
+previews from `index.db`. Session recovery and project deletion read the
+original JSONL files and retain the existing writer locks.
 
 ## The trace of a run
 

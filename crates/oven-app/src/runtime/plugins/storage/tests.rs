@@ -116,11 +116,13 @@ fn concurrent_increments_return_every_value_once() {
 fn busy_increment_does_not_commit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("counter.json");
-    let lock = std::fs::File::create(path.with_extension("lock")).unwrap();
-    lock.lock().unwrap();
+
     let increment = || store(&path, Request::Increment("count".into(), 1));
-    assert_eq!(increment().unwrap_err(), "plugin storage busy");
-    lock.unlock().unwrap();
+    oven_store::state(dir.path(), |_| {
+        assert_eq!(increment().unwrap_err(), "plugin storage busy");
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(increment().unwrap(), json!(1));
 }
 
@@ -148,14 +150,15 @@ fn invalid_counters_never_overwrite_existing_data() {
 }
 
 #[test]
-fn clear_recovers_broken_data_and_keeps_lock() {
+fn clear_recovers_broken_data_without_reimport() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.json");
     std::fs::write(&path, b"{broken").unwrap();
     assert!(store(&path, Request::Keys).is_err());
     store(&path, Request::Clear).unwrap();
     store(&path, Request::Clear).unwrap();
-    assert!(path.with_extension("lock").exists());
+    assert!(!path.with_extension("lock").exists());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
     assert_eq!(store(&path, Request::Keys).unwrap(), json!([]));
 }
 
@@ -165,25 +168,27 @@ fn dropping_pending_host_request_cancels_locked_writes() {
     let storage = super::Storage::new(tmp.path(), tmp.path(), "plugin.js", "js", "test");
     let path = &storage.workspace;
     store(path, Request::Set("n".into(), json!(1))).unwrap();
-    let lock = std::fs::File::open(path.with_extension("lock")).unwrap();
-    lock.lock().unwrap();
+
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .unwrap();
-    rt.block_on(async {
-        for op in [Request::Increment("n".into(), 1), Request::Clear] {
-            let cancel = CancellationToken::new();
-            let task = storage.request(op, cancel.clone());
-            assert!(
-                tokio::time::timeout(Duration::from_millis(20), task)
-                    .await
-                    .is_err()
-            );
-            assert!(cancel.is_cancelled());
-        }
-    });
-    lock.unlock().unwrap();
+    oven_store::state(tmp.path(), |_| {
+        rt.block_on(async {
+            for op in [Request::Increment("n".into(), 1), Request::Clear] {
+                let cancel = CancellationToken::new();
+                let task = storage.request(op, cancel.clone());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(20), task)
+                        .await
+                        .is_err()
+                );
+                assert!(cancel.is_cancelled());
+            }
+        });
+        Ok(())
+    })
+    .unwrap();
     drop(rt); // Join the blocking tasks before checking the committed file.
     assert_eq!(
         store(path, Request::Get("n".into())).unwrap(),
@@ -226,7 +231,7 @@ fn bench_plugin_storage() {
 }
 
 #[test]
-fn workspace_storage_reads_existing_files_without_migration() {
+fn workspace_storage_imports_existing_files_once() {
     use sha2::{Digest, Sha256};
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
@@ -249,4 +254,19 @@ fn workspace_storage_reads_existing_files_without_migration() {
         json!(4)
     );
     assert_eq!(store(&storage.global, Request::Keys).unwrap(), json!([]));
+}
+
+#[test]
+fn compact_json_quota_counts_unicode_and_rolls_back_overflow() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("quota.json");
+    let padding = super::LIMIT - serde_json::to_vec(&json!({"x":"你好"})).unwrap().len();
+    let value = json!(format!("你好{}", "a".repeat(padding)));
+    store(&path, Request::Set("x".into(), value.clone())).unwrap();
+    assert!(store(&path, Request::Set("y".into(), json!(0))).is_err());
+    assert_eq!(
+        store(&path, Request::Get("x".into())).unwrap(),
+        json!({"value":value})
+    );
+    assert_eq!(store(&path, Request::Keys).unwrap(), json!(["x"]));
 }

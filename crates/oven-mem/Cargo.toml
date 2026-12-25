@@ -9,6 +9,7 @@ rust-version = { workspace = true }
 workspace = true
 
 [dependencies]
+oven-store.workspace = true
 chrono = { workspace = true }
 pulldown-cmark = { workspace = true }
 oven-host = { workspace = true }

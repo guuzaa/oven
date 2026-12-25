@@ -6285,7 +6285,7 @@ struct CompactSnap {
     files: Vec<String>,
     recent: Option<String>,
     session_bytes: Vec<u8>,
-    latest_bytes: Vec<u8>,
+    recent_map: std::collections::BTreeMap<String, String>,
     history: Vec<(Role, String)>,
 }
 
@@ -6311,7 +6311,7 @@ async fn compact_snap(handle: &App, dir: &Path) -> CompactSnap {
             .await
             .unwrap(),
         session_bytes: read_bytes(&dir.join(format!("{COMPACT_SESSION}.jsonl"))),
-        latest_bytes: read_bytes(&dir.join("cwd_latest.json")),
+        recent_map: crate::session::load_recent(dir).await.unwrap(),
         history: replay_shape(&history(handle)),
     }
 }
@@ -6635,7 +6635,7 @@ async fn cancel_compaction_leaves_the_session(kind: CompactKind, point: CompactP
     assert_eq!(after.recent, before.recent);
     assert_eq!(after.recent.as_deref(), Some(COMPACT_SESSION));
     assert_eq!(after.session_bytes, before.session_bytes);
-    assert_eq!(after.latest_bytes, before.latest_bytes);
+    assert_eq!(after.recent_map, before.recent_map);
     assert_eq!(after.history, kept_history());
     assert!(
         !after
@@ -6695,7 +6695,7 @@ async fn shutdown_during_compaction_leaves_the_session() {
         .expect("summary gate dropped before it signaled");
 
     let session_bytes = read_bytes(&dir.join(format!("{COMPACT_SESSION}.jsonl")));
-    let latest_bytes = read_bytes(&dir.join("cwd_latest.json"));
+    let recent_map = crate::session::load_recent(&dir).await.unwrap();
     let files = jsonl_names(&dir);
     tokio::time::timeout(settle_timeout(), handle.shutdown())
         .await
@@ -6710,7 +6710,7 @@ async fn shutdown_during_compaction_leaves_the_session() {
         read_bytes(&dir.join(format!("{COMPACT_SESSION}.jsonl"))),
         session_bytes
     );
-    assert_eq!(read_bytes(&dir.join("cwd_latest.json")), latest_bytes);
+    assert_eq!(crate::session::load_recent(&dir).await.unwrap(), recent_map);
     let saved = saved_messages(&session_records(&dir, COMPACT_SESSION).await);
     assert_eq!(replay_shape(&saved), kept_history());
     assert!(

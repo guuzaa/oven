@@ -23,6 +23,7 @@
 //! names none, and there is nothing to compare it against.
 
 mod branch;
+mod catalog;
 mod title;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -78,7 +79,7 @@ pub enum SessionError {
 
 /// Absolute, symlink-resolved form of a workspace root, falling back to the
 /// raw path when canonicalization fails. Used as the key for both the session
-/// meta record and the `cwd_latest.json` index so they match.
+/// meta record and the recent sessions table so they match.
 #[inline]
 pub fn canonical_root(root: &Path) -> String {
     root.canonicalize()
@@ -545,7 +546,96 @@ async fn scan(
         .map_err(|e| SessionError::Io(dir.to_owned(), e.into()))?
 }
 
+type Preview = (PathBuf, Option<String>, String);
+
+enum Projects<'a> {
+    All,
+    Selected(&'a [PathBuf]),
+}
+
+impl Projects<'_> {
+    fn contains(&self, root: &Path) -> bool {
+        match self {
+            Self::All => true,
+            Self::Selected(roots) => roots.iter().any(|candidate| candidate == root),
+        }
+    }
+}
+
+impl Session {
+    fn preview(
+        &self,
+        roots: Projects<'_>,
+        for_deletion: bool,
+    ) -> Result<Option<Preview>, SessionError> {
+        let mut root = None;
+        let mut title = None;
+        let mut text = None;
+        let result = self.read_until(false, |record| match record {
+            Record::SessionMeta(meta) => {
+                title = meta.title;
+                // Legacy metadata can carry only the original project root.
+                root = meta
+                    .working_dir
+                    .or_else(|| for_deletion.then_some(meta.root))
+                    .filter(|path| !path.is_empty())
+                    .map(PathBuf::from);
+                for_deletion || root.as_ref().is_none_or(|path| !roots.contains(path))
+            }
+            Record::Message { message, .. } if message.role == oven_llm::Role::User => {
+                let caption = message.text();
+                text = Some(
+                    if caption.is_empty()
+                        && message
+                            .content
+                            .iter()
+                            .any(|b| matches!(b, oven_llm::ContentBlock::Image { .. }))
+                    {
+                        "[Image]".into()
+                    } else {
+                        caption
+                    },
+                );
+                true
+            }
+            _ => root.is_none(),
+        });
+        if let Err(error) = result {
+            if for_deletion {
+                return Err(error);
+            }
+            if matches!(error, SessionError::Io(..)) {
+                return Err(error);
+            }
+            return Ok(None);
+        }
+        if for_deletion {
+            if root.is_none() {
+                return Err(SessionError::UnknownProject(self.path.clone()));
+            }
+            text = Some(String::new());
+        }
+        Ok(root
+            .filter(|path| roots.contains(path))
+            .zip(text)
+            .map(|(root, text)| (root, title, text)))
+    }
+}
+
 fn scan_directory(
+    dir: &Path,
+    roots: &[PathBuf],
+    for_deletion: bool,
+) -> Result<Vec<SessionSummary>, SessionError> {
+    if !for_deletion && dir.is_dir() {
+        match catalog::summaries(dir, roots) {
+            Ok(rows) => return Ok(rows),
+            Err(error) => tracing::warn!(%error,"reading session previews without the index"),
+        }
+    }
+    scan_files(dir, roots, for_deletion)
+}
+fn scan_files(
     dir: &Path,
     roots: &[PathBuf],
     for_deletion: bool,
@@ -582,53 +672,11 @@ fn scan_directory(
             path,
             writer: None,
         };
-        let mut root = None;
-        let mut title = None;
-        let mut text = None;
-        let result = session.read_until(false, |record| match record {
-            Record::SessionMeta(meta) => {
-                title = meta.title;
-                // Legacy metadata can carry only the original project root.
-                root = meta
-                    .working_dir
-                    .or_else(|| for_deletion.then_some(meta.root))
-                    .filter(|path| !path.is_empty())
-                    .map(PathBuf::from);
-                for_deletion || root.as_ref().is_none_or(|path| !roots.contains(path))
-            }
-            Record::Message { message, .. } if message.role == oven_llm::Role::User => {
-                let caption = message.text();
-                text = Some(
-                    if caption.is_empty()
-                        && message
-                            .content
-                            .iter()
-                            .any(|b| matches!(b, oven_llm::ContentBlock::Image { .. }))
-                    {
-                        "[Image]".into()
-                    } else {
-                        caption
-                    },
-                );
-                true
-            }
-            _ => root.is_none(),
-        });
-        if let Err(error) = result {
-            if for_deletion {
-                return Err(error);
-            }
+        let preview = session.preview(Projects::Selected(roots), for_deletion);
+        if !for_deletion && preview.is_err() {
             continue;
         }
-        if for_deletion {
-            if root.is_none() {
-                return Err(SessionError::UnknownProject(session.path));
-            }
-            text = Some(String::new());
-        }
-        if let (Some(root), Some(first_user_text)) =
-            (root.filter(|path| roots.contains(path)), text)
-        {
+        if let Some((root, title, first_user_text)) = preview? {
             let modified = if for_deletion {
                 std::time::SystemTime::UNIX_EPOCH
             } else {
@@ -649,42 +697,25 @@ fn scan_directory(
     Ok(summaries)
 }
 
-/// `cwd_latest.json`: a map of canonical workspace root to the session id most
-/// recently used there. Kept separate from the session files so a `/continue`
-/// can resolve "which session did I last use in this directory?" with a single
-/// read instead of scanning every session.
-fn recent_path(dir: &Path) -> PathBuf {
-    dir.join("cwd_latest.json")
+async fn recent_job<T: Send + 'static>(
+    dir: &Path,
+    work: impl FnOnce(&Path) -> oven_store::Result<T> + Send + 'static,
+) -> Result<T, SessionError> {
+    let directory = dir.to_owned();
+    oven_store::blocking(move || work(&directory))
+        .await
+        .map_err(|error| match error {
+            oven_store::Error::Legacy(path, e) => SessionError::Parse(path, 1, e),
+            oven_store::Error::File(path, e) => SessionError::Io(path, e),
+            other => SessionError::Io(
+                oven_store::state_path(oven_store::store_root(dir, "sessions")),
+                std::io::Error::other(other),
+            ),
+        })
 }
 
-/// Most recent session ID for each canonical project root.
 pub async fn load_recent(dir: &Path) -> Result<BTreeMap<String, String>, SessionError> {
-    let path = recent_path(dir);
-    match fs::read_to_string(&path).await {
-        Ok(text) => serde_json::from_str(&text).map_err(|e| SessionError::Parse(path, 1, e)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::default()),
-        Err(e) => Err(SessionError::Io(path, e)),
-    }
-}
-
-async fn save_recent(dir: &Path, map: &BTreeMap<String, String>) -> Result<(), SessionError> {
-    let path = recent_path(dir);
-    let text = serde_json::to_vec_pretty(map).expect("recent map serialization cannot fail");
-    let tmp =
-        tempfile::NamedTempFile::new_in(dir).map_err(|e| SessionError::Io(path.clone(), e))?;
-    fs::write(tmp.path(), text)
-        .await
-        .map_err(|e| SessionError::Io(path.clone(), e))?;
-    tmp.persist(&path)
-        .map_err(|e| SessionError::Io(path, e.error))?;
-    Ok(())
-}
-
-async fn recent_guard(dir: &Path) -> Result<std::fs::File, SessionError> {
-    let path = recent_path(dir);
-    oven_host::update_guard(&path)
-        .await
-        .map_err(|e| SessionError::Io(path, e))
+    recent_job(dir, oven_store::sessions::all).await
 }
 
 /// Delete a saved conversation only after obtaining the same writer lock as resume.
@@ -736,48 +767,46 @@ pub async fn delete_project(dir: &Path, root: &Path) -> Result<Vec<String>, Sess
 
 async fn delete_locked(dir: &Path, session: Session) -> Result<(), SessionError> {
     let id = session.id.as_str();
-    let _guard = recent_guard(dir).await?;
-    let mut recent = load_recent(dir).await?;
-    let removed: BTreeMap<_, _> = recent.extract_if(.., |_, value| value == id).collect();
-    if !removed.is_empty() {
-        save_recent(dir, &recent).await?;
+    let path = session.path.clone();
+    let key = id.to_owned();
+    let lock = session.writer.clone();
+    let removed = recent_job(dir, move |dir| {
+        let _lock = lock;
+        oven_store::sessions::remove(dir, &key, || match std::fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(oven_store::Error::File(path, e)),
+        })
+    })
+    .await?;
+    if !removed {
+        return Ok(());
     }
-    match fs::remove_file(session.path()).await {
-        Ok(()) => {
-            let history = crate::dirs::traces_for_sessions(dir).join(format!("{id}.jsonl"));
-            if let Err(e) = fs::remove_file(&history).await
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(SessionError::Io(history, e));
-            }
-            let dir = session.path().with_extension("assets");
-            match fs::remove_dir_all(&dir).await {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(SessionError::Io(dir, e)),
-                _ => Ok(()),
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => {
-            if !removed.is_empty() {
-                recent.extend(removed);
-                save_recent(dir, &recent).await?;
-            }
-            Err(SessionError::Io(session.path, e))
-        }
+    let history = crate::dirs::traces_for_sessions(dir).join(format!("{id}.jsonl"));
+    if let Err(e) = fs::remove_file(&history).await
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(SessionError::Io(history, e));
+    }
+    let dir = session.path().with_extension("assets");
+    match fs::remove_dir_all(&dir).await {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(SessionError::Io(dir, e)),
+        _ => Ok(()),
     }
 }
 
-/// Remember that `session_id` is the most recent session used in `root`.
 pub async fn record_recent(dir: &Path, root: &Path, session_id: &str) -> Result<(), SessionError> {
-    let _guard = recent_guard(dir).await?;
-    let mut map = load_recent(dir).await?;
-    map.insert(canonical_root(root), session_id.to_string());
-    save_recent(dir, &map).await
+    let root = canonical_root(root);
+    let id = session_id.to_owned();
+    recent_job(dir, move |dir| {
+        oven_store::sessions::record(dir, &root, &id)
+    })
+    .await
 }
 
-/// The most recent session id recorded for `root`, if any.
 pub async fn recent_session_id(dir: &Path, root: &Path) -> Result<Option<String>, SessionError> {
-    Ok(load_recent(dir).await?.get(&canonical_root(root)).cloned())
+    let root = canonical_root(root);
+    recent_job(dir, move |dir| oven_store::sessions::latest(dir, &root)).await
 }
 
 /// Parse one JSONL line into records.
@@ -1799,7 +1828,7 @@ mod tests {
     async fn recent_index_reports_corruption_and_preserves_the_original_on_write_failure() {
         let dir = tmp();
         let root = dir.path();
-        let path = recent_path(root);
+        let path = root.join("cwd_latest.json");
         std::fs::write(&path, "{bad").unwrap();
         assert!(matches!(load_recent(root).await, Err(SessionError::Parse(p, 1, _)) if p == path));
         assert!(record_recent(root, root, "second").await.is_err());
@@ -1807,7 +1836,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(
-            matches!(save_recent(root, &BTreeMap::new()).await, Err(SessionError::Io(p, _)) if p == path)
+            matches!(record_recent(root, root, "second").await, Err(SessionError::Io(p, _)) if p == path)
         );
         assert!(path.is_dir());
     }
@@ -1844,7 +1873,8 @@ mod tests {
             None
         );
 
-        assert!(tmp.path().join("cwd_latest.json").exists());
+        assert!(tmp.path().join("state.db").exists());
+        assert!(!tmp.path().join("cwd_latest.json").exists());
         assert!(!tmp.path().join("cwd_latest.json.tmp").exists());
     }
 

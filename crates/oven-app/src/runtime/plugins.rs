@@ -929,12 +929,20 @@ impl Runtime {
         if store.session_id().is_none() || self.plugins.home.is_none() {
             return;
         }
-        let path = store.current().path().with_extension("plugins.json");
-        let Ok(bytes) = tokio::fs::read(&path).await else {
-            return;
-        };
-        let Ok(saved) = serde_json::from_slice::<BTreeMap<String, String>>(&bytes) else {
-            return;
+        let session = store.current();
+        let path = session.path().to_owned();
+        let dir = store.dir.clone();
+        let saved = match oven_store::blocking(move || {
+            oven_store::sessions::plugins(&dir, session.id(), None)
+        })
+        .await
+        {
+            Ok(saved) if saved.is_empty() => return,
+            Ok(saved) => saved,
+            Err(error) => {
+                tracing::warn!(%error,"could not load session plugins");
+                return;
+            }
         };
         let active = self.plugin_versions();
         let missing = saved
@@ -966,7 +974,8 @@ impl Runtime {
         if active.is_empty() && self.plugins.saved.is_none() {
             return;
         }
-        let path = store.current().path().with_extension("plugins.json");
+        let session = store.current();
+        let path = session.path().to_owned();
         if self
             .plugins
             .saved
@@ -975,8 +984,12 @@ impl Runtime {
         {
             return;
         }
-        if let Err(error) =
-            tokio::fs::write(&path, serde_json::to_vec(&active).expect("string map")).await
+        let dir = store.dir.clone();
+        let plugins = active.clone();
+        if let Err(error) = oven_store::blocking(move || {
+            oven_store::sessions::plugins(&dir, session.id(), Some(&plugins))
+        })
+        .await
         {
             tracing::warn!(%error, "could not save session plugin list");
         } else {

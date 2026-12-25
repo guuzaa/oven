@@ -1,61 +1,54 @@
 use super::{MemoryError, MemoryId, MemoryRoots, MemoryScope, MemoryStore};
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::{io, path::PathBuf, time::SystemTime};
-use tokio::fs;
+use oven_store::memory::Stats;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tracing::warn;
 
-// Keep personal ranking data out of a shared repository when a home exists.
-fn stats_dirs(roots: &MemoryRoots, scope: MemoryScope) -> [PathBuf; 2] {
+pub(super) fn stats(roots: &MemoryRoots, scope: MemoryScope) -> Stats {
     let root = roots.user.as_ref().unwrap_or(&roots.workspace);
-    let mut dir = PathBuf::new();
-    if scope == MemoryScope::Workspace {
+    let key = if scope == MemoryScope::Workspace {
         let mut hash = DefaultHasher::new();
         roots.workspace.hash(&mut hash);
-        dir.push(format!("{:016x}", hash.finish()));
-    }
+        format!("{:016x}", hash.finish())
+    } else {
+        String::new()
+    };
     let runtime = if root.ends_with("memory") {
         root.with_file_name("memory-stats")
     } else {
         root.join(".runtime-stats")
     };
-    [runtime.join(&dir), root.join(".stats").join(dir)]
+    // Without a home, keep pins next to the existing local statistics.
+    let home = if roots.user.is_none() {
+        runtime.clone()
+    } else {
+        oven_store::store_root(root, "memory").to_owned()
+    };
+    Stats {
+        home,
+        legacy: [runtime.join(&key), root.join(".stats").join(&key)],
+        scope: key,
+    }
 }
 
-fn file_name(id: &MemoryId) -> String {
-    // '+' cannot occur in a slug. Keep existing flat stats paths unchanged.
-    format!("{}.reads", id.as_str().replace('/', "+"))
-}
-
-pub(super) fn stats_paths(roots: &MemoryRoots, scope: MemoryScope, id: &MemoryId) -> [PathBuf; 2] {
-    let name = file_name(id);
-    stats_dirs(roots, scope).map(|dir| dir.join(&name))
-}
-
-// Usually no usage files exist. Check each stats directory once per scan
-// and keep the current path ahead of the legacy path when both exist.
 pub(super) fn load_stats(
     roots: &MemoryRoots,
     scope: MemoryScope,
 ) -> impl Fn(&mut super::IndexEntry) + use<> {
-    let dirs: Vec<_> = stats_dirs(roots, scope)
-        .into_iter()
-        .filter(|dir| dir.try_exists().unwrap_or(true))
-        .collect();
+    let rows = stats(roots, scope).load().unwrap_or_else(|err| {
+        warn!(%err,"could not load memory statistics");
+        Default::default()
+    });
     move |entry| {
-        if dirs.is_empty() {
-            return;
-        }
-        let name = file_name(&entry.id);
-        let paths: Vec<_> = dirs.iter().map(|dir| dir.join(&name)).collect();
-        entry.pinned = pinned(&paths).unwrap_or(false);
-        for path in paths {
-            if let Ok(raw) = std::fs::read_to_string(&path) {
-                entry.reads = raw.trim().parse().unwrap_or(0);
-                entry.last_read = std::fs::metadata(&path)
-                    .ok()
-                    .and_then(|m| m.modified().ok());
-                break;
-            }
+        if let Some(stat) = rows.get(entry.id.as_str()) {
+            entry.pinned = stat.pinned;
+            entry.reads = stat.reads as u64;
+            entry.last_read = stat
+                .last_read_ms
+                .and_then(|ms| UNIX_EPOCH.checked_add(Duration::from_millis(ms as u64)));
         }
     }
 }
@@ -65,17 +58,11 @@ pub(super) async fn is_pinned(
     scope: MemoryScope,
     id: &MemoryId,
 ) -> io::Result<bool> {
-    let paths = stats_paths(roots, scope, id);
-    tokio::task::spawn_blocking(move || pinned(&paths)).await?
-}
-
-fn pinned(paths: &[PathBuf]) -> io::Result<bool> {
-    for path in paths {
-        if path.with_extension("pin").try_exists()? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let db = stats(roots, scope);
+    let note = id.as_str().to_owned();
+    oven_store::blocking(move || db.pinned(&note))
+        .await
+        .map_err(io::Error::other)
 }
 
 impl MemoryStore {
@@ -92,24 +79,13 @@ impl MemoryStore {
                 id: id.clone(),
             });
         }
-        let paths = stats_paths(&self.roots, scope, id);
-        if pinned {
-            oven_host::write_atomic(&paths[0].with_extension("pin"), "")
-                .await
-                .map_err(|e| MemoryError::Io {
-                    message: e.to_string(),
-                })?;
-        } else {
-            for path in paths {
-                if let Err(e) = fs::remove_file(path.with_extension("pin")).await
-                    && e.kind() != io::ErrorKind::NotFound
-                {
-                    return Err(MemoryError::Io {
-                        message: e.to_string(),
-                    });
-                }
-            }
-        }
+        let db = stats(&self.roots, scope);
+        let note = id.as_str().to_owned();
+        oven_store::blocking(move || db.update(&note, Some(pinned), None))
+            .await
+            .map_err(|e| MemoryError::Io {
+                message: e.to_string(),
+            })?;
         if let Some(entry) = self
             .index
             .write()
@@ -125,20 +101,32 @@ impl MemoryStore {
     /// Only explicit recalls contribute to the ranking, never scans or previews.
     pub async fn record_read(&self, scope: MemoryScope, id: &MemoryId) {
         let _guard = self.mutation.lock().await;
-        let [path, _] = stats_paths(&self.roots, scope, id);
-        let reads = {
-            let mut index = self.index.write().unwrap();
-            let Some(entry) = index.notes.get_mut(&(scope, id.clone())) else {
-                return;
-            };
-            entry.reads = entry.reads.saturating_add(1);
-            entry.last_read = Some(SystemTime::now());
-            entry.reads
-        };
-        if self.roots.user.is_some()
-            && let Err(err) = oven_host::write_atomic(&path, reads.to_string()).await
+        if !self.contains(scope, id) {
+            return;
+        }
+        let mut count = None;
+        let now = SystemTime::now();
+        if self.roots.user.is_some() {
+            let db = stats(&self.roots, scope);
+            let note = id.as_str().to_owned();
+            let ms = now
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64;
+            match oven_store::blocking(move || db.update(&note, None, Some(ms))).await {
+                Ok(n) => count = Some(n as u64),
+                Err(err) => warn!(%err,"could not persist memory usage"),
+            }
+        }
+        if let Some(entry) = self
+            .index
+            .write()
+            .unwrap()
+            .notes
+            .get_mut(&(scope, id.clone()))
         {
-            warn!(%err,"could not persist memory usage");
+            entry.reads = count.unwrap_or_else(|| entry.reads.saturating_add(1));
+            entry.last_read = Some(now);
         }
     }
 }

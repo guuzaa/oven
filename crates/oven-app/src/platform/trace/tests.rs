@@ -1105,6 +1105,9 @@ async fn concurrent_history_chunks_keep_their_run_and_recover_after_a_partial_li
     );
     one.unwrap();
     two.unwrap();
+    let initial = catalog(dir, None).await.unwrap();
+    assert_eq!(initial.len(), 2);
+    let before = initial.iter().find(|r| r.id == a.id()).unwrap().bytes;
     use std::io::Write;
     std::fs::OpenOptions::new()
         .append(true)
@@ -1133,6 +1136,13 @@ async fn concurrent_history_chunks_keep_their_run_and_recover_after_a_partial_li
         1
     );
     assert!(read_session(dir, "../outside", None).await.is_err());
+    let refreshed = catalog(dir, None).await.unwrap();
+    assert_eq!(refreshed.len(), 2);
+    assert!(refreshed.iter().find(|r| r.id == a.id()).unwrap().bytes > before);
+    remove_history_run(dir, "chat", a.id()).await.unwrap();
+    let remaining = catalog(dir, None).await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, b.id());
 }
 
 #[tokio::test]

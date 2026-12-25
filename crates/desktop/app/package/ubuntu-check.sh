@@ -17,12 +17,12 @@ grep -F 'graphical session' /tmp/headless.log
 # Focal's Mesa 21.2 software adapter cannot create a GPUI surface under Xvfb.
 source /etc/os-release
 if [[ "$VERSION_ID" != 20.04 ]]; then
-    apt-get install -y --no-install-recommends xvfb xauth dbus-x11 mesa-vulkan-drivers libgl1-mesa-dri libegl1 fonts-dejavu-core
+    apt-get install -y --no-install-recommends sqlite3 xvfb xauth dbus-x11 mesa-vulkan-drivers libgl1-mesa-dri libegl1 fonts-dejavu-core
     XDG_RUNTIME_DIR=$(mktemp -d)
     export XDG_RUNTIME_DIR
     project=$(mktemp -d "/tmp/启动 项目.XXXXXX")
     timeout 60 dbus-run-session -- xvfb-run -a oven-desktop --window-check "$project"
-    grep -F "$project" "$HOME/.oven/desktop-projects.json"
+    sqlite3 "$HOME/.oven/state.db" "SELECT root FROM desktop_projects ORDER BY position LIMIT 1" | grep -Fx "$project"
 fi
 dpkg --remove oven-desktop
 test ! -e /usr/bin/oven

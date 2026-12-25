@@ -190,9 +190,7 @@ impl Fixture {
 
         assert!(!saved.try_exists()?);
         assert_eq!(fs::read_to_string(source)?, "fn main() {}");
-        let recent: Vec<PathBuf> = serde_json::from_slice(&fs::read(
-            self.home.path().join(".oven/desktop-projects.json"),
-        )?)?;
+        let recent = oven_store::desktop::projects(&self.home.path().join(".oven"), None)?;
         assert_eq!(recent.contains(&archive.canonicalize()?), !forget_project);
         self.verify()
     }

@@ -36,9 +36,8 @@ fn restart_restores_window_and_selected_session_independently_of_tui(cx: &mut Te
             }
             Some(())
         })?;
-        let index: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(sessions.join("cwd_latest.json"))?)?;
-        assert_eq!(index[root.to_string_lossy().as_ref()], "newer");
+        let latest = oven_store::sessions::latest(&sessions, &root.to_string_lossy())?;
+        assert_eq!(latest.as_deref(), Some("newer"));
         if restarted() {
             run.window.update(&mut run.app, |d, _, cx| {
                 d.activate_general(
