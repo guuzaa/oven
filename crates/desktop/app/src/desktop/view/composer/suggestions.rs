@@ -13,7 +13,7 @@ impl Desktop {
         c: &Session,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if !c.showing_draft() || c.mode_cursor.is_some() || c.model_menu {
+        if !c.showing_draft() || c.picker_open() {
             return None;
         }
         let t = self.theme;

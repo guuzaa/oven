@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use oven_agent::{Agent, CancellationToken, CompactStats, RunPolicy};
 use oven_errors::{Code, Report};
-use oven_llm::{ModelId, ModelInfo, Provider, ProviderName, ReasoningEffort};
+use oven_llm::{ModelId, ModelInfo, Provider, ProviderName};
 use oven_mem::MemoryStore;
 use oven_proto::{
     AgentError, HistoryChangeReason, Input, ModelChoice, QueuedInput, Record,
@@ -334,7 +334,6 @@ impl Runtime {
     }
 
     async fn bootstrap(&mut self) {
-        let model = self.agent.model().to_string();
         let router = self.agent.router();
         let timeout = self.control.config.request_timeout();
         let dynamic = self
@@ -342,6 +341,12 @@ impl Runtime {
             .drive(discover_models(router.as_ref(), timeout))
             .await
             .unwrap_or_default();
+        if remember_discovery(&mut self.control.config, &dynamic) {
+            self.control.reload_model_metadata();
+        }
+        let (active, effort) = self.control.selection().model();
+        let model = active.to_string();
+        let router = self.agent.router();
         let vendor = ModelId::from(model.as_str())
             .vendor()
             .map_or_else(|| router.provider_name(), ProviderName::from);
@@ -349,9 +354,7 @@ impl Runtime {
         self.shared
             .state
             .send_modify(|state| state.levels.models = models);
-        if let Some(warning) =
-            shared::effort_warning(router.as_ref(), &model, self.agent.reasoning_effort())
-        {
+        if let Some(warning) = shared::effort_warning(router.as_ref(), &model, effort) {
             self.emit(AppEventKind::Notification { text: warning });
         }
     }
@@ -643,7 +646,7 @@ impl Runtime {
                 }
                 self.shared.notify(text);
             }
-            CommandOutcome::ProviderChanged { provider } => self.set_provider(provider).await,
+            CommandOutcome::ProviderChanged { provider } => self.set_provider(*provider).await,
             CommandOutcome::ModeChanged { mode } => {
                 if let Err(e) = self.control.set_mode(mode) {
                     self.emit_error(crate::errors::report(&e, Code::RequestFailed));
@@ -712,15 +715,7 @@ impl Runtime {
                 {
                     overlay.remember_model(previous);
                 }
-                if overlay.model.is_some()
-                    && !saved.needs_setup()
-                    && !replacing_key
-                    && overlay.base_url.is_none()
-                    && overlay.alternate_urls.is_none()
-                    && overlay.protocol.is_none()
-                {
-                    model_edit = Some(overlay.clone());
-                }
+                model_edit = metadata_edit(&overlay, saved);
                 overlay.fill_missing(saved);
             }
             if model_edit.is_none() {
@@ -740,12 +735,6 @@ impl Runtime {
                 "no active provider configured",
             ));
             return;
-        }
-        if model_edit.is_none()
-            && overlay.reasoning_effort.is_none()
-            && overlay.local_protocol().is_none()
-        {
-            overlay.reasoning_effort = Some(ReasoningEffort::Medium);
         }
         if overlay.needs_setup() {
             if overlay.local_protocol().is_some() {
@@ -768,7 +757,7 @@ impl Runtime {
                 return;
             }
         };
-        // Adding a model to an unchanged connection needs no network round trip.
+        // Editing capabilities or adding a model needs no network round trip.
         let mut dynamic = if model_edit.is_some() {
             Vec::new()
         } else {
@@ -794,7 +783,11 @@ impl Runtime {
             .clone()
             .expect("provider name assigned before update");
         let mut next = self.control.config.clone();
-        next.merge_provider(&name, &overlay);
+        let updated = next.merge_provider(&name, &overlay);
+        if model_edit.is_none() {
+            updated.discovered.clear();
+            remember_discovery(&mut next, &dynamic);
+        }
         next.active_provider.name = name;
         let active = next
             .active_provider_config()
@@ -831,10 +824,12 @@ impl Runtime {
         selection.switch_model(ModelId::from(model.as_str()), active.reasoning_effort);
         let provider = active.view();
         let configured_providers = next.configured_providers();
+        let provider_settings = Arc::new(next.provider_settings());
         self.control.config = next;
         self.control.update_selection(selection, |levels| {
             levels.provider = provider;
             levels.configured_providers = configured_providers;
+            levels.provider_settings = provider_settings;
             levels.models = models;
             true
         });
@@ -966,6 +961,7 @@ pub(crate) fn spawn_runtime(
         .map(SessionStore::state)
         .unwrap_or_default();
     let mut state = app_state(&agents.main, provider, configured_providers, session_state);
+    state.levels.provider_settings = Arc::new(config.provider_settings());
     state.bundled_commands = Arc::new(agents.bundled_commands.clone());
     let state_tx = snapshot::Publisher::new(state);
     agents.inbox.attach(state_tx.clone());
@@ -1030,6 +1026,30 @@ pub(crate) async fn record_recent_path(store: &SessionStore) -> Result<(), Sessi
     record_recent(&store.dir, Path::new(&store.root), &id).await
 }
 
+// Settings forms may send the existing connection along with a capability
+// edit. Avoid verifying or writing those unchanged fields back to disk.
+fn metadata_edit(overlay: &ProviderConfig, saved: &ProviderConfig) -> Option<ProviderConfig> {
+    if saved.needs_setup() || overlay.api_key.is_some() {
+        return None;
+    }
+    let mut edit = overlay.clone();
+    if edit.metadata.reasoning.is_some() || edit.metadata.clear_reasoning {
+        if edit.base_url == saved.base_url {
+            edit.base_url = None;
+        }
+        if edit.alternate_urls == saved.alternate_urls {
+            edit.alternate_urls = None;
+        }
+        if edit.protocol == saved.protocol {
+            edit.protocol = None;
+        }
+    } else if edit.model.is_none() {
+        return None;
+    }
+    (edit.base_url.is_none() && edit.alternate_urls.is_none() && edit.protocol.is_none())
+        .then_some(edit)
+}
+
 fn summarize_setup(overlay: &ProviderConfig, saved: Option<&Path>) -> String {
     let mut parts = Vec::new();
     if let Some(n) = &overlay.name {
@@ -1072,6 +1092,25 @@ async fn discover_models(provider: &dyn Provider, timeout: Duration) -> Result<V
     }
 }
 
+fn remember_discovery(config: &mut AppConfig, dynamic: &[ModelInfo]) -> bool {
+    let mut changed = false;
+    for info in dynamic {
+        let Some(provider) = config.providers.get_mut(info.provider.slug()) else {
+            continue;
+        };
+        if provider.metadata.reasoning.is_none()
+            && (provider.local_protocol() != Some(oven_llm::ProviderKind::Ollama)
+                || info.effort_support == oven_llm::EffortSupport::Unknown)
+        {
+            continue;
+        }
+        let id = provider.stored_model(&info.id);
+        provider.discovered.insert(id, info.effort_support.clone());
+        changed = true;
+    }
+    changed
+}
+
 fn merge_model_choices(
     known: Vec<ModelInfo>,
     dynamic: Vec<ModelInfo>,
@@ -1084,7 +1123,12 @@ fn merge_model_choices(
         .chain(dynamic.iter())
         .find(|model| slug_without_variant(&model.id) == current_id)
         .map(|model| model.effort_support.clone())
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            oven_llm::model_support(
+                current_provider,
+                ModelId::from(current_id.as_str()).wire_id(),
+            )
+        });
 
     let mut seen = HashSet::new();
     let mut out = Vec::new();

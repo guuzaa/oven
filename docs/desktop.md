@@ -741,6 +741,20 @@ Each provider shares its connection and any API key across its models.
   Leave the key blank to keep it. Verify the address before saving because
   the selected endpoint receives the shared key.
 
+Set **Default reasoning capability** in **Provider settings** for any connected
+provider. Choose **Use built-in defaults** to restore the built-in model
+settings or **Automatic** for discovery and catalog defaults on custom providers.
+To override one model, click the gear beside its name or choose **Add model**.
+**Use provider default** clears that model’s override. Select **Save and use**
+to apply the change to the current session.
+
+- **Levels** lets you select multiple strengths. Include **Off** only when
+  the model accepts an explicit request to disable reasoning.
+- **On/off** gives the composer a simple switch. **Always on** and
+  **Unsupported** hide the reasoning menu.
+- **Token budget** takes a positive minimum and maximum. Use it only with
+  Chat Completions endpoints that accept `thinking.budget_tokens`.
+
 Use **Add alternate URL** to store more addresses for a provider. The up
 arrow swaps an alternate with the current base URL. Check the selected
 address and key before saving. Only the current URL receives requests.

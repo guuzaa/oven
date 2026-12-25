@@ -107,6 +107,7 @@ fn request<M>(
     };
 
     let thinking = reasoning.toggle.map(|on| WireThinking {
+        budget_tokens: reasoning.budget_tokens,
         mode: if on {
             "enabled".to_string()
         } else {
@@ -837,6 +838,7 @@ mod tests {
             &req,
             &sample_options(),
             Channels {
+                budget_tokens: None,
                 level: Some("high"),
                 toggle: None,
             },
@@ -854,6 +856,7 @@ mod tests {
             &req,
             &sample_options(),
             Channels {
+                budget_tokens: None,
                 level: None,
                 toggle: Some(true),
             },
@@ -871,6 +874,7 @@ mod tests {
             &req,
             &sample_options(),
             Channels {
+                budget_tokens: None,
                 level: Some("none"),
                 toggle: Some(false),
             },
@@ -897,6 +901,7 @@ mod tests {
                 &req,
                 &sample_options(),
                 Channels {
+                    budget_tokens: None,
                     level: Some(word),
                     toggle: None,
                 },

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use crate::domain::ModelId;
 use crate::{ProviderKind, ProviderName};
 
-use super::vendor::{EffortSupport, capabilities_for};
+use super::vendor::{EffortSupport, model_support};
 
 /// 描述单个模型的元数据（所属 provider、上下文窗口、最大输出 token、能力集合、定价）。
 #[derive(Debug, Clone, PartialEq)]
@@ -67,9 +67,10 @@ impl ModelInfo {
     /// 用户声明的模型：窗口和输出上限保持 0（未知），能力默认支持。
     /// 推理档位取该厂商的默认值。
     pub fn declared(id: impl Into<String>, provider: ProviderName) -> Self {
-        let effort_support = capabilities_for(&provider);
+        let id = id.into();
+        let effort_support = model_support(&provider, &id);
         Self {
-            id: id.into(),
+            id,
             provider,
             context_window: 0,
             max_output_tokens: 0,

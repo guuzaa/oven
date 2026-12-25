@@ -4,6 +4,7 @@ pub(super) use items::{Setting, browser_values};
 pub(super) mod mcp;
 pub(super) mod memory;
 pub(super) mod provider;
+pub(super) mod reasoning;
 pub(super) mod shortcuts;
 
 use super::{Desktop, Field, Key, LocalSessionId, Locale, Panel, runtime};

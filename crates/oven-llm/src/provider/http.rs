@@ -5,15 +5,17 @@
 //! `GET /models` 模型列表查询。这些逻辑与具体 wire 协议无关，集中在此处
 //! 避免重复；协议相关的 encode/decode 错误映射仍留在各 provider 内。
 
+use futures::{StreamExt, stream};
 use reqwest::Url;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Response, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
+use std::time::Duration;
 
 use crate::provider::ProviderError;
 use crate::provider::model::ModelInfo;
-use crate::{ProviderKind, ProviderName};
+use crate::{EffortSupport, ProviderKind, ProviderName, ReasoningEffort, model_support};
 
 /// 拒绝请求的理由最多占多少字符。代理的错误页很长，里面那句话不长。
 const MAX_REASON_CHARS: usize = 200;
@@ -178,7 +180,95 @@ pub(crate) async fn post_json(
     check_status(response).await
 }
 
-/// GET `{base_url}/models`（Ollama 使用 `/tags`），仅填充 `id` 与 `provider` 字段。
+fn thinking_support(values: &Value) -> Option<EffortSupport> {
+    let values = values.as_array()?;
+    if values.is_empty() {
+        return None;
+    }
+    let mut levels = Vec::new();
+    for value in values {
+        let level = match value {
+            Value::Bool(false) => ReasoningEffort::Off,
+            Value::Bool(true) if values.iter().all(Value::is_boolean) => {
+                return Some(if values.contains(&Value::Bool(false)) {
+                    EffortSupport::Toggle
+                } else {
+                    EffortSupport::Fixed
+                });
+            }
+            Value::String(s) => {
+                let level = s.parse::<ReasoningEffort>().ok()?;
+                if level.ladder_index().is_none() || level.keyword()? != s {
+                    return None;
+                }
+                level
+            }
+            _ => return None,
+        };
+        levels.push(level);
+    }
+    levels.sort_by_key(|level| level.ladder_index());
+    levels.dedup();
+    Some(if levels == [ReasoningEffort::Off] {
+        EffortSupport::Unsupported
+    } else {
+        EffortSupport::Levels(levels.into())
+    })
+}
+
+/// Keep the tag list usable even when /show is absent or slow.
+async fn ollama_models(
+    client: &reqwest::Client,
+    headers: HeaderMap,
+    base: &str,
+    provider: &ProviderName,
+    names: Vec<String>,
+) -> Vec<ModelInfo> {
+    let mut models: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let id = if name.contains('/') {
+                format!("{}/{name}", provider.slug())
+            } else {
+                name.clone()
+            };
+            ModelInfo::minimal(id, provider.clone())
+        })
+        .collect();
+    let url = endpoint(base, "show");
+    let mut probes = stream::iter(names.into_iter().enumerate())
+        .map(|(i, name)| {
+            let request = client
+                .post(&url)
+                .headers(headers.clone())
+                .body(serde_json::json!({"model":name}).to_string());
+            async move {
+                let bytes = request
+                    .send()
+                    .await
+                    .ok()?
+                    .error_for_status()
+                    .ok()?
+                    .bytes()
+                    .await
+                    .ok()?;
+                let info: Value = serde_json::from_slice(&bytes).ok()?;
+                Some((i, thinking_support(&info["thinking"]["values"])?))
+            }
+        })
+        .buffer_unordered(4);
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(result) = probes.next().await {
+            if let Some((i, support)) = result {
+                models[i].effort_support = support;
+            }
+        }
+    })
+    .await;
+    models
+}
+
+/// Discover IDs and reasoning controls. Ollama lists tags before reporting controls per model.
 ///
 /// 响应体 JSON 解析失败通过 `map_json_err` 映射为调用方协议对应的
 /// `ProviderError::Decode` / `ResponsesDecode` 变体。
@@ -199,7 +289,7 @@ pub(crate) async fn list_models(
         },
     );
     let endpoint = parse_endpoint(&url)?;
-    let response = client.get(endpoint).headers(headers).send().await?;
+    let response = client.get(endpoint).headers(headers.clone()).send().await?;
     let response = check_status(response).await?;
 
     let body_bytes = response.bytes().await?;
@@ -210,7 +300,8 @@ pub(crate) async fn list_models(
         } else {
             id
         };
-        ModelInfo::minimal(id, provider_name.clone())
+        ModelInfo::minimal(id.clone(), provider_name.clone())
+            .with_effort_support(model_support(provider_name, &id))
     };
     if kind == ProviderKind::Ollama {
         #[derive(serde::Deserialize)]
@@ -222,7 +313,14 @@ pub(crate) async fn list_models(
             name: String,
         }
         let tags: Tags = serde_json::from_slice(&body_bytes).map_err(map_json_err)?;
-        return Ok(tags.models.into_iter().map(|tag| model(tag.name)).collect());
+        return Ok(ollama_models(
+            client,
+            headers,
+            base_url,
+            provider_name,
+            tags.models.into_iter().map(|tag| tag.name).collect(),
+        )
+        .await);
     }
     let body: ModelsListResponse = serde_json::from_slice(&body_bytes).map_err(map_json_err)?;
 

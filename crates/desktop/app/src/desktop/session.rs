@@ -114,6 +114,7 @@ pub(super) struct Session {
     pub(super) provider_cursor: Option<oven_llm::ProviderName>,
     pub(super) provider_scroll: ScrollHandle,
     pub(super) model_menu: bool,
+    pub(super) effort_cursor: Option<usize>,
     pub(super) model_cursor: Option<String>,
     pub(super) model_scroll: ScrollHandle,
     pub(super) expanded_provider: Option<String>,
@@ -199,6 +200,7 @@ impl Session {
             provider_cursor: None,
             provider_scroll: ScrollHandle::new(),
             model_menu: false,
+            effort_cursor: None,
             model_cursor: None,
             model_scroll: ScrollHandle::new(),
             expanded_provider: None,
@@ -350,6 +352,12 @@ impl Session {
                     && self.frame.pending.is_none())
     }
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
+        if self.effort_cursor.is_some()
+            && (frame.levels.model != self.frame.levels.model
+                || frame.levels.effort_support() != self.frame.levels.effort_support())
+        {
+            self.close_pickers();
+        }
         // A reply in flight hides the card, but the draft still belongs to
         // the same request until the runtime confirms a different ID.
         let previous = self.frame.pending.as_ref().map(|p| p.id);
@@ -618,7 +626,12 @@ impl Session {
         }
         self.panels.leave_settings();
     }
+    pub(super) fn picker_open(&self) -> bool {
+        self.model_menu || self.mode_cursor.is_some() || self.effort_cursor.is_some()
+    }
+
     pub(super) fn close_pickers(&mut self) {
+        self.effort_cursor = None;
         self.trace.picker = None;
         self.mode_cursor = None;
         if self.model_menu {

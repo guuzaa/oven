@@ -86,7 +86,7 @@ impl Desktop {
         {
             return;
         }
-        if c.model_menu || c.mode_cursor.is_some() {
+        if c.picker_open() {
             self.active_session_mut().unwrap().dock.set_open(false);
             self.refocus = true;
         } else if !self.refocus

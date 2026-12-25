@@ -109,6 +109,12 @@ impl Desktop {
         if !self.in_settings() && self.dock_key(k, cmd, w, cx) {
             return;
         }
+        if !cmd && self.active_session_mut().is_some_and(|c| c.effort_key(k)) {
+            self.refocus = true;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if let Some(c) = self.active_session_mut()
             && c.model_menu
             && !cmd
@@ -491,11 +497,7 @@ impl Desktop {
     ) {
         let Some(i) = self.active else { return };
         let c = self.sessions.get_mut(&i).unwrap();
-        if c.pending().is_none()
-            && c.panel() == Panel::Session
-            && c.mode_cursor.is_none()
-            && !c.model_menu
-        {
+        if c.pending().is_none() && c.panel() == Panel::Session && !c.picker_open() {
             let (submit, newline) = if c.composer.expanded {
                 (S::ExpandedSend, S::ExpandedBreak)
             } else {

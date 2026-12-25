@@ -6,9 +6,13 @@
 //! whole picture, the conversation included, and is what a frontend reads
 //! once when it connects.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use oven_llm::{ContextBreakdown, EffortSupport, Message, ProviderKind, ReasoningEffort, Usage};
+use oven_llm::{
+    ContextBreakdown, EffortSupport, Message, ModelId, ProviderKind, ProviderName, ReasoningEffort,
+    Usage, model_support,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{AgentId, AgentMode, NodeInfo, QueuedInputView, TodoList};
@@ -109,6 +113,10 @@ pub struct AppLevels {
     /// The active provider, without its credentials.
     pub provider: ProviderView,
     pub configured_providers: Vec<String>,
+    /// Explicit declarations only. Effective model capabilities also include
+    /// inherited defaults, catalog entries and live discovery.
+    #[serde(default)]
+    pub provider_settings: Arc<BTreeMap<String, ProviderSettings>>,
     pub todos: TodoList,
     pub last_turn_usage: Usage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,6 +129,34 @@ pub struct AppLevels {
     pub context_window: Option<u32>,
     pub session: SessionState,
     pub models: Vec<ModelChoice>,
+}
+
+impl AppLevels {
+    pub fn effort_support(&self) -> EffortSupport {
+        let active = ModelId::without_variant(&self.model);
+        if let Some(choice) = self.models.iter().find(|choice| choice.id == active) {
+            return choice.effort_support.clone();
+        }
+        let model = ModelId::from(active);
+        model
+            .vendor()
+            .map(|name| model_support(&ProviderName::from(name), model.wire_id()))
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderSettings {
+    pub protocol: Option<ProviderKind>,
+    pub reasoning: Option<EffortSupport>,
+    pub models: BTreeMap<String, ModelSettings>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelSettings {
+    pub reasoning: Option<EffortSupport>,
+    pub context_window: Option<u32>,
+    pub max_output_tokens: Option<u32>,
 }
 
 /// One model the app can run, as a frontend sees it.
@@ -328,6 +364,7 @@ mod tests {
                 reasoning_effort: None,
                 provider: ProviderView::default(),
                 configured_providers: vec!["deepseek".into()],
+                provider_settings: Default::default(),
                 todos: TodoList::default(),
                 last_turn_usage: Usage::default(),
                 context_breakdown: None,

@@ -79,10 +79,13 @@ impl Control {
 
     pub(super) fn model_command(&mut self, args: &str) {
         let (model, current_effort) = self.selection().model();
-        match Model::resolve(&self.shared.router_snapshot(), current_effort, args) {
+        match Model::resolve(&self.shared.router_snapshot(), args) {
             Ok(ModelDirective::Query) => {
-                self.shared
-                    .notify(Model::describe(model.as_str(), current_effort));
+                self.shared.notify(Model::describe(
+                    &self.shared.router_snapshot(),
+                    model.as_str(),
+                    current_effort,
+                ));
             }
             Ok(ModelDirective::Switch {
                 model,
@@ -114,29 +117,48 @@ impl Control {
         // the router was built. Apply their limits on first selection.
         if router.resolve_model(&id).is_none()
             && let Some(vendor) = id.vendor()
-            && oven_models::snapshot()
+            && (oven_models::snapshot()
                 .metadata(vendor, id.wire_id())
                 .is_some()
+                || self
+                    .config
+                    .active_provider_config()
+                    .is_some_and(|p| p.metadata.reasoning.is_some()))
         {
             self.reload_model_metadata();
         }
+        let router = self.shared.router_snapshot();
+        let support = router.effort_support(&id);
+        let effective = support
+            .resolve(id.as_str(), outcome.reasoning_effort)
+            .effective;
         let mut next = self.selection();
         next.switch_model(id, outcome.reasoning_effort);
         self.update_selection(next, |levels| {
             if levels.provider == outcome.provider {
                 return false;
             }
+            let slug = ModelId::without_variant(&outcome.model);
+            if let Some(choice) = levels.models.iter_mut().find(|choice| choice.id == slug) {
+                choice.effort_support = support;
+            } else if let Some(name) = &outcome.provider.name {
+                levels.models.push(oven_proto::ModelChoice {
+                    id: slug.to_owned(),
+                    provider: oven_llm::ProviderName::from(name.as_str()).to_string(),
+                    effort_support: support,
+                });
+            }
             levels.provider = outcome.provider.clone();
             true
         });
-        let mut text = format_model_switched(&outcome.model, outcome.reasoning_effort);
+        let mut text = format_model_switched(&outcome.model, effective);
         if let Some(warning) = effort_warning(&router, &outcome.model, outcome.reasoning_effort) {
             let _ = write!(text, "\n{warning}");
         }
         let overlay = ProviderConfig {
             name: outcome.provider.name,
             model: outcome.provider.model,
-            reasoning_effort: outcome.reasoning_effort,
+            reasoning_effort: outcome.reasoning_effort.or(reasoning_effort),
             ..Default::default()
         };
         (text, overlay)
@@ -176,11 +198,14 @@ fn resolve_model_switch(
         provider.apply_name_presets();
         provider
     });
-    provider.model = Some(model.clone());
-    if reasoning_effort.is_some() {
-        provider.reasoning_effort = reasoning_effort;
-    }
-    provider.normalize();
+    let mut selection = ProviderConfig {
+        name: Some(name.clone()),
+        model: Some(model.clone()),
+        reasoning_effort,
+        ..Default::default()
+    };
+    selection.normalize();
+    provider.merge_fields(&selection);
     let reasoning_effort = provider.reasoning_effort;
     let provider = provider.view();
     config.active_provider.name = name;

@@ -14,7 +14,7 @@ pub fn parse_provider_setup(args: &str) -> Result<ProviderConfig, AppError> {
 impl Setup {
     fn parse(args: &str) -> Result<ProviderConfig, AppError> {
         let mut cfg = ProviderConfig::default();
-        let mut limits = ModelMetadata::default();
+        let mut metadata = ModelMetadata::default();
         for token in args.split_whitespace() {
             let Some((key, value)) = token.split_once('=') else {
                 return Err(AppError::Runtime(format!(
@@ -27,6 +27,18 @@ impl Setup {
             match key {
                 "name" => cfg.name = Some(canonical_vendor(value)),
                 "model" => cfg.model = Some(value.to_owned()),
+                "reasoning" | "model_reasoning" => {
+                    let target = if key == "reasoning" {
+                        &mut cfg.metadata
+                    } else {
+                        &mut metadata
+                    };
+                    target.clear_reasoning = value == "-";
+                    target.reasoning = (!target.clear_reasoning)
+                        .then(|| value.parse())
+                        .transpose()
+                        .map_err(|msg: &str| AppError::Runtime(msg.into()))?;
+                }
                 "context_window" | "max_output_tokens" => {
                     let n = value
                         .parse::<u32>()
@@ -36,9 +48,9 @@ impl Setup {
                             AppError::Runtime(format!("{key} must be a positive integer"))
                         })?;
                     if key == "context_window" {
-                        limits.context_window = Some(n);
+                        metadata.context_window = Some(n);
                     } else {
-                        limits.max_output_tokens = Some(n);
+                        metadata.max_output_tokens = Some(n);
                     }
                 }
                 "api_key" => cfg.api_key = Some(value.to_string()),
@@ -64,23 +76,23 @@ impl Setup {
                 }
                 _ => {
                     return Err(AppError::Runtime(format!(
-                        "unknown field '{key}'; expected name, api_key, base_url, alternate_url, protocol, model, context_window or max_output_tokens"
+                        "unknown field '{key}'; expected name, api_key, base_url, alternate_url, protocol, model, context_window, max_output_tokens, reasoning or model_reasoning"
                     )));
                 }
             }
         }
-        if limits.context_window.is_some() || limits.max_output_tokens.is_some() {
+        if !metadata.is_empty() {
             let model = cfg
                 .model
                 .as_deref()
-                .ok_or_else(|| AppError::Runtime("model is required for token limits".into()))?;
-            if matches!((limits.context_window, limits.max_output_tokens), (Some(window), Some(output)) if output > window)
+                .ok_or_else(|| AppError::Runtime("model is required for model settings".into()))?;
+            if matches!((metadata.context_window, metadata.max_output_tokens), (Some(window), Some(output)) if output > window)
             {
                 return Err(AppError::Runtime(
                     "max_output_tokens exceeds context_window".into(),
                 ));
             }
-            cfg.models.insert(model.to_owned(), limits);
+            cfg.models.insert(model.to_owned(), metadata);
         }
         cfg.normalize();
         if cfg.name.is_some()
@@ -109,7 +121,7 @@ impl SlashCommand for Setup {
             )));
         }
         Ok(CommandOutcome::ProviderChanged {
-            provider: Self::parse(args)?,
+            provider: Box::new(Self::parse(args)?),
         })
     }
 }
@@ -208,6 +220,22 @@ mod tests {
             "model=x context_window=0",
             "model=x max_output_tokens=-1",
             "model=x context_window=2 max_output_tokens=3",
+        ] {
+            assert!(Setup::parse(args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn reasoning_rejects_invalid_overrides() {
+        for args in [
+            "model_reasoning=toggle",
+            "model_reasoning=-",
+            "reasoning=none",
+            "reasoning=high,on",
+            "reasoning=low,typo",
+            "reasoning=0..8192",
+            "reasoning=100..99",
+            "reasoning=default",
         ] {
             assert!(Setup::parse(args).is_err(), "{args}");
         }

@@ -54,7 +54,7 @@ pub(crate) struct Args {
     no_tools: bool,
     #[arg(long)]
     no_vision: bool,
-    /// Reasoning effort: none, low, medium or high
+    /// Model reasoning override (default, on, none, minimal, low, medium, high, xhigh, max or tokens)
     #[arg(long)]
     reasoning_effort: Option<String>,
     /// Make the added provider active and use its model
@@ -137,9 +137,11 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
         .clone()
         .filter(|key| !key.is_empty())
         .or_else(|| user_key.clone());
-    if let Some(raw) = &args.reasoning_effort {
-        provider.reasoning_effort = Some(parse_effort(raw)?);
-    }
+    let effort = args
+        .reasoning_effort
+        .as_deref()
+        .map(parse_effort)
+        .transpose()?;
 
     let remote = match args.model {
         Some(_) => Vec::new(),
@@ -160,8 +162,18 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
         .active_provider_config()
         .is_some_and(|active| !active.needs_setup());
     let activate = args.activate || !selected;
-    if activate || ctx.config.active_provider.name != slug {
-        provider.model = Some(id.clone());
+    if activate || ctx.config.active_provider.name != slug || provider.model.as_ref() == Some(&id) {
+        provider.merge_fields(&ProviderConfig {
+            model: Some(id.clone()),
+            reasoning_effort: effort,
+            ..Default::default()
+        });
+    } else if let Some(effort) = effort {
+        if effort == ReasoningEffort::Default {
+            provider.model_efforts.remove(&id);
+        } else {
+            provider.model_efforts.insert(id.clone(), effort);
+        }
     }
     provider.normalize();
 

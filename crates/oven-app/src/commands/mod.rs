@@ -77,7 +77,7 @@ pub enum CommandOutcome {
         reasoning_effort: Option<oven_llm::ReasoningEffort>,
     },
     ProviderChanged {
-        provider: ProviderConfig,
+        provider: Box<ProviderConfig>,
     },
     ModeChanged {
         mode: AgentMode,

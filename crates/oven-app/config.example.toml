@@ -54,10 +54,10 @@ trace_max_mb = 128
 # base_url = "https://api.deepseek.com"
 # Wire protocol for unknown vendors only; known vendors ignore it.
 # protocol = "completions"
-# Reasoning effort: none (off), minimal, low, medium, high, xhigh, max, or a
-# token budget written as a number. Unset means "no preference" — no effort
-# field is sent and the upstream default applies.
-# reasoning_effort = "medium"
+# Oven remembers the selected model's override in reasoning_effort and
+# keeps other models' overrides under model_efforts. Use /model <id> default
+# to clear the override. Use none to explicitly turn thinking off.
+# reasoning_effort = "high"
 # Model metadata, declared per model in a table keyed by wire id. This is the
 # only source of window sizes for a custom vendor, so it is what turns on ctx%
 # display and auto-compaction for a model oven does not ship. Limits left
@@ -78,8 +78,18 @@ trace_max_mb = 128
 # model = "my-model"
 # context_window = 200000
 # supports_vision = false
+# Optional reasoning controls apply to all models on this connection.
+# Use "toggle", "fixed", "unsupported", "unknown" or a list of levels.
+# reasoning = "toggle"
 # [providers.myproxy.models."my-model"]
 # max_output_tokens = 8192
+# reasoning = ["none", "low", "medium", "high", "xhigh"]
+# [providers.myproxy.models."budget-model"]
+# Only for Chat Completions gateways accepting thinking.budget_tokens.
+# max_output_tokens = 16384
+# reasoning = { min = 1024, max = 15000 }
+# reasoning_effort belongs to the provider table. Select an exact budget
+# with /model myproxy/budget-model 4096.
 # [providers.xai]
 # api_key = "xai-..."
 # reasoning_effort = "low"

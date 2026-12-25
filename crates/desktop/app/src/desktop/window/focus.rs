@@ -63,8 +63,7 @@ impl Desktop {
         };
         if c.panel() == Panel::Session
             && c.dock.open
-            && !c.model_menu
-            && c.mode_cursor.is_none()
+            && !c.picker_open()
             && let Some(focus) = returning
             && (focus == c.dock.focus || focus == c.dock.target(cx))
         {
@@ -96,7 +95,7 @@ impl Desktop {
             Panel::Models => Some(&c.model),
             Panel::Providers => Some(&c.provider_filter),
             Panel::Files | Panel::Patch | Panel::Trace => None,
-            Panel::Session if c.mode_cursor.is_some() => None,
+            Panel::Session if c.picker_open() => None,
             Panel::Session => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),
                 Some(_) => None,

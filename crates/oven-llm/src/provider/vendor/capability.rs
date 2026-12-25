@@ -21,12 +21,24 @@ pub enum EffortSupport {
     Fixed,
     /// 只有开关，没有档位：任意档位都表达"开启"，`Off` 表达"关闭"。
     Toggle,
+    /// Chat Completions endpoints accepting thinking.budget_tokens.
+    Budget { min: u32, max: u32 },
     /// 有档位：这些档位可用（升序、去重、非空）。不含 `Off` 表示不支持
     /// 显式关闭。
     Levels(Cow<'static, [ReasoningEffort]>),
 }
 
 impl EffortSupport {
+    /// Selectable overrides. Resetting to the provider default is a separate action.
+    pub fn choices(&self) -> &[ReasoningEffort] {
+        use ReasoningEffort::{High, Low, Max, Medium, Minimal, Off, On, XHigh};
+        match self {
+            Self::Unknown | Self::Budget { .. } => &[Off, Minimal, Low, Medium, High, XHigh, Max],
+            Self::Toggle => &[Off, On],
+            _ => self.levels(),
+        }
+    }
+
     /// 该模型可用的档位。`Toggle` 没有档位，`Unknown` 不干预。
     pub fn levels(&self) -> &[ReasoningEffort] {
         match self {

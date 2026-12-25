@@ -10,7 +10,7 @@ use super::snapshot::Publisher;
 use crate::commands::SlashRegistry;
 use oven_agent::{Agent, CancellationToken, RouterHandle};
 use oven_errors::{Code, Report};
-use oven_llm::{EffortSupport, ModelId, ReasoningEffort, Router, clamp_level};
+use oven_llm::{EffortSupport, ModelId, ReasoningEffort, Router};
 
 use crate::capabilities::subagent::Subagents;
 use crate::core::event::EventBus;
@@ -121,31 +121,22 @@ pub(crate) fn effort_warning(
     model: &str,
     effort: Option<ReasoningEffort>,
 ) -> Option<String> {
-    let effort = effort?;
-    let support = &router.resolve_model(&ModelId::from(model))?.effort_support;
-    match support {
-        EffortSupport::Unknown => None,
-        EffortSupport::Unsupported => Some(format!(
-            "{model} does not reason; the request carries no reasoning field"
-        )),
-        EffortSupport::Fixed => Some(format!(
-            "{model} thinks at a fixed depth; the request carries no reasoning field"
-        )),
-        EffortSupport::Toggle => Some(format!(
-            "{model} only has a reasoning switch; {effort} will be treated as on"
-        )),
-        EffortSupport::Levels(levels) => {
-            if levels.contains(&effort) {
-                return None;
-            }
-            match clamp_level(effort, levels) {
-                Some(level) => Some(format!(
-                    "{model} does not take {effort}; {level} will be used"
-                )),
-                None => Some(format!("{model} does not take {effort}")),
-            }
-        }
+    let id = router.qualify(&ModelId::from(model));
+    let support = router.effort_support(&id);
+    let resolved = support.resolve(id.as_str(), effort);
+    let requested = resolved.requested?;
+    if resolved.effective == Some(requested) {
+        return None;
     }
+    Some(match (&support, resolved.effective) {
+        (EffortSupport::Unsupported, _) => format!("{model} does not reason"),
+        (EffortSupport::Fixed, _) => format!("{model} thinks at a fixed depth"),
+        (EffortSupport::Toggle, Some(ReasoningEffort::On)) => {
+            format!("{model} only has a reasoning switch, using on for {requested}")
+        }
+        (_, Some(level)) => format!("{model} maps {requested} to {level}"),
+        (_, None) => format!("{model} does not support {requested}, using the provider default"),
+    })
 }
 
 impl Shared {
@@ -173,6 +164,13 @@ mod tests {
         let router = router_with(Box::new(CompletionsProvider::zhipu(String::from("k"))));
         let warning = effort_warning(&router, "glm-5.3", Some(ReasoningEffort::High)).unwrap();
         assert!(warning.contains("only has a reasoning switch"), "{warning}");
+        for level in [
+            ReasoningEffort::Off,
+            ReasoningEffort::On,
+            ReasoningEffort::Default,
+        ] {
+            assert!(effort_warning(&router, "glm-5.3", Some(level)).is_none());
+        }
     }
 
     #[test]
@@ -188,6 +186,6 @@ mod tests {
         let router = router_with(Box::new(CompletionsProvider::deepseek(String::from("k"))));
         let warning =
             effort_warning(&router, "deepseek-v4-flash", Some(ReasoningEffort::Medium)).unwrap();
-        assert!(warning.contains("low"), "{warning}");
+        assert!(warning.contains("high"), "{warning}");
     }
 }

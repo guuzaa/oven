@@ -663,3 +663,199 @@ fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut T
         assert_eq!(cfg.view().alternate_urls, ["https://other.example/v1"]);
     });
 }
+
+#[cfg(debug_assertions)]
+fn click(ui: &mut Ui, id: &'static str) {
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let bounds = ui
+        .cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("missing {id}"));
+    ui.cx.simulate_click(bounds.center(), Default::default());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn builtin_reasoning_settings_edit_deepseek_and_keep_its_protocol(cx: &mut TestAppContext) {
+    use crate::desktop::preferences::reasoning::ReasoningMode;
+    use oven_llm::{
+        ProviderName,
+        ReasoningEffort::{High, Low, Max, Off},
+    };
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, _| {
+        let levels = &mut session.frame.levels;
+        levels.model = "deepseek/deepseek-v4-flash".into();
+        levels.provider.name = Some("deepseek".into());
+        levels.provider.has_api_key = true;
+        levels.configured_providers = vec!["deepseek".into(), "openai".into()];
+        levels.models = vec![oven_app::ModelChoice {
+            id: levels.model.clone(),
+            provider: "DeepSeek".into(),
+            effort_support: oven_llm::model_support(&ProviderName::DeepSeek, "deepseek-v4-flash"),
+        }];
+    });
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Models, cx);
+    });
+    click(&mut ui, "edit-model-deepseek/deepseek-v4-flash");
+    ui.session(|s, _, cx| {
+        assert!(s.setup.editing_model);
+        assert_eq!(s.setup.reasoning.mode, ReasoningMode::Inherit);
+        assert_eq!(
+            s.setup.arguments(cx).unwrap(),
+            "name=deepseek model=deepseek-v4-flash"
+        );
+    });
+    click(&mut ui, "reasoning-levels");
+    ui.session(|s, _, _| assert_eq!(s.setup.reasoning.levels, [Off, Low, High, Max]));
+    click(&mut ui, "max");
+    ui.session(|s, _, cx| {
+        assert_eq!(
+            s.setup.arguments(cx).unwrap(),
+            "name=deepseek model=deepseek-v4-flash model_reasoning=none,low,high"
+        );
+    });
+    ui.step(|d, _, cx| d.navigate_back(cx));
+    click(&mut ui, "edit-provider");
+    click(&mut ui, "reasoning-toggle");
+    ui.session(|s, _, cx| {
+        assert_eq!(
+            s.setup.arguments(cx).unwrap(),
+            "name=deepseek reasoning=toggle"
+        );
+        s.prepare_setup(ProviderName::OpenAI, Some("gpt-5"), cx);
+        assert!(!s.setup.supports_mode(ReasoningMode::Toggle));
+        assert!(!s.setup.supports_mode(ReasoningMode::Budget));
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn custom_reasoning_editor_reads_saved_overrides_and_resets_to_inherit(cx: &mut TestAppContext) {
+    use crate::desktop::preferences::reasoning::ReasoningMode;
+    use oven_llm::{
+        EffortSupport, ProviderKind,
+        ReasoningEffort::{High, Low, Off},
+    };
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, _| {
+        let levels = &mut session.frame.levels;
+        levels.model = "gateway/team/model".into();
+        levels.provider.name = Some("gateway".into());
+        levels.provider.has_api_key = true;
+        levels.configured_providers = vec!["gateway".into()];
+        let support = EffortSupport::Levels(vec![Off, Low, High].into());
+        levels.models = vec![oven_app::ModelChoice {
+            id: levels.model.clone(),
+            provider: "Custom(gateway)".into(),
+            effort_support: support.clone(),
+        }];
+        Arc::make_mut(&mut levels.provider_settings).insert(
+            "gateway".into(),
+            oven_app::ProviderSettings {
+                protocol: Some(ProviderKind::Completions),
+                reasoning: Some(EffortSupport::Toggle),
+                models: [(
+                    "gateway/team/model".into(),
+                    oven_app::ModelSettings {
+                        reasoning: Some(support),
+                        context_window: Some(8192),
+                        max_output_tokens: Some(4096),
+                    },
+                )]
+                .into(),
+            },
+        );
+    });
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Models, cx);
+    });
+    click(&mut ui, "edit-model-gateway/team/model");
+    ui.session(|s, _, cx| {
+        let form = &s.setup;
+        assert!(form.editing_model);
+        assert_eq!(form.reasoning.mode, ReasoningMode::Levels);
+        assert_eq!(form.reasoning.levels, [Off, Low, High]);
+        assert_eq!(form.window.read(cx).text, "8192");
+        assert_eq!(form.output.read(cx).text, "4096");
+        assert!(!form.arguments(cx).unwrap().contains("reasoning="));
+    });
+    click(&mut ui, "low");
+    ui.session(|s, _, cx| {
+        let args = s.setup.arguments(cx).unwrap();
+        assert!(args.contains("model_reasoning=none,high"), "{args}");
+        let config = oven_app::parse_provider_setup(&args).unwrap();
+        assert_eq!(
+            config.models["gateway/team/model"]
+                .reasoning
+                .as_ref()
+                .unwrap()
+                .0
+                .levels(),
+            &[Off, High]
+        );
+    });
+    click(&mut ui, "reasoning-inherit");
+    ui.session(|s, _, cx| {
+        assert!(s.setup.arguments(cx).unwrap().contains("model_reasoning=-"));
+    });
+    ui.step(|d, _, cx| d.navigate_back(cx));
+    click(&mut ui, "edit-provider");
+    ui.session(|s, _, _| {
+        assert!(s.setup.provider_scope());
+        assert_eq!(s.setup.reasoning.mode, ReasoningMode::Toggle);
+    });
+    click(&mut ui, "reasoning-fixed");
+    ui.session(|s, _, cx| {
+        let args = s.setup.arguments(cx).unwrap();
+        assert!(args.contains(" reasoning=fixed"), "{args}");
+        assert!(!args.contains("model="));
+    });
+}
+
+#[gpui::test]
+fn custom_reasoning_budget_validates_only_visible_fields(cx: &mut TestAppContext) {
+    use crate::desktop::preferences::reasoning::ReasoningMode;
+    use oven_llm::{EffortSupport, ProviderKind, ProviderName};
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        let levels = &mut session.frame.levels;
+        levels.configured_providers = vec!["proxy".into()];
+        session.prepare_setup(ProviderName::from("proxy"), None, cx);
+        let form = &mut session.setup;
+        form.model.update(cx, |f, cx| f.set("m".into(), cx));
+        form.reasoning.mode = ReasoningMode::Budget;
+        assert!(form.fields().contains(&&form.reasoning.min));
+        assert_eq!(form.arguments(cx).unwrap_err().0, Key::InvalidBudget);
+        form.reasoning
+            .min
+            .update(cx, |f, cx| f.set("1024".into(), cx));
+        form.reasoning
+            .max
+            .update(cx, |f, cx| f.set("32".into(), cx));
+        assert_eq!(form.arguments(cx).unwrap_err().1, &form.reasoning.max);
+        form.reasoning
+            .max
+            .update(cx, |f, cx| f.set("4096".into(), cx));
+        form.output.update(cx, |f, cx| f.set("1024".into(), cx));
+        assert_eq!(form.arguments(cx).unwrap_err().0, Key::BudgetOutputLimit);
+        form.output.update(cx, |f, cx| f.set("8192".into(), cx));
+        let config = oven_app::parse_provider_setup(&form.arguments(cx).unwrap()).unwrap();
+        assert_eq!(
+            config.models["m"].reasoning.as_ref().unwrap().0,
+            EffortSupport::Budget {
+                min: 1024,
+                max: 4096
+            }
+        );
+        form.reasoning.mode = ReasoningMode::Inherit;
+        assert!(!form.fields().contains(&&form.reasoning.min));
+        assert!(!form.arguments(cx).unwrap().contains("reasoning="));
+        form.protocol = Some(ProviderKind::Responses);
+        assert!(!form.supports_mode(ReasoningMode::Budget));
+        assert!(!form.supports_mode(ReasoningMode::Toggle));
+    });
+}

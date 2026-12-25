@@ -72,6 +72,8 @@ impl InputView {
 
     pub(crate) fn update_commands(&mut self, commands: Vec<(String, String)>) {
         self.slash_command = SlashCommandPopup::new(commands);
+        self.slash_command
+            .offer_effort(self.model_picker.adjustable());
         self.refresh_popups();
     }
 
@@ -83,6 +85,9 @@ impl InputView {
     /// Follows the providers and models the app reports.
     pub fn sync(&mut self, levels: &AppLevels) {
         self.model_picker.update_models(&levels.models);
+        self.model_picker.sync_active(levels);
+        self.slash_command
+            .offer_effort(self.model_picker.adjustable());
         self.setup.set_current(&levels.provider);
         self.setup.set_configured(&levels.configured_providers);
     }
@@ -294,6 +299,19 @@ impl InputView {
 
 impl InputView {
     fn submit_slash_command(&mut self, text: String) -> KeyResult {
+        if self.slash_command.local_effort
+            && let Some((name, args)) = slash_parts(&text)
+            && name.eq_ignore_ascii_case("effort")
+        {
+            if args.is_empty() {
+                self.model_picker.open_effort();
+                self.sync_picker_line();
+                return KeyResult::Handled;
+            }
+            let command = format!("/model {} {args}", self.model_picker.active);
+            self.clear();
+            return submit_command(command);
+        }
         if setup_opens(&text) {
             self.setup.open();
             self.set_text("/setup ");
@@ -354,6 +372,10 @@ impl InputView {
                 ModelPickerAction::Submit(text) => {
                     self.clear();
                     submit_command(text)
+                }
+                ModelPickerAction::CloseEffort => {
+                    self.set_text("/effort");
+                    KeyResult::Handled
                 }
                 ModelPickerAction::Close => {
                     self.set_text("/model");
@@ -1136,10 +1158,10 @@ mod tests {
         let mut view = view();
         open_picker(&mut view);
         view.handle_key(key(KeyCode::Enter), &State::new());
-        assert_eq!(view.textarea.lines()[0], "/model gpt-4o none");
+        assert_eq!(view.textarea.lines()[0], "/model gpt-4o");
 
         view.handle_key(key(KeyCode::Down), &State::new());
-        assert_eq!(view.textarea.lines()[0], "/model gpt-4o minimal");
+        assert_eq!(view.textarea.lines()[0], "/model gpt-4o default");
     }
 
     #[test]
@@ -1152,15 +1174,40 @@ mod tests {
 
         // First Enter confirms the model and advances to the effort stage.
         view.handle_key(key(KeyCode::Enter), &State::new());
-        // Second Enter picks the first effort (none).
+        // Second Enter restores the model’s saved setting.
         let result = view.handle_key(key(KeyCode::Enter), &State::new());
         match result {
             KeyResult::Action(Action::QuietSubmit(text)) => {
-                assert_eq!(text, "/model deepseek-chat none");
+                assert_eq!(text, "/model deepseek-chat");
             }
             _ => panic!("expected QuietSubmit"),
         }
         assert!(!view.model_picker.is_open());
+    }
+
+    #[test]
+    fn effort_shortcut_keeps_protocol_and_preselects_effective_level() {
+        let mut view = view();
+        let mut state = idle_levels();
+        state.model = "deepseek/deepseek-v4-flash:responses".into();
+        state.reasoning_effort = Some(ReasoningEffort::Medium);
+        view.sync(&state);
+        type_text(&mut view, "/effort");
+        view.handle_key(key(KeyCode::Enter), &State::new());
+        assert_eq!(
+            view.textarea.lines()[0],
+            "/model deepseek/deepseek-v4-flash:responses high"
+        );
+        view.handle_key(key(KeyCode::Down), &State::new());
+        let result = view.handle_key(key(KeyCode::Enter), &State::new());
+        assert!(
+            matches!(result, KeyResult::Action(Action::QuietSubmit(s)) if s == "/model deepseek/deepseek-v4-flash:responses max")
+        );
+        type_text(&mut view, "/effort default");
+        let result = view.handle_key(key(KeyCode::Enter), &State::new());
+        assert!(
+            matches!(result, KeyResult::Action(Action::QuietSubmit(s)) if s == "/model deepseek/deepseek-v4-flash:responses default")
+        );
     }
 
     #[test]
@@ -1169,7 +1216,9 @@ mod tests {
         type_text(&mut view, "/model deep");
         view.handle_key(key(KeyCode::Enter), &State::new());
         view.handle_key(key(KeyCode::Enter), &State::new());
-        view.handle_key(key(KeyCode::Down), &State::new());
+        for _ in 0..3 {
+            view.handle_key(key(KeyCode::Down), &State::new());
+        }
         let result = view.handle_key(key(KeyCode::Enter), &State::new());
         match result {
             KeyResult::Action(Action::QuietSubmit(text)) => {
@@ -1184,9 +1233,6 @@ mod tests {
         let mut view = view();
         open_picker(&mut view);
         view.handle_key(key(KeyCode::Enter), &State::new());
-        for _ in 0..5 {
-            view.handle_key(key(KeyCode::Down), &State::new());
-        }
         let result = view.handle_key(key(KeyCode::Enter), &State::new());
         match result {
             KeyResult::Action(Action::QuietSubmit(text)) => assert_eq!(text, "/model gpt-4o"),

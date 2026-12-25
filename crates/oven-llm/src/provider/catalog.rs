@@ -1,7 +1,7 @@
 //! 合并后的静态模型目录：每个模型一条，协议写在 `protocols` 里（第一个为默认）。
 
 use super::model::{ModelCapabilities, ModelInfo, Pricing};
-use super::vendor::{EffortSupport, capabilities_for, minimax, moonshot, xai};
+use super::vendor::{EffortSupport, minimax, model_support, moonshot, xai};
 use crate::{ProviderKind, ProviderName};
 
 pub(crate) const OPENAI_DEFAULT_MODEL: &str = "gpt-5.6-terra";
@@ -59,7 +59,7 @@ fn model(
     protocols: &[ProviderKind],
 ) -> ModelInfo {
     let (context_window, max_output_tokens) = limits;
-    let effort_support = capabilities_for(&provider);
+    let effort_support = model_support(&provider, id);
     ModelInfo {
         id: id.to_string(),
         provider,

@@ -163,7 +163,7 @@ async fn model_and_effort_navigation_keep_focus_in_one_visible_row() {
     screen.press(Enter);
     screen.shows("enter apply");
     screen.press(Up);
-    screen.shows("Keep the current reasoning effort");
+    screen.shows("Maximum reasoning effort");
     screen.press(Esc);
     screen.shows("▸ model-8");
     screen.paste("missing");

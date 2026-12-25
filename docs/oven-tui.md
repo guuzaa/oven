@@ -302,10 +302,34 @@ an ASCII-case-insensitive prefix, where an empty query keeps the whole list.
 `/model` and `/model <fragment>` open a modal instead of submitting. Stage one
 filters the model list by the characters typed, which are drawn in the composer
 instead of a popup header; Tab completes the highlighted id into that line and
-Enter promotes to stage two, which picks a reasoning effort and composes
-`/model <id> <effort>`. `keep current` emits `/model <id>` with no effort. Two or
-more arguments skip the picker and submit directly, which keeps a manual
-fast path.
+Enter opens the supported reasoning choices. Models with fixed reasoning or
+no reasoning skip this step. The first option restores the target model's saved
+setting. Choose `default` to remove that override and use the provider's default.
+Choose `none` to disable reasoning on models that allow it.
+
+Use `/effort` to change the current model directly. The picker highlights the
+effective level. Use the arrow keys and Enter to apply a change, or Esc to
+cancel. A direct command such as `/effort high` or `/effort default` keeps the
+full model ID, including its protocol suffix. This shortcut is available only
+for adjustable models and leaves an existing plugin command of the same name
+untouched. The status bar shows the effective level after compatibility mapping.
+
+`/model <id> <effort>` also works without the picker. For example,
+`/model deepseek/deepseek-v4-flash medium` resolves to `high`. In the absence of
+a vendor mapping, Oven selects the highest supported level at or below the
+request, falling back to the lowest enabled level. An enabled request never
+maps to off. A switch-only model uses `on` and `none`.
+
+Custom providers can set `reasoning` in the provider table or per model in
+[the configuration file](../crates/oven-app/config.example.toml). Explicit
+model settings take priority over provider settings and discovered metadata.
+Ollama discovery uses `/api/show` and keeps the model list available if a
+probe fails. For Chat Completions gateways that support `thinking.budget_tokens`,
+set `reasoning = { min = 1024, max = 15000 }`. Presets from `minimal` to `max`
+use 5%, 10%, 25%, 50%, 75% and 95% of the available budget ceiling, respectively.
+Oven reserves at least one output token and clamps the budget to the configured
+range. Use `/effort 4096` for a numeric request. Other models ignore numeric
+budgets with a compatibility notice.
 
 ### Setup wizard
 

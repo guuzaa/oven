@@ -82,6 +82,7 @@ impl Desktop {
                     Panel::Setup => {
                         let title = match c.setup.mode {
                             SetupMode::Connect => Key::AddProvider,
+                            SetupMode::AddModel if c.setup.editing_model => Key::EditModel,
                             SetupMode::AddModel => Key::Configure,
                             SetupMode::Manage { .. } => Key::ProviderSettings,
                         };

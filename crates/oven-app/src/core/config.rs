@@ -88,6 +88,10 @@ pub struct ProviderConfig {
     pub protocol: Option<ProviderKind>,
     pub api_key: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Overrides for inactive models, scoped to this connection.
+    pub model_efforts: BTreeMap<String, ReasoningEffort>,
+    /// Server capability hints live only for this runtime.
+    pub discovered: BTreeMap<String, oven_llm::EffortSupport>,
     /// Metadata every entry under `models` inherits where it leaves a field
     /// unset, so a vendor whose models share one window declares it once. It
     /// sits directly in the provider table.
@@ -118,6 +122,8 @@ struct ProviderRest {
     api_key: Option<String>,
     #[serde(default)]
     reasoning_effort: Option<ReasoningEffort>,
+    #[serde(default)]
+    model_efforts: BTreeMap<String, ReasoningEffort>,
     #[serde(default, deserialize_with = "models_from_toml")]
     models: BTreeMap<String, ModelMetadata>,
 }
@@ -190,6 +196,8 @@ impl<'de> Visitor<'de> for ProviderTable {
             protocol: rest.protocol,
             api_key: rest.api_key,
             reasoning_effort: rest.reasoning_effort,
+            model_efforts: rest.model_efforts,
+            discovered: BTreeMap::new(),
             metadata,
             models: rest.models,
         })
@@ -208,6 +216,10 @@ impl Serialize for ProviderConfig {
         map.serialize_entry("protocol", &self.protocol)?;
         map.serialize_entry("api_key", &self.api_key)?;
         map.serialize_entry("reasoning_effort", &self.reasoning_effort)?;
+        if !self.model_efforts.is_empty() {
+            map.serialize_entry("model_efforts", &self.model_efforts)?;
+        }
+        map.serialize_entry("reasoning", &self.metadata.reasoning)?;
         map.serialize_entry("max_declared_tools", &self.metadata.max_declared_tools)?;
         map.serialize_entry("context_window", &self.metadata.context_window)?;
         map.serialize_entry("max_output_tokens", &self.metadata.max_output_tokens)?;
@@ -294,7 +306,7 @@ impl ProviderConfig {
             .filter(|kind| kind.local_url().is_some())
     }
 
-    fn stored_model(&self, raw: &str) -> String {
+    pub(crate) fn stored_model(&self, raw: &str) -> String {
         if self.local_protocol().is_some()
             && let Some(name) = &self.name
             && raw.contains('/')
@@ -441,20 +453,57 @@ impl ProviderConfig {
         })
     }
 
+    // Older files keep only the selected model's effort. Park it when the
+    // model changes, then restore the target unless the user explicitly reset it.
+    fn merge_efforts(&mut self, old_model: Option<&str>, incoming: &Self, prefer: Prefer) {
+        for (id, effort) in &incoming.model_efforts {
+            if prefer == Prefer::Incoming || !self.model_efforts.contains_key(id) {
+                self.model_efforts.insert(id.clone(), *effort);
+            }
+        }
+        let previous = old_model
+            .or_else(|| self.name.as_deref().and_then(Self::suggested_model))
+            .map(ModelId::without_variant);
+        let selected = self.model.as_deref().map(ModelId::without_variant);
+        let other = incoming.model.as_deref().map(ModelId::without_variant);
+        if selected.is_some()
+            && previous != selected
+            && let Some(previous) = previous
+            && let Some(effort) = self.reasoning_effort.take()
+        {
+            self.model_efforts.insert(previous.to_owned(), effort);
+        }
+        if other != selected
+            && let Some(other) = other
+            && let Some(effort) = incoming.reasoning_effort
+        {
+            self.model_efforts.entry(other.to_owned()).or_insert(effort);
+        } else {
+            pick(
+                &mut self.reasoning_effort,
+                &incoming.reasoning_effort,
+                prefer,
+            );
+        }
+        if let Some(id) = selected {
+            self.reasoning_effort = self.reasoning_effort.or(self.model_efforts.remove(id));
+        }
+        if self.reasoning_effort == Some(ReasoningEffort::Default) {
+            self.reasoning_effort = None;
+        }
+    }
+
     /// Merge `incoming` in: [`Prefer::Incoming`] lets it win, [`Prefer::Stored`]
     /// lets it fill only what is unset.
     fn merge_with(&mut self, incoming: &Self, prefer: Prefer) {
         pick(&mut self.name, &incoming.name, prefer);
+        let old_model = self.model.clone();
         pick(&mut self.model, &incoming.model, prefer);
         pick(&mut self.base_url, &incoming.base_url, prefer);
         pick(&mut self.alternate_urls, &incoming.alternate_urls, prefer);
         pick(&mut self.protocol, &incoming.protocol, prefer);
         pick(&mut self.api_key, &incoming.api_key, prefer);
-        pick(
-            &mut self.reasoning_effort,
-            &incoming.reasoning_effort,
-            prefer,
-        );
+        self.merge_efforts(old_model.as_deref(), incoming, prefer);
         prefer.merge_metadata(&mut self.metadata, &incoming.metadata);
         // The stored ids are wire ids already, so the incoming ones are
         // turned into wire ids before they are merged: a model declared
@@ -932,6 +981,33 @@ impl AppConfig {
         self.configured().map(|(name, _)| name.clone()).collect()
     }
 
+    pub(crate) fn provider_settings(&self) -> BTreeMap<String, oven_proto::ProviderSettings> {
+        self.configured()
+            .map(|(name, p)| {
+                let models = p
+                    .models
+                    .iter()
+                    .filter_map(|(id, m)| {
+                        let settings = oven_proto::ModelSettings {
+                            reasoning: m.reasoning.as_ref().map(|r| r.0.clone()),
+                            context_window: m.context_window,
+                            max_output_tokens: m.max_output_tokens,
+                        };
+                        (settings != Default::default()).then(|| (id.clone(), settings))
+                    })
+                    .collect();
+                (
+                    name.clone(),
+                    oven_proto::ProviderSettings {
+                        protocol: p.protocol.or_else(|| p.local_protocol()),
+                        reasoning: p.metadata.reasoning.as_ref().map(|r| r.0.clone()),
+                        models,
+                    },
+                )
+            })
+            .collect()
+    }
+
     pub fn registerable_providers(&self) -> impl Iterator<Item = &ProviderConfig> {
         self.configured().map(|(_, provider)| provider)
     }
@@ -1131,7 +1207,11 @@ impl AppConfig {
         let provider = self.providers.get_mut(&canonical_vendor(name))?;
         let declared = provider.models.remove(&wire_id).is_some();
         let selected = provider.model.as_deref() == Some(wire_id.as_str());
+        provider
+            .model_efforts
+            .remove(ModelId::without_variant(&wire_id));
         if selected {
+            provider.reasoning_effort = None;
             provider.model = None;
         }
         (declared || selected).then_some(selected)

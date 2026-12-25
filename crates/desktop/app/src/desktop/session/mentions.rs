@@ -140,8 +140,7 @@ impl Desktop {
         };
         if self.active != Some(id)
             || c.panel() != Panel::Session
-            || c.model_menu
-            || c.mode_cursor.is_some()
+            || c.picker_open()
             || !c
                 .command_suggestions(self.lang, cx)
                 .iter()
@@ -326,8 +325,7 @@ impl Desktop {
             || self.menu.is_some()
             || c.panel() != Panel::Session
             || c.pending().is_some()
-            || c.model_menu
-            || c.mode_cursor.is_some()
+            || c.picker_open()
             || !field.focus.is_focused(w)
             || field.composing()
             || k.modifiers.shift

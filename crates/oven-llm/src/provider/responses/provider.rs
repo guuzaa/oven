@@ -281,6 +281,26 @@ mod tests {
     }
 
     #[test]
+    fn reasoning_summary_preserves_the_level_and_explicit_effort_wins() {
+        let provider = ResponsesProvider::openai(api_key("k"));
+        let req = sample_request();
+        let opts =
+            CallOptions::new("openai/gpt-5.2").reasoning_effort(crate::ReasoningEffort::High);
+        let summary = opts
+            .clone()
+            .provider_option("reasoning", json!({"summary":"auto"}));
+        assert_eq!(
+            wire_body(&provider, &req, &summary)["reasoning"],
+            json!({"effort":"high","summary":"auto"})
+        );
+        let low = opts.provider_option("reasoning", json!({"effort":"low"}));
+        assert_eq!(
+            wire_body(&provider, &req, &low)["reasoning"]["effort"],
+            "low"
+        );
+    }
+
+    #[test]
     fn build_body_provider_options_can_add_text_format() {
         let provider = ResponsesProvider::with_base_url(
             "https://example.com",

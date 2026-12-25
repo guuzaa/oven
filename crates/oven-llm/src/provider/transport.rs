@@ -126,7 +126,7 @@ impl<P> HttpProvider<P> {
         let mut body = P::encode(
             req,
             options,
-            self.endpoint.reasoning_channels(options, model),
+            self.endpoint.reasoning_channels(options, model, P::KIND)?,
             stream,
             serde_json::value::Serializer,
         )?;
@@ -157,7 +157,7 @@ impl<P> HttpProvider<P> {
             P::encode(
                 req,
                 options,
-                self.endpoint.reasoning_channels(options, model),
+                self.endpoint.reasoning_channels(options, model, P::KIND)?,
                 stream,
                 &mut serde_json::Serializer::new(&mut body),
             )?;

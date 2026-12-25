@@ -23,6 +23,7 @@ pub(super) fn state() -> AppState {
             reasoning_effort: None,
             provider: Default::default(),
             configured_providers: vec![],
+            provider_settings: Default::default(),
             todos: Default::default(),
             last_turn_usage: Default::default(),
             context_breakdown: None,

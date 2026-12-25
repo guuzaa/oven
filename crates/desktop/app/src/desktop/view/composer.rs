@@ -1,3 +1,5 @@
+mod effort;
+pub(super) use effort::label as effort_label;
 mod model_menu;
 mod model_picker;
 mod request;
@@ -29,8 +31,9 @@ impl Desktop {
         }
         // Leave room for the gap above the composer and the window edge.
         self.session_layout
-            .composer_top
+            .composer_bounds
             .get()
+            .map(|bounds| bounds.top())
             .map_or(height, |top| height.min((top - px(16.)).max(px(0.))))
     }
 
@@ -517,7 +520,8 @@ impl Desktop {
                             }),
                         ),
                 })
-                .child(self.model_trigger(c, cx));
+                .child(self.model_trigger(c, cx))
+                .children(self.effort_trigger(c, cx));
         }
         controls = controls.child(div().flex_1());
 
@@ -653,7 +657,7 @@ impl Desktop {
         let t = self.theme;
         let pending = c.pending();
         let suggestions = self.suggestion_popup(w, c, cx);
-        let has_popup = c.model_menu || c.mode_cursor.is_some() || suggestions.is_some();
+        let has_popup = c.picker_open() || suggestions.is_some();
         let footer = self.composer_footer(c, has_popup, cx);
         let progress = self.session_layout.editor.fraction();
         let expanded = progress > 0.;
@@ -661,7 +665,7 @@ impl Desktop {
         let editing = c.composer.edit.is_some() && pending.is_none();
         let controls = if editing {
             self.edit_controls(c, cx).into_any_element()
-        } else if expanded || c.composer.expanded || c.model_menu || pending.is_some() {
+        } else if expanded || c.composer.expanded || c.picker_open() || pending.is_some() {
             self.composer_controls(c, cx).into_any_element()
         } else {
             self.regions
@@ -670,14 +674,13 @@ impl Desktop {
         };
         let input = c.composer_field();
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
-        let top = self.session_layout.composer_top.clone();
+        let bounds = self.session_layout.composer_bounds.clone();
         let footer = footer
             .on_children_prepainted(move |children, w, _| {
                 // The composer sits immediately before the usage bar. Its position
                 // changes with wrapping, attachments, and window resizing.
-                if !expanded
-                    && let [.., card, _] = children.as_slice()
-                    && top.replace(Some(card.top())) != Some(card.top())
+                if let [.., card, _] = children.as_slice()
+                    && bounds.replace(Some(*card)) != Some(*card)
                     && has_popup
                 {
                     w.request_animation_frame();
@@ -761,7 +764,7 @@ impl Desktop {
                         )
                     })
                     .children(suggestions)
-                    .when(c.model_menu || c.mode_cursor.is_some(), |card| {
+                    .when(c.picker_open(), |card| {
                         let popup = div()
                             .text_color(rgb(t.ink))
                             .absolute()
@@ -776,10 +779,14 @@ impl Desktop {
                                     cx.notify();
                                 }
                             }));
-                        if c.model_menu {
+                        if let Some(cursor) = c.effort_cursor {
+                            card.child(popup.left(self.effort_menu_left()).right_auto().child(
+                                ui::reveal(self.effort_menu(w, c, cursor, cx), "effort-enter"),
+                            ))
+                        } else if c.model_menu {
                             card.child(
                                 popup
-                                    .max_w(px(552.))
+                                    .max_w(px(400.))
                                     .child(ui::reveal(self.model_menu(w, c, cx), "model-enter")),
                             )
                         } else {

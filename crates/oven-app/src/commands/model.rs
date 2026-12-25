@@ -3,7 +3,7 @@ use oven_llm::{ModelId, ParseEffortError, ReasoningEffort, Router, RouterError};
 use super::{CommandContext, CommandOutcome, SlashCommand};
 use crate::core::error::AppError;
 
-const USAGE: &str = "usage: /model <id> [none|minimal|low|medium|high|xhigh|max|budget]";
+const USAGE: &str = "usage: /model <id> [default|on|none|minimal|low|medium|high|xhigh|max|budget]";
 
 pub struct Model;
 
@@ -44,23 +44,28 @@ impl Model {
 
     /// Renders the "current model" summary shared by the idle `/model`
     /// reply and the mid-turn query path (see `runtime::apply_model_during_turn`).
-    pub(crate) fn describe(model: &str, reasoning_effort: Option<ReasoningEffort>) -> String {
-        let effort = reasoning_effort.map_or_else(|| "unspecified".to_string(), |e| e.to_string());
+    pub(crate) fn describe(
+        router: &Router,
+        model: &str,
+        reasoning_effort: Option<ReasoningEffort>,
+    ) -> String {
+        let id = router.qualify(&ModelId::from(model));
+        let resolved = router
+            .effort_support(&id)
+            .resolve(id.as_str(), reasoning_effort);
+        let effort = resolved
+            .effective
+            .map_or_else(|| "default".to_string(), |e| e.to_string());
         format!("current model: {model} (reasoning effort: {effort})")
     }
 
     /// Parses `/model` arguments against `router`, qualifying any model id
-    /// without requiring `&mut Agent`. `current_effort` is kept when only a
-    /// model id is given.
-    pub(crate) fn resolve(
-        router: &Router,
-        current_effort: Option<ReasoningEffort>,
-        args: &str,
-    ) -> Result<ModelDirective, AppError> {
+    /// without requiring `&mut Agent`. An omitted effort restores the target model’s preference.
+    pub(crate) fn resolve(router: &Router, args: &str) -> Result<ModelDirective, AppError> {
         let tokens: Vec<&str> = args.split_whitespace().collect();
         let (raw_model, reasoning_effort) = match tokens.as_slice() {
             [] => return Ok(ModelDirective::Query),
-            [model] => (*model, current_effort),
+            [model] => (*model, None),
             [model, effort] => (*model, Some(Self::parse_effort(effort)?)),
             _ => return Err(AppError::Runtime(USAGE.to_string())),
         };
@@ -77,13 +82,14 @@ impl SlashCommand for Model {
     }
 
     fn description(&self) -> &'static str {
-        "Switch model and reasoning effort: /model <id> [none|minimal|low|medium|high|xhigh|max]"
+        "Switch model and reasoning effort: /model <id> [default|on|none|minimal|low|medium|high|xhigh|max|budget]"
     }
 
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError> {
         let agent = cx.agent()?;
-        match Self::resolve(&agent.router(), agent.reasoning_effort(), args)? {
+        match Self::resolve(&agent.router(), args)? {
             ModelDirective::Query => Ok(CommandOutcome::Reply(Self::describe(
+                &agent.router(),
                 agent.model().as_str(),
                 agent.reasoning_effort(),
             ))),
@@ -120,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn model_only_keeps_current_effort() {
+    fn model_only_leaves_effort_to_target() {
         let mut agent = fresh_agent(ProviderName::DeepSeek);
         agent.set_reasoning_effort(Some(ReasoningEffort::High));
         let subagents = Subagents::bare(agent.id(), agent.router_handle());
@@ -130,7 +136,7 @@ mod tests {
             out,
             CommandOutcome::ModelChanged {
                 ref model,
-                reasoning_effort: Some(ReasoningEffort::High),
+                reasoning_effort: None,
             } if model == "deepseek/deepseek-chat"
         ));
     }

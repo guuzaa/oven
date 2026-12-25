@@ -710,6 +710,7 @@ mod tests {
                 &req,
                 &sample_options(),
                 Channels {
+                    budget_tokens: None,
                     level: Some(word),
                     toggle: None,
                 },

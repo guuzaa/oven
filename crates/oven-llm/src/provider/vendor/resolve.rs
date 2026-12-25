@@ -1,7 +1,7 @@
 //! 归一化：把请求里的推理意图按模型能力收敛成 wire 上能说的话。
 //!
 //! 规则只有一处在这里：意图（用户要什么）加能力（模型能表达什么）得出
-//! 归一化意图，再按厂商方言拆到各通道上。只向下、永不报错、不报告降级。
+//! 归一化意图，再按厂商方言拆到各通道上。
 
 use crate::domain::ReasoningEffort;
 
@@ -28,6 +28,51 @@ pub struct Channels {
     pub level: Option<&'static str>,
     /// 开关通道上的值（`thinking.type`）。
     pub toggle: Option<bool>,
+    pub budget_tokens: Option<u32>,
+}
+
+/// The value shown by clients and used by the transport. A named budget
+/// preset stays named in the UI until the request output limit is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedReasoning {
+    pub requested: Option<ReasoningEffort>,
+    pub effective: Option<ReasoningEffort>,
+}
+
+impl EffortSupport {
+    pub fn resolve(&self, model: &str, requested: Option<ReasoningEffort>) -> ResolvedReasoning {
+        use ReasoningEffort::{Default, Off, On};
+        let requested = requested.filter(|e| *e != Default);
+        let effective = match self.intent(model, requested) {
+            ReasoningIntent::Unset => None,
+            ReasoningIntent::Off => Some(Off),
+            ReasoningIntent::On => Some(On),
+            ReasoningIntent::At(level) => Some(level),
+        };
+        ResolvedReasoning {
+            requested,
+            effective,
+        }
+    }
+
+    pub(crate) fn intent(
+        &self,
+        model: &str,
+        requested: Option<ReasoningEffort>,
+    ) -> ReasoningIntent {
+        use ReasoningEffort::{High, Medium};
+        let mapped = match requested {
+            Some(Medium)
+                if (model == "deepseek" || model.starts_with("deepseek/"))
+                    && !self.levels().contains(&Medium)
+                    && self.levels().contains(&High) =>
+            {
+                Some(High)
+            }
+            other => other,
+        };
+        resolve_reasoning(mapped, self)
+    }
 }
 
 /// 把请求意图按模型能力归一化。
@@ -41,12 +86,26 @@ pub fn resolve_reasoning(
     intent: Option<ReasoningEffort>,
     support: &EffortSupport,
 ) -> ReasoningIntent {
-    let Some(requested) = intent else {
+    let Some(requested) = intent.filter(|e| *e != ReasoningEffort::Default) else {
         return ReasoningIntent::Unset;
     };
+    if matches!(requested, ReasoningEffort::Budget(_))
+        && !matches!(support, EffortSupport::Budget { .. })
+    {
+        return ReasoningIntent::Unset;
+    }
     match support {
+        EffortSupport::Budget { min, max } => match requested {
+            ReasoningEffort::Off => ReasoningIntent::Off,
+            ReasoningEffort::Budget(n) => {
+                ReasoningIntent::At(ReasoningEffort::Budget(n.max(*min).min(*max)))
+            }
+            ReasoningEffort::On => ReasoningIntent::At(ReasoningEffort::Low),
+            other => ReasoningIntent::At(other),
+        },
         EffortSupport::Unknown => match requested {
             ReasoningEffort::Off => ReasoningIntent::Off,
+            ReasoningEffort::On => ReasoningIntent::On,
             other => ReasoningIntent::At(other),
         },
         EffortSupport::Unsupported | EffortSupport::Fixed => ReasoningIntent::Unset,
@@ -71,6 +130,19 @@ pub fn resolve_reasoning(
 /// 模型的能力说了算：只有开关的模型走开关通道，有档位的模型走档位通道。
 /// 能力未知时才问厂商方言——那是"我们不知道这个模型"时的兜底。
 pub fn channels(intent: ReasoningIntent, dialect: Dialect, support: &EffortSupport) -> Channels {
+    let budget_tokens = if let (EffortSupport::Budget { min, max }, ReasoningIntent::At(effort)) =
+        (support, intent)
+    {
+        let percent = [5, 10, 25, 50, 75, 95];
+        Some(effort.budget_tokens().unwrap_or_else(|| {
+            let fraction = percent[effort.ladder_index().unwrap_or_default()];
+            ((u64::from(*max) * fraction / 100) as u32)
+                .max(*min)
+                .min(*max)
+        }))
+    } else {
+        None
+    };
     let level = match intent {
         ReasoningIntent::Unset | ReasoningIntent::On => None,
         ReasoningIntent::Off => Some("none"),
@@ -82,7 +154,7 @@ pub fn channels(intent: ReasoningIntent, dialect: Dialect, support: &EffortSuppo
         ReasoningIntent::On | ReasoningIntent::At(_) => Some(true),
     };
     let (level, toggle) = match support {
-        EffortSupport::Toggle => (None, toggle),
+        EffortSupport::Toggle | EffortSupport::Budget { .. } => (None, toggle),
         EffortSupport::Levels(_) => (level, None),
         EffortSupport::Unsupported | EffortSupport::Fixed => (None, None),
         _ => match dialect {
@@ -91,7 +163,11 @@ pub fn channels(intent: ReasoningIntent, dialect: Dialect, support: &EffortSuppo
             Dialect::Both => (level, toggle),
         },
     };
-    Channels { level, toggle }
+    Channels {
+        level,
+        toggle,
+        budget_tokens,
+    }
 }
 
 /// 把档位钳到模型支持的集合里。
@@ -229,11 +305,11 @@ mod tests {
     }
 
     #[test]
-    fn a_budget_falls_to_the_weakest_level() {
+    fn a_budget_is_not_a_named_level() {
         let support = levels(&[ReasoningEffort::Low, ReasoningEffort::High]);
         assert_eq!(
             resolve_reasoning(Some(ReasoningEffort::Budget(2048)), &support),
-            ReasoningIntent::At(ReasoningEffort::Low)
+            ReasoningIntent::Unset
         );
     }
 

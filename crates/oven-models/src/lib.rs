@@ -7,7 +7,7 @@ mod models_dev;
 pub use directory::{Connection, ProviderPreset};
 
 pub use cache::{load_cache, refresh};
-pub use metadata::ModelMetadata;
+pub use metadata::{ModelMetadata, ReasoningConfigValue};
 use oven_llm::{ModelInfo, ProviderName, canonical_vendor};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -96,7 +96,10 @@ impl Catalog {
         let cached = |id: &str| remote.and_then(|models| models.get(id));
         let mut entries = BTreeMap::new();
         for info in provider.known_models() {
-            if cached(&info.id).is_some() || declared.contains_key(&info.id) {
+            if defaults.reasoning.is_some()
+                || cached(&info.id).is_some()
+                || declared.contains_key(&info.id)
+            {
                 entries.insert(info.id.clone(), info);
             }
         }
@@ -108,11 +111,10 @@ impl Catalog {
             active
         };
         let wire = |id: &str| oven_llm::ModelId::from(id).wire_id().to_owned();
-        for id in declared
-            .keys()
-            .map(String::as_str)
-            .chain(std::iter::once(active).filter(|id| cached(&wire(id)).is_some()))
-        {
+        for id in declared.keys().map(String::as_str).chain(
+            std::iter::once(active)
+                .filter(|id| defaults.reasoning.is_some() || cached(&wire(id)).is_some()),
+        ) {
             entries
                 .entry(id.to_owned())
                 .or_insert_with(|| ModelInfo::declared(id, provider.clone()));

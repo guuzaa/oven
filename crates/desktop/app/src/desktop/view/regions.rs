@@ -146,6 +146,8 @@ pub(super) struct ControlsKey {
     enabled: bool,
     mode: AgentMode,
     expanded: bool,
+    effort: Option<oven_llm::ReasoningEffort>,
+    support: oven_llm::EffortSupport,
     model: String,
 }
 
@@ -164,6 +166,8 @@ impl Snapshot for ControlsKey {
             enabled: c.can_submit_message(cx),
             mode: levels.mode,
             expanded: c.mode_cursor.is_some(),
+            effort: levels.reasoning_effort,
+            support: levels.effort_support(),
             model: levels.model.clone(),
         }
     }

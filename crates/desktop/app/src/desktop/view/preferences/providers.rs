@@ -1,6 +1,7 @@
 use super::*;
 use crate::desktop::preferences::provider::{LocalModels, ProviderForm, SetupMode, configured};
-use oven_llm::{ProviderKind, ProviderName};
+use crate::desktop::preferences::reasoning::ReasoningMode;
+use oven_llm::{EffortSupport, ProviderKind, ProviderName};
 
 pub(in crate::desktop::view) fn provider_choices(
     c: &Session,
@@ -135,29 +136,50 @@ impl Desktop {
         )
     }
 
-    fn protocol_button(
+    fn form_choice(
         &self,
-        kind: ProviderKind,
-        label: &'static str,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        selected: bool,
         cx: &Context<Self>,
+        change: impl Fn(&mut ProviderForm) + 'static,
     ) -> Stateful<Div> {
-        if self.guide.is_none() {
-            return self.action(label, label, false, cx, move |c, _| {
-                c.setup.protocol = Some(kind)
-            });
-        }
-        self.theme
-            .button(label, label, false)
+        let t = self.theme;
+        t.button(id, label, false)
+            .debug_selector(move || id.into())
+            .aria_selected(selected)
+            .bg(rgb(if selected { t.selected } else { t.faint }))
+            .h(px(30.))
+            .px_2()
+            .gap_1()
+            .child(
+                Icon::Check
+                    .draw(13.)
+                    .when(!selected, |icon| icon.invisible()),
+            )
             .on_click(cx.listener(move |s, _, _, cx| {
-                if let Some(g) = &mut s.guide {
-                    g.form.protocol = Some(kind);
-                    cx.notify();
-                }
+                let form = if let Some(guide) = &mut s.guide {
+                    if guide.form.configuring {
+                        return;
+                    }
+                    guide.issue = None;
+                    &mut guide.form
+                } else if let Some(session) = s.active_session_mut() {
+                    if session.setup.configuring {
+                        return;
+                    }
+                    session.dismiss_error();
+                    &mut session.setup
+                } else {
+                    return;
+                };
+                form.invalid = None;
+                change(form);
+                cx.notify();
             }))
     }
 
     fn protocol_choices(&self, current: Option<ProviderKind>, cx: &Context<Self>) -> Div {
-        let t = self.theme;
         let mut protocols = bar().flex_wrap().gap_1();
         for (kind, label) in [
             (ProviderKind::Completions, "Chat Completions"),
@@ -165,17 +187,96 @@ impl Desktop {
             (ProviderKind::LlamaCpp, "llama.cpp"),
             (ProviderKind::Ollama, "Ollama"),
         ] {
-            protocols = protocols.child(
-                self.protocol_button(kind, label, cx)
-                    .aria_selected(current == Some(kind))
-                    .bg(rgb(t.faint))
-                    .when(current == Some(kind), |b| {
-                        b.bg(rgb(t.selected))
-                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
-                    }),
-            );
+            protocols = protocols.child(self.form_choice(
+                label,
+                label,
+                current == Some(kind),
+                cx,
+                move |form| {
+                    form.protocol = Some(kind);
+                    if !form.supports_mode(form.reasoning.mode) {
+                        form.reasoning.mode = ReasoningMode::Inherit;
+                    }
+                },
+            ));
         }
         protocols
+    }
+
+    fn reasoning_choices(
+        &self,
+        setup: &ProviderForm,
+        field: &impl Fn(Key, &Entity<Field>) -> Div,
+        cx: &Context<Self>,
+    ) -> Div {
+        use ReasoningMode::*;
+        let t = self.theme;
+        let editor = &setup.reasoning;
+        let (title, inherit) = if setup.provider_scope() {
+            let default = if setup.custom_protocol() {
+                Key::ReasoningAuto
+            } else {
+                Key::ReasoningBuiltIn
+            };
+            (Key::ProviderReasoning, default)
+        } else {
+            (Key::ModelReasoning, Key::ReasoningInherit)
+        };
+        let mut choices = bar().flex_wrap().gap_1();
+        for (mode, key, id) in [
+            (Inherit, inherit, "reasoning-inherit"),
+            (
+                Unsupported,
+                Key::ReasoningUnsupported,
+                "reasoning-unsupported",
+            ),
+            (Fixed, Key::ReasoningFixed, "reasoning-fixed"),
+            (Toggle, Key::ReasoningToggle, "reasoning-toggle"),
+            (Levels, Key::ReasoningLevels, "reasoning-levels"),
+            (Budget, Key::ReasoningBudget, "reasoning-budget"),
+            (Unknown, Key::GenericEffort, "reasoning-unknown"),
+        ] {
+            if mode != editor.mode && (!setup.supports_mode(mode) || mode == Unknown) {
+                continue;
+            }
+            choices = choices.child(self.form_choice(
+                id,
+                self.t(key),
+                mode == editor.mode,
+                cx,
+                move |form| form.reasoning.mode = mode,
+            ));
+        }
+        let mut group = column()
+            .gap_1()
+            .flex_shrink_0()
+            .child(t.muted(self.t(title)))
+            .child(choices);
+        if editor.mode == Levels {
+            let mut levels = bar().flex_wrap().gap_1();
+            for &level in EffortSupport::Unknown.choices() {
+                levels = levels.child(self.form_choice(
+                    level.keyword().unwrap(),
+                    composer::effort_label(level, self.lang),
+                    editor.levels.contains(&level),
+                    cx,
+                    move |form| form.reasoning.toggle(level),
+                ));
+            }
+            group = group
+                .child(t.muted(self.t(Key::ReasoningLevelsHint)))
+                .child(levels);
+        } else if editor.mode == Budget {
+            group = group
+                .child(t.muted(self.t(Key::ReasoningBudgetHint)))
+                .child(
+                    bar()
+                        .gap_3()
+                        .child(field(Key::MinBudget, &editor.min).flex_1())
+                        .child(field(Key::MaxBudget, &editor.max).flex_1()),
+                );
+        }
+        group
     }
 
     pub(in crate::desktop) fn endpoint_action(
@@ -404,6 +505,9 @@ impl Desktop {
                     .rounded(px(ui::RADIUS)),
             );
         }
+        if !setup.edits_model() {
+            form = form.child(self.reasoning_choices(setup, &field, cx));
+        }
         if connection && !setup.local() {
             let key = if matches!(setup.mode, SetupMode::Manage { .. }) {
                 Key::ReplaceKey
@@ -412,7 +516,9 @@ impl Desktop {
             };
             form = form.child(field(key, &setup.key));
         }
-        if setup.edits_model() {
+        if setup.editing_model {
+            form = form.child(t.marquee(setup.model.read(cx).text.clone()));
+        } else if setup.edits_model() {
             let model = field(Key::ModelId, &setup.model);
             form = form.child(self.model_field(setup, model, cx));
             form = form.children(self.model_suggestions(setup, &catalog, cx));
@@ -459,7 +565,10 @@ impl Desktop {
                     .child(field(Key::OutputLimit, &setup.output).flex_1()),
             );
         }
-        if !connection && !setup.configuring {
+        if setup.edits_model() {
+            form = form.child(self.reasoning_choices(setup, &field, cx));
+        }
+        if !connection && !setup.configuring && !setup.editing_model {
             form = form.child(
                 t.nav("manage-provider", Icon::Gear, self.t(Key::ProviderSettings))
                     .debug_selector(|| "manage-provider".into())

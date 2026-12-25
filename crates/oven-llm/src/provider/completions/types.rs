@@ -49,6 +49,8 @@ pub(crate) enum StopValue {
 /// `thinking` 参数的 wire 包装：`{"type": "enabled"}` / `{"type": "disabled"}`。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct WireThinking {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget_tokens: Option<u32>,
     #[serde(rename = "type")]
     pub mode: String,
 }

@@ -28,7 +28,8 @@ use futures::stream::BoxStream;
 use oven_agent::{Agent, PendingInbox, PendingInput, Tool, ToolOutcome, TurnContext};
 use oven_llm::{
     CallOptions, ContentBlock, Delta, Message, ModelId, ModelInfo, Provider, ProviderError,
-    ProviderName, Request, Response, Role, Router, StopReason, StreamEvent, ToolUse, Usage,
+    ProviderName, ReasoningEffort, Request, Response, Role, Router, StopReason, StreamEvent,
+    ToolUse, Usage,
 };
 use oven_proto::{
     AgentError, AgentEvent, AgentEventEnvelope, AgentId, AgentMode, AnswerResponse,
@@ -1048,7 +1049,7 @@ async fn slash_exit_returns_goodbye() {
 }
 
 #[tokio::test]
-async fn model_slash_model_only_keeps_effort() {
+async fn model_slash_model_only_restores_target_default() {
     let seen = recorder();
     let mut agents = agent_from(Box::new(RecordingProvider::new(seen.clone())));
     agents.main.set_model("gpt-4o");
@@ -1065,7 +1066,7 @@ async fn model_slash_model_only_keeps_effort() {
     );
 
     let out = handle.prompt("/model gpt-4o-turbo").await.unwrap();
-    assert_eq!(out, "model switched to mock/gpt-4o-turbo (effort: low)");
+    assert_eq!(out, "model switched to mock/gpt-4o-turbo");
     assert_eq!(
         handle.prompt("hello").await.unwrap(),
         "echo:mock/gpt-4o-turbo"
@@ -1114,6 +1115,87 @@ async fn controls_are_served_during_setup_discovery() {
     wait_settled(&mut events).await;
     assert_eq!(handle.model(), "fixture/local");
     assert_eq!(handle.state().levels.mode, AgentMode::Plan);
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn ollama_discovery_drives_both_the_menu_and_native_chat() {
+    use oven_llm::EffortSupport;
+    use serde_json::json;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{body_partial_json, path},
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(path("/api/tags"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models":[
+            {"name":"team/model:8b"}, {"name":"switch"}, {"name":"plain"}, {"name":"legacy"}
+        ]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    for (id, values) in [
+        ("team/model:8b", json!(["low", "medium", "high"])),
+        ("switch", json!([true, false])),
+        ("plain", json!([false])),
+    ] {
+        Mock::given(path("/api/show"))
+            .and(body_partial_json(json!({"model":id})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"thinking":{"values":values}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(path("/api/chat")).and(body_partial_json(json!({"model":"team/model:8b","think":"high"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"model":"team/model:8b","message":{"role":"assistant","content":"OK"},"done":true,"done_reason":"stop"})))
+        .expect(1).mount(&server).await;
+    let tmp = tempdir::TempDir::new("ollama-effort").unwrap();
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_owned(),
+        AppConfig::default(),
+        None,
+    );
+    wait_setup(
+        &handle,
+        &format!(
+            "/setup name=ollama model=team/model:8b protocol=ollama base_url={}/api",
+            server.uri()
+        ),
+    )
+    .await;
+    let levels = handle.state().levels;
+    let support = |name: &str| {
+        levels
+            .models
+            .iter()
+            .find(|m| m.id == name)
+            .unwrap()
+            .effort_support
+            .clone()
+    };
+    assert_eq!(support("ollama/switch"), EffortSupport::Toggle);
+    assert_eq!(support("ollama/plain"), EffortSupport::Unsupported);
+    assert_eq!(support("ollama/legacy"), EffortSupport::Unknown);
+    assert_eq!(
+        support("ollama/team/model:8b").choices(),
+        &[
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High
+        ]
+    );
+    let notice = handle
+        .prompt("/model ollama/team/model:8b max")
+        .await
+        .unwrap();
+    assert!(notice.contains("effort: high"), "{notice}");
+    assert_eq!(handle.prompt("test").await.unwrap(), "OK");
     handle.shutdown().await;
 }
 
@@ -1229,11 +1311,11 @@ async fn setup_slash_persists_and_registers_provider() {
     assert!(saved.contains("model = \"deepseek-v4-flash\""));
     assert!(saved.contains("base_url = \"http://127.0.0.1:1/v1\""));
     assert!(saved.contains("api_key = \"sk-test\""));
-    assert!(saved.contains("reasoning_effort = \"medium\""));
-    assert!(out.contains("reasoning_effort=medium"));
+    assert!(!saved.contains("reasoning_effort"));
+    assert!(!out.contains("reasoning_effort="));
 
     let current = handle.prompt("/model").await.unwrap();
-    assert!(current.contains("reasoning effort: medium"));
+    assert!(current.contains("reasoning effort: default"));
     handle.shutdown().await;
 }
 
@@ -1302,6 +1384,54 @@ async fn model_slash_persists_model_and_effort() {
 }
 
 #[tokio::test]
+async fn model_effort_round_trips_and_reset_removes_only_the_target() {
+    let tmp = tempdir::TempDir::new("oven-effort").unwrap();
+    let path = tmp.path().join("config.toml");
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_path_buf(),
+        AppConfig::default(),
+        Some(path.clone()),
+    );
+    for (args, expected) in [
+        ("one high", "high"),
+        ("two", "default"),
+        ("two none", "none"),
+        ("one", "high"),
+        ("one default", "default"),
+        ("two", "none"),
+        ("one", "default"),
+    ] {
+        handle.prompt(&format!("/model {args}")).await.unwrap();
+        let summary = handle.prompt("/model").await.unwrap();
+        assert!(
+            summary.contains(&format!("reasoning effort: {expected})")),
+            "{args}: {summary}"
+        );
+        let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+        let active = saved.active_provider_config().unwrap();
+        assert_eq!(
+            active
+                .reasoning_effort
+                .unwrap_or(ReasoningEffort::Default)
+                .to_string(),
+            expected
+        );
+    }
+    let mut saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+    let provider = saved.active_provider_config_mut().unwrap();
+    assert_eq!(provider.model_efforts["two"], ReasoningEffort::Off);
+    provider.merge_fields(&ProviderConfig {
+        model: Some("two".into()),
+        ..Default::default()
+    });
+    assert_eq!(provider.reasoning_effort, Some(ReasoningEffort::Off));
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn setup_uses_target_provider_reasoning_effort() {
     let tmp = tempdir::TempDir::new("app-runtime-setup-keep-effort").unwrap();
     let cfg_path = tmp.path().join("config.toml");
@@ -1352,9 +1482,9 @@ async fn setup_uses_target_provider_reasoning_effort() {
         }
     }
     let current = handle.prompt("/model").await.unwrap();
-    assert!(current.contains("reasoning effort: medium"));
+    assert!(current.contains("reasoning effort: default"));
     let saved = std::fs::read_to_string(&cfg_path).unwrap();
-    assert!(saved.contains("reasoning_effort = \"medium\""));
+    assert!(!saved.contains("reasoning_effort"));
     handle.shutdown().await;
 }
 
@@ -1493,6 +1623,162 @@ context_window = 64000
         saved.providers["gateway"].api_key.as_deref(),
         Some("rotated")
     );
+}
+
+#[tokio::test]
+async fn builtin_reasoning_settings_restore_deepseek_after_clearing_overrides() {
+    use oven_llm::EffortSupport;
+    let tmp = tempdir::TempDir::new("builtin-reasoning").unwrap();
+    let path = tmp.path().join("config.toml");
+    let config: AppConfig = toml::from_str(
+        r#"
+active = "deepseek"
+[providers.deepseek]
+api_key = "saved-key"
+model = "deepseek-v4-flash"
+base_url = "http://127.0.0.1:1/v1"
+"#,
+    )
+    .unwrap();
+    AppConfig::save_at(&path, &config).await.unwrap();
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_owned(),
+        config,
+        Some(path.clone()),
+    );
+    wait_setup(&handle, "/setup name=deepseek reasoning=toggle").await;
+    assert_eq!(
+        handle.state().levels.effort_support(),
+        EffortSupport::Toggle
+    );
+    wait_setup(
+        &handle,
+        "/setup name=deepseek model=deepseek-v4-flash model_reasoning=low,high",
+    )
+    .await;
+    let levels = handle.state().levels;
+    let saved = &levels.provider_settings["deepseek"];
+    assert_eq!(saved.reasoning, Some(EffortSupport::Toggle));
+    assert_eq!(
+        saved.models["deepseek-v4-flash"].reasoning,
+        Some(levels.effort_support())
+    );
+    assert_eq!(
+        levels.effort_support().levels(),
+        &[ReasoningEffort::Low, ReasoningEffort::High]
+    );
+    assert!(
+        levels.models.iter().any(
+            |m| m.id == "deepseek/deepseek-v4-pro" && m.effort_support == EffortSupport::Toggle
+        )
+    );
+    wait_setup(
+        &handle,
+        "/setup name=deepseek model=deepseek-v4-flash model_reasoning=-",
+    )
+    .await;
+    assert_eq!(
+        handle.state().levels.effort_support(),
+        EffortSupport::Toggle
+    );
+    wait_setup(&handle, "/setup name=deepseek reasoning=-").await;
+    assert_eq!(
+        handle.state().levels.effort_support(),
+        oven_llm::model_support(&ProviderName::DeepSeek, "deepseek-v4-flash")
+    );
+    handle.shutdown().await;
+    let restored = AppConfig::load_file(&path).await.unwrap().unwrap();
+    let provider = &restored.providers["deepseek"];
+    assert!(provider.metadata.reasoning.is_none());
+    assert!(provider.models.values().all(|m| m.reasoning.is_none()));
+    assert_eq!(provider.api_key.as_deref(), Some("saved-key"));
+}
+
+#[tokio::test]
+async fn setup_reasoning_restores_inheritance_in_the_router_and_on_disk() {
+    use oven_llm::EffortSupport;
+    let tmp = tempdir::TempDir::new("app-setup-reasoning").unwrap();
+    let path = tmp.path().join("config.toml");
+    let config: AppConfig = toml::from_str(
+        r#"
+active = "gateway"
+[providers.gateway]
+api_key = "saved-key"
+base_url = "http://127.0.0.1:1/v1"
+protocol = "completions"
+model = "one"
+reasoning = "toggle"
+[providers.gateway.models.one]
+supports_vision = false
+context_window = 65536
+[providers.gateway.models.two]
+reasoning = "fixed"
+"#,
+    )
+    .unwrap();
+    AppConfig::save_at(&path, &config).await.unwrap();
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_owned(),
+        config,
+        Some(path.clone()),
+    );
+    let settings = &handle.state().levels.provider_settings["gateway"];
+    assert_eq!(settings.reasoning, Some(EffortSupport::Toggle));
+    assert!(settings.models["one"].reasoning.is_none());
+    wait_setup(
+        &handle,
+        "/setup name=gateway model=one model_reasoning=high,none,low,low",
+    )
+    .await;
+    let levels = handle.state().levels;
+    assert_eq!(
+        levels.effort_support().levels(),
+        &[
+            ReasoningEffort::Off,
+            ReasoningEffort::Low,
+            ReasoningEffort::High
+        ]
+    );
+    assert_eq!(
+        levels.provider_settings["gateway"].models["one"].reasoning,
+        Some(levels.effort_support())
+    );
+    wait_setup(&handle, "/setup name=gateway model=one model_reasoning=-").await;
+    assert_eq!(
+        handle.state().levels.effort_support(),
+        EffortSupport::Toggle
+    );
+    wait_setup(&handle, "/setup name=gateway base_url=http://127.0.0.1:1/v1 protocol=completions reasoning=1024..8192").await;
+    assert_eq!(
+        handle.state().levels.effort_support(),
+        EffortSupport::Budget {
+            min: 1024,
+            max: 8192
+        }
+    );
+    wait_setup(&handle, "/setup name=gateway reasoning=-").await;
+    assert_eq!(
+        handle.state().levels.effort_support(),
+        EffortSupport::Unknown
+    );
+    handle.shutdown().await;
+    let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+    let p = &saved.providers["gateway"];
+    assert!(p.metadata.reasoning.is_none());
+    assert!(p.models["one"].reasoning.is_none());
+    assert_eq!(p.models["one"].context_window, Some(65536));
+    assert_eq!(p.models["one"].supports_vision, Some(false));
+    assert_eq!(
+        p.models["two"].reasoning.as_ref().unwrap().0,
+        EffortSupport::Fixed
+    );
+    assert_eq!(p.api_key.as_deref(), Some("saved-key"));
 }
 
 #[tokio::test]

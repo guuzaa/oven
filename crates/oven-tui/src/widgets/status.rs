@@ -80,12 +80,7 @@ impl StatusBar {
         self.cancelling = matches!(levels.phase, oven_app::AppPhase::Cancelling { .. });
         self.model.clone_from(&levels.model);
         self.effort = levels.reasoning_effort;
-        self.effort_support = levels
-            .models
-            .iter()
-            .find(|choice| choice.id == levels.model)
-            .map(|choice| choice.effort_support.clone())
-            .unwrap_or_default();
+        self.effort_support = levels.effort_support();
         self.context_window = levels.context_window;
         if levels.phase.is_idle() {
             self.usage = levels.last_turn_usage;
@@ -195,16 +190,18 @@ impl StatusBar {
         }
     }
 
-    /// The effort as the model reads it. A switch-only model has no levels, so
-    /// any of them reads as "on"; a model whose depth is fixed (or that does
-    /// not reason) shows no effort at all. The value asked for is shown as it
-    /// is: what the request does with it is the request path's business.
     fn effort_label(&self, effort: ReasoningEffort) -> Option<String> {
-        match &self.effort_support {
-            EffortSupport::Unsupported | EffortSupport::Fixed => None,
-            EffortSupport::Toggle => Some(if effort.is_off() { "off" } else { "on" }.to_string()),
-            _ => Some(effort.to_string()),
-        }
+        let effective = self
+            .effort_support
+            .resolve(&self.model, Some(effort))
+            .effective?;
+        Some(
+            if effective.is_off() && self.effort_support == EffortSupport::Toggle {
+                "off".to_string()
+            } else {
+                effective.to_string()
+            },
+        )
     }
 
     /// Context occupancy — the last response's input plus the output it left in
@@ -393,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn the_effort_is_shown_as_it_was_asked_for() {
+    fn the_effort_shows_the_resolved_level() {
         let mut bar = bar();
         bar.effort_support = EffortSupport::Levels(std::borrow::Cow::Owned(vec![
             ReasoningEffort::Off,
@@ -401,7 +398,7 @@ mod tests {
             ReasoningEffort::High,
         ]));
         bar.effort = Some(ReasoningEffort::Medium);
-        assert_eq!(bar.model_label(), "deepseek-chat medium");
+        assert_eq!(bar.model_label(), "deepseek-chat low");
     }
 
     #[test]

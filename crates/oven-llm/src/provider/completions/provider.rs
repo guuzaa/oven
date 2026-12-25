@@ -366,13 +366,63 @@ mod tests {
     }
 
     #[test]
-    fn a_level_the_model_does_not_have_is_clamped_down() {
+    fn token_budgets_use_the_output_limit_and_keep_explicit_controls() {
+        let name = ProviderName::Custom("proxy".into());
+        let model = ModelInfo::declared("model", name.clone()).with_effort_support(
+            crate::EffortSupport::Budget {
+                min: 128,
+                max: 10000,
+            },
+        );
+        let provider = CompletionsProvider::with_models(
+            "https://example.com",
+            name,
+            api_key("k"),
+            vec![model],
+            HeaderMap::new(),
+        );
+        let req = sample_request();
+        let options = CallOptions::new("proxy/model");
+        for (effort, tokens) in [
+            (ReasoningEffort::Medium, 2500),
+            (ReasoningEffort::Max, 9500),
+            (ReasoningEffort::Budget(32), 128),
+            (ReasoningEffort::Budget(13000), 10000),
+            (ReasoningEffort::Budget(2048), 2048),
+        ] {
+            let opts = options.clone().reasoning_effort(effort);
+            let body = sent_body(&provider, &req, &opts);
+            assert_eq!(body["thinking"]["budget_tokens"], tokens);
+            assert_eq!(body["thinking"]["type"], "enabled");
+            assert!(body.get("reasoning_effort").is_none());
+        }
+        let small = options
+            .clone()
+            .max_tokens(1024)
+            .reasoning_effort(ReasoningEffort::Budget(2048));
+        assert_eq!(
+            sent_body(&provider, &req, &small)["thinking"]["budget_tokens"],
+            1023
+        );
+        assert!(
+            sent_body(&provider, &req, &options.clone().max_tokens(1))
+                .get("thinking")
+                .is_none()
+        );
+        let off = options.reasoning_effort(ReasoningEffort::Off);
+        let body = sent_body(&provider, &req, &off);
+        assert_eq!(body["thinking"]["type"], "disabled");
+        assert!(body["thinking"].get("budget_tokens").is_none());
+    }
+
+    #[test]
+    fn deepseek_maps_medium_to_high() {
         let provider = CompletionsProvider::deepseek(api_key("k"));
         let req = sample_request();
         let options =
             CallOptions::new("deepseek-v4-flash").reasoning_effort(ReasoningEffort::Medium);
         let body = wire_body(&provider, &req, &options);
-        assert_eq!(body["reasoning_effort"], "low");
+        assert_eq!(body["reasoning_effort"], "high");
     }
 
     #[test]

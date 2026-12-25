@@ -148,12 +148,30 @@ fn build_client_with(
         Some(kind) => ProviderBuilder::new(kind),
         None => ProviderBuilder::provider(),
     };
-    builder = builder.known_models(oven_models::snapshot().overrides(
+    let mut models = oven_models::snapshot().overrides(
         &provider_name,
         oven_llm::ModelId::from(model.as_str()).wire_id(),
         &provider.metadata,
         &provider.models,
-    ));
+    );
+    for (id, support) in &provider.discovered {
+        if let Some(info) = models.iter_mut().find(|m| &m.id == id) {
+            if provider.metadata.reasoning.is_none()
+                && provider
+                    .models
+                    .get(id)
+                    .is_none_or(|m| m.reasoning.is_none())
+            {
+                info.effort_support = support.clone();
+            }
+        } else {
+            let mut info =
+                ModelInfo::declared(id, provider_name.clone()).with_effort_support(support.clone());
+            provider.metadata.apply_to(&mut info);
+            models.push(info);
+        }
+    }
+    builder = builder.known_models(models);
     builder = builder.provider_name(provider_name).api_key(api_key);
     if let Some(u) = &base_url {
         builder = builder.base_url(u);
@@ -171,6 +189,61 @@ mod tests {
     use std::collections::BTreeMap;
 
     use oven_llm::{ModelId, RouterError};
+
+    #[test]
+    fn user_controls_win_over_discovery_and_survive_toml() {
+        use oven_llm::{EffortSupport, ReasoningEffort};
+        let config: ProviderConfig = toml::from_str(
+            r#"
+            name = "proxy"
+            base_url = "http://localhost:9999/v1"
+            api_key = "dummy"
+            model = "main"
+            reasoning = "toggle"
+            [models.main]
+            reasoning = ["high", "none", "low", "high"]
+            [models.budget]
+            reasoning = { min = 128, max = 8000 }
+        "#,
+        )
+        .unwrap();
+        let mut config: ProviderConfig =
+            toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        config.name = Some("proxy".into());
+        config
+            .discovered
+            .insert("main".into(), EffortSupport::Fixed);
+        config
+            .discovered
+            .insert("other".into(), EffortSupport::Unsupported);
+        let client = build_client(&config).unwrap();
+        let support = |id: &str| {
+            client
+                .resolve_model(&ModelId::from(id))
+                .unwrap()
+                .effort_support
+                .clone()
+        };
+        assert_eq!(
+            support("proxy/main").levels(),
+            &[
+                ReasoningEffort::Off,
+                ReasoningEffort::Low,
+                ReasoningEffort::High
+            ]
+        );
+        assert_eq!(support("proxy/other"), EffortSupport::Toggle);
+        assert_eq!(
+            support("proxy/budget"),
+            EffortSupport::Budget {
+                min: 128,
+                max: 8000
+            }
+        );
+        for invalid in ["[]", "['none']", "{ min = 128, max = 10 }", "'bogus'"] {
+            assert!(toml::from_str::<ProviderConfig>(&format!("reasoning = {invalid}")).is_err());
+        }
+    }
 
     fn declared<const N: usize>(
         entries: [(&str, ModelMetadata); N],

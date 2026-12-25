@@ -13,7 +13,7 @@ mod resolve;
 pub(crate) mod xai;
 
 pub use capability::EffortSupport;
-pub use resolve::{Channels, channels, clamp_level, resolve_reasoning};
+pub use resolve::{Channels, ResolvedReasoning, channels, clamp_level};
 
 use crate::ProviderKind;
 use crate::ProviderName;
@@ -61,6 +61,33 @@ pub fn dialect_for(provider: &ProviderName) -> Dialect {
     }
 }
 
+/// Match families only within their own provider. A proxy may reuse any ID.
+pub fn model_support(provider: &ProviderName, id: &str) -> EffortSupport {
+    use crate::ReasoningEffort::{High, Low, Medium, Off, XHigh};
+    use std::borrow::Cow;
+    let id = crate::ModelId::without_variant(id);
+    let family = |name: &str| {
+        id == name
+            || id
+                .strip_prefix(name)
+                .is_some_and(|suffix| suffix.starts_with('-'))
+    };
+    match provider {
+        ProviderName::Moonshot if family("kimi-k2.6") => moonshot::K2_6,
+        ProviderName::Moonshot if family("kimi-k2.7-code") => moonshot::K2_7_CODE,
+        ProviderName::MiniMax if family("MiniMax-M3") => EffortSupport::Toggle,
+        ProviderName::Grok if id.ends_with("-non-reasoning") => EffortSupport::Unsupported,
+        ProviderName::Grok if family("grok-4.3") => {
+            EffortSupport::Levels(Cow::Borrowed(&[Off, Low, Medium, High, XHigh]))
+        }
+        ProviderName::Grok if family("grok-build-0.1") || id.ends_with("-reasoning") => {
+            EffortSupport::Fixed
+        }
+        ProviderName::OpenAI => openai::support(id),
+        _ => capabilities_for(provider),
+    }
+}
+
 /// 该厂商的模型默认支持哪些档位。
 pub fn capabilities_for(provider: &ProviderName) -> EffortSupport {
     match provider {
@@ -85,6 +112,45 @@ pub fn extra_fields(provider: &ProviderName) -> Vec<(&'static str, serde_json::V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_families_match_dated_snapshots_but_do_not_leak_to_proxies() {
+        use crate::ReasoningEffort::{Max, Medium, Off, XHigh};
+        assert_eq!(
+            model_support(&ProviderName::OpenAI, "gpt-4o"),
+            EffortSupport::Unsupported
+        );
+        assert!(
+            model_support(&ProviderName::OpenAI, "gpt-5.2-2025-12-11")
+                .levels()
+                .contains(&XHigh)
+        );
+        assert!(
+            model_support(&ProviderName::OpenAI, "gpt-5.6-terra")
+                .levels()
+                .contains(&Max)
+        );
+        assert_eq!(
+            model_support(&ProviderName::Custom("proxy".into()), "gpt-5.2"),
+            EffortSupport::Unknown
+        );
+        assert_eq!(
+            model_support(&ProviderName::Moonshot, "kimi-k2.6-preview"),
+            EffortSupport::Toggle
+        );
+        assert_eq!(
+            EffortSupport::Toggle
+                .resolve("zhipu/glm", Some(Off))
+                .effective,
+            Some(Off)
+        );
+        assert_eq!(
+            model_support(&ProviderName::DeepSeek, "deepseek-v4-flash")
+                .resolve("deepseek/deepseek-v4-flash", Some(Medium))
+                .effective,
+            Some(crate::ReasoningEffort::High)
+        );
+    }
 
     #[test]
     fn zhipu_speaks_the_thinking_switch() {

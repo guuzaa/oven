@@ -37,6 +37,7 @@ pub(crate) fn app_state(
             reasoning_effort: agent.reasoning_effort(),
             provider,
             configured_providers,
+            provider_settings: Default::default(),
             todos: agent.todos().clone(),
             last_turn_usage: agent.last_turn_usage(),
             context_breakdown: agent.context_breakdown(),

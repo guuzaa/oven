@@ -30,7 +30,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub use validate::{
     ContextBreakdown, InputEstimate, ValidationError, estimate_input_tokens, validate_request,
 };
-pub use vendor::{Dialect, EffortSupport, VendorProfile, clamp_level};
+pub use vendor::{
+    Dialect, EffortSupport, ResolvedReasoning, VendorProfile, clamp_level, model_support,
+};
 
 use async_trait::async_trait;
 use futures::StreamExt;

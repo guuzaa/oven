@@ -1,20 +1,13 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use oven_app::{ModelChoice, complete};
-use oven_llm::{EffortSupport, ModelId};
+use oven_llm::{EffortSupport, ModelId, ReasoningEffort};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use super::list;
 
 const EMPTY_HINT: &str = "no matching models";
-const KEEP_CURRENT: &str = "keep current";
-
-/// 全部档位词，按强度排。模型支持什么就只列什么，所以这里只是兜底。
-const ALL_LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-/// 只有开关的模型上，"开启"用最低档承载：方言会把它当成开关，档位本身
-/// 被丢掉。
-const TOGGLE_ON: &str = "low";
+const KEEP_CURRENT: &str = "saved";
 
 /// Result of a key consumed by the model picker.
 pub(crate) enum ModelPickerAction {
@@ -24,12 +17,14 @@ pub(crate) enum ModelPickerAction {
     Submit(String),
     /// Close the picker and restore the input line.
     Close,
+    CloseEffort,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     Models,
     Effort,
+    Current,
 }
 
 /// Modal two-stage picker for `/model`: filter/select a model, then pick a
@@ -37,6 +32,9 @@ enum Stage {
 /// at `/model ` and is restored to `/model` when cancelled.
 pub(crate) struct ModelPicker {
     models: Vec<ModelChoice>,
+    pub(super) active: String,
+    support: EffortSupport,
+    effective: Option<ReasoningEffort>,
     filter: String,
     stage: Stage,
     selected: usize,
@@ -50,12 +48,16 @@ impl ModelPicker {
             Stage::Models if self.matches().is_empty() => "type to filter · esc close",
             Stage::Models => "enter select · ↑↓ move · tab complete · esc close",
             Stage::Effort => "enter apply · ↑↓ move · esc back",
+            Stage::Current => "enter apply · ↑↓ move · esc close",
         }
     }
 
     pub(crate) fn new(models: Vec<ModelChoice>) -> Self {
         Self {
             models,
+            active: String::new(),
+            support: EffortSupport::Unknown,
+            effective: None,
             filter: String::new(),
             stage: Stage::Models,
             selected: 0,
@@ -81,6 +83,36 @@ impl ModelPicker {
         }
     }
 
+    pub(super) fn sync_active(&mut self, levels: &oven_app::AppLevels) {
+        let support = levels.effort_support();
+        if self.stage == Stage::Current && (self.active != levels.model || self.support != support)
+        {
+            self.close();
+        }
+        self.active.clone_from(&levels.model);
+        self.support = support;
+        self.effective = self
+            .support
+            .resolve(&self.active, levels.reasoning_effort)
+            .effective;
+    }
+
+    pub(super) fn adjustable(&self) -> bool {
+        !self.active.is_empty() && !self.support.choices().is_empty()
+    }
+
+    pub(super) fn open_effort(&mut self) {
+        self.open = true;
+        self.stage = Stage::Current;
+        self.model = Some(self.active.clone());
+        self.selected = self
+            .support
+            .choices()
+            .iter()
+            .position(|level| Some(*level) == self.effective)
+            .map_or(0, |i| i + 1);
+    }
+
     /// Open the picker, seeding the filter from the typed fragment.
     pub(crate) fn open(&mut self, filter: &str) {
         self.open = true;
@@ -102,33 +134,29 @@ impl ModelPicker {
     /// and nothing else, so the picker cannot name a level the model does not
     /// have.
     fn effort_items(&self) -> Vec<(&'static str, &'static str)> {
-        let support = self
-            .model
-            .as_deref()
-            .and_then(|id| self.models.iter().find(|choice| choice.id == id))
-            .map(|choice| choice.effort_support.clone())
-            .unwrap_or_default();
-
-        let mut items: Vec<(&str, &str)> = match support {
-            EffortSupport::Levels(levels) => levels
-                .iter()
-                .filter_map(|level| level.keyword())
-                .map(|word| (word, level_label(word)))
-                .collect(),
-            EffortSupport::Toggle => {
-                vec![
-                    ("none", "Disable reasoning"),
-                    (TOGGLE_ON, "Enable reasoning"),
-                ]
+        let mut items = Vec::new();
+        let support = if self.stage == Stage::Current {
+            if matches!(self.effective, Some(ReasoningEffort::Budget(_))) {
+                items.push((KEEP_CURRENT, "Keep the current token budget"));
             }
-            // 深度固定或不推理的模型：推理参数不由我们决定，只剩"保持当前"。
-            EffortSupport::Fixed | EffortSupport::Unsupported => Vec::new(),
-            EffortSupport::Unknown => ALL_LEVELS
+            &self.support
+        } else {
+            items.push((KEEP_CURRENT, "Use this model’s saved setting"));
+            self.models
                 .iter()
-                .map(|word| (*word, level_label(word)))
-                .collect(),
+                .find(|choice| Some(&choice.id) == self.model.as_ref())
+                .map_or(&EffortSupport::Unknown, |choice| &choice.effort_support)
         };
-        items.push((KEEP_CURRENT, "Keep the current reasoning effort"));
+        if !support.choices().is_empty() {
+            items.push(("default", "Use the provider default"));
+            items.extend(
+                support
+                    .choices()
+                    .iter()
+                    .filter_map(|level| level.keyword())
+                    .map(|word| (word, level_label(word))),
+            );
+        }
         items
     }
 
@@ -143,7 +171,7 @@ impl ModelPicker {
                 .filter(|(_, choice)| complete::matches_model(&choice.id, &self.filter))
                 .map(|(i, _)| i)
                 .collect(),
-            Stage::Effort => (0..self.effort_items().len()).collect(),
+            Stage::Effort | Stage::Current => (0..self.effort_items().len()).collect(),
         }
     }
 
@@ -152,7 +180,7 @@ impl ModelPicker {
     pub(crate) fn line(&self) -> String {
         match self.stage {
             Stage::Models => format!("/model {}", self.filter),
-            Stage::Effort => {
+            Stage::Effort | Stage::Current => {
                 let Some(model) = self.model.as_deref() else {
                     return format!("/model {}", self.filter);
                 };
@@ -183,7 +211,9 @@ impl ModelPicker {
         }
         match self.stage {
             Stage::Models => list::bounded_rows(self.matches().len()),
-            Stage::Effort => u16::try_from(self.effort_items().len()).unwrap_or(u16::MAX),
+            Stage::Effort | Stage::Current => {
+                u16::try_from(self.effort_items().len()).unwrap_or(u16::MAX)
+            }
         }
     }
 
@@ -193,7 +223,7 @@ impl ModelPicker {
         }
         match self.stage {
             Stage::Models => self.draw_models(f, area, app),
-            Stage::Effort => self.draw_effort(f, area),
+            Stage::Effort | Stage::Current => self.draw_effort(f, area),
         }
     }
 
@@ -202,7 +232,7 @@ impl ModelPicker {
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> ModelPickerAction {
         match self.stage {
             Stage::Models => self.handle_models_key(key),
-            Stage::Effort => self.handle_effort_key(key),
+            Stage::Effort | Stage::Current => self.handle_effort_key(key),
         }
     }
 
@@ -242,6 +272,11 @@ impl ModelPicker {
             _ if list::cycle_key(key, &mut self.selected, rows) => ModelPickerAction::Handled,
             KeyCode::Enter if key.modifiers.is_empty() => {
                 if let Some(idx) = self.selected_item() {
+                    if self.models[idx].effort_support.choices().is_empty() {
+                        let line = format!("/model {}", self.models[idx].id);
+                        self.close();
+                        return ModelPickerAction::Submit(line);
+                    }
                     self.model = Some(self.models[idx].id.clone());
                     self.stage = Stage::Effort;
                     self.selected = 0;
@@ -266,6 +301,10 @@ impl ModelPicker {
                 let line = self.line();
                 self.close();
                 ModelPickerAction::Submit(line)
+            }
+            KeyCode::Esc if self.stage == Stage::Current => {
+                self.close();
+                ModelPickerAction::CloseEffort
             }
             KeyCode::Esc => {
                 let back = self
@@ -329,6 +368,7 @@ impl ModelPicker {
 /// The label a level word carries in the picker.
 fn level_label(word: &str) -> &'static str {
     match word {
+        "on" => "Enable reasoning",
         "none" => "Disable reasoning",
         "minimal" => "Minimal reasoning effort",
         "low" => "Low reasoning effort",

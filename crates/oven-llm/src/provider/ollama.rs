@@ -17,8 +17,7 @@ use super::transport::{Frame, HttpProvider, Protocol};
 use super::vendor::Channels;
 use super::{ProviderError, ProviderKind, Result};
 use crate::domain::{
-    CallOptions, ReasoningEffort, Request, Response, StreamCollector, StreamCollectorError,
-    StreamEvent, ToolChoice,
+    CallOptions, Request, Response, StreamCollector, StreamCollectorError, StreamEvent, ToolChoice,
 };
 
 pub(super) type OllamaProvider = HttpProvider<Ollama>;
@@ -220,8 +219,14 @@ impl Protocol for Ollama {
             }
             body["tools"] = json!(tools);
         }
-        if let Some(effort) = options.reasoning_effort {
-            body["think"] = Value::Bool(effort != ReasoningEffort::Off);
+        if let Some(level) = reasoning.level {
+            body["think"] = if level == "none" {
+                Value::Bool(false)
+            } else {
+                level.into()
+            };
+        } else if let Some(enabled) = reasoning.toggle {
+            body["think"] = Value::Bool(enabled);
         }
         let mut sampling = json!({});
         if let Some(limit) = wire.max_tokens {

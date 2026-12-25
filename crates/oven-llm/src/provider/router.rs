@@ -20,7 +20,9 @@ use crate::domain::{CallOptions, ModelId, Request, Response, StreamEvent};
 use crate::provider::catalog;
 use crate::provider::model::ModelInfo;
 use crate::provider::retry::{CallReport, RetryPolicy, with_retry, with_timeout};
-use crate::provider::{Provider, ProviderError, ProviderKind, ProviderName};
+use crate::provider::{
+    EffortSupport, Provider, ProviderError, ProviderKind, ProviderName, model_support,
+};
 
 /// `Router` 派发失败。调用失败是 [`ProviderError`]，由 [`Client`] 返回。
 #[derive(Debug, Error)]
@@ -120,6 +122,15 @@ impl Router {
         self.providers
             .iter()
             .find_map(|provider| provider.resolve_model(&id))
+    }
+
+    pub fn effort_support(&self, id: &ModelId) -> EffortSupport {
+        if let Some(info) = self.resolve_model(id) {
+            return info.effort_support.clone();
+        }
+        self.provider(id)
+            .map(|p| model_support(&p.provider_name(), id.wire_id()))
+            .unwrap_or_default()
     }
 
     /// 裸 id 在只注册了一家 vendor 时补上前缀；已有 vendor 则规范别名。

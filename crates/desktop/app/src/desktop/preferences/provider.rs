@@ -1,3 +1,4 @@
+use super::reasoning::{ReasoningForm, ReasoningMode};
 use crate::desktop::{Field, Key, Panel, Session};
 use gpui::{App, Entity, ScrollHandle, Window, px};
 use oven_llm::{ModelId, ProviderKind, ProviderName};
@@ -27,6 +28,10 @@ pub(in crate::desktop) struct ProviderForm {
     pub model: Entity<Field>,
     pub window: Entity<Field>,
     pub output: Entity<Field>,
+    pub reasoning: ReasoningForm,
+    pub editing_model: bool,
+    provider_reasoning: Option<oven_llm::EffortSupport>,
+    saved_limits: (Option<u32>, Option<u32>),
     pub protocol: Option<ProviderKind>,
     pub configuring: bool,
     pub invalid: Option<Entity<Field>>,
@@ -47,6 +52,10 @@ impl ProviderForm {
             model: Field::new(Key::ModelId, false, cx),
             window: Field::new(Key::Optional, false, cx),
             output: Field::new(Key::Optional, false, cx),
+            reasoning: ReasoningForm::new(cx),
+            editing_model: false,
+            provider_reasoning: None,
+            saved_limits: (None, None),
             protocol: None,
             configuring: false,
             invalid: None,
@@ -82,12 +91,35 @@ impl ProviderForm {
         !matches!(self.mode, SetupMode::Manage { with_model: false })
     }
 
-    pub fn manage_connection(&mut self, cx: &App) {
+    pub fn provider_scope(&self) -> bool {
+        self.mode == SetupMode::Connect || !self.edits_model()
+    }
+
+    pub fn supports_mode(&self, mode: ReasoningMode) -> bool {
+        match mode {
+            ReasoningMode::Budget => {
+                matches!(self.protocol, None | Some(ProviderKind::Completions))
+            }
+            ReasoningMode::Toggle => self.protocol != Some(ProviderKind::Responses),
+            _ => true,
+        }
+    }
+
+    pub fn manage_connection(&mut self, cx: &mut App) {
         self.mode = SetupMode::Manage {
             with_model: [&self.model, &self.window, &self.output]
                 .iter()
                 .any(|f| !f.read(cx).text.is_empty()),
         };
+        if self.provider_scope() {
+            let built_in = self
+                .preset
+                .as_ref()
+                .map(|p| oven_llm::model_support(p, ""))
+                .unwrap_or_default();
+            self.reasoning
+                .load(self.provider_reasoning.as_ref(), &built_in, cx);
+        }
         self.scroll.set_offset(Default::default());
     }
 
@@ -96,10 +128,14 @@ impl ProviderForm {
         if self.preset.is_none() {
             fields.push(&self.provider);
         }
+        let budget = self.reasoning.mode == ReasoningMode::Budget;
+        if budget && !self.edits_model() {
+            fields.extend([&self.reasoning.min, &self.reasoning.max]);
+        }
         if self.mode != SetupMode::AddModel && !self.local() {
             fields.push(&self.key);
         }
-        if self.edits_model() {
+        if self.edits_model() && !self.editing_model {
             fields.push(&self.model);
         }
         if self.mode != SetupMode::AddModel {
@@ -111,6 +147,9 @@ impl ProviderForm {
         }
         if self.edits_model() && self.custom_protocol() {
             fields.extend([&self.window, &self.output]);
+        }
+        if budget && self.edits_model() {
+            fields.extend([&self.reasoning.min, &self.reasoning.max]);
         }
         fields
     }
@@ -160,10 +199,14 @@ impl ProviderForm {
             self.connection_arguments(&mut args, required, cx)?;
         }
         if !self.edits_model() {
+            if let Some(value) = self.reasoning.argument(None, cx)? {
+                args.push_str(&format!(" reasoning={value}"));
+            }
             return Ok(args);
         }
         let nested = model.contains('/')
-            && (oven_models::snapshot().metadata(name, model).is_some()
+            && (self.editing_model
+                || oven_models::snapshot().metadata(name, model).is_some()
                 || self.local() && !model.starts_with(&format!("{name}/")));
         if ((required || self.local() || self.mode != SetupMode::Connect) && model.is_empty())
             || model.contains(char::is_whitespace)
@@ -181,18 +224,33 @@ impl ProviderForm {
                 args.push_str(&format!(" model={model}"));
             }
         }
-        if custom {
+        let output = if custom {
             let window = limit(&self.window.read(cx).text).map_err(|e| (e, &self.window))?;
             let output = limit(&self.output.read(cx).text).map_err(|e| (e, &self.output))?;
             if matches!((window, output), (Some(w), Some(o)) if o > w) {
                 return Err((Key::InvalidLimits, &self.output));
             }
-            if let Some(n) = window {
+            if let Some(n) = window
+                && window != self.saved_limits.0
+            {
                 args.push_str(&format!(" context_window={n}"));
             }
-            if let Some(n) = output {
+            if let Some(n) = output
+                && output != self.saved_limits.1
+            {
                 args.push_str(&format!(" max_output_tokens={n}"));
             }
+            output
+        } else {
+            self.saved_limits.1
+        };
+        if let Some(value) = self.reasoning.argument(output, cx)? {
+            let key = if self.provider_scope() {
+                "reasoning"
+            } else {
+                "model_reasoning"
+            };
+            args.push_str(&format!(" {key}={value}"));
         }
         Ok(args)
     }
@@ -336,6 +394,29 @@ impl ProviderForm {
         let model = selected
             .or_else(|| active.filter(|_| !saved).and_then(|p| p.model.as_deref()))
             .or_else(|| connection.model.filter(|_| !saved));
+        self.editing_model = saved && selected.is_some();
+        let settings = levels.and_then(|l| l.provider_settings.get(name));
+        self.provider_reasoning = settings.and_then(|s| s.reasoning.clone());
+        let declared = settings.and_then(|settings| {
+            let id = selected?;
+            if id.contains('/') {
+                settings.models.get(&format!("{name}/{id}"))
+            } else {
+                settings.models.get(id)
+            }
+        });
+        let inherited = self
+            .provider_reasoning
+            .clone()
+            .unwrap_or_else(|| oven_llm::model_support(&provider, model.unwrap_or_default()));
+        self.reasoning
+            .load(declared.and_then(|m| m.reasoning.as_ref()), &inherited, cx);
+        self.saved_limits = (
+            declared.and_then(|m| m.context_window),
+            declared.and_then(|m| m.max_output_tokens),
+        );
+        let window = self.saved_limits.0.map(|n| n.to_string());
+        let output = self.saved_limits.1.map(|n| n.to_string());
         self.alternates.clear();
         if let Some(provider) = active {
             for url in &provider.alternate_urls {
@@ -352,13 +433,17 @@ impl ProviderForm {
             (&self.endpoint, endpoint.unwrap_or_default()),
             (&self.model, model.unwrap_or_default()),
             (&self.key, ""),
-            (&self.window, ""),
-            (&self.output, ""),
+            (&self.window, window.as_deref().unwrap_or_default()),
+            (&self.output, output.as_deref().unwrap_or_default()),
         ] {
             field.update(cx, |f, cx| f.set(value.to_owned(), cx));
         }
-        self.protocol = if saved {
-            active.and_then(|p| p.protocol)
+        self.protocol = if !matches!(provider, ProviderName::Custom(_)) {
+            provider.default_protocol()
+        } else if saved {
+            active
+                .and_then(|p| p.protocol)
+                .or_else(|| settings.and_then(|s| s.protocol))
         } else {
             active
                 .and_then(|p| p.protocol)

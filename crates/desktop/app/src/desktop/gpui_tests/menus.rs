@@ -32,6 +32,78 @@ fn header_and_sidebar_agree_on_the_pinned_session(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut TestAppContext) {
+    use oven_llm::{EffortSupport, ReasoningEffort};
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.session(|c, _, cx| {
+        c.tx = tx;
+        c.composer
+            .draft
+            .update(cx, |draft, cx| draft.set("keep me".into(), cx));
+        c.frame.levels.model = "deepseek/deepseek-v4-flash:responses".into();
+        c.frame.levels.reasoning_effort = Some(ReasoningEffort::Medium);
+    });
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.advance_frame(0);
+            let button = ui.cx.debug_bounds("effort").unwrap();
+            assert!(button.is_contained_within(&ui.cx.debug_bounds("composer").unwrap()));
+            ui.cx.simulate_click(button.center(), Default::default());
+            ui.advance_frame(160);
+            let menu = ui.cx.debug_bounds("effort-menu").unwrap();
+            assert!(
+                menu.top() >= px(0.)
+                    && menu.bottom() <= ui.cx.debug_bounds("composer").unwrap().top()
+            );
+            let composer = ui.cx.debug_bounds("composer").unwrap();
+            assert!(menu.left() >= composer.left() && menu.right() <= composer.right());
+            assert!(
+                (menu.center().x - button.center().x).abs() <= px(1.),
+                "{menu:?} vs {button:?}"
+            );
+            assert!(ui.cx.debug_bounds("effort-medium").is_none());
+            ui.cx.debug_bounds("effort-high").unwrap();
+            ui.session(|c, _, _| assert_eq!(c.effort_cursor, Some(3)));
+            ui.cx.simulate_keystrokes("escape");
+            ui.advance_frame(160);
+            assert!(ui.cx.debug_bounds("effort-menu").is_none());
+        }
+    }
+    let button = ui.cx.debug_bounds("effort").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+    ui.advance_frame(160);
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.advance_frame(0);
+    ui.advance_frame(16);
+    let resized = ui.cx.debug_bounds("effort").unwrap();
+    let menu = ui.cx.debug_bounds("effort-menu").unwrap();
+    assert!((menu.center().x - resized.center().x).abs() <= px(1.));
+    ui.cx.simulate_keystrokes("down enter");
+    assert!(
+        matches!(rx.try_recv(), Ok(Command::Submit {input: oven_app::Input::Slash {name, args}}) if name == "model" && args == "deepseek/deepseek-v4-flash:responses max")
+    );
+    ui.session(|c, _, cx| {
+        assert_eq!(c.composer.draft.read(cx).text, "keep me");
+        c.frame.levels.models = vec![oven_app::ModelChoice {
+            id: "deepseek/deepseek-v4-flash".into(),
+            provider: "deepseek".into(),
+            effort_support: EffortSupport::Fixed,
+        }];
+    });
+    ui.advance_frame(0);
+    assert!(ui.cx.debug_bounds("effort").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn composer_model_hides_vendor_until_hover(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let mut button = |id: &str| {

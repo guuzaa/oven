@@ -205,6 +205,31 @@ impl Desktop {
         cx.notify();
     }
 
+    fn edit_model_button(&self, choice: &ModelChoice, cx: &Context<Self>) -> Stateful<Div> {
+        let id = self.active.unwrap();
+        let model = ModelId::from(choice.id.as_str());
+        let provider = ProviderName::from(model.vendor().unwrap_or_else(|| group_name(choice)));
+        let selector = format!("edit-model-{}", choice.id);
+        self.theme
+            .icon_button(
+                selector.clone(),
+                self.t(Key::EditModel),
+                Icon::Gear.draw(15.),
+            )
+            .w(px(ui::CONTROL))
+            .debug_selector(move || selector.clone())
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active != Some(id) {
+                    return;
+                }
+                let session = s.sessions.get_mut(&id).unwrap();
+                if !session.setup.configuring {
+                    session.prepare_setup(provider.clone(), Some(model.wire_id()), cx);
+                    s.open_panel(Panel::Setup, cx);
+                }
+            }))
+    }
+
     fn provider_actions(&self, provider: ProviderName, cx: &Context<Self>) -> Div {
         let active = self.active;
         let mut actions = bar().gap_2();
@@ -300,16 +325,7 @@ impl Desktop {
                         .child(div().min_w_0().truncate().child(t.marquee(provider)))
                         .child(t.muted(choices.len().to_string())),
                 );
-                if menu {
-                    rows = rows.children(
-                        choices
-                            .into_iter()
-                            .map(|m| self.menu_row(m, self.model_row(m, active, cx), cx)),
-                    );
-                } else {
-                    rows =
-                        rows.children(choices.into_iter().map(|m| self.model_row(m, active, cx)));
-                }
+                rows = rows.children(choices.into_iter().map(|m| self.model_row(m, active, cx)));
                 continue;
             }
             let current = choices.iter().find(|m| m.id == active);
@@ -349,15 +365,25 @@ impl Desktop {
                 continue;
             }
             let mut group = column().pl_3().flex_shrink_0();
+            let mut editable = false;
             if settings_page && let Some(first) = choices.first() {
                 let model = ModelId::from(first.id.as_str());
                 let provider = ProviderName::from(model.vendor().unwrap_or(name));
                 if configured(&self.sessions[&id].frame.levels, &provider) {
+                    editable = true;
                     group = group.child(self.provider_actions(provider, cx));
                 }
             }
-            rows = rows
-                .child(group.children(choices.into_iter().map(|m| self.model_row(m, active, cx))));
+            for choice in choices {
+                let row = self.model_row(choice, active, cx);
+                if !editable {
+                    group = group.child(row);
+                    continue;
+                }
+                let edit = self.edit_model_button(choice, cx);
+                group = group.child(bar().child(row.flex_1().min_w_0()).child(edit));
+            }
+            rows = rows.child(group);
         }
         rows
     }

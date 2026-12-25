@@ -25,6 +25,10 @@ pub const LADDER: [ReasoningEffort; 6] = [
 /// [`Off`](Self::Off) 表示显式关闭。两者语义不同，不可互相替代。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReasoningEffort {
+    /// Clear a stored override. No reasoning field goes upstream.
+    Default,
+    /// Explicit enable for models with a binary switch.
+    On,
     /// 显式关闭推理。
     Off,
     /// 比 `Low` 更弱的档位。
@@ -46,6 +50,8 @@ impl ReasoningEffort {
     /// 这是各厂商共用的拼写；厂商特有的拼写由 provider 层的 vendor 映射处理。
     pub const fn keyword(self) -> Option<&'static str> {
         match self {
+            Self::Default => Some("default"),
+            Self::On => Some("on"),
             Self::Off => Some("none"),
             Self::Minimal => Some("minimal"),
             Self::Low => Some("low"),
@@ -66,7 +72,7 @@ impl ReasoningEffort {
             Self::High => Some(3),
             Self::XHigh => Some(4),
             Self::Max => Some(5),
-            Self::Off | Self::Budget(_) => None,
+            Self::Default | Self::On | Self::Off | Self::Budget(_) => None,
         }
     }
 
@@ -98,6 +104,8 @@ impl FromStr for ReasoningEffort {
 
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
         match raw.trim().to_ascii_lowercase().as_str() {
+            "default" | "provider-default" => Ok(Self::Default),
+            "on" => Ok(Self::On),
             "none" | "off" | "zero" => Ok(Self::Off),
             "minimal" => Ok(Self::Minimal),
             "low" => Ok(Self::Low),
@@ -123,15 +131,23 @@ impl Serialize for ReasoningEffort {
 
 impl<'de> Deserialize<'de> for ReasoningEffort {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        raw.parse().map_err(serde::de::Error::custom)
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Input {
+            Name(String),
+            Tokens(u32),
+        }
+        match Input::deserialize(deserializer)? {
+            Input::Name(raw) => raw.parse().map_err(serde::de::Error::custom),
+            Input::Tokens(tokens) => Ok(Self::Budget(tokens)),
+        }
     }
 }
 
 /// 推理强度解析失败。
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error(
-    "invalid reasoning effort '{actual}'; expected none, minimal, low, medium, high, xhigh, max, or a token budget"
+    "invalid reasoning effort '{actual}'; expected default, on, none, minimal, low, medium, high, xhigh, max, or a token budget"
 )]
 pub struct ParseEffortError {
     /// 无法解析的原始输入。
@@ -142,7 +158,9 @@ pub struct ParseEffortError {
 mod tests {
     use super::*;
 
-    const ALL_EFFORTS: [ReasoningEffort; 8] = [
+    const ALL_EFFORTS: [ReasoningEffort; 10] = [
+        ReasoningEffort::Default,
+        ReasoningEffort::On,
         ReasoningEffort::Off,
         ReasoningEffort::Minimal,
         ReasoningEffort::Low,
@@ -188,12 +206,16 @@ mod tests {
         assert_eq!(error.actual, "hih");
         assert_eq!(
             error.to_string(),
-            "invalid reasoning effort 'hih'; expected none, minimal, low, medium, high, xhigh, max, or a token budget"
+            "invalid reasoning effort 'hih'; expected default, on, none, minimal, low, medium, high, xhigh, max, or a token budget"
         );
     }
 
     #[test]
     fn round_trips_through_serde_as_a_plain_string() {
+        assert_eq!(
+            serde_json::from_str::<ReasoningEffort>("4096").unwrap(),
+            ReasoningEffort::Budget(4096)
+        );
         for effort in ALL_EFFORTS {
             let json = serde_json::to_value(effort).unwrap();
             assert_eq!(json, serde_json::Value::String(effort.to_string()));

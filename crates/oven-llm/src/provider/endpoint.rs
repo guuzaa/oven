@@ -12,8 +12,9 @@ use crate::domain::{CallOptions, ModelId, Request};
 use crate::provider::http;
 use crate::provider::model::ModelInfo;
 use crate::provider::validate::validate_request;
-use crate::provider::vendor::{Channels, channels, dialect_for, extra_fields, resolve_reasoning};
+use crate::provider::vendor::{Channels, channels, dialect_for, extra_fields};
 use crate::provider::{ProviderError, ProviderKind, ProviderName};
+use crate::{EffortSupport, model_support};
 
 pub(crate) struct Endpoint {
     pub base_url: String,
@@ -52,9 +53,19 @@ impl Endpoint {
     }
 
     pub(crate) fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
+        if id
+            .vendor()
+            .is_some_and(|v| !self.provider_name.matches_vendor(v))
+        {
+            return None;
+        }
         self.model_catalog
             .get(id)
-            .or_else(|| self.model_catalog.get(&ModelId::from(id.wire_id())))
+            .or_else(|| {
+                self.model_catalog
+                    .get(ModelId::without_variant(id.as_str()))
+            })
+            .or_else(|| self.model_catalog.get(id.wire_id()))
     }
 
     /// Validates the request against the model's metadata. A model the
@@ -75,18 +86,41 @@ impl Endpoint {
 
     /// The reasoning fields this request carries on the wire: normalized by
     /// what the model can do, then split into the channels the vendor's
-    /// dialect uses. A model the catalog does not know is treated as
-    /// "unknown" and left alone.
+    /// dialect uses. Unlisted IDs fall back to the family or provider profile.
     pub(crate) fn reasoning_channels(
         &self,
         options: &CallOptions,
         model: Option<&ModelInfo>,
-    ) -> Channels {
-        let support = model
-            .map(|model| model.effort_support.clone())
-            .unwrap_or_default();
-        let intent = resolve_reasoning(options.reasoning_effort, &support);
-        channels(intent, dialect_for(&self.provider_name), &support)
+        kind: ProviderKind,
+    ) -> Result<Channels, ProviderError> {
+        let mut support = model
+            .map(|m| m.effort_support.clone())
+            .unwrap_or_else(|| model_support(&self.provider_name, options.model.wire_id()));
+        if let EffortSupport::Budget { min, ref mut max } = support
+            && options
+                .reasoning_effort
+                .is_some_and(|e| !e.is_off() && e != crate::ReasoningEffort::Default)
+        {
+            if let Some(limit) = options
+                .sampling
+                .max_tokens
+                .or_else(|| model.map(|m| m.max_output_tokens).filter(|n| *n > 0))
+            {
+                *max = (*max).min(limit.saturating_sub(1));
+            }
+            if kind != ProviderKind::Completions || *max < min {
+                return Err(ProviderError::InvalidProviderConfig(
+                    "thinking budget requires Chat Completions and room for output tokens".into(),
+                ));
+            }
+        }
+        let intent = support.intent(self.provider_name.slug(), options.reasoning_effort);
+        let dialect = if kind == ProviderKind::Ollama {
+            super::Dialect::Toggle
+        } else {
+            dialect_for(&self.provider_name)
+        };
+        Ok(channels(intent, dialect, &support))
     }
 
     /// 该厂商每次请求都要带的额外字段（例如 MiniMax 的 `reasoning_split`）。
@@ -105,7 +139,17 @@ impl Endpoint {
             .as_object_mut()
             .expect("wire request always serializes to a JSON object");
         for (key, value) in options {
-            object.insert(key.clone(), value.clone());
+            if matches!(key.as_str(), "reasoning" | "thinking")
+                && let Some(serde_json::Value::Object(current)) = object.get_mut(key)
+                && let Some(fields) = value.as_object()
+            {
+                if fields.get("type").is_some_and(|mode| mode != "enabled") {
+                    current.remove("budget_tokens");
+                }
+                current.extend(fields.clone());
+            } else {
+                object.insert(key.clone(), value.clone());
+            }
         }
         body
     }

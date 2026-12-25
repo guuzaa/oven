@@ -20,6 +20,7 @@ pub(crate) enum SlashCommandPopupAction {
 /// Slash-command popup rendered below the input.
 pub(crate) struct SlashCommandPopup {
     commands: Vec<(String, String)>,
+    pub(super) local_effort: bool,
     text: String,
     open: bool,
     selected: usize,
@@ -43,10 +44,34 @@ impl SlashCommandPopup {
     pub(crate) fn new(commands: Vec<(String, String)>) -> Self {
         Self {
             commands,
+            local_effort: false,
             text: String::new(),
             open: false,
             selected: 0,
         }
+    }
+
+    pub(super) fn offer_effort(&mut self, enabled: bool) {
+        if self.local_effort == enabled {
+            return;
+        }
+        if enabled {
+            if self
+                .commands
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("effort"))
+            {
+                return;
+            }
+            self.commands.push((
+                "effort".into(),
+                "Change the current model’s reasoning effort".into(),
+            ));
+        } else {
+            self.commands.pop();
+            self.selected = self.selected.min(self.matches().len().saturating_sub(1));
+        }
+        self.local_effort = enabled;
     }
 
     pub(crate) fn is_open(&self) -> bool {
