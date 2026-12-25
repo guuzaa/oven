@@ -90,7 +90,10 @@ impl Workspace {
                 .map_err(|e| format!("cannot resolve path {}: {e}", crate::display_path(base)))?
                 .starts_with(root)
         {
-            return Err(format!("path escapes root: {}", crate::display_path(&path)));
+            return Err(crate::PathError::EscapesRoot {
+                path: crate::display_path(&path),
+            }
+            .to_string());
         }
         Ok(path)
     }

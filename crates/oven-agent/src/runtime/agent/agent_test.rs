@@ -2130,7 +2130,7 @@ async fn todo_write_error_leaves_sot_unchanged() {
         AgentEvent::Tool(ToolEvent::Finished {
             result: ToolResult::Failed { output: Some(output), .. },
             ..
-        }) if output.starts_with("error: agent error: todo_write:")
+        }) if output.starts_with("Tool todo_write failed:")
     )));
 }
 

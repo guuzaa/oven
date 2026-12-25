@@ -649,13 +649,23 @@ async fn run_tool(
             },
             None,
         ),
-        Err(error) => (
-            ToolResult::Failed {
-                error: error.to_string(),
-                output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
-            },
-            None,
-        ),
+        Err(error) => {
+            let name = tool.name();
+            let reason = error
+                .message
+                .trim_start_matches(format!("{name}: ").as_str());
+            let output = truncate(
+                format!("Tool {name} failed: {reason}"),
+                MAX_TOOL_OUTPUT_BYTES,
+            );
+            (
+                ToolResult::Failed {
+                    error: error.message,
+                    output: Some(output),
+                },
+                None,
+            )
+        }
     };
     (result, detail, call_duration(started))
 }
