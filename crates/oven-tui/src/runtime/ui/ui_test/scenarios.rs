@@ -107,7 +107,7 @@ async fn setup_shows_the_preselected_provider_and_masks_the_key() {
     screen.type_text("/setup");
     screen.press(Enter);
     screen.shows("▸ keep current");
-    screen.shows("7/7");
+    screen.shows("9/9");
     screen.shows("enter select");
     screen.press(Down);
     screen.shows("▸ openai");

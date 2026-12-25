@@ -20,7 +20,8 @@ use crate::provider::{
 /// 通过 `base_url` 区分具体服务商（DeepSeek / Moonshot / 智谱 / OpenAI 官方
 /// 等）。
 pub type CompletionsProvider = HttpProvider<Completions>;
-pub struct Completions;
+pub struct Completions<const LLAMA: bool = false>;
+pub(crate) type LlamaCppProvider = HttpProvider<Completions<true>>;
 
 impl CompletionsProvider {
     /// 通过 `ProviderName` 派发构造。已知的 OpenAI 兼容服务商会自动填入对应的
@@ -94,8 +95,12 @@ impl CompletionsProvider {
     }
 }
 
-impl Protocol for Completions {
-    const KIND: ProviderKind = ProviderKind::Completions;
+impl<const LLAMA: bool> Protocol for Completions<LLAMA> {
+    const KIND: ProviderKind = if LLAMA {
+        ProviderKind::LlamaCpp
+    } else {
+        ProviderKind::Completions
+    };
     const PATH: &'static str = "chat/completions";
     const EARLY_EOF: &'static str = "stream ended before [DONE]";
     type WireResponse = ChatCompletionResponse;

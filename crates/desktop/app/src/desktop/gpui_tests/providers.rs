@@ -16,6 +16,59 @@ fn setup_command(session: &mut Session, cx: &mut Context<Desktop>) -> Option<Str
 }
 
 #[gpui::test]
+fn local_presets_need_only_a_model(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        for (slug, model, port) in [("ollama", "qwen3.5:9b", 11434), ("llamacpp", "tiny", 8080)] {
+            session.configure(oven_llm::ProviderName::from(slug), cx);
+            let form = &session.setup;
+            assert!(form.local());
+            assert_eq!(form.fields()[0], &form.model);
+            assert_eq!(form.arguments(cx).unwrap_err().0, Key::InvalidModel);
+            form.model.update(cx, |f, cx| f.set(model.into(), cx));
+            let config = oven_app::parse_provider_setup(&form.arguments(cx).unwrap()).unwrap();
+            assert_eq!(
+                config.effective_base_url().unwrap(),
+                format!("http://127.0.0.1:{port}")
+            );
+            assert_eq!(config.effective_model(), format!("{slug}/{model}"));
+            assert!(config.api_key.is_none());
+            assert!(!config.needs_setup());
+        }
+    });
+}
+
+#[gpui::test]
+fn local_model_suggestions_follow_the_server(cx: &mut TestAppContext) {
+    use crate::desktop::preferences::provider::LocalModels;
+    use gpui::AppContext;
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| d.open_panel(Panel::Providers, cx));
+    ui.session(|s, _, cx| {
+        s.configure(oven_llm::ProviderName::from("ollama"), cx);
+        let form = &mut s.setup;
+        let endpoint = form.endpoint.read(cx).text.clone();
+        form.discovery = Some(cx.new(|_| LocalModels {
+            kind: oven_llm::ProviderKind::Ollama,
+            endpoint,
+            result: Ok(vec!["qwen3.5:9b".into()]),
+        }));
+    });
+    ui.session(|s, _, cx| {
+        let form = &mut s.setup;
+        assert_eq!(
+            form.local_models(cx).unwrap().as_ref().unwrap(),
+            &["qwen3.5:9b"]
+        );
+        form.endpoint
+            .update(cx, |f, cx| f.set("http://localhost:4321".into(), cx));
+        assert!(form.local_models(cx).is_none());
+        s.configure(oven_llm::ProviderName::from("llamacpp"), cx);
+        assert!(s.setup.discovery.is_none());
+    });
+}
+
+#[gpui::test]
 fn provider_validation_reveals_invalid_field_and_preserves_retry(cx: &mut TestAppContext) {
     // Given a new provider form, switch from a preset to a custom provider.
     let mut ui = Ui::new(cx);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::preferences::provider::{ProviderForm, SetupMode, configured};
+use crate::desktop::preferences::provider::{LocalModels, ProviderForm, SetupMode, configured};
 use oven_llm::{ProviderKind, ProviderName};
 
 pub(in crate::desktop::view) fn provider_choices(
@@ -158,10 +158,12 @@ impl Desktop {
 
     fn protocol_choices(&self, current: Option<ProviderKind>, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut protocols = bar().gap_1();
+        let mut protocols = bar().flex_wrap().gap_1();
         for (kind, label) in [
             (ProviderKind::Completions, "Chat Completions"),
             (ProviderKind::Responses, "Responses"),
+            (ProviderKind::LlamaCpp, "llama.cpp"),
+            (ProviderKind::Ollama, "Ollama"),
         ] {
             protocols = protocols.child(
                 self.protocol_button(kind, label, cx)
@@ -214,6 +216,84 @@ impl Desktop {
         cx.notify();
     }
 
+    fn discover_models(&mut self, cx: &mut Context<Self>) {
+        let form = if let Some(guide) = &mut self.guide {
+            &mut guide.form
+        } else if let Some(session) = self.active_session_mut() {
+            &mut session.setup
+        } else {
+            return;
+        };
+        let Some(kind) = form.local_kind() else {
+            return;
+        };
+        if form.configuring || matches!(form.local_models(cx), Some(Err(Key::FindingLocalModels))) {
+            return;
+        }
+        let endpoint = form.endpoint.read(cx).text.trim().to_owned();
+        let key = form.key.read(cx).text.trim();
+        let provider = oven_app::config::ProviderConfig {
+            name: Some(kind.to_string()),
+            protocol: Some(kind),
+            base_url: (!endpoint.is_empty()).then(|| endpoint.clone()),
+            api_key: (!key.is_empty()).then(|| key.to_owned()),
+            ..Default::default()
+        };
+        // A late response only updates the form and endpoint that requested it.
+        let models = cx.new(|_| LocalModels {
+            kind,
+            endpoint,
+            result: Err(Key::FindingLocalModels),
+        });
+        form.discovery = Some(models.clone());
+        cx.notify();
+        let job = self.workers.read(async move {
+            let models = oven_app::provider_models(&provider, std::time::Duration::from_secs(5))
+                .await
+                .map_err(|_| Key::LocalModelsFailed)?;
+            let ids: Vec<_> = models
+                .into_iter()
+                .map(|m| oven_llm::ModelId::from(m.slug()).wire_id().to_owned())
+                .collect();
+            if ids.is_empty() {
+                Err(Key::NoModels)
+            } else {
+                Ok(ids)
+            }
+        });
+        Self::on_config(job, cx, move |_, result, cx| {
+            models.update(cx, |m, _| m.result = result);
+        });
+    }
+
+    fn model_field(&self, setup: &ProviderForm, model: Div, cx: &Context<Self>) -> Div {
+        if !setup.local()
+            || (setup.mode == SetupMode::AddModel && setup.endpoint.read(cx).text.is_empty())
+        {
+            return model;
+        }
+        let t = self.theme;
+        let load = t
+            .nav(
+                "load-local-models",
+                Icon::Refresh,
+                self.t(Key::FindLocalModels),
+            )
+            .debug_selector(|| "load-local-models".into())
+            .on_click(cx.listener(|s, _, _, cx| s.discover_models(cx)));
+        let mut field = column().gap_1().flex_shrink_0().child(
+            bar()
+                .gap_1()
+                .items_end()
+                .child(model.flex_1().min_w_0())
+                .child(load),
+        );
+        if let Some(Err(issue)) = setup.local_models(cx) {
+            field = field.child(t.muted(self.t(*issue)));
+        }
+        field
+    }
+
     fn model_suggestions(
         &self,
         setup: &ProviderForm,
@@ -227,7 +307,20 @@ impl Desktop {
         } else {
             query
         };
-        let models = catalog.suggestions(&provider, query);
+        let models = if setup.local() {
+            let query = query.to_ascii_lowercase();
+            setup
+                .local_models(cx)?
+                .as_ref()
+                .ok()?
+                .iter()
+                .filter(|id| id.to_ascii_lowercase().contains(&query))
+                .take(12)
+                .cloned()
+                .collect()
+        } else {
+            catalog.suggestions(&provider, query)
+        };
         if models.is_empty() {
             return None;
         }
@@ -279,12 +372,16 @@ impl Desktop {
             .gap_3()
             .child(heading(name))
             .child(t.muted(self.t(match setup.mode {
+                SetupMode::Connect if setup.local() => Key::LocalServerHint,
                 SetupMode::Connect => Key::SetupHint,
                 SetupMode::AddModel => Key::ReuseConnection,
                 SetupMode::Manage { .. } => Key::SavedDefaults,
             })));
         let connection = setup.mode != SetupMode::AddModel;
-        if custom && connection {
+        if custom
+            && connection
+            && !preset.is_some_and(|p| ProviderKind::local_preset(p.slug()).is_some())
+        {
             let protocols = self.protocol_choices(setup.protocol, cx);
             if preset.is_none() {
                 form = form.child(field(Key::ProviderName, &setup.provider));
@@ -307,7 +404,7 @@ impl Desktop {
                     .rounded(px(ui::RADIUS)),
             );
         }
-        if connection {
+        if connection && !setup.local() {
             let key = if matches!(setup.mode, SetupMode::Manage { .. }) {
                 Key::ReplaceKey
             } else {
@@ -316,7 +413,8 @@ impl Desktop {
             form = form.child(field(key, &setup.key));
         }
         if setup.edits_model() {
-            form = form.child(field(Key::ModelId, &setup.model));
+            let model = field(Key::ModelId, &setup.model);
+            form = form.child(self.model_field(setup, model, cx));
             form = form.children(self.model_suggestions(setup, &catalog, cx));
         }
         if connection {
@@ -342,6 +440,16 @@ impl Desktop {
                     .debug_selector(|| "add-url".into())
                     .on_click(cx.listener(|s, _, w, cx| s.endpoint_action(Key::AddUrl, 0, w, cx))),
             );
+            if setup.local() {
+                form = form.child(field(
+                    if setup.mode == SetupMode::Connect {
+                        Key::OptionalKey
+                    } else {
+                        Key::ReplaceKey
+                    },
+                    &setup.key,
+                ));
+            }
         }
         if custom && setup.edits_model() {
             form = form.child(

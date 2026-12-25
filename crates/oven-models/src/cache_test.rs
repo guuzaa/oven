@@ -126,7 +126,7 @@ fn search_uses_persisted_endpoints_and_preserves_gateway_ids() {
     persist(&path,br#"{"gateway":{"name":"Sample Gateway","api":"https://example.com/v1","npm":"@ai-sdk/openai-compatible","models":{"lab/chat":{"id":"lab/chat","limit":{"context":8192}}}}}"#).unwrap();
     let cache = read(&path).unwrap();
     let provider = oven_llm::ProviderName::from("gateway");
-    assert_eq!(cache.choices(&[], "").len(), 10);
+    assert_eq!(cache.choices(&[], "").len(), 12);
     assert_eq!(
         cache.choices(&[], "sample"),
         std::slice::from_ref(&provider)

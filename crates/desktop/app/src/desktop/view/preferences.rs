@@ -787,7 +787,8 @@ impl Desktop {
         if let Some(i) = self.active {
             let session = &self.sessions[&i];
             let levels = &session.frame.levels;
-            let connected = !levels.configured_providers.is_empty() || levels.provider.has_api_key;
+            let connected =
+                !levels.configured_providers.is_empty() || !levels.provider.needs_setup();
             let buttons = bar()
                 .gap_2()
                 .child(

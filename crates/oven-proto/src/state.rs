@@ -154,9 +154,14 @@ pub struct ProviderView {
 }
 
 impl ProviderView {
-    /// True when no API key is configured, so a session should open `/setup`
-    /// instead of failing at startup.
     pub fn needs_setup(&self) -> bool {
+        if self
+            .protocol
+            .or_else(|| self.name.as_deref().and_then(ProviderKind::local_preset))
+            .is_some_and(|kind| kind.local_url().is_some())
+        {
+            return self.model.as_deref().is_none_or(|m| m.trim().is_empty());
+        }
         !self.has_api_key
     }
 }

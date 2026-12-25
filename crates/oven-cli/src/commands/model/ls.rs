@@ -135,7 +135,9 @@ fn sources(ctx: &Context) -> String {
 
 fn header(slug: &str, provider: &ProviderConfig, ink: Palette) -> String {
     let vendor = provider.effective_provider_name();
-    let kind = if matches!(vendor, ProviderName::Custom(_)) {
+    let kind = if provider.local_protocol().is_some() {
+        "local"
+    } else if matches!(vendor, ProviderName::Custom(_)) {
         "custom"
     } else {
         "preset"
@@ -154,9 +156,10 @@ fn header(slug: &str, provider: &ProviderConfig, ink: Palette) -> String {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| UNKNOWN.to_string());
-    let (key, key_ink) = match provider.effective_api_key().is_empty() {
-        true => ("no key", Ink::Yellow),
-        false => ("key set", Ink::Green),
+    let (key, key_ink) = match provider.has_api_key() {
+        true => ("key set", Ink::Green),
+        false if provider.local_protocol().is_some() => ("key optional", Ink::Dim),
+        false => ("no key", Ink::Yellow),
     };
     let fields = [
         ink.paint(Ink::Dim, kind),

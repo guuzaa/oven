@@ -21,7 +21,7 @@ fn group_name(choice: &ModelChoice) -> &str {
 impl Session {
     pub(in crate::desktop) fn current_model_group(&self) -> Option<String> {
         let levels = &self.frame.levels;
-        let active = levels.model.split(':').next()?;
+        let active = ModelId::without_variant(&levels.model);
         levels
             .models
             .iter()
@@ -37,7 +37,7 @@ impl Session {
 
 impl<'a> ModelPicker<'a> {
     fn new(models: &'a [ModelChoice], model: &'a str, query: &'a str) -> Self {
-        let active = model.split(':').next().unwrap_or_default();
+        let active = ModelId::without_variant(model);
         let query = query.trim();
         let filter = query.to_lowercase();
         let mut groups = BTreeMap::<&str, Vec<&ModelChoice>>::new();
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn custom_id_requires_a_single_nonempty_token() {
-        let picker = ModelPicker::new(&[], "proxy/model:high", "  custom/新模型  ");
+        let picker = ModelPicker::new(&[], "proxy/model:responses", "  custom/新模型  ");
         assert_eq!(picker.active, "proxy/model");
         assert_eq!(picker.query, "custom/新模型");
         assert!(picker.valid_id());

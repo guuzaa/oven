@@ -9,6 +9,7 @@ mod error;
 pub(crate) mod http;
 mod message;
 pub mod model;
+mod ollama;
 mod responses;
 mod retry;
 mod router;
@@ -234,11 +235,14 @@ impl ProviderName {
             ProviderName::Zhipu => Some(ZHIPU_BASE_URL),
             ProviderName::Grok => Some(GROK_BASE_URL),
             ProviderName::MiniMax => Some(MINIMAX_BASE_URL),
-            _ => None,
+            _ => ProviderKind::local_preset(self.slug()).and_then(ProviderKind::local_url),
         }
     }
 
     pub fn default_protocol(&self) -> Option<ProviderKind> {
+        if let Some(kind) = ProviderKind::local_preset(self.slug()) {
+            return Some(kind);
+        }
         match self {
             ProviderName::DeepSeek
             | ProviderName::Moonshot
@@ -273,6 +277,7 @@ impl From<&str> for ProviderName {
             "anthropic" => ProviderName::Anthropic,
             "grok" | "xai" => ProviderName::Grok,
             "minimax" => ProviderName::MiniMax,
+            "llama.cpp" | "llama-cpp" => ProviderName::Custom("llamacpp".into()),
             other => ProviderName::Custom(other.to_string()),
         }
     }
@@ -336,6 +341,9 @@ impl fmt::Display for ProviderName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderKind {
+    #[serde(rename = "llamacpp", alias = "llama.cpp", alias = "llama-cpp")]
+    LlamaCpp,
+    Ollama,
     /// OpenAI Chat Completions 兼容协议（`CompletionsProvider`）。
     Completions,
     /// OpenAI Responses API（`ResponsesProvider`）。
@@ -344,12 +352,32 @@ pub enum ProviderKind {
     Messages,
 }
 
+impl ProviderKind {
+    pub fn local_preset(name: &str) -> Option<Self> {
+        match name {
+            "llamacpp" | "llama.cpp" | "llama-cpp" => Some(Self::LlamaCpp),
+            "ollama" => Some(Self::Ollama),
+            _ => None,
+        }
+    }
+
+    pub fn local_url(self) -> Option<&'static str> {
+        match self {
+            Self::LlamaCpp => Some("http://127.0.0.1:8080"),
+            Self::Ollama => Some("http://127.0.0.1:11434"),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for ProviderKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ProviderKind::Completions => f.write_str("completions"),
             ProviderKind::Responses => f.write_str("responses"),
             ProviderKind::Messages => f.write_str("messages"),
+            ProviderKind::Ollama => f.write_str("ollama"),
+            ProviderKind::LlamaCpp => f.write_str("llamacpp"),
         }
     }
 }

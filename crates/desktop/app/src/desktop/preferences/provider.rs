@@ -9,7 +9,14 @@ pub(in crate::desktop) enum SetupMode {
     Manage { with_model: bool },
 }
 
+pub(in crate::desktop) struct LocalModels {
+    pub kind: ProviderKind,
+    pub endpoint: String,
+    pub result: Result<Vec<String>, Key>,
+}
+
 pub(in crate::desktop) struct ProviderForm {
+    pub discovery: Option<Entity<LocalModels>>,
     pub mode: SetupMode,
     pub preset: Option<ProviderName>,
     pub provider: Entity<Field>,
@@ -29,6 +36,7 @@ pub(in crate::desktop) struct ProviderForm {
 impl ProviderForm {
     pub fn new(cx: &mut App) -> Self {
         Self {
+            discovery: None,
             mode: SetupMode::Connect,
             preset: None,
             provider: Field::new(Key::Provider, false, cx),
@@ -50,6 +58,26 @@ impl ProviderForm {
         matches!(self.preset, None | Some(ProviderName::Custom(_)))
     }
 
+    pub fn local(&self) -> bool {
+        self.local_kind().is_some()
+    }
+
+    pub fn local_kind(&self) -> Option<ProviderKind> {
+        self.protocol
+            .or_else(|| {
+                self.preset
+                    .as_ref()
+                    .and_then(|p| ProviderKind::local_preset(p.slug()))
+            })
+            .filter(|kind| kind.local_url().is_some())
+    }
+
+    pub fn local_models<'a>(&self, cx: &'a App) -> Option<&'a Result<Vec<String>, Key>> {
+        let models = self.discovery.as_ref()?.read(cx);
+        (models.kind == self.local_kind()? && models.endpoint == self.endpoint.read(cx).text.trim())
+            .then_some(&models.result)
+    }
+
     pub fn edits_model(&self) -> bool {
         !matches!(self.mode, SetupMode::Manage { with_model: false })
     }
@@ -68,7 +96,7 @@ impl ProviderForm {
         if self.preset.is_none() {
             fields.push(&self.provider);
         }
-        if self.mode != SetupMode::AddModel {
+        if self.mode != SetupMode::AddModel && !self.local() {
             fields.push(&self.key);
         }
         if self.edits_model() {
@@ -77,6 +105,9 @@ impl ProviderForm {
         if self.mode != SetupMode::AddModel {
             fields.push(&self.endpoint);
             fields.extend(&self.alternates);
+            if self.local() {
+                fields.push(&self.key);
+            }
         }
         if self.edits_model() && self.custom_protocol() {
             fields.extend([&self.window, &self.output]);
@@ -118,6 +149,7 @@ impl ProviderForm {
             return Err((Key::ReservedProvider, &self.provider));
         }
         let required = self.mode == SetupMode::Connect
+            && !self.local()
             && self
                 .preset
                 .as_ref()
@@ -130,8 +162,10 @@ impl ProviderForm {
         if !self.edits_model() {
             return Ok(args);
         }
-        let nested = model.contains('/') && oven_models::snapshot().metadata(name, model).is_some();
-        if ((required || self.mode != SetupMode::Connect) && model.is_empty())
+        let nested = model.contains('/')
+            && (oven_models::snapshot().metadata(name, model).is_some()
+                || self.local() && !model.starts_with(&format!("{name}/")));
+        if ((required || self.local() || self.mode != SetupMode::Connect) && model.is_empty())
             || model.contains(char::is_whitespace)
             || !nested
                 && ModelId::from(model)
@@ -170,7 +204,8 @@ impl ProviderForm {
         cx: &App,
     ) -> Result<(), (Key, &Entity<Field>)> {
         let key = self.key.read(cx).text.trim();
-        if (self.mode == SetupMode::Connect && key.is_empty()) || key.contains(char::is_whitespace)
+        if (self.mode == SetupMode::Connect && !self.local() && key.is_empty())
+            || key.contains(char::is_whitespace)
         {
             return Err((Key::InvalidCredential, &self.key));
         }
@@ -248,7 +283,8 @@ pub(in crate::desktop) fn configured(
         .configured_providers
         .iter()
         .any(|n| n == provider.slug())
-        || levels.provider.has_api_key && levels.provider.name.as_deref() == Some(provider.slug())
+        || !levels.provider.needs_setup()
+            && levels.provider.name.as_deref() == Some(provider.slug())
 }
 
 impl Session {
@@ -281,6 +317,7 @@ impl ProviderForm {
         cx: &mut App,
     ) {
         let name = provider.slug();
+        self.discovery = None;
         let catalog = oven_models::snapshot();
         let connection = catalog.connection(&provider);
         let active = levels

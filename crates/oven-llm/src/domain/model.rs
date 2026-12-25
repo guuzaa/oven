@@ -14,6 +14,21 @@ use serde::{Deserialize, Serialize};
 pub struct ModelId(String);
 
 impl ModelId {
+    /// Model tags (e.g. qwen3:8b) are part of the wire ID.
+    pub fn without_variant(raw: &str) -> &str {
+        match raw.rsplit_once(':') {
+            Some((main, suffix))
+                if !main.is_empty()
+                    && ["completions", "responses", "messages"]
+                        .iter()
+                        .any(|kind| suffix.eq_ignore_ascii_case(kind)) =>
+            {
+                main
+            }
+            _ => raw,
+        }
+    }
+
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
@@ -61,17 +76,14 @@ pub fn canonical_vendor(raw: &str) -> String {
         "kimi" | "moonshot" => "moonshot".to_string(),
         "glm" | "zhipu" => "zhipu".to_string(),
         "grok" | "xai" => "xai".to_string(),
+        "llama.cpp" | "llama-cpp" => "llamacpp".to_string(),
         other => other.to_lowercase(),
     }
 }
 
 fn split_model_id(raw: &str) -> (Option<&str>, &str, Option<&str>) {
-    let (main, variant) = match raw.rsplit_once(':') {
-        Some((left, right)) if !left.is_empty() && !right.is_empty() && !right.contains('/') => {
-            (left, Some(right))
-        }
-        _ => (raw, None),
-    };
+    let main = ModelId::without_variant(raw);
+    let variant = raw[main.len()..].strip_prefix(':');
     match main.split_once('/') {
         Some((vendor, wire)) if !vendor.is_empty() && !wire.is_empty() => {
             (Some(vendor), wire, variant)

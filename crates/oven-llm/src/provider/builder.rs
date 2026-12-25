@@ -12,8 +12,9 @@ use reqwest::header::HeaderMap;
 use secrecy::SecretString;
 
 use crate::provider::catalog;
-use crate::provider::completions::CompletionsProvider;
+use crate::provider::completions::{CompletionsProvider, provider::LlamaCppProvider};
 use crate::provider::model::ModelInfo;
+use crate::provider::ollama::OllamaProvider;
 use crate::provider::responses::ResponsesProvider;
 use crate::provider::{Provider, ProviderError, ProviderKind, ProviderName};
 
@@ -153,10 +154,6 @@ impl ProviderBuilder {
         let provider_name = self.provider_name.clone().ok_or_else(|| {
             ProviderError::InvalidProviderConfig("missing required field `provider_name`".into())
         })?;
-        let api_key = self.api_key.clone().ok_or_else(|| {
-            ProviderError::InvalidProviderConfig("missing required field `api_key`".into())
-        })?;
-
         let kind = if let Some(kind) = self.kind {
             kind
         } else if let Some(kind) = provider_name.default_protocol() {
@@ -170,6 +167,15 @@ impl ProviderBuilder {
                 name: provider_name,
             });
         };
+        let api_key = match self.api_key.clone() {
+            Some(key) => key,
+            None if kind.local_url().is_some() => SecretString::default(),
+            None => {
+                return Err(ProviderError::InvalidProviderConfig(
+                    "missing required field `api_key`".into(),
+                ));
+            }
+        };
         self.build_one(kind, provider_name, api_key)
     }
 
@@ -182,9 +188,11 @@ impl ProviderBuilder {
         let mut models = catalog::models_for(&provider_name, kind);
         models.extend(self.known_models);
 
-        let base_url = self
-            .base_url
-            .or_else(|| provider_name.base_url().map(str::to_string));
+        let base_url = self.base_url.or_else(|| {
+            kind.local_url()
+                .or_else(|| provider_name.base_url())
+                .map(str::to_string)
+        });
 
         let Some(base_url) = base_url else {
             if !models.is_empty() || !self.extra_headers.is_empty() {
@@ -198,6 +206,15 @@ impl ProviderBuilder {
             });
         };
 
+        let client = self.client.unwrap_or_default();
+        let local_base = |suffix: &str| {
+            let base = base_url.trim_end_matches('/');
+            if base.ends_with(suffix) {
+                base.to_owned()
+            } else {
+                format!("{base}{suffix}")
+            }
+        };
         match kind {
             ProviderKind::Completions => Ok(Box::new(CompletionsProvider::with_client(
                 base_url,
@@ -205,7 +222,7 @@ impl ProviderBuilder {
                 api_key,
                 models,
                 self.extra_headers,
-                self.client.unwrap_or_default(),
+                client,
             ))),
             ProviderKind::Responses => Ok(Box::new(ResponsesProvider::with_client(
                 base_url,
@@ -213,7 +230,23 @@ impl ProviderBuilder {
                 api_key,
                 models,
                 self.extra_headers,
-                self.client.unwrap_or_default(),
+                client,
+            ))),
+            ProviderKind::LlamaCpp => Ok(Box::new(LlamaCppProvider::with_client(
+                local_base("/v1"),
+                provider_name,
+                api_key,
+                models,
+                self.extra_headers,
+                client,
+            ))),
+            ProviderKind::Ollama => Ok(Box::new(OllamaProvider::with_client(
+                local_base("/api"),
+                provider_name,
+                api_key,
+                models,
+                self.extra_headers,
+                client,
             ))),
             ProviderKind::Messages => Err(ProviderError::UnsupportedProvider {
                 kind,

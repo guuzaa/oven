@@ -718,13 +718,21 @@ open, **Model settings** shows the current provider first and expands its
 model list. Select a model to switch immediately. **Select a model** searches
 across providers and accepts a full model ID.
 
-Each provider shares one API key and connection across its models.
+Each provider shares its connection and any API key across its models.
 
 - Choose **Add provider** to connect a service. Built-in services offer their
   default model and endpoint when available. Anthropic requires an
   OpenAI-compatible proxy. For a **Custom provider**, enter a distinct name,
-  choose Chat Completions or Responses, and supply the API key, model ID and
-  base URL.
+  choose the protocol and supply the model ID, base URL and any required key.
+- For **Ollama** or **llama.cpp**, start the server, choose **Load models**
+  and select a model. You can also enter its exact ID, including any tag
+  such as `qwen3.5:9b`. Oven defaults to
+  `http://127.0.0.1:11434` for Ollama and `http://127.0.0.1:8080` for
+  llama.cpp. You can include the `/api` or `/v1` suffix, respectively.
+  Set a key on the provider only if the server requires authentication.
+  Local protocols ignore the global `OVEN_API_KEY` and `OVEN_BASE_URL`.
+  The CLI accepts the same settings with `oven model add ollama --model qwen3.5:9b`
+  or `oven model add llamacpp --model tiny` for a server using the alias `tiny`.
 - Under a connected provider, choose **Add model**. Select a suggestion or
   enter its ID, then choose **Save and use**. Optional context and output
   limits apply to this model only. Adding an ID uses the existing connection

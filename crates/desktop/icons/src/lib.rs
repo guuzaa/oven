@@ -41,6 +41,9 @@ icons! {
     Anthropic => "icons/brands/anthropic.svg",
     DeepSeek => "icons/brands/deepseek.svg",
     Google => "icons/brands/google.svg",
+    // https://github.com/ggml-org/llama.cpp/blob/master/ui/lib/ui/static/favicon.svg
+    LlamaCpp => "icons/brands/llamacpp.svg",
+    Ollama => "icons/brands/ollama.svg",
     MiniMax => "icons/brands/minimax.svg",
     Mistral => "icons/brands/mistral.svg",
     Moonshot => "icons/brands/moonshotai.svg",
@@ -148,6 +151,8 @@ impl Icon {
             "anthropic" | "claude" => Self::Anthropic,
             "deepseek" | "deep-seek" => Self::DeepSeek,
             "google" | "gemini" => Self::Google,
+            "llamacpp" | "llama.cpp" | "llama-cpp" => Self::LlamaCpp,
+            "ollama" | "ollama-cloud" => Self::Ollama,
             "minimax" | "mini-max" => Self::MiniMax,
             "mistral" => Self::Mistral,
             "moonshotai" | "moonshot" | "kimi" | "moonshotai-cn" => Self::Moonshot,
@@ -196,7 +201,9 @@ mod tests {
             ("grok", Icon::Xai),
             ("Qwen", Icon::Alibaba),
             ("openrouter", Icon::OpenRouter),
-            ("ollama", Icon::Agent),
+            ("ollama", Icon::Ollama),
+            ("llama.cpp", Icon::LlamaCpp),
+            ("llamacpp", Icon::LlamaCpp),
             ("my-openai-proxy", Icon::Agent),
         ] {
             assert_eq!(Icon::provider(name).path(), icon.path());

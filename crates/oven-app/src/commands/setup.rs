@@ -52,7 +52,7 @@ impl Setup {
                     cfg.protocol =
                         Some(ProviderConfig::parse_protocol(value).ok_or_else(|| {
                             AppError::Runtime(format!(
-                                "invalid protocol '{value}'; expected completions or responses"
+                                "invalid protocol '{value}'; expected completions, responses, messages, llamacpp or ollama"
                             ))
                         })?);
                 }
@@ -98,13 +98,13 @@ impl SlashCommand for Setup {
     }
 
     fn description(&self) -> &'static str {
-        "Configure provider: /setup name=... api_key=..."
+        "Configure provider: /setup name=... [model=...] [api_key=...]"
     }
 
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError> {
         if args.trim().is_empty() {
             return Ok(CommandOutcome::Reply(format!(
-                "current model: {}\nusage: /setup name=<provider> api_key=<key>",
+                "current model: {}\nusage: /setup name=<provider> [model=<id>] [api_key=<key>]",
                 cx.agent()?.model().as_str()
             )));
         }
@@ -219,7 +219,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("expected completions or responses")
+                .contains("expected completions, responses, messages, llamacpp or ollama")
         );
     }
 

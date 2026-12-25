@@ -4,7 +4,7 @@ use diagnostics::Diagnostics;
 use std::marker::PhantomData;
 
 use async_trait::async_trait;
-use eventsource_stream::Eventsource;
+use eventsource_stream::{EventStreamError, Eventsource};
 use futures::{StreamExt, stream::BoxStream};
 use reqwest::header::HeaderMap;
 use secrecy::SecretString;
@@ -204,16 +204,23 @@ impl<P: Protocol> Provider for HttpProvider<P> {
             .await
             .inspect_err(|err| log.open_failed(err))?;
         log.opened(&response);
-        let mut sse = Box::pin(response.bytes_stream()).eventsource();
+        let mut data = if P::KIND == ProviderKind::Ollama {
+            ndjson(response)
+        } else {
+            Box::pin(response.bytes_stream())
+                .eventsource()
+                .map(|e| e.map(|event| event.data))
+                .boxed()
+        };
         let stream = async_stream::try_stream! {
             let mut decoder = P::Decoder::default();
-            while let Some(event) = sse.next().await {
+            while let Some(event) = data.next().await {
                 let event = event.map_err(|err| {
                     log.read_failed(&err);
                     ProviderError::Stream(StreamCollectorError::Stream(err.to_string()))
                 })?;
-                log.received(event.data.len());
-                let frame = P::decode_data(&mut decoder, &event.data)
+                log.received(event.len());
+                let frame = P::decode_data(&mut decoder, &event)
                     .inspect_err(|_| log.failed("event_decode", None))?;
                 for event in frame.events {
                     yield event;
@@ -248,8 +255,31 @@ impl<P: Protocol> Provider for HttpProvider<P> {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>> {
-        self.endpoint.list_models(P::decode_error).await
+        self.endpoint.list_models(P::KIND, P::decode_error).await
     }
+}
+
+fn ndjson(
+    mut response: reqwest::Response,
+) -> BoxStream<'static, std::result::Result<String, EventStreamError<reqwest::Error>>> {
+    async_stream::try_stream! {
+        let mut line = Vec::new();
+        while let Some(bytes) = response.chunk().await.map_err(EventStreamError::Transport)? {
+            for part in bytes.split_inclusive(|b| *b == b'\n') {
+                line.extend_from_slice(part);
+                if line.ends_with(b"\n") {
+                    if line.iter().all(u8::is_ascii_whitespace) {
+                        line.clear();
+                        continue;
+                    }
+                    yield String::from_utf8(std::mem::take(&mut line)).map_err(EventStreamError::Utf8)?;
+                }
+            }
+        }
+        if !line.iter().all(u8::is_ascii_whitespace) {
+            yield String::from_utf8(line).map_err(EventStreamError::Utf8)?;
+        }
+    }.boxed()
 }
 
 #[cfg(test)]

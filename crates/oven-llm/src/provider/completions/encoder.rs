@@ -52,8 +52,7 @@ fn system_prefix(req: &Request) -> Vec<WireMessage> {
 /// - `stream = true` adds `stream_options.include_usage = true`
 ///
 /// `options.provider_options` is not read here — the transport layer merges it.
-#[cfg(test)]
-fn encode_request(
+pub(crate) fn encode_request(
     req: &Request,
     options: &CallOptions,
     reasoning: Channels,

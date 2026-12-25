@@ -235,7 +235,7 @@ impl ProviderConfig {
             model: self.model.clone(),
             base_url: self.base_url.clone(),
             alternate_urls: self.alternate_urls.clone().unwrap_or_default(),
-            protocol: self.protocol,
+            protocol: self.protocol.or_else(|| self.local_protocol()),
             has_api_key: self.has_api_key(),
             reasoning_effort: self.reasoning_effort,
         }
@@ -252,7 +252,7 @@ impl ProviderConfig {
             self.name = canonical_name(&name);
         }
         if let Some(model) = self.model.take() {
-            self.model = Some(wire_model(&model));
+            self.model = Some(self.stored_model(&model));
         }
         self.normalize_models();
         if self.protocol.is_some() && !is_custom_vendor_name(self.name.as_deref()) {
@@ -269,7 +269,7 @@ impl ProviderConfig {
         let models = mem::take(&mut self.models);
         let mut renamed: BTreeMap<String, ModelMetadata> = BTreeMap::new();
         for (id, metadata) in models {
-            renamed.entry(wire_model(&id)).or_insert(metadata);
+            renamed.entry(self.stored_model(&id)).or_insert(metadata);
         }
         self.models = renamed;
     }
@@ -286,6 +286,23 @@ impl ProviderConfig {
         {
             self.models.insert(id.to_owned(), ModelMetadata::default());
         }
+    }
+
+    pub fn local_protocol(&self) -> Option<ProviderKind> {
+        self.protocol
+            .or_else(|| self.name.as_deref().and_then(ProviderKind::local_preset))
+            .filter(|kind| kind.local_url().is_some())
+    }
+
+    fn stored_model(&self, raw: &str) -> String {
+        if self.local_protocol().is_some()
+            && let Some(name) = &self.name
+            && raw.contains('/')
+            && !raw.starts_with(&format!("{name}/"))
+        {
+            return format!("{name}/{raw}");
+        }
+        wire_model(raw)
     }
 
     pub fn is_custom_vendor(&self) -> bool {
@@ -364,7 +381,7 @@ impl ProviderConfig {
             "completions" => Some(ProviderKind::Completions),
             "responses" => Some(ProviderKind::Responses),
             "messages" => Some(ProviderKind::Messages),
-            _ => None,
+            other => ProviderKind::local_preset(other),
         }
     }
 
@@ -372,6 +389,9 @@ impl ProviderConfig {
     pub fn effective_base_url(&self) -> Option<String> {
         if let Some(u) = &self.base_url {
             return Some(u.clone());
+        }
+        if let Some(kind) = self.local_protocol() {
+            return kind.local_url().map(str::to_owned);
         }
         env::var("OVEN_BASE_URL").ok().filter(|v| !v.is_empty())
     }
@@ -381,6 +401,9 @@ impl ProviderConfig {
         if let Some(k) = &self.api_key {
             return k.clone();
         }
+        if self.local_protocol().is_some() {
+            return String::new();
+        }
         env::var("OVEN_API_KEY").unwrap_or_default()
     }
 
@@ -389,13 +412,18 @@ impl ProviderConfig {
     pub fn has_api_key(&self) -> bool {
         match &self.api_key {
             Some(key) => !key.is_empty(),
-            None => env::var("OVEN_API_KEY").is_ok_and(|key| !key.is_empty()),
+            None => {
+                self.local_protocol().is_none()
+                    && env::var("OVEN_API_KEY").is_ok_and(|key| !key.is_empty())
+            }
         }
     }
 
-    /// True when no API key is configured, so interactive sessions should
-    /// open `/setup` instead of failing at startup.
+    /// Local servers need a model ID and can run without authentication.
     pub fn needs_setup(&self) -> bool {
+        if self.local_protocol().is_some() {
+            return self.model.as_deref().is_none_or(|m| m.trim().is_empty());
+        }
         !self.has_api_key()
     }
 
@@ -433,7 +461,8 @@ impl ProviderConfig {
         // under its full slug then lands on the same entry.
         self.normalize_models();
         for (id, metadata) in &incoming.models {
-            prefer.merge_metadata(self.models.entry(wire_model(id)).or_default(), metadata);
+            let id = self.stored_model(id);
+            prefer.merge_metadata(self.models.entry(id).or_default(), metadata);
         }
         self.normalize();
     }
@@ -886,19 +915,19 @@ impl AppConfig {
         self.providers.get_mut(&self.active_provider.name)
     }
 
-    /// True when neither the active provider nor any saved vendor has a key.
+    /// True when no configured provider can be used.
     pub fn needs_setup(&self) -> bool {
         self.providers.values().all(ProviderConfig::needs_setup)
     }
 
-    /// The saved vendors that already have a key.
+    /// Configured cloud and local providers.
     fn configured(&self) -> impl Iterator<Item = (&String, &ProviderConfig)> {
         self.providers
             .iter()
             .filter(|(_, provider)| !provider.needs_setup())
     }
 
-    /// Canonical slugs that already have a saved (non-empty) API key.
+    /// Canonical slugs of usable providers, including keyless local servers.
     pub fn configured_providers(&self) -> Vec<String> {
         self.configured().map(|(name, _)| name.clone()).collect()
     }
@@ -1664,6 +1693,30 @@ supports_vision = true
             ProviderName::from("my-gateway"),
             ProviderName::Custom("my-gateway".into())
         );
+    }
+
+    #[test]
+    fn local_providers_keep_model_tags_and_namespaces_without_credentials() {
+        for (name, slug, port) in [("llama.cpp", "llamacpp", 8080), ("ollama", "ollama", 11434)] {
+            let mut config = ProviderConfig {
+                name: Some(name.into()),
+                ..Default::default()
+            };
+            config.normalize();
+            assert!(config.needs_setup());
+            config.model = Some("team/qwen3.5:9b".into());
+            config.normalize();
+            config.normalize();
+            assert_eq!(config.effective_model(), format!("{slug}/team/qwen3.5:9b"));
+            assert_eq!(
+                config.effective_base_url().unwrap(),
+                format!("http://127.0.0.1:{port}")
+            );
+            assert_eq!(config.effective_api_key(), "");
+            assert!(!config.needs_setup());
+            assert!(!config.has_api_key());
+            assert!(!config.view().needs_setup());
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::provider::http;
 use crate::provider::model::ModelInfo;
 use crate::provider::validate::validate_request;
 use crate::provider::vendor::{Channels, channels, dialect_for, extra_fields, resolve_reasoning};
-use crate::provider::{ProviderError, ProviderName};
+use crate::provider::{ProviderError, ProviderKind, ProviderName};
 
 pub(crate) struct Endpoint {
     pub base_url: String,
@@ -145,6 +145,7 @@ impl Endpoint {
 
     pub(crate) async fn list_models(
         &self,
+        kind: ProviderKind,
         map_json_err: impl FnOnce(serde_json::Error) -> ProviderError,
     ) -> Result<Vec<ModelInfo>, ProviderError> {
         let headers = http::build_headers(&self.api_key, &self.extra_headers);
@@ -153,6 +154,7 @@ impl Endpoint {
             headers,
             &self.base_url,
             &self.provider_name,
+            kind,
             map_json_err,
         )
         .await

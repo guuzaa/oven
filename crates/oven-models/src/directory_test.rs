@@ -3,7 +3,7 @@ use super::*;
 fn short_list_works_offline_and_keeps_saved_providers() {
     let catalog = Catalog::default();
     let list = catalog.choices(&[], "");
-    assert_eq!(list.len(), 10);
+    assert_eq!(list.len(), FEATURED.len());
     for slug in ["xiaomi", "google", "mistral"] {
         let connection = catalog.connection(&ProviderName::from(slug));
         assert!(connection.endpoint.unwrap().starts_with("https://"));
@@ -14,7 +14,7 @@ fn short_list_works_offline_and_keeps_saved_providers() {
         catalog
             .choices(&["xiaomi".into(), "local".into()], "")
             .len(),
-        11
+        FEATURED.len() + 1
     );
     assert_eq!(catalog.choices(&[], "MiMo"), [ProviderName::from("xiaomi")]);
 }

@@ -23,7 +23,7 @@ const CUSTOM: &str = "custom";
 const DEFAULT_PROTOCOL: ProviderKind = ProviderKind::Completions;
 const DEFAULT_PROTOCOL_TEXT: &str = "completions";
 /// The wire protocols a provider can speak.
-const PROTOCOLS: [&str; 3] = ["completions", "responses", "messages"];
+const PROTOCOLS: [&str; 5] = ["completions", "responses", "messages", "llamacpp", "ollama"];
 
 #[derive(Debug, ClapArgs)]
 pub(crate) struct Args {
@@ -32,7 +32,7 @@ pub(crate) struct Args {
     /// Endpoint URL; required for a vendor oven does not ship
     #[arg(long)]
     base_url: Option<String>,
-    /// `completions` or `responses`; only an unknown vendor keeps it
+    /// Wire protocol for a custom provider, including llamacpp and ollama
     #[arg(long)]
     protocol: Option<String>,
     /// API key to save
@@ -104,6 +104,18 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
     provider.name = Some(slug.clone());
     let preset = !provider.is_custom_vendor();
 
+    if provider.protocol.is_none() && args.protocol.is_none() {
+        provider.protocol = ProviderKind::local_preset(&slug);
+    }
+    if let Some(kind) = args
+        .protocol
+        .as_deref()
+        .and_then(ProviderConfig::parse_protocol)
+        && kind.local_url().is_some()
+        && !preset
+    {
+        provider.protocol = Some(kind);
+    }
     provider.base_url = resolve_base_url(p, &provider, args, preset)?;
     provider.protocol = resolve_protocol(p, &provider, args, preset)?;
     // The key the user file holds. A key the project file holds stays there:
@@ -111,9 +123,10 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
     let saved = ctx.user_key(&slug).filter(|key| !key.is_empty());
     let user_key = if args.api_key.is_none()
         && !args.api_key_env
-        && existing.is_some_and(|previous| {
-            previous.has_api_key() && previous.base_url == provider.base_url
-        }) {
+        && (provider.local_protocol().is_some()
+            || existing.is_some_and(|previous| {
+                previous.has_api_key() && previous.base_url == provider.base_url
+            })) {
         saved.map(str::to_owned)
     } else {
         resolve_key(p, saved, &provider, args, preset)?
@@ -172,6 +185,7 @@ async fn verify_draft(
 ) -> Result<(), AppError> {
     let mut draft = provider.clone();
     draft.model = Some(id.to_string());
+    draft.normalize();
     match verify(&draft, VERIFY_TIMEOUT).await {
         Ok(elapsed) => {
             p.say(&format!(
@@ -240,6 +254,7 @@ fn resolve_slug(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Stri
         .map(|name| name.slug().to_string())
         .collect();
     let default = items.first().cloned();
+    items.extend(["llamacpp".to_owned(), "ollama".to_owned()]);
     for slug in ctx.config.providers.keys() {
         if !items.contains(slug) {
             items.push(slug.clone());
@@ -271,6 +286,9 @@ fn resolve_base_url(
     }
     if provider.base_url.is_some() {
         return Ok(provider.base_url.clone());
+    }
+    if let Some(kind) = provider.local_protocol() {
+        return Ok(kind.local_url().map(str::to_owned));
     }
     if preset {
         return Ok(None);
@@ -388,7 +406,7 @@ fn check_key(raw: &str) -> String {
 /// What the endpoint says it serves. A failure is said out loud and the walk
 /// carries on with the shipped catalog, which needs no network.
 async fn remote_ids(p: &mut dyn Prompter, ctx: &Context, provider: &ProviderConfig) -> Vec<String> {
-    if provider.effective_api_key().is_empty() {
+    if provider.local_protocol().is_none() && !provider.has_api_key() {
         return Vec::new();
     }
     let timeout = ctx.config.request_timeout().min(REMOTE_TIMEOUT);
@@ -431,6 +449,7 @@ fn check_model(raw: &str, provider: &ProviderConfig) -> Result<String, AppError>
         Some((vendor, wire)) if canonical_vendor(vendor) == slug && !wire.is_empty() => {
             Ok(wire.to_string())
         }
+        Some(_) if provider.local_protocol().is_some() => Ok(raw.to_string()),
         Some((vendor, _)) => Err(AppError::Runtime(format!(
             "invalid model id '{raw}'; it names provider '{}', not '{slug}'",
             canonical_vendor(vendor)
@@ -850,7 +869,7 @@ model = "deepseek-v4-flash""#,
         let error = check_protocol("chat").unwrap_err();
         assert_eq!(
             error.to_string(),
-            "invalid protocol 'chat'; expected completions, responses, messages"
+            "invalid protocol 'chat'; expected completions, responses, messages, llamacpp, ollama"
         );
     }
 

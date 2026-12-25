@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
 /// Keep the initial picker useful even before the first successful download.
-const FEATURED: [&str; 10] = [
+const FEATURED: [&str; 12] = [
     "deepseek",
     "xiaomi",
     "moonshot",
@@ -16,6 +16,8 @@ const FEATURED: [&str; 10] = [
     "google",
     "xai",
     "mistral",
+    "llamacpp",
+    "ollama",
 ];
 
 #[derive(Debug, PartialEq)]
@@ -140,6 +142,8 @@ impl Catalog {
 
     pub fn provider_title(&self, provider: &ProviderName) -> String {
         match provider.slug() {
+            "llamacpp" => "llama.cpp".into(),
+            "ollama" => "Ollama".into(),
             "xiaomi" => "Xiaomi · MiMo".into(),
             "google" => "Google · Gemini".into(),
             "mistral" => "Mistral AI".into(),

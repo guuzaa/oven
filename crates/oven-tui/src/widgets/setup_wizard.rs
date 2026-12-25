@@ -13,7 +13,7 @@ use crate::core::theme;
 
 const KEEP: &str = "keep current";
 
-const NAME_ITEMS: [(&str, &str); 7] = [
+const NAME_ITEMS: [(&str, &str); 9] = [
     ("openai", "OpenAI"),
     ("deepseek", "DeepSeek"),
     ("zhipu", "Zhipu (GLM)"),
@@ -21,12 +21,16 @@ const NAME_ITEMS: [(&str, &str); 7] = [
     ("xai", "Grok"),
     ("minimax", "MiniMax"),
     ("custom", "Custom gateway"),
+    ("llamacpp", "llama.cpp"),
+    ("ollama", "Ollama"),
     (KEEP, "Keep the current provider"),
 ];
 
-const PROTOCOL_ITEMS: [(&str, &str); 2] = [
+const PROTOCOL_ITEMS: [(&str, &str); 4] = [
     ("completions", "OpenAI Chat Completions"),
     ("responses", "OpenAI Responses API"),
+    ("llamacpp", "llama.cpp"),
+    ("ollama", "Ollama"),
 ];
 
 #[derive(Debug)]
@@ -42,6 +46,7 @@ enum Stage {
     CustomName,
     BaseUrl,
     Protocol,
+    Model,
     ApiKey,
 }
 
@@ -104,7 +109,7 @@ impl SetupWizard {
         }
         match self.stage {
             Stage::Name | Stage::Protocol => list::bounded_rows(self.matches().len()),
-            Stage::CustomName | Stage::BaseUrl | Stage::ApiKey => 1,
+            Stage::CustomName | Stage::BaseUrl | Stage::Model | Stage::ApiKey => 1,
         }
     }
 
@@ -114,7 +119,7 @@ impl SetupWizard {
             Stage::Protocol if self.matches().is_empty() => "edit filter · esc back",
             Stage::Name => "enter select · ↑↓ move · esc close",
             Stage::Protocol => "enter select · ↑↓ move · esc back",
-            Stage::CustomName | Stage::BaseUrl => "enter continue · esc back",
+            Stage::CustomName | Stage::BaseUrl | Stage::Model => "enter continue · esc back",
             Stage::ApiKey if self.requires_new_key() && self.buffer.trim().is_empty() => {
                 "enter an API key · esc back"
             }
@@ -126,7 +131,7 @@ impl SetupWizard {
         match self.stage {
             Stage::Name => "choose a provider",
             Stage::Protocol => "choose an API protocol",
-            Stage::CustomName | Stage::BaseUrl | Stage::ApiKey => "",
+            Stage::CustomName | Stage::BaseUrl | Stage::Model | Stage::ApiKey => "",
         }
     }
 
@@ -136,7 +141,7 @@ impl SetupWizard {
         match self.stage {
             Stage::Name | Stage::Protocol => (!self.buffer.is_empty()).then(|| self.buffer.clone()),
             Stage::ApiKey => Some("*".repeat(self.buffer.chars().count())),
-            Stage::CustomName | Stage::BaseUrl => Some(self.buffer.clone()),
+            Stage::CustomName | Stage::BaseUrl | Stage::Model => Some(self.buffer.clone()),
         }
     }
 
@@ -167,8 +172,11 @@ impl SetupWizard {
             }
             Stage::CustomName => Self::draw_label(f, area, "name · gateway id (e.g. my-proxy)"),
             Stage::BaseUrl => Self::draw_label(f, area, "base_url · required"),
+            Stage::Model => Self::draw_label(f, area, "model · enter local model ID including tag"),
             Stage::ApiKey => {
-                let label = if self.requires_new_key() {
+                let label = if self.draft.local_protocol().is_some() {
+                    "api_key · optional"
+                } else if self.requires_new_key() {
                     "api_key · required"
                 } else {
                     "api_key · empty keeps saved"
@@ -191,6 +199,7 @@ impl SetupWizard {
                 Stage::Name => self.handle_name_key(key),
                 Stage::CustomName => self.handle_text_stage(key, Stage::CustomName),
                 Stage::BaseUrl => self.handle_text_stage(key, Stage::BaseUrl),
+                Stage::Model => self.handle_text_stage(key, Stage::Model),
                 Stage::Protocol => self.handle_protocol_key(key),
                 Stage::ApiKey => self.handle_api_key(key),
             };
@@ -202,7 +211,7 @@ impl SetupWizard {
     pub(crate) fn paste(&mut self, text: &str) {
         if !matches!(
             self.stage,
-            Stage::ApiKey | Stage::CustomName | Stage::BaseUrl
+            Stage::ApiKey | Stage::CustomName | Stage::BaseUrl | Stage::Model
         ) {
             return;
         }
@@ -216,7 +225,8 @@ impl SetupWizard {
         self.buffer.clear();
         match stage {
             Stage::Name => self.selected = preselect_name(&self.current),
-            Stage::Protocol | Stage::CustomName | Stage::BaseUrl | Stage::ApiKey => {}
+            Stage::Protocol | Stage::CustomName | Stage::BaseUrl | Stage::Model | Stage::ApiKey => {
+            }
         }
     }
 
@@ -235,7 +245,7 @@ impl SetupWizard {
                     "custom" => self.enter_stage(Stage::CustomName),
                     name => {
                         self.draft.name = Some(name.to_string());
-                        self.enter_stage(Stage::ApiKey);
+                        self.enter_connection();
                     }
                 }
                 SetupWizardAction::Handled
@@ -248,6 +258,14 @@ impl SetupWizard {
         }
     }
 
+    fn enter_connection(&mut self) {
+        self.enter_stage(if self.draft.local_protocol().is_some() {
+            Stage::Model
+        } else {
+            Stage::ApiKey
+        });
+    }
+
     fn handle_text_stage(&mut self, key: KeyEvent, stage: Stage) -> SetupWizardAction {
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() => {
@@ -256,6 +274,13 @@ impl SetupWizard {
                     return SetupWizardAction::Handled;
                 }
                 match stage {
+                    Stage::Model => {
+                        if value.contains(char::is_whitespace) {
+                            return SetupWizardAction::Handled;
+                        }
+                        self.draft.model = Some(value.to_owned());
+                        self.enter_stage(Stage::ApiKey);
+                    }
                     Stage::CustomName => {
                         self.draft.name = Some(canonical_vendor(value));
                         self.enter_stage(Stage::BaseUrl);
@@ -270,6 +295,7 @@ impl SetupWizard {
             }
             KeyCode::Esc => {
                 let back = match stage {
+                    Stage::Model if self.draft.base_url.is_some() => Stage::Protocol,
                     Stage::BaseUrl => Stage::CustomName,
                     _ => Stage::Name,
                 };
@@ -303,7 +329,7 @@ impl SetupWizard {
             KeyCode::Enter if key.modifiers.is_empty() => {
                 if let Some(id) = self.selected_id() {
                     self.draft.protocol = ProviderConfig::parse_protocol(id);
-                    self.enter_stage(Stage::ApiKey);
+                    self.enter_connection();
                 }
                 SetupWizardAction::Handled
             }
@@ -333,7 +359,10 @@ impl SetupWizard {
                 }
             }
             KeyCode::Esc => {
-                if self.draft.base_url.is_some() {
+                if self.draft.local_protocol().is_some() {
+                    self.enter_stage(Stage::Model);
+                    self.buffer = self.draft.model.take().unwrap_or_default();
+                } else if self.draft.base_url.is_some() {
                     self.enter_stage(Stage::Protocol);
                     self.selected = PROTOCOL_ITEMS
                         .iter()
@@ -355,6 +384,9 @@ impl SetupWizard {
     }
 
     fn requires_new_key(&self) -> bool {
+        if self.draft.local_protocol().is_some() {
+            return false;
+        }
         let Some(name) = self.draft.name.as_deref() else {
             return self.current.needs_setup();
         };
@@ -368,7 +400,7 @@ impl SetupWizard {
         match self.stage {
             Stage::Name => &NAME_ITEMS,
             Stage::Protocol => &PROTOCOL_ITEMS,
-            Stage::CustomName | Stage::BaseUrl | Stage::ApiKey => &[],
+            Stage::CustomName | Stage::BaseUrl | Stage::Model | Stage::ApiKey => &[],
         }
     }
 
@@ -398,6 +430,9 @@ fn compose(draft: &ProviderConfig) -> Option<String> {
     }
     if let Some(k) = &draft.api_key {
         parts.push(format!("api_key={k}"));
+    }
+    if let Some(model) = &draft.model {
+        parts.push(format!("model={model}"));
     }
     if parts.len() == 1 {
         None
@@ -558,6 +593,21 @@ mod tests {
             }
             other => panic!("expected Submit, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn local_server_accepts_a_tagged_model_without_a_key() {
+        let mut wizard = open();
+        type_filter(&mut wizard, "ollama");
+        wizard.handle_key(key(KeyCode::Enter));
+        assert_eq!(wizard.stage, Stage::Model);
+        wizard.handle_key(key(KeyCode::Enter));
+        assert_eq!(wizard.stage, Stage::Model);
+        wizard.paste("team/model:8b");
+        wizard.handle_key(key(KeyCode::Enter));
+        assert_eq!(wizard.stage, Stage::ApiKey);
+        assert!(matches!(wizard.handle_key(key(KeyCode::Enter)),
+            SetupWizardAction::Submit(line) if line == "/setup name=ollama model=team/model:8b"));
     }
 
     #[test]

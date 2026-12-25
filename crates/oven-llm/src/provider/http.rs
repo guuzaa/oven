@@ -11,9 +11,9 @@ use reqwest::{Response, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 
-use crate::ProviderName;
 use crate::provider::ProviderError;
 use crate::provider::model::ModelInfo;
+use crate::{ProviderKind, ProviderName};
 
 /// 拒绝请求的理由最多占多少字符。代理的错误页很长，里面那句话不长。
 const MAX_REASON_CHARS: usize = 200;
@@ -42,12 +42,14 @@ fn parse_endpoint(url: &str) -> Result<Url, ProviderError> {
 /// 覆盖前两者）。
 pub(crate) fn build_headers(api_key: &SecretString, extra_headers: &HeaderMap) -> HeaderMap {
     let mut headers = HeaderMap::new();
-    let auth_value = format!("Bearer {}", api_key.expose_secret());
-    headers.insert(
-        AUTHORIZATION,
-        HeaderValue::from_str(&auth_value)
-            .unwrap_or_else(|_| HeaderValue::from_static("Bearer invalid-api-key")),
-    );
+    if !api_key.expose_secret().is_empty() {
+        let auth_value = format!("Bearer {}", api_key.expose_secret());
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_str(&auth_value)
+                .unwrap_or_else(|_| HeaderValue::from_static("Bearer invalid-api-key")),
+        );
+    }
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
     for (name, value) in extra_headers.iter() {
@@ -176,7 +178,7 @@ pub(crate) async fn post_json(
     check_status(response).await
 }
 
-/// GET `{base_url}/models`，仅填充 `id` 与 `provider` 字段。
+/// GET `{base_url}/models`（Ollama 使用 `/tags`），仅填充 `id` 与 `provider` 字段。
 ///
 /// 响应体 JSON 解析失败通过 `map_json_err` 映射为调用方协议对应的
 /// `ProviderError::Decode` / `ResponsesDecode` 变体。
@@ -185,21 +187,46 @@ pub(crate) async fn list_models(
     headers: HeaderMap,
     base_url: &str,
     provider_name: &ProviderName,
+    kind: ProviderKind,
     map_json_err: impl FnOnce(serde_json::Error) -> ProviderError,
 ) -> Result<Vec<ModelInfo>, ProviderError> {
-    let url = endpoint(base_url, "models");
+    let url = endpoint(
+        base_url,
+        if kind == ProviderKind::Ollama {
+            "tags"
+        } else {
+            "models"
+        },
+    );
     let endpoint = parse_endpoint(&url)?;
     let response = client.get(endpoint).headers(headers).send().await?;
     let response = check_status(response).await?;
 
     let body_bytes = response.bytes().await?;
+    let model = |id: String| {
+        // A slash in a local server ID belongs to the model namespace.
+        let id = if kind.local_url().is_some() && id.contains('/') {
+            format!("{}/{id}", provider_name.slug())
+        } else {
+            id
+        };
+        ModelInfo::minimal(id, provider_name.clone())
+    };
+    if kind == ProviderKind::Ollama {
+        #[derive(serde::Deserialize)]
+        struct Tags {
+            models: Vec<Tag>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Tag {
+            name: String,
+        }
+        let tags: Tags = serde_json::from_slice(&body_bytes).map_err(map_json_err)?;
+        return Ok(tags.models.into_iter().map(|tag| model(tag.name)).collect());
+    }
     let body: ModelsListResponse = serde_json::from_slice(&body_bytes).map_err(map_json_err)?;
 
-    Ok(body
-        .data
-        .into_iter()
-        .map(|entry| ModelInfo::minimal(entry.id, provider_name.clone()))
-        .collect())
+    Ok(body.data.into_iter().map(|entry| model(entry.id)).collect())
 }
 
 /// `GET /models` 响应体的最小反序列化目标：`{"data": [{"id": "..."}, ...]}`。
@@ -368,6 +395,7 @@ mod tests {
             HeaderMap::new(),
             MALFORMED_BASE_URL,
             &provider_name,
+            ProviderKind::Completions,
             map_json_err,
         )
         .await

@@ -741,10 +741,20 @@ impl Runtime {
             ));
             return;
         }
-        if model_edit.is_none() && overlay.reasoning_effort.is_none() {
+        if model_edit.is_none()
+            && overlay.reasoning_effort.is_none()
+            && overlay.local_protocol().is_none()
+        {
             overlay.reasoning_effort = Some(ReasoningEffort::Medium);
         }
         if overlay.needs_setup() {
+            if overlay.local_protocol().is_some() {
+                self.shared.events.emit_report(Report::new(
+                    Code::ModelUnavailable,
+                    "enter the local model ID with model=...",
+                ));
+                return;
+            }
             self.shared.events.emit_report(Report::new(
                 Code::CredentialMissing,
                 "api_key required; run /setup to configure the provider",
