@@ -32,17 +32,21 @@ impl Desktop {
         let open = c.model_menu;
         let session = self.active.unwrap();
         let name = &c.frame.levels.model;
-        let label = if name.is_empty() {
-            self.t(Key::Models).to_owned()
+        let full: SharedString = if name.is_empty() {
+            self.t(Key::Models).into()
         } else {
-            name.clone()
+            name.clone().into()
         };
+        let label = ModelId::from(full.as_str()).wire_id().to_owned();
         let button = bar()
             .id("model")
             .h(px(ui::CONTROL))
             .text_size(px(ui::LABEL))
             .debug_selector(|| "model".into())
-            .aria_label(label.clone())
+            .aria_label(full.clone())
+            .when(!open && label != full.as_str(), |b| {
+                b.tooltip(ui::hint(t, full))
+            })
             .when_some(c.frame.levels.provider.name.as_deref(), |b, provider| {
                 b.child(Icon::provider(provider).draw(15.).text_color(rgb(t.muted)))
             })

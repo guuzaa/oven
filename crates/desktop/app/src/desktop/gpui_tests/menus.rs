@@ -32,6 +32,24 @@ fn header_and_sidebar_agree_on_the_pinned_session(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn composer_model_hides_vendor_until_hover(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let mut button = |id: &str| {
+        ui.session(|session, _, _| session.frame.levels.model = id.into());
+        ui.advance_frame(0);
+        ui.cx.debug_bounds("model").unwrap()
+    };
+    let bare = button("deepseek-v4-flash");
+    let qualified = button("deepseek/deepseek-v4-flash");
+    assert_eq!(qualified.size.width, bare.size.width);
+    ui.cx
+        .simulate_mouse_move(qualified.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_some());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn composer_pickers_always_show_their_arrow(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     for (id, down, up) in [
