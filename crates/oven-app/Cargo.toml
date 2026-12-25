@@ -54,6 +54,7 @@ objc2-foundation = { workspace = true, optional = true, features = ["std", "NSAr
 windows-sys = { workspace = true, features = ["Win32_Globalization"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 mockall = { workspace = true }
 tempdir = { workspace = true }
 wiremock = { workspace = true }
