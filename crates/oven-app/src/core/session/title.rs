@@ -159,6 +159,7 @@ mod tests {
             .await
             .unwrap();
         let original = vec![Record::SessionMeta(SessionMeta {
+            archive: None,
             title: None,
             root: canonical_root(dir),
             working_dir: Some(canonical_root(dir)),

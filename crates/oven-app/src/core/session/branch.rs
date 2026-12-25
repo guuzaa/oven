@@ -30,11 +30,13 @@ impl Session {
         {
             return Ok(None);
         }
+        let archive = session_meta(&records).and_then(|m| m.archive.clone());
         records.retain(|r| !matches!(r, Record::SessionMeta(_)));
         let root = canonical_root(root);
         records.insert(
             0,
             Record::SessionMeta(SessionMeta {
+                archive: archive.clone(),
                 title,
                 working_dir: Some(root.clone()),
                 root,
@@ -47,7 +49,13 @@ impl Session {
         );
         let dir = self.path.parent().unwrap();
         let branch = Session::resolve(dir, None).await?.lock_writer().await?;
-        let result = branch.write_branch(&records).await;
+        let result = async {
+            if let Some(archive) = archive {
+                self.branch_archive(&branch, archive.segments).await?;
+            }
+            branch.write_branch(&records).await
+        }
+        .await;
         if let Err(e) = result {
             let _ = fs::remove_file(branch.path()).await;
             let _ = fs::remove_dir_all(branch.path.with_extension("assets")).await;
@@ -61,6 +69,9 @@ impl Session {
         index: usize,
         answer: Option<String>,
     ) -> Result<(), SessionError> {
+        if index == 0 && session_meta(records).is_some_and(|m| m.archive.is_some()) {
+            return Err(SessionError::InvalidBranch);
+        }
         let mut positions = records
             .iter()
             .enumerate()
@@ -131,6 +142,7 @@ mod tests {
         session
             .overwrite(&[
                 Record::SessionMeta(SessionMeta {
+                    archive: None,
                     title: None,
                     root: root.clone(),
                     working_dir: Some(root.clone()),
@@ -277,6 +289,7 @@ mod tests {
             session
                 .overwrite(&[
                     Record::SessionMeta(SessionMeta {
+                        archive: None,
                         title: None,
                         working_dir: Some(root.clone()),
                         root,

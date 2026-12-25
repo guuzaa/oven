@@ -1138,3 +1138,139 @@ fn transcript_extends_behind_usage_and_clears_the_draft_at_the_tail(cx: &mut Tes
         }
     }
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn compacted_history_keeps_earlier_turns_read_only_and_folds_the_summary(cx: &mut TestAppContext) {
+    use crate::model::Projection;
+    use oven_app::{ContextArchive, HistoryEntry};
+    use oven_llm::Message;
+
+    if !runtime::tests::in_test_home(
+        "desktop::gpui_tests::reading::compacted_history_keeps_earlier_turns_read_only_and_folds_the_summary",
+    ) {
+        return;
+    }
+    let directory = oven_app::dirs::sessions_dir()
+        .unwrap()
+        .join("compact.assets/contexts/1");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("last"), 1u32.to_le_bytes()).unwrap();
+    for (page, question) in [("0", "oldest question"), ("1", "old question")] {
+        let data = [
+            Message::user_text(question),
+            Message::assistant_text("old answer"),
+        ]
+        .into_iter()
+        .map(|m| {
+            let mut row = serde_json::to_value(m).unwrap();
+            row["timestamp"] = 1.into();
+            row["type"] = "message".into();
+            row.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+        std::fs::write(directory.join(page), data).unwrap();
+    }
+    let mut ui = Ui::new(cx);
+    let entry = |message| HistoryEntry {
+        timestamp: 1,
+        message: Arc::new(message),
+        model: None,
+        thinking_ms: None,
+    };
+    let mut state = fixture::state();
+    state.levels.session.id = Some("compact".into());
+    state.levels.session.persisted = true;
+    state.levels.session.archive = Some(ContextArchive {
+        segments: 1,
+        first_prompt: "old question".into(),
+    });
+    state.history = vec![
+        entry(Message::user_text("preamble\n\nsummary")),
+        entry(Message::user_text("new question")),
+        entry(Message::assistant_text("new answer")),
+    ]
+    .into();
+    let mut frame = Projection::new(state, None).snapshot();
+    ui.session(|s, _, cx| {
+        s.update(frame.clone(), cx);
+        assert_eq!(s.activity.turns.len(), 1);
+    });
+    ui.cx.run_until_parked();
+    ui.session(|s, _, _| {
+        s.archive.attach(&mut frame, &s.frame);
+        assert!(Arc::ptr_eq(&frame.history, &s.frame.history));
+        assert_eq!(s.activity.turns.len(), 2);
+        assert_eq!(s.frame.history.message_count, 3);
+        assert!(
+            s.frame.history.blocks[..3]
+                .iter()
+                .all(|b| b.message_index.is_none())
+        );
+        assert_eq!(s.frame.history.blocks[3].message_index, Some(1));
+        assert!(s.archive.expanded.is_none());
+    });
+    for (selector, first) in [
+        ("archive-earlier", "oldest question"),
+        ("archive-newer", "old question"),
+    ] {
+        let button = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(button.center(), Default::default());
+        ui.cx.run_until_parked();
+        ui.session(|s, _, _| {
+            assert_eq!(s.frame.history.blocks[0].body, first);
+            assert_eq!(s.frame.history.blocks.len(), 5);
+            assert_eq!(s.frame.history.blocks[3].message_index, Some(1));
+        });
+    }
+    for expected in [Some(2), None] {
+        let divider = ui.cx.debug_bounds("context-compacted").unwrap();
+        ui.cx.simulate_click(divider.center(), Default::default());
+        ui.session(|s, _, _| assert_eq!(s.archive.expanded, expected));
+    }
+}
+
+#[test]
+fn preflight_compaction_echoes_the_pending_prompt_once_throughout_the_transition() {
+    use crate::model::Projection;
+    use oven_app::{CommandResult, ContextArchive, HistoryEntry, Input, QueuedInput};
+    use oven_llm::Message;
+    let history = |text: &str| {
+        Arc::from([HistoryEntry {
+            timestamp: 1,
+            message: Arc::new(Message::user_text(text)),
+            model: None,
+            thinking_ms: None,
+        }])
+    };
+    let mut state = fixture::state();
+    state.history = history("old");
+    let mut projection = Projection::new(state.clone(), None);
+    let input = QueuedInput::new(Input::Chat("pending".into()));
+    projection.applied(Ok(CommandResult::Submitted(input)));
+    let id = TurnId::next();
+    for phase in [
+        AppPhase::Preparing,
+        AppPhase::Compacting { id },
+        AppPhase::Preparing,
+        AppPhase::Running { turn_id: id },
+    ] {
+        state.levels.phase = phase;
+        projection.reconcile(&state);
+        let frame = projection.snapshot();
+        assert_eq!(frame.history.blocks.len(), 2);
+        assert_eq!(frame.history.blocks[1].body, "pending");
+        assert_eq!(
+            frame.history.blocks[0].summary,
+            state.levels.session.archive.is_some()
+        );
+        if matches!(state.levels.phase, AppPhase::Compacting { .. }) {
+            state.levels.session.archive = Some(ContextArchive {
+                segments: 1,
+                first_prompt: "old".into(),
+            });
+            state.history = history("summary");
+        }
+    }
+}

@@ -723,7 +723,7 @@ async fn usage_reaches_subscribers_before_the_turn_completes() {
 }
 
 #[tokio::test]
-async fn slash_compact_replaces_history_and_switches_session() {
+async fn slash_compact_archives_history_and_keeps_session() {
     let tmp = tempdir::TempDir::new("app-runtime-compact").unwrap();
     let app = AppBuilder::new(tmp.path());
     let dir = tmp.path().join("sessions");
@@ -764,7 +764,20 @@ async fn slash_compact_replaces_history_and_switches_session() {
     assert_eq!(history[0].role, Role::User);
 
     let new_id = handle.session_id().expect("session id after compact");
-    assert_ne!(new_id, "s1");
+    assert_eq!(new_id, "s1");
+    let archive = handle.state().levels.session.archive.unwrap();
+    assert_eq!(archive.segments, 1);
+    assert_eq!(archive.first_prompt, "hello");
+    let page = Session::archive_page(
+        &dir,
+        &new_id,
+        crate::session::ArchiveCursor::latest(&archive),
+    )
+    .unwrap();
+    assert_eq!(page.messages.len(), 2);
+    assert_eq!(page.messages[0].message.text(), "hello");
+    assert_eq!(page.messages[1].message.text(), "one");
+    assert!(page.earlier.is_none());
     let records = Session::open(&dir, &new_id)
         .await
         .unwrap()
@@ -816,7 +829,8 @@ async fn auto_compact_triggers_when_context_exceeds_threshold() {
             response_with_usage("the summary", 9_000, 5),
         ],
     );
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let session = Session::open(tmp.path(), "auto").await.unwrap();
+    let handle = spawn_app_session(&app, Box::new(provider), session).await;
 
     let mut rx = handle.subscribe();
     assert_eq!(handle.prompt("hello").await.unwrap(), "one");
@@ -837,6 +851,8 @@ async fn auto_compact_triggers_when_context_exceeds_threshold() {
     .expect("auto-compaction should complete");
     assert_eq!(completed, (9_000, 5));
     assert_eq!(history(&handle).len(), 1);
+    assert_eq!(handle.session_id().as_deref(), Some("auto"));
+    assert_eq!(handle.state().levels.session.archive.unwrap().segments, 1);
     handle.shutdown().await;
 }
 
@@ -906,7 +922,8 @@ async fn preflight_compacts_only_old_messages_and_runs_the_draft_once() {
     );
     let requests = Arc::new(Mutex::new(Vec::new()));
     provider.image_requests = Some(requests.clone());
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let session = Session::open(tmp.path(), "auto").await.unwrap();
+    let handle = spawn_app_session(&app, Box::new(provider), session).await;
     let old = "a".repeat(18_000);
     let draft = "b".repeat(18_000);
     assert_eq!(handle.prompt(&old).await.unwrap(), "first");
@@ -920,6 +937,8 @@ async fn preflight_compacts_only_old_messages_and_runs_the_draft_once() {
         assert!(body(2).contains("brief summary") && !body(2).contains(&old));
         assert_eq!(body(2).matches(&draft).count(), 1);
     }
+    assert_eq!(handle.session_id().as_deref(), Some("auto"));
+    assert_eq!(handle.state().levels.session.archive.unwrap().segments, 1);
     handle.shutdown().await;
 }
 
@@ -1428,6 +1447,7 @@ async fn open_session_without_api_key_starts() {
 fn write_session_with_working_dir(dir: &Path, id: &str, working_dir: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap();
     let meta = Record::SessionMeta(oven_proto::SessionMeta {
+        archive: None,
         title: None,
         root: canonical_root(dir),
         created_at: 1,
@@ -7888,7 +7908,7 @@ oven.registerCommand({name:"counter",run:async function(ctx) {
     app.prompt("/counter").await.unwrap();
     assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "1");
     app.prompt("/compact").await.unwrap();
-    assert_ne!(app.session_id().as_deref(), Some("first"));
+    assert_eq!(app.session_id().as_deref(), Some("first"));
     assert_eq!(app.state().plugins[0].generation, generation);
     app.prompt("/counter").await.unwrap();
     assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "2");
@@ -9436,4 +9456,91 @@ async fn usage_displays_locally_without_a_model_turn() {
     assert!(review.text.contains("Last 7 days"));
     assert!(review.text.contains("No recorded usage"));
     app.shutdown().await;
+}
+
+#[tokio::test]
+async fn compact_twice_resume_and_branch_leave_only_the_latest_summary_in_requests() {
+    use crate::session::{ArchiveCursor, delete, summaries};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("sessions");
+    let app = AppBuilder::new(tmp.path());
+    let session = Session::open(&dir, "original").await.unwrap();
+    let mock = MockProvider::new(vec![
+        text_response("first answer"),
+        text_response("first summary"),
+        text_response("second answer"),
+        text_response("latest summary"),
+    ]);
+    let handle = spawn_app_session(&app, Box::new(mock), session.clone()).await;
+    handle.prompt("first question").await.unwrap();
+    let orphan = dir.join("original.assets/contexts/1");
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("0"), "incomplete").unwrap();
+    handle.prompt("/compact").await.unwrap();
+    handle.prompt("second question").await.unwrap();
+    handle.prompt("/compact").await.unwrap();
+    handle.shutdown().await;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(100_000, vec![text_response("third answer")]);
+    provider.image_requests = Some(requests.clone());
+    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    let archive = handle.state().levels.session.archive.unwrap();
+    assert_eq!(archive.segments, 2);
+    let cursor = ArchiveCursor::latest(&archive);
+    let recent = Session::archive_page(&dir, "original", cursor).unwrap();
+    assert!(recent.starts_with_summary);
+    assert_eq!(recent.messages.len(), 3);
+    assert_eq!(recent.messages[1].message.text(), "second question");
+    let oldest = Session::archive_page(&dir, "original", recent.earlier.unwrap()).unwrap();
+    assert_eq!(oldest.messages[0].message.text(), "first question");
+    assert!(oldest.earlier.is_none());
+    let list = summaries(&dir, &[tmp.path().canonicalize().unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].first_user_text, "first question");
+    handle.prompt("third question").await.unwrap();
+    let sent = serde_json::to_string(&requests.lock().unwrap()[0].messages).unwrap();
+    assert!(sent.contains("latest summary") && sent.contains("third question"));
+    assert!(
+        !sent.contains("first question")
+            && !sent.contains("second question")
+            && !sent.contains("first summary")
+    );
+    handle.shutdown().await;
+    assert!(session.branch(tmp.path(), 0, None).await.is_err());
+    let branch = session.branch(tmp.path(), 1, None).await.unwrap().unwrap();
+    delete(&dir, "original").await.unwrap();
+    assert!(!orphan.exists());
+    let page = Session::archive_page(&dir, &branch, cursor).unwrap();
+    assert_eq!(page.messages[1].message.text(), "second question");
+}
+
+#[tokio::test]
+async fn compact_save_failure_keeps_the_original_file_and_model_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let session = Session::open(tmp.path(), "failure").await.unwrap();
+    let mut provider = WindowedProvider::new(
+        100_000,
+        vec![
+            text_response("one"),
+            text_response("discard this"),
+            text_response("two"),
+        ],
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    provider.image_requests = Some(requests.clone());
+    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    handle.prompt("remember me").await.unwrap();
+    let bytes = std::fs::read(session.path()).unwrap();
+    std::fs::write(session.path().with_extension("assets"), "blocked").unwrap();
+    assert!(handle.prompt("/compact").await.is_err());
+    assert_eq!(std::fs::read(session.path()).unwrap(), bytes);
+    assert!(handle.state().levels.session.archive.is_none());
+    assert_eq!(history(&handle).len(), 2);
+    assert_eq!(handle.prompt("follow-up").await.unwrap(), "two");
+    let sent = serde_json::to_string(&requests.lock().unwrap()[2].messages).unwrap();
+    assert!(sent.contains("remember me") && !sent.contains("discard this"));
+    handle.shutdown().await;
 }

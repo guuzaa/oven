@@ -22,6 +22,8 @@
 //! resumed somewhere else can say so. A file written before that was recorded
 //! names none, and there is nothing to compare it against.
 
+mod archive;
+pub use archive::{ArchiveCursor, ArchivedPage};
 mod branch;
 mod catalog;
 mod title;
@@ -500,6 +502,7 @@ impl SessionStore {
             return Default::default();
         }
         oven_proto::SessionState {
+            archive: None,
             persisted: true,
             id: Some(shared.session.id().to_owned()),
             title: shared.title.clone(),
@@ -574,13 +577,22 @@ impl Session {
         let result = self.read_until(false, |record| match record {
             Record::SessionMeta(meta) => {
                 title = meta.title;
+                if let Some(archive) = meta.archive {
+                    text = Some(if archive.first_prompt.is_empty() {
+                        "[Image]".into()
+                    } else {
+                        archive.first_prompt
+                    });
+                }
                 // Legacy metadata can carry only the original project root.
                 root = meta
                     .working_dir
                     .or_else(|| for_deletion.then_some(meta.root))
                     .filter(|path| !path.is_empty())
                     .map(PathBuf::from);
-                for_deletion || root.as_ref().is_none_or(|path| !roots.contains(path))
+                for_deletion
+                    || text.is_some()
+                    || root.as_ref().is_none_or(|path| !roots.contains(path))
             }
             Record::Message { message, .. } if message.role == oven_llm::Role::User => {
                 let caption = message.text();
@@ -1301,6 +1313,7 @@ mod tests {
         session
             .overwrite(&[
                 Record::SessionMeta(SessionMeta {
+                    archive: None,
                     title: None,
                     root: root.clone(),
                     working_dir: Some(root.clone()),
@@ -1340,6 +1353,7 @@ mod tests {
             );
         }
         let legacy = Record::SessionMeta(SessionMeta {
+            archive: None,
             title: None,
             root,
             working_dir: None,
@@ -1360,6 +1374,7 @@ mod tests {
         let tmp = tmp();
         let session = Session::open(tmp.path(), "preview").await.unwrap();
         let meta = Record::SessionMeta(SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -1393,6 +1408,7 @@ mod tests {
         let tmp = tmp();
         let session = Session::open(tmp.path(), "s").await.unwrap();
         let meta = SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 123,
@@ -1643,6 +1659,7 @@ mod tests {
         let records = vec![
             message_record(1, Message::user_text("old")),
             Record::SessionMeta(SessionMeta {
+                archive: None,
                 title: None,
                 root: "/ws".into(),
                 created_at: 1,
@@ -1660,6 +1677,7 @@ mod tests {
     #[test]
     fn a_session_resumed_in_another_directory_says_so() {
         let records = vec![Record::SessionMeta(SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -1677,6 +1695,7 @@ mod tests {
     #[test]
     fn a_session_resumed_in_the_same_directory_says_nothing() {
         let records = vec![Record::SessionMeta(SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -1690,6 +1709,7 @@ mod tests {
     #[test]
     fn a_file_without_a_working_dir_is_ignored() {
         let records = vec![Record::SessionMeta(SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -1704,6 +1724,7 @@ mod tests {
     #[test]
     fn the_format_of_a_file_is_the_one_its_meta_records() {
         let records = vec![Record::SessionMeta(SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -1742,6 +1763,7 @@ mod tests {
         );
         store
             .append_records(vec![Record::SessionMeta(SessionMeta {
+                archive: None,
                 title: None,
                 root: "/ws".into(),
                 created_at: 1,
@@ -1770,6 +1792,7 @@ mod tests {
         let store = SessionStore::new(session, Path::new("/ws"), false, SESSION_FORMAT_VERSION);
         store
             .append_records(vec![Record::SessionMeta(SessionMeta {
+                archive: None,
                 title: None,
                 root: "/ws".into(),
                 created_at: 1,

@@ -239,6 +239,8 @@ impl AppPhase {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<crate::ContextArchive>,
     /// Shared sessions can be joined before they have a durable history.
     pub id: Option<String>,
     #[serde(default)]

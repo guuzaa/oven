@@ -15,8 +15,9 @@ pub(crate) fn app_state(
     agent: &Agent,
     provider: ProviderView,
     configured_providers: Vec<String>,
-    session: SessionState,
+    mut session: SessionState,
 ) -> AppState {
+    session.archive = agent.archive().cloned();
     AppState {
         modes: Arc::new(agent.selection().modes()),
         plugins: Default::default(),

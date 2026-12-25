@@ -44,7 +44,9 @@ pub use interaction::{
 pub use mode::{AgentMode, ToolAccess};
 pub use oven_errors::{Code, Report};
 pub use permission::ToolPermission;
-pub use record::{Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
+pub use record::{
+    ContextArchive, Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta,
+};
 pub use sink::{EventSink, NullSink, VecEventSink};
 pub use state::{
     AppLevels, AppPhase, AppState, HistoryChangeReason, HistoryEntry, ModelChoice, PluginInfo,

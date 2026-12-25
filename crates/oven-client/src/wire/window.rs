@@ -15,6 +15,7 @@ pub struct HistoryWindow {
     visible: Arc<[HistoryEntry]>,
     deferred: Arc<[usize]>,
     tail: usize,
+    summary: bool,
     reading: Range<usize>,
 }
 
@@ -41,7 +42,9 @@ impl HistoryWindow {
             }
             self.tail = window(&state.history, len.saturating_sub(1)).start;
             self.visible = state.history.clone();
-            self.refresh(0..self.tail);
+            // A folded summary has no editable message index or reveal action.
+            self.summary = state.levels.session.archive.is_some();
+            self.refresh(usize::from(self.summary)..self.tail);
         } else if self.deferred.is_empty() {
             self.visible = state.history.clone();
         } else {
@@ -72,7 +75,8 @@ impl HistoryWindow {
         let before = self.visible.clone();
         let rows = Arc::make_mut(&mut self.visible);
         for i in old {
-            if !next.contains(&i)
+            if !(self.summary && i == 0)
+                && !next.contains(&i)
                 && let Some(message) = preview(&self.full.rows[i].message)
             {
                 rows[i].message = Arc::new(message);

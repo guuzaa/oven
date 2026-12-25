@@ -263,6 +263,39 @@ mod tests {
     }
 
     #[test]
+    fn compacted_summary_is_available_even_when_nearby_pages_are_evicted() {
+        let body = "summary".repeat(100);
+        let mut full = state((0..600).map(|i| Message::user_text(format!("{i} {body}"))));
+        full.levels.session.archive = Some(oven_proto::ContextArchive {
+            segments: 1,
+            first_prompt: "original".into(),
+        });
+        let mut window = super::HistoryWindow::default();
+        let mut update = Update::State {
+            state: full.clone(),
+            same_history: false,
+        };
+        window.project(&mut update);
+        let Update::State { state: initial, .. } = update else {
+            panic!()
+        };
+        assert_eq!(
+            initial.history[0].message.text(),
+            full.history[0].message.text()
+        );
+        for index in [1, 310, 1] {
+            let Some(Update::HistoryPage {
+                indices, deferred, ..
+            }) = window.reveal(index)
+            else {
+                panic!()
+            };
+            assert!(!indices.contains(&0));
+            assert!(!deferred.contains(&0));
+        }
+    }
+
+    #[test]
     fn short_conversations_with_large_messages_page_by_bytes() {
         let original = state([
             Message::user_text("大".repeat(800_000)),

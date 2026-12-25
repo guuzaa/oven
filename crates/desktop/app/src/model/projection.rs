@@ -41,13 +41,18 @@ impl Projection {
         let pending = pending_prompt(&initial);
         let mut history = HistoryCache::default();
 
+        let base = history.project(
+            &initial.history,
+            &initial.deferred_history,
+            initial.levels.session.archive.is_some(),
+        );
         let frame = Frame {
             modes: initial.modes,
             plugin_status: initial.plugin_status,
             plugins: initial.plugins,
             bundled_commands: initial.bundled_commands,
             plugin_review: initial.plugin_review,
-            history: history.project(&initial.history, &initial.deferred_history),
+            history: base,
             queued_inputs: initial.queued_inputs,
             levels: initial.levels,
             pending,
@@ -287,8 +292,17 @@ impl Projection {
             .submitted
             .as_ref()
             .is_some_and(|(id, _)| current.queued_inputs.iter().any(|input| input.id == *id));
+        let compacted = frame.levels.session.archive != current.levels.session.archive;
         let idle = current.levels.phase.is_idle();
-        let starting = current.levels.phase.is_active() && !queued && self.submitted.is_some();
+        // During preflight the pending draft is still echoed by snapshot().
+        // Keep it separate until the summary has replaced the old context.
+        let starting = current.levels.phase.is_active()
+            && !matches!(
+                current.levels.phase,
+                oven_app::AppPhase::Preparing | oven_app::AppPhase::Compacting { .. }
+            )
+            && !queued
+            && self.submitted.is_some();
         if idle {
             if let Some(end) = self.turn.end {
                 frame.end = Some(end);
@@ -308,16 +322,19 @@ impl Projection {
         self.history.refresh_deferred(current, &mut frame.history);
         // A deferred prompt may already be running when the previous turn's
         // committed history arrives. Insert it after that history, once.
-        if idle || starting {
-            if current.levels.session.id != frame.levels.session.id
-                && frame.levels.session.id.is_some()
+        if idle || starting || compacted {
+            if compacted
+                || current.levels.session.id != frame.levels.session.id
+                    && frame.levels.session.id.is_some()
             {
                 self.interrupted.clear()
             }
             let old = self.history.snapshot();
-            let base = self
-                .history
-                .project(&current.history, &current.deferred_history);
+            let base = self.history.project(
+                &current.history,
+                &current.deferred_history,
+                current.levels.session.archive.is_some(),
+            );
             // The scheduler can dequeue before the turn starts (e.g. image import).
             // A fast turn may also settle between two frames.
             if idle && !queued && (frame.error.is_some() || !Arc::ptr_eq(&base, &old)) {

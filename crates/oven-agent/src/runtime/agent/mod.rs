@@ -325,6 +325,10 @@ impl Agent {
         self.history.shared_messages().cloned().collect()
     }
 
+    pub fn archive(&self) -> Option<&oven_proto::ContextArchive> {
+        self.history.session_meta()?.archive.as_ref()
+    }
+
     pub fn history_snapshot(&self) -> Arc<[oven_proto::HistoryEntry]> {
         self.history.snapshot()
     }

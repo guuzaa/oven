@@ -1,4 +1,5 @@
 pub(super) mod activity;
+pub(super) mod archive;
 pub(super) mod attachments;
 pub(super) mod images;
 mod mentions;
@@ -117,6 +118,7 @@ pub(super) struct Session {
     pub(super) list: ListState,
     pub(super) transcript: Entity<Transcript>,
     pub(super) activity: Activity,
+    pub(super) archive: archive::ArchiveView,
     pub(super) patch: patch::Patch,
     pub(super) files: FileList,
     pub(super) trace: trace::TracePanel,
@@ -186,6 +188,7 @@ impl Session {
             list,
             transcript: Transcript::new(cx),
             activity,
+            archive: Default::default(),
             panels: PanelNavigation::new(Panel::Session),
             model,
             provider_filter,
@@ -233,6 +236,14 @@ impl Session {
     }
 
     pub(super) fn default_title(&self, lang: Locale) -> String {
+        if let Some(archive) = &self.frame.levels.session.archive {
+            let title = crate::model::session_title(&archive.first_prompt);
+            return if title.is_empty() {
+                lang.get(Key::Image).into()
+            } else {
+                title
+            };
+        }
         self.frame
             .pages()
             .find(|page| page.is_input())
@@ -340,6 +351,13 @@ impl Session {
         if frame.levels.phase.turn_id() != self.feedback.cancel_sent {
             self.feedback.cancel_sent = None;
         }
+        if frame.levels.session.archive.is_some()
+            && self.frame.levels.session.archive != frame.levels.session.archive
+        {
+            for pending in &mut self.composer.sent {
+                pending.before = 1;
+            }
+        }
         let processed = frame.commands_processed == self.commands_sent;
         if processed || frame.pending.as_ref().map(|p| p.id) != self.feedback.replying {
             self.feedback.replying = None;
@@ -404,11 +422,7 @@ impl Session {
         if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
             self.reading.end_turn(self.frame.history.blocks.len());
         }
-        if let Some(first) = self.activity.update_list(&frame, &self.list, &self.frame) {
-            self.reading.retain_user_slices(&self.frame, &frame);
-            self.transcript
-                .update(cx, |view, cx| view.refresh_from(first, &self.list, cx));
-        }
+        self.refresh_transcript(&frame, cx);
         if self.frame.levels.session.id != frame.levels.session.id {
             self.trace = Default::default();
         }
@@ -432,6 +446,14 @@ impl Session {
         }
         self.frame = frame;
     }
+    fn refresh_transcript(&mut self, frame: &Frame, cx: &mut App) {
+        if let Some(first) = self.activity.update_list(frame, &self.list, &self.frame) {
+            self.reading.retain_user_slices(&self.frame, frame);
+            self.transcript
+                .update(cx, |view, cx| view.refresh_from(first, &self.list, cx));
+        }
+    }
+
     pub(super) fn read_only(&self) -> bool {
         self.frame.levels.session.read_only
     }

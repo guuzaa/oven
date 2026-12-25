@@ -9,10 +9,12 @@ pub mod record;
 use std::sync::Arc;
 
 use oven_host::now_ms;
-use oven_llm::{ContextBreakdown, Message, Role, Usage};
+use oven_llm::{ContentBlock, ContextBreakdown, Message, Role, Usage};
 
 use crate::core::subagent::is_notice;
-use oven_proto::{AGENT_TARGET, Record, SESSION_FORMAT_VERSION, SessionMeta};
+use oven_proto::{AGENT_TARGET, ContextArchive, Record, SESSION_FORMAT_VERSION, SessionMeta};
+
+const PROMPT_PREVIEW_CHARS: usize = 220;
 
 type Timestamp = u64;
 
@@ -167,6 +169,7 @@ impl History {
     pub fn ensure_session_meta(&mut self, root: String) {
         if self.meta.is_none() {
             self.meta = Some(SessionMeta {
+                archive: None,
                 title: None,
                 working_dir: Some(root.clone()),
                 root,
@@ -174,6 +177,36 @@ impl History {
                 format_version: SESSION_FORMAT_VERSION,
             });
         }
+    }
+
+    fn first_prompt(&self) -> String {
+        self.messages()
+            .find(|m| m.role == Role::User)
+            .and_then(|m| {
+                m.content.iter().find_map(|block| match block {
+                    ContentBlock::Text { text } if !text.trim().is_empty() => {
+                        Some(text.chars().take(PROMPT_PREVIEW_CHARS).collect())
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn summarized(&self, summary: Message) -> Self {
+        let mut next = Self::new();
+        if let Some(mut meta) = self.meta.clone() {
+            let archive = meta.archive.get_or_insert_with(|| ContextArchive {
+                segments: 0,
+                first_prompt: self.first_prompt(),
+            });
+            archive.segments = archive.segments.saturating_add(1);
+            meta.format_version = SESSION_FORMAT_VERSION;
+            next.meta = Some(meta);
+        }
+        next.push(summary);
+        next.note_committed();
+        next
     }
 
     pub fn session_meta(&self) -> Option<&SessionMeta> {
@@ -229,6 +262,9 @@ impl History {
             .messages
             .iter()
             .rposition(|(m, _)| m.role == Role::User && !is_notice(m))?;
+        if idx == 0 && self.meta.as_ref().is_some_and(|m| m.archive.is_some()) {
+            return None;
+        }
         let removed = Arc::clone(&self.messages[idx].0);
         self.truncate(idx);
         Some(Arc::unwrap_or_clone(removed))
@@ -258,7 +294,7 @@ impl History {
         self.messages.iter().map(|(m, _)| m)
     }
 
-    pub(crate) fn snapshot(&self) -> Arc<[oven_proto::HistoryEntry]> {
+    pub fn snapshot(&self) -> Arc<[oven_proto::HistoryEntry]> {
         self.messages
             .iter()
             .zip(&self.metadata)

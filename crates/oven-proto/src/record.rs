@@ -70,6 +70,14 @@ pub const SESSION_FORMAT_WITHOUT_VERSION: u32 = 1;
 /// Before it, a session file says where it works in no way at all.
 const WORKING_DIR_FORMAT: u32 = 2;
 
+/// Earlier, immutable model contexts belonging to this conversation.
+/// The active file starts with a synthetic summary when this is present.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContextArchive {
+    pub segments: u32,
+    pub first_prompt: String,
+}
+
 /// Where and when a session was created. Written as the first JSONL record so
 /// the workspace root survives a resume.
 ///
@@ -82,6 +90,8 @@ const WORKING_DIR_FORMAT: u32 = 2;
 /// their name and type in every format.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ContextArchive>,
     /// Optional user-supplied display name, independent of the first prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -161,6 +171,7 @@ mod tests {
     #[test]
     fn the_format_version_survives_the_wire() {
         let meta = SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -189,6 +200,7 @@ mod tests {
     #[test]
     fn the_working_dir_survives_the_wire() {
         let meta = SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -202,6 +214,7 @@ mod tests {
     #[test]
     fn a_file_this_build_cannot_read_is_not_readable_by_it() {
         let meta = SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -214,6 +227,7 @@ mod tests {
     #[test]
     fn a_format_below_the_first_is_not_readable_by_this_build() {
         let meta = SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -236,6 +250,7 @@ mod tests {
     #[test]
     fn a_meta_written_in_an_older_format_drops_what_it_does_not_know() {
         let meta = SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,
@@ -252,6 +267,7 @@ mod tests {
     #[test]
     fn a_meta_written_in_its_own_format_keeps_everything() {
         let meta = SessionMeta {
+            archive: None,
             title: None,
             root: "/ws".into(),
             created_at: 1,

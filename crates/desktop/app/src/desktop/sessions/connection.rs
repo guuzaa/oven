@@ -247,6 +247,8 @@ impl Desktop {
         let Some(session) = self.sessions.get_mut(&i) else {
             return;
         };
+        let mut frame = frame;
+        session.archive.attach(&mut frame, &session.frame);
         let sidebar_revision = self.sidebar.revision;
         if self.active == Some(i)
             && (session.frame.levels.session.id != frame.levels.session.id

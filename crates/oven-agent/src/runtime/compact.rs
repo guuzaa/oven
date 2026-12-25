@@ -10,6 +10,7 @@ use oven_llm::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::History;
 use crate::runtime::agent::Agent;
 use oven_proto::AGENT_TARGET;
 use oven_proto::AgentError;
@@ -68,6 +69,18 @@ impl Agent {
         cancel: &CancellationToken,
         extract: bool,
     ) -> Result<(CompactStats, Vec<serde_json::Value>), AgentError> {
+        let (next, stats, candidates) = self.prepare_compaction(cancel, extract).await?;
+        self.commit_compaction(next);
+        Ok((stats, candidates))
+    }
+
+    /// Let a persistent runtime publish the archive and summary together
+    /// before replacing the agent's usable context.
+    pub async fn prepare_compaction(
+        &mut self,
+        cancel: &CancellationToken,
+        extract: bool,
+    ) -> Result<(History, CompactStats, Vec<serde_json::Value>), AgentError> {
         if self.history.is_empty() {
             return Err(AgentError::from(NOTHING_TO_COMPACT));
         }
@@ -99,26 +112,23 @@ impl Agent {
         if summary.trim().is_empty() {
             return Err(AgentError::from(EMPTY_SUMMARY));
         }
-        self.acknowledge_request_notes();
         let usage = response.usage.unwrap_or_default();
-
-        self.reset_discovery();
-        self.history.clear();
-        self.history.push(Message::user_text(format!(
+        let next = self.history.summarized(Message::user_text(format!(
             "{SUMMARY_PREAMBLE}\n\n{summary}"
         )));
-        self.todo_notice = !self.todos().is_empty();
         let stats = CompactStats {
             before_tokens: usage.input_tokens,
             after_tokens: usage.output_tokens,
         };
-        tracing::info!(
-            target: AGENT_TARGET,
-            before_tokens = stats.before_tokens,
-            after_tokens = stats.after_tokens,
-            "history compacted"
-        );
-        Ok((stats, candidates))
+        Ok((next, stats, candidates))
+    }
+
+    pub fn commit_compaction(&mut self, next: History) {
+        self.acknowledge_request_notes();
+        self.reset_discovery();
+        self.history.replace(next);
+        self.todo_notice = !self.todos().is_empty();
+        tracing::info!(target: AGENT_TARGET, "history compacted");
     }
 }
 

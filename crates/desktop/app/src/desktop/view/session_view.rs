@@ -1,3 +1,4 @@
+mod archive;
 use super::*;
 use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
@@ -164,16 +165,24 @@ impl Render for Transcript {
                 return div().into_any_element();
             };
             let listener = transcript.clone();
-            div()
+            let archived =
+                index == 0 && c.frame.levels.session.archive.is_some() && c.saved_id().is_some();
+            let load = archived && !c.archive.attempted;
+            let item = div()
                 .w_full()
                 .when(index == 0, |b| b.pt(px(ui::HEADER)))
+                .when(archived, |b| b.child(archive::navigation(c, &view, style)))
                 .on_scroll(move |event, w, cx| {
                     let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
                 })
                 .child(transcript_item(
                     c, index, &view, style, can_branch, w, width,
                 ))
-                .into_any_element()
+                .into_any_element();
+            if load {
+                archive::load_visible(&view, style, cx);
+            }
+            item
         });
         // Flex layout gives us the space above the composer. Paint to the panel edge,
         // reserving the covered height as scroll padding so the last message clears it.
@@ -488,6 +497,9 @@ fn transcript_item(
             let Some(row) = Activity::block(&c.frame, raw) else {
                 return div().into_any_element();
             };
+            if row.summary {
+                return archive::summary(c, row, raw, index, view, style);
+            }
             if let Some(index) = c.frame.history.deferred_message(raw) {
                 return loading_history(c, index, style);
             }

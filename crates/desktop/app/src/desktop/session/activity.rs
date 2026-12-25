@@ -156,6 +156,10 @@ impl Activity {
         self.turns.clear();
         for page in Page::sequence(rows, &[]) {
             let start = page.start;
+            if rows[start].summary {
+                self.items.push(Item::Block(start));
+                continue;
+            }
             if page.is_input() {
                 self.turns.push(Turn {
                     item: self.items.len(),
@@ -280,6 +284,10 @@ impl Activity {
 
     pub fn len(&self) -> usize {
         self.items.len() + self.live.len()
+    }
+
+    pub(super) fn items_before(&self, raw: usize) -> usize {
+        self.items.partition_point(|item| item.raw() < raw)
     }
 
     pub fn item(&self, position: usize) -> Item {

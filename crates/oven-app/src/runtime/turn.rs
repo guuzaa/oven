@@ -61,6 +61,7 @@ impl Runtime {
                 records.insert(
                     0,
                     oven_proto::Record::SessionMeta(oven_proto::SessionMeta {
+                        archive: None,
                         title: None,
                         root: store.root.clone(),
                         created_at: oven_host::now_ms(),

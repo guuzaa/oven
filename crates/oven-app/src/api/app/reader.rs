@@ -31,6 +31,7 @@ impl App {
             provider.map(ProviderConfig::view).unwrap_or_default(),
             config.configured_providers(),
             SessionState {
+                archive: None,
                 persisted: true,
                 id: Some(session.id().to_owned()),
                 title: crate::session::session_title(&records),
@@ -106,6 +107,7 @@ async fn follow(
         let history = agent.history_snapshot();
         tx.send_modify(|state| {
             state.history = history;
+            state.levels.session.archive = agent.archive().cloned();
             state.levels.session.title = crate::session::session_title(&records);
             state.levels.todos = agent.todos().clone();
             state.levels.last_turn_usage = agent.last_turn_usage();

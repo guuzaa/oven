@@ -223,8 +223,12 @@ catalog! {
     NoteFact:"工作区信息与资料","Workspace details and references","ワークスペース情報と資料","작업 공간 정보 및 자료";
     NoteReview:"保存前请核对来源和内容。摘要最多 120 个字符，正文最多 4,000 个字符","Check the source and text before saving. The text can be up to 4,000 characters.","保存前に出典と本文を確認してください。本文は4,000文字以内です。","저장하기 전에 출처와 본문을 확인하세요. 본문은 4,000자까지 입력할 수 있습니다.";
     CompactNotes:"压缩会话并提取记忆","Summarize and extract notes","セッションを要約してメモを抽出","세션 요약 및 메모 추출";
+    ContextCompacted:"上下文已压缩","Context compacted","コンテキストを圧縮しました","컨텍스트 압축됨";
+    EarlierMessages:"更早的消息","Earlier messages","以前のメッセージ","이전 메시지";
+    NewerMessages:"较新的消息","Newer messages","新しいメッセージ","이후 메시지";
+    ArchiveFailed:"无法读取压缩前的消息","Couldn’t load earlier messages","以前のメッセージを読み込めません","이전 메시지를 불러올 수 없습니다";
     Compacting:"正在压缩上下文...","Compacting context…","コンテキストを圧縮中…","컨텍스트 압축 중…";
-    ConfirmCompact:"使用当前模型生成摘要可能产生费用。原会话会保留，后续对话将使用摘要。已核实的信息可能存入工作区记忆。确定继续？","Summarizing this session with the current model may incur charges. You’ll continue from the summary and keep the original session. Oven may save verified details to workspace memory.","現在のモデルを呼び出すため、料金が発生する場合があります。元のセッションを残し、要約からセッションを続けます。確認済みの事実がワークスペースメモに保存される場合があります。","현재 모델을 호출하므로 비용이 발생할 수 있습니다. 기존 세션은 그대로 두고 요약을 바탕으로 세션을 이어갑니다. 확인된 작업 공간 정보는 작업 공간 메모에 저장될 수 있습니다.";
+    ConfirmCompact:"使用当前模型生成摘要可能产生费用。压缩前的消息可在当前会话中回看，后续对话将使用摘要。已核实的信息可能存入工作区记忆。确定继续？","Summarizing this session with the current model may incur charges. You’ll continue in this session using the summary. Earlier messages remain available to read. Oven may save verified details to workspace memory.","現在のモデルを呼び出すため、料金が発生する場合があります。同じセッションで要約から会話を続けます。過去のメッセージも読み返せます。確認済みの事実がワークスペースメモに保存される場合があります。","현재 모델을 호출하므로 비용이 발생할 수 있습니다. 같은 세션에서 요약을 바탕으로 대화를 이어갑니다. 이전 메시지도 다시 볼 수 있습니다. 확인된 작업 공간 정보는 작업 공간 메모에 저장될 수 있습니다.";
     CodeChanged:"相关代码已改动。请核对这条记忆，更新内容或标记为过期。","The code has changed. Update this note or mark it as outdated.","関連するコードが変わりました。メモを更新するか、古い情報としてマークしてください。","관련 코드가 변경되었습니다. 메모를 수정하거나 오래된 정보로 표시하세요.";
     CodeMatches:"关联文件与记录的版本一致。","Referenced files match the recorded revision.","関連ファイルは記録済みのバージョンと一致します。","관련 파일이 기록된 버전과 일치합니다.";
     CodeUnknown:"无法核对关联版本，请手动检查。","Could not compare the recorded revision. Review it manually.","バージョンを照合できません。手動で確認してください。","버전을 비교할 수 없습니다. 직접 확인하세요.";

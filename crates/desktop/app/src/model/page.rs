@@ -13,9 +13,7 @@ pub struct Page<'a> {
 
 fn adjacent(left: &Arc<Block>, right: &Arc<Block>) -> bool {
     match (&left.kind, &right.kind) {
-        (BlockKind::User, BlockKind::User) => {
-            left.message_index.is_some() && left.message_index == right.message_index
-        }
+        (BlockKind::User, BlockKind::User) => left.same_message(right),
         (BlockKind::User, _) | (_, BlockKind::User) => false,
         _ => true,
     }
@@ -94,11 +92,13 @@ impl<'a> Page<'a> {
 }
 
 impl Block {
+    fn same_message(&self, other: &Self) -> bool {
+        self.message_index.is_some() && self.message_index == other.message_index
+            || self.archive_index.is_some() && self.archive_index == other.archive_index
+    }
+
     pub fn in_answer(&self, last: &Self, is_last: bool) -> bool {
-        is_last
-            || (self.kind == BlockKind::Assistant
-                && self.message_index.is_some()
-                && self.message_index == last.message_index)
+        is_last || (self.kind == BlockKind::Assistant && self.same_message(last))
     }
 }
 

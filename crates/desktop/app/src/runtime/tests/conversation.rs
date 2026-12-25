@@ -40,6 +40,14 @@ fn serve(listener: TcpListener) {
         .unwrap();
         let delta = if posts == 1 {
             json!({"tool_calls":[{"index":0,"id":"q1","type":"function","function":{"name":"answer","arguments":json!({"question":"选择语言","options":[{"label":"中文"}]}).to_string()}}]})
+        } else if posts == 6 {
+            assert!(String::from_utf8_lossy(&body).contains("继续对话"));
+            json!({"content":"压缩摘要"})
+        } else if posts == 7 {
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains("压缩摘要") && body.contains("压缩后追问"));
+            assert!(!body.contains("继续对话"));
+            json!({"content":"同一会话"})
         } else {
             assert!(String::from_utf8_lossy(&body).contains("中文"));
             json!({"content":"已收到"})
@@ -455,7 +463,7 @@ async fn reopen_and_branch(root: PathBuf, id: String) {
     let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
     let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));
-    let reopened = ready.await.unwrap().unwrap();
+    let mut reopened = ready.await.unwrap().unwrap();
     let rows = reopened.frames.borrow().history.blocks.clone();
     assert_eq!(rows.last().unwrap().body, "关闭窗口");
     assert_eq!(rows.last().unwrap().kind, BlockKind::User);
@@ -483,6 +491,7 @@ async fn reopen_and_branch(root: PathBuf, id: String) {
     assert_eq!(history.blocks.last().unwrap().body, "分支回答");
     assert!(!history.blocks.iter().any(|r| r.body == "继续对话"));
     assert!(history.blocks.iter().any(|r| r.body == "中文"));
+    compact_and_continue(&mut reopened, &id).await;
     quit.send(true).unwrap();
     task.await.unwrap();
     branch_task.await.unwrap();
@@ -545,4 +554,45 @@ async fn configure_provider(conn: &mut Connection, url: std::net::SocketAddr) {
         .await
         .unwrap();
     assert_eq!(conn.frames.borrow().error, None);
+}
+
+async fn compact_and_continue(conn: &mut Connection, id: &str) {
+    conn.send
+        .send(Command::Submit {
+            input: Input::Slash {
+                name: "compact".into(),
+                args: String::new(),
+            },
+        })
+        .unwrap();
+    let cursor = {
+        let frame = conn
+            .frames
+            .wait_for(|f| {
+                f.error.is_some() || f.levels.phase.is_idle() && f.levels.session.archive.is_some()
+            })
+            .await
+            .unwrap();
+        assert!(frame.error.is_none(), "{:?}", frame.error);
+        assert_eq!(frame.levels.session.id.as_deref(), Some(id));
+        assert_eq!(frame.levels.session.title.as_deref(), Some("窗口标题"));
+        assert_eq!(frame.history.blocks.len(), 1);
+        assert!(frame.history.blocks[0].summary);
+        session::ArchiveCursor::latest(frame.levels.session.archive.as_ref().unwrap())
+    };
+    let page = session::Session::archive_page(&dirs::sessions_dir().unwrap(), id, cursor).unwrap();
+    assert!(page.messages.iter().any(|r| r.message.text() == "继续对话"));
+    conn.send
+        .send(Command::Submit {
+            input: Input::Chat("压缩后追问".into()),
+        })
+        .unwrap();
+    let frame = conn
+        .frames
+        .wait_for(|f| f.error.is_some() || f.levels.phase.is_idle() && f.history.message_count == 3)
+        .await
+        .unwrap();
+    assert!(frame.error.is_none(), "{:?}", frame.error);
+    assert_eq!(frame.levels.session.id.as_deref(), Some(id));
+    assert_eq!(frame.history.blocks.last().unwrap().body, "同一会话");
 }

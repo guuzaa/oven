@@ -548,6 +548,7 @@ async fn image_collection_requires_a_writer_and_preserves_references() {
     save(session.path(), &mut images).unwrap();
     let records = [
         Record::SessionMeta(SessionMeta {
+            archive: None,
             title: None,
             root: "test".into(),
             working_dir: None,

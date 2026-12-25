@@ -419,10 +419,7 @@ impl Runtime {
         f64::from(context_tokens(&self.agent)) >= threshold * f64::from(window)
     }
 
-    /// Compact the conversation into a summary and start a fresh session
-    /// file holding only the summary. Shared by `/compact` and the
-    /// auto-compaction trigger; failures and cancellation leave the history
-    /// and the session file untouched.
+    /// Both manual and automatic compaction keep the writer and session ID.
     async fn compact_history(&mut self) {
         if self.agent.history().len() == 0 {
             self.emit(AppEventKind::Notification {
@@ -452,32 +449,27 @@ impl Runtime {
         Some(cancel)
     }
 
-    /// Runs a compaction whose cancel token is already installed. On success
-    /// the history has been replaced, so the new session file is written
-    /// even if shutdown arrives in the same moment. A cancel or a shutdown
-    /// before that returns the summary request without touching the session.
+    /// Cancellation is honored through summary generation. Once rotation
+    /// begins, finish publishing the new context even during shutdown.
     async fn drive_compaction(
         &mut self,
         cancel: CancellationToken,
         mode: Compaction,
     ) -> Result<(), Report> {
-        // A failed lock must leave the old history and writer intact.
-        let next = match self
-            .control
-            .drive(Self::prepare_session(self.session.as_deref()))
-            .await
-        {
-            Ok(next) => next,
-            Err(error) => {
+        if let Some(store) = &self.session {
+            if self.persisted_messages != self.agent.history().len()
+                || self.persisted_rev != self.agent.history_revision()
+            {
+                let report = Report::new(
+                    Code::SessionSaveFailed,
+                    "Save pending changes before compacting.",
+                );
                 return self
-                    .finish_compaction(
-                        Err(crate::errors::report(&error, Code::SessionOpenFailed).into()),
-                        Vec::new(),
-                        mode,
-                    )
+                    .finish_compaction(Err(report.into()), Vec::new(), mode)
                     .await;
             }
-        };
+            self.agent.ensure_session_meta(store.root.clone());
+        }
         self.sync_selection();
         let outcome = {
             let extract = self.memory.is_some()
@@ -487,7 +479,7 @@ impl Runtime {
                         .tool_access(oven_proto::ToolPermission::Write),
                     oven_proto::ToolAccess::Allowed
                 );
-            let compact = self.agent.compact_with_memory(&cancel, extract);
+            let compact = self.agent.prepare_compaction(&cancel, extract);
             tokio::pin!(compact);
             loop {
                 tokio::select! {
@@ -502,10 +494,34 @@ impl Runtime {
                 }
             }
         };
-        let (stats, candidates) = match outcome {
+        let (next, stats, candidates) = match outcome {
             Ok(result) => result,
             Err(err) => return self.finish_compaction(Err(err), Vec::new(), mode).await,
         };
+        if let Some(store) = &self.session {
+            let mut records = next.records();
+            if !self.agent.todos().is_empty() {
+                records.push(Record::TodoList {
+                    timestamp: oven_host::now_ms(),
+                    items: self.agent.todos().items.clone(),
+                });
+            }
+            let images = self
+                .agent
+                .history()
+                .flat_map(|m| m.image_refs().cloned())
+                .collect();
+            let result = self.control.drive(store.rotate(records, images)).await;
+            if let Err(error) = result {
+                let report = crate::errors::report(&error, Code::SessionSaveFailed);
+                return self
+                    .finish_compaction(Err(report.into()), Vec::new(), mode)
+                    .await;
+            }
+        }
+        self.agent.commit_compaction(next);
+        self.persisted_rev = self.agent.history_revision();
+        self.persisted_messages = self.agent.history().len();
         let mut saved = Vec::new();
         if let Some(store) = &self.memory {
             let source = self.session.as_deref().map(SessionStore::current_id);
@@ -519,7 +535,6 @@ impl Runtime {
                 }
             }
         }
-        self.switch_session(next);
         self.finish_compaction(Ok(stats), saved, mode).await
     }
 
@@ -531,10 +546,7 @@ impl Runtime {
     ) -> Result<(), Report> {
         let result = match outcome {
             Ok(stats) => {
-                if let Some(store) = &self.session {
-                    self.agent.ensure_session_meta(store.root.clone());
-                }
-                self.persist_compacted().await;
+                self.save_session_plugins().await;
                 self.sync_state();
                 self.emit_history_changed(HistoryChangeReason::Compacted);
                 self.emit(AppEventKind::Compaction(CompactionEvent::Completed {
@@ -591,43 +603,6 @@ impl Runtime {
         result
     }
 
-    /// Write the compacted history (summary message) into the freshly
-    /// switched session file.
-    async fn persist_compacted(&mut self) {
-        self.persisted_rev = self.agent.history_revision();
-        self.persisted_messages = 0;
-        let errors = self
-            .control
-            .drive(async {
-                let mut errors = Vec::new();
-                if let Some(store) = &self.session {
-                    let recs = self.agent.history_records();
-                    let result = store.overwrite(recs).await;
-                    if let Err(error) = finish_history_write(
-                        store,
-                        result,
-                        &mut self.persisted_messages,
-                        self.agent.history().len(),
-                    )
-                    .await
-                    {
-                        errors.push(crate::errors::report(&error, Code::SessionSaveFailed));
-                    }
-                    if !self.agent.todos().is_empty()
-                        && let Err(e) = persist_todo_snapshot(store, self.agent.todos()).await
-                    {
-                        errors.push(crate::errors::report(&e, Code::SessionSaveFailed));
-                    }
-                }
-                errors
-            })
-            .await;
-        self.save_session_plugins().await;
-        for error in errors {
-            self.emit_error(error);
-        }
-    }
-
     fn sync_selection(&mut self) {
         self.agent.set_selection(self.control.selection());
     }
@@ -647,6 +622,7 @@ impl Runtime {
                 .as_deref()
                 .map(SessionStore::state)
                 .unwrap_or_default();
+            state.levels.session.archive = agent.archive().cloned();
         });
         self.shared
             .events
@@ -837,6 +813,9 @@ impl Runtime {
     }
 
     async fn rewind(&mut self) {
+        if self.agent.archive().is_some() && self.agent.history().len() == 1 {
+            return;
+        }
         let _ = self.agent.rewind_last_turn();
         let found = TodoList::from_history(self.agent.history());
         let restored = found.clone().unwrap_or_default();

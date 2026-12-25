@@ -17,6 +17,8 @@ pub enum BlockKind {
 #[derive(Clone)]
 pub struct Block {
     pub kind: BlockKind,
+    pub summary: bool,
+    pub(super) archive_index: Option<usize>,
     pub message_index: Option<usize>,
     pub timestamp_ms: Option<u64>,
     pub model: Option<Arc<str>>,
@@ -110,6 +112,8 @@ impl Block {
     pub fn new(kind: BlockKind, body: impl Into<String>) -> Self {
         Self {
             kind,
+            summary: false,
+            archive_index: None,
             message_index: None,
             timestamp_ms: None,
             model: None,
@@ -279,7 +283,12 @@ impl HistoryCache {
         }
     }
 
-    pub fn project(&mut self, messages: &[HistoryEntry], deferred: &Arc<[usize]>) -> Arc<History> {
+    pub fn project(
+        &mut self,
+        messages: &[HistoryEntry],
+        deferred: &Arc<[usize]>,
+        summarized: bool,
+    ) -> Arc<History> {
         let prefix = self.messages.len();
         let extends = messages.len() >= prefix
             && self.messages.iter().zip(messages).all(|(a, b)| {
@@ -305,6 +314,14 @@ impl HistoryCache {
         history.deferred = deferred.clone();
         history.generation = Arc::default();
         self.unmatched_calls = history.append(messages, start);
+        if start == 0
+            && summarized
+            && let Some(first) = history.blocks.first_mut()
+        {
+            let first = Arc::make_mut(first);
+            first.summary = true;
+            first.message_index = None;
+        }
         history.cache_bytes = history
             .blocks
             .iter()
@@ -324,6 +341,33 @@ impl HistoryCache {
     }
 }
 impl History {
+    pub fn archived(page: &oven_app::session::ArchivedPage) -> Self {
+        let mut history = Arc::unwrap_or_clone(HistoryCache::default().project(
+            &page.messages,
+            &Arc::default(),
+            page.starts_with_summary,
+        ));
+        for row in &mut history.blocks {
+            let row = Arc::make_mut(row);
+            row.archive_index = row.message_index.take();
+        }
+        history
+    }
+
+    pub fn with_archive(&self, archive: &History) -> Arc<Self> {
+        let mut blocks = Vec::with_capacity(archive.blocks.len() + self.blocks.len());
+        blocks.extend_from_slice(&archive.blocks);
+        blocks.extend_from_slice(&self.blocks);
+        Arc::new(Self {
+            blocks,
+            message_count: self.message_count,
+            deferred: self.deferred.clone(),
+            generation: self.generation.clone(),
+            cache_bytes: self.cache_bytes + archive.cache_bytes,
+            files: self.files.clone(),
+        })
+    }
+
     pub fn same_generation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.generation, &other.generation)
     }
@@ -497,7 +541,7 @@ impl HistoryCache {
                 thinking_ms: None,
             })
             .collect::<Vec<_>>();
-        self.project(&entries, &Arc::default())
+        self.project(&entries, &Arc::default(), false)
     }
 }
 
