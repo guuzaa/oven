@@ -64,21 +64,18 @@ jobs:
 
       - name: Lint Windows desktop code and tests
         if: matrix.task == 'clippy'
-        run: cargo clippy --locked -p oven-desktop -p oven-editor -p oven-ui -p oven-icons --all-targets -- -D warnings
+        run: cargo xtask ci desktop-clippy
 
       - name: Test desktop scenarios
         if: matrix.task == 'test'
-        run: cargo test --locked -p oven-desktop -p oven-editor -p oven-ui -p oven-icons
+        run: cargo xtask ci desktop
 
       - name: Compile the native render benchmark without opening a window
         if: matrix.task == 'test' && (inputs.bench || github.event_name == 'workflow_dispatch')
-        run: cargo test --locked -p oven-desktop --bench render --no-run
+        run: cargo xtask ci bench
 
       - name: Verify the packaged application in a temporary workspace
         if: matrix.task == 'test' && inputs.check-package && runner.os != 'Linux'
-        shell: bash
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: |
-          cargo build --release --locked -p oven-cli
-          cargo test --release --locked -p oven-desktop --test window -- --ignored packaged_window
+        run: cargo xtask ci package

@@ -243,8 +243,12 @@ onboarding still need release acceptance.
 
 ## Run locally
 
+`cargo xtask build --desktop` builds just `oven-desktop`. To build both
+clients and launch Desktop from the CLI, run
+
 ```sh
-cargo run --locked -p oven-desktop
+cargo xtask build
+./target/debug/oven desktop
 ```
 
 ### First launch
@@ -831,7 +835,7 @@ Within `app/`, the source is organized by responsibility.
 ## Build and test
 
 ```sh
-cargo test --locked -p oven-desktop -p oven-editor -p oven-ui -p oven-icons
+cargo xtask ci desktop
 cargo test --locked -p oven-desktop scenarios::
 ```
 
@@ -1006,7 +1010,7 @@ On Windows build with MSVC and the Windows SDK shader compiler on PATH.
 Use Inno Setup 6 to produce a per-user installer with a Start menu shortcut.
 
 ```powershell
-cargo build --release --locked -p oven-desktop -p oven-cli
+cargo xtask build --release
 ./crates/desktop/app/package/windows.ps1
 ```
 
@@ -1055,9 +1059,8 @@ separate temporary home and a workspace path containing spaces and Chinese
 characters. On macOS it verifies the signature, launches the bundle through
 Launch Services with a minimal PATH and checks the worker shutdown marker.
 On hosted Windows runners it installs and upgrades the package, launches
-it once and runs the uninstaller. For a local macOS package check, first
-run `cargo build --release --locked -p oven-cli`, then run
-`cargo test --release --locked -p oven-desktop --test window -- --ignored packaged_window`.
+it once and runs the uninstaller. For a local macOS package check,
+run `cargo xtask ci package`.
 
 Distribution signing, notarization,
 clean installation, upgrades, real provider calls and interactive input
@@ -1076,7 +1079,7 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
   capable machine.
 - Ubuntu x64 builds from source need X11 or Wayland and a GPU driver supported by
   GPUI. Install the [build dependencies](../.github/workflows/desktop-smoke.yml),
-  run `cargo build --locked -p oven-desktop -p oven-cli`, then run
+  run `cargo xtask build`, then run
   `target/debug/oven desktop`. Ubuntu 20.04's Mesa 21.2 software renderer
   failed to create a window in our virtual display tests.
 

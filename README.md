@@ -131,14 +131,19 @@ cache data is unavailable and ≥ marks a lower bound.
 ## Build from source
 
 Rustup selects the toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
-From the repository root, build and run the CLI.
+From the repository root, build and run the CLI with its built-in TUI.
 
 ```bash
-cargo build --release --locked -p oven-cli
+cargo xtask build --tui --release
 ./target/release/oven
 ```
 
-For the desktop app, see [Run locally](docs/desktop.md#run-locally).
+For [Desktop](docs/desktop.md#desktop-prerequisites), use `cargo xtask build --desktop`.
+Omit the client flag to build both binaries in one Cargo invocation.
+Builds go to `target/debug` by default. Add `-r` for `target/release`.
+
+Run [CI checks](docs/ci.md#run-locally) with `cargo xtask ci` or select
+[end-to-end scenarios](docs/e2e.md) with `cargo xtask e2e`.
 
 ## License
 

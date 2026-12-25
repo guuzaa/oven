@@ -45,10 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust-ci
-      - run: cargo fmt --all --check
-      - run: cargo test --locked -p xtask
+      - run: cargo xtask ci quick
       - if: needs.plan.outputs.desktop != '[]'
-        run: cargo test --locked -p oven-editor
+        run: cargo xtask ci editor
 
   clippy:
     needs: plan
@@ -59,7 +58,7 @@ jobs:
       - uses: ./.github/actions/rust-ci
         with:
           cache: cli-clippy
-      - run: cargo clippy --locked --all-targets
+      - run: cargo xtask ci clippy
 
   build:
     needs: plan
@@ -79,21 +78,8 @@ jobs:
         with:
           cache: cli-test
 
-      - name: Build on ${{ matrix.os }}
-        run: cargo build --locked
-
-      - name: Smoke test on ${{ matrix.os }}
-        shell: bash
-        run: ./target/debug/oven -h && ./target/debug/oven -V
-
-      - name: Verify embedded JavaScript with a local model
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} crates/desktop/app/package/package_check.py target/debug
-
-      - name: Run offline JavaScript fixtures
-        run: cargo run --locked -p oven-js --example js_test -- examples/js-tests/commands.json examples/js-tests/tools.json examples/js-tests/review.json
-
-      - name: Run tests on ${{ matrix.os }}
-        run: cargo test --locked
+      - name: Build and test CLI, TUI and JavaScript fixtures on ${{ matrix.os }}
+        run: cargo xtask ci tui
 
   desktop:
     needs: plan

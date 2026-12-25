@@ -1,18 +1,14 @@
+use crate::{Clients, cargo};
 use clap::Args;
 use std::{
-    env, io,
-    path::Path,
-    process::{Command, ExitCode, Stdio},
+    io,
+    process::{ExitCode, Stdio},
 };
 
 #[derive(Args)]
 pub struct Options {
-    /// Run only the headless GPUI tests.
-    #[arg(long, conflicts_with = "tui")]
-    desktop: bool,
-    /// Run only the terminal tests.
-    #[arg(long)]
-    tui: bool,
+    #[command(flatten)]
+    clients: Clients,
     /// Case name prefix, e.g. markdown.
     prefix: Option<String>,
 }
@@ -22,10 +18,14 @@ impl Options {
         let targets = [
             (
                 "desktop",
-                !self.tui,
+                !self.clients.tui,
                 ["-p", "oven-desktop", "--bin", "oven-desktop"],
             ),
-            ("tui", !self.desktop, ["-p", "oven-cli", "--test", "e2e"]),
+            (
+                "tui",
+                !self.clients.desktop,
+                ["-p", "oven-cli", "--test", "e2e"],
+            ),
         ];
         let filter = format!("e2e::{}", self.prefix.as_deref().unwrap_or_default());
         let mut result = ExitCode::SUCCESS;
@@ -44,9 +44,7 @@ impl Options {
 }
 
 fn run_tests(target: [&str; 4], filter: &str) -> io::Result<()> {
-    let output = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
-        .args(["test", "--locked"])
+    let output = cargo("test")
         .args(target)
         .args([filter, "--", "--color=never"])
         .stderr(Stdio::inherit())
@@ -84,8 +82,11 @@ mod tests {
     fn client_filters_are_optional_and_mutually_exclusive() {
         assert!(Task::try_parse_from(["xtask", "e2e"]).is_ok());
         let Task::E2e(options) =
-            Task::try_parse_from(["xtask", "e2e", "--desktop", "bold"]).unwrap();
-        assert!(options.desktop && !options.tui);
+            Task::try_parse_from(["xtask", "e2e", "--desktop", "bold"]).unwrap()
+        else {
+            panic!("expected e2e");
+        };
+        assert!(options.clients.desktop && !options.clients.tui);
         assert_eq!(options.prefix.as_deref(), Some("bold"));
         assert!(Task::try_parse_from(["xtask", "e2e", "--desktop", "--tui"]).is_err());
     }

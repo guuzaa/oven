@@ -24,6 +24,32 @@ The default workspace includes `oven-llm`. Running its tests separately
 from desktop smoke avoids changing the dependency features between the
 desktop tests and the render benchmark.
 
+## Run locally
+
+Run `cargo xtask ci` for the Rust checks on this host. It runs the checks
+below in order and stops at the first failure. You can also pass one or
+more names, for example `cargo xtask ci desktop bench`.
+
+| Check | What it runs |
+| --- | --- |
+| `quick` | Workspace formatting and xtask unit tests |
+| `editor` | Standalone editor tests |
+| `clippy` | Clippy on all targets of the default workspace members |
+| `tui` | Default workspace build, CLI help and version, local model and offline JavaScript fixtures, then default workspace tests |
+| `desktop-clippy` | Desktop Clippy with warnings denied, included by default on Windows only |
+| `desktop` | Desktop, editor, UI and icon tests |
+| `bench` | Compile the render benchmark without opening a window |
+
+The TUI checks need Python 3, loopback TCP and a PTY. Install the
+[Desktop prerequisites](desktop.md#desktop-prerequisites) for Desktop checks.
+Use `cargo xtask ci quick clippy tui` on a terminal-only machine.
+The [package check](desktop.md#build-and-test) launches the packaged app
+and runs only when requested with `cargo xtask ci package` on macOS or a
+disposable GitHub-hosted Windows runner.
+
+GitHub Actions selects these same checks for each job, sets up the build
+environment and runs the [planner tests](#check-routing-locally) separately.
+
 ## Client end-to-end tests
 
 The CLI and Desktop jobs run the [shared Rust scenarios](e2e.md) through
