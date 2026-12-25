@@ -1206,3 +1206,87 @@ fn trace_picker_is_an_overlay_and_preserves_the_current_run(cx: &mut TestAppCont
         ui.session(|c, _, _| assert!(c.trace.picker.is_none()));
     }
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn diff_layout_aligns_wrapped_rows_and_preserves_patch_copy(cx: &mut TestAppContext) {
+    use crate::{desktop::commands::ThemeChoice, model::diff::Diff};
+    use runtime::preferences::Appearance;
+    let mut ui = Ui::new(cx);
+    let long = "the original value ".repeat(5);
+    let patch = format!(
+        "diff --git a/demo.rs b/demo.rs\nindex 123..456 100644\n--- a/demo.rs\n+++ b/demo.rs\n@@ -10,2 +10,3 @@\n-{long}\n+新值\n+extra\n tail\n"
+    );
+    ui.session(|c, _, cx| {
+        cx.set_reduce_motion(true);
+        c.dock.select(Some(Tool::Patch));
+        c.patch.loaded(Ok(Diff::git(patch.clone())), false);
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.dispatch_action(ThemeChoice(appearance));
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            let panel = ui.cx.debug_bounds("workbench").unwrap();
+            for id in ["diff-inline", "diff-split", "copy-patch"] {
+                assert!(ui.cx.debug_bounds(id).unwrap().is_contained_within(&panel));
+            }
+            let inline = ui.cx.debug_bounds("text-0-2-0").unwrap();
+            assert!(ui.cx.debug_bounds("text-0-3-0").unwrap().top() >= inline.bottom());
+            click(&mut ui, "diff-split");
+            let left = ui.cx.debug_bounds("text-0-2-0").unwrap();
+            let right = ui.cx.debug_bounds("text-0-2-1").unwrap();
+            assert_eq!(left.top(), right.top());
+            assert!(left.right() < right.left() && right.right() <= panel.right());
+            assert!(left.size.height > right.size.height, "{left:?} {right:?}");
+            assert!(ui.cx.debug_bounds("text-0-3-0").is_none());
+            assert!(ui.cx.debug_bounds("text-0-3-1").unwrap().top() >= left.bottom());
+            assert_eq!(
+                ui.cx.debug_bounds("text-0-4-0").unwrap().top(),
+                ui.cx.debug_bounds("text-0-4-1").unwrap().top()
+            );
+            click(&mut ui, "copy-patch");
+            assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), patch);
+            click(&mut ui, "diff-inline");
+            assert!(ui.cx.debug_bounds("text-0-2-1").is_none());
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn diff_layout_is_shared_by_changes_and_git_in_one_session(cx: &mut TestAppContext) {
+    use crate::model::{FileChange, diff::Diff};
+    let mut ui = Ui::new(cx);
+    ui.session(|c, _, cx| {
+        cx.set_reduce_motion(true);
+        let mut frame = c.frame.clone();
+        let mut file = FileChange {
+            path: "main.rs".into(),
+            ..Default::default()
+        };
+        file.append("- old\n+ new", false);
+        file.append("failed", true);
+        Arc::make_mut(&mut frame.history).files = Arc::new(vec![file]);
+        c.update(frame, cx);
+        c.files.toggle("main.rs", &c.frame.history.files);
+        c.dock.select(Some(Tool::Changes));
+        c.patch
+            .loaded(Ok(Diff::git("-old\n+new\n".repeat(48))), false);
+    });
+    click(&mut ui, "diff-split");
+    assert!(ui.cx.debug_bounds("text-1-0-1").is_some());
+    assert!(ui.cx.debug_bounds("text-2-0-1").is_none());
+    click(&mut ui, "text-1-0-1");
+    ui.cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("new")
+    );
+    ui.session(|c, _, _| {
+        assert_eq!(c.patch.list.item_count(), 1);
+        c.dock.select(Some(Tool::Patch));
+    });
+    assert!(ui.cx.debug_bounds("text-0-0-1").is_some());
+    click(&mut ui, "diff-inline");
+    ui.session(|c, _, _| assert_eq!(c.patch.list.item_count(), 2));
+}

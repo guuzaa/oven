@@ -1,12 +1,13 @@
-use crate::desktop::{Desktop, LocalSessionId, Panel, Reading, runtime};
+use crate::desktop::{Desktop, LocalSessionId, Panel, Reading, Session, runtime};
 use crate::i18n::{Caption, Key, error::describe};
+use crate::model::diff::Diff;
 use gpui::{Context, ListAlignment, ListState, px};
 
 pub(in crate::desktop) struct Patch {
     pub list: ListState,
     pub reading: Reading,
     request: std::rc::Rc<()>,
-    pub result: Option<Result<Vec<String>, Caption>>,
+    pub result: Option<Result<Diff, Caption>>,
 }
 impl Default for Patch {
     fn default() -> Self {
@@ -20,11 +21,35 @@ impl Default for Patch {
 }
 
 impl Patch {
-    pub(in crate::desktop) fn loaded(&mut self, result: anyhow::Result<Vec<String>>) {
-        if let Ok(chunks) = &result {
-            self.list.reset(chunks.len());
+    pub(in crate::desktop) fn loaded(&mut self, result: anyhow::Result<Diff>, split: bool) {
+        if let Ok(diff) = &result {
+            self.list.reset(diff.pages(split));
         }
         self.result = Some(result.map_err(|e| describe(Key::PatchFailed, e)));
+    }
+}
+
+impl Session {
+    pub(in crate::desktop) fn set_diff_split(&mut self, split: bool) {
+        if self.files.split == split {
+            return;
+        }
+        self.changes.clear_selection();
+        self.patch.reading.clear_selection();
+        self.files.set_split(split, &self.frame.history.files);
+        if let Some(Ok(diff)) = &self.patch.result {
+            let list = &self.patch.list;
+            let mut top = list.logical_scroll_top();
+            let page = diff.corresponding_page(top.item_ix, split);
+            let count = diff.pages(split);
+            if count != list.item_count() {
+                list.reset(count);
+                top.item_ix = page;
+                list.scroll_to(top);
+            } else {
+                list.remeasure();
+            }
+        }
     }
 }
 
@@ -54,7 +79,7 @@ impl Desktop {
             else {
                 return;
             };
-            c.patch.loaded(result);
+            c.patch.loaded(result, c.files.split);
         });
     }
 }

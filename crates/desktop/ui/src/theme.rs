@@ -93,6 +93,15 @@ impl Theme {
         self
     }
 
+    pub fn diff_emphasis(self, added: bool) -> u32 {
+        match (self.dark, added) {
+            (true, true) => 0x275238,
+            (true, false) => 0x6a3036,
+            (false, true) => 0xb7ebca,
+            (false, false) => 0xfac5ca,
+        }
+    }
+
     pub fn quote_marker(self) -> u32 {
         if self.dark { 0x244b76 } else { 0xbadfff }
     }
@@ -353,7 +362,15 @@ mod tests {
     fn syntax_stays_readable_in_code_bubbles_and_selections() {
         for t in themes() {
             for kind in TokenKind::all_semantic() {
-                for bg in [t.faint, t.bubble, t.highlight] {
+                for bg in [
+                    t.faint,
+                    t.bubble,
+                    t.highlight,
+                    t.added,
+                    t.removed,
+                    t.diff_emphasis(false),
+                    t.diff_emphasis(true),
+                ] {
                     check(t.syntax_color(kind).unwrap_or(t.ink), bg);
                 }
             }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::diff::Diff;
 
 #[cfg(debug_assertions)]
 #[gpui::test]
@@ -550,7 +551,9 @@ fn copying_selected_patch_text_clears_the_workbench_selection(cx: &mut TestAppCo
     ui.session(|session, _, cx| {
         cx.set_reduce_motion(true);
         session.dock.select(Some(crate::desktop::Tool::Patch));
-        session.patch.loaded(Ok(vec![format!("{diff}\n")]));
+        session
+            .patch
+            .loaded(Ok(Diff::git(format!("{diff}\n"))), false);
     });
     let text = ui.cx.debug_bounds("text-0-0-0").unwrap();
     ui.cx
@@ -598,9 +601,10 @@ fn file_patch_and_workbench_trace_tabs(cx: &mut TestAppContext) {
         session.files.state.bounds_for_item(2).unwrap();
         assert_eq!(session.files.state.item_count(), 4);
         session.dock.select(Some(Tool::Patch));
-        session
-            .patch
-            .loaded(Ok(vec!["- 原内容\n+ 新内容\n".repeat(24); 120]));
+        session.patch.loaded(
+            Ok(Diff::git("- 原内容\n+ 新内容\n".repeat(24 * 120))),
+            false,
+        );
     });
     ui.step(|desktop, _, _| {
         let active = desktop.active.unwrap();

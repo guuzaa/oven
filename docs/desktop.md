@@ -691,7 +691,9 @@ file editor, **Copy edits** copies your unsaved text.
 Expand a file to read numbered attempts and failure messages in order, in
 chunks of up to 48 lines. Only successful edits contribute to the line
 counts and the copied diff. Files with only failed attempts have no copy
-button. Full writes show the
+button. Unchanged lines in a replacement appear once as context in the
+inline view and align across both columns in the side-by-side view.
+These lines do not count as additions or removals. Full writes show the
 supplied contents as additions. Counts include every edit to the same line.
 Choose **Changes → Git diff** for a separate snapshot of tracked changes
 under the workspace directory relative to HEAD. This includes staged and
@@ -699,6 +701,15 @@ unstaged work, shell commands and edits made outside Oven. Untracked files
 are excluded. Git and an initial commit are required. Use **Reload** to
 refresh and **Copy** for the entire patch. Git represents binary changes
 with a notice. Non-UTF-8 text is displayed with replacement characters.
+
+Use the **Inline** and **Side by side** buttons in either toolbar. The
+choice applies to both views in the current session. Inline shows removals
+above additions. Side by side puts the old text on the left and new text
+on the right. Wrapped lines scroll together. Stripes mark spaces with no
+matching text, and stronger shading marks changed words. Git line numbers
+refer to the file. Session line numbers start at one for each edit snippet.
+The Git **Copy** button preserves the original patch in both layouts.
+
 Interrupted streaming text stays visible until you quit Desktop. Only
 completed steps and the prompt are restored from the session file.
 Older sessions without working directory metadata remain available via CLI.

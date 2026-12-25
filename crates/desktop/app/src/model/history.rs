@@ -1,3 +1,4 @@
+use super::diff::unified_edit;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
 use oven_llm::{ContentBlock, ImageSource, Role, ToolUse};
@@ -153,11 +154,12 @@ impl FileChange {
             self.edits += 1;
         }
         let attempt = self.edits + self.failures;
-        let mut lines = text.lines().peekable();
+        let edit = (!failed).then(|| unified_edit(text));
+        let mut lines = edit.as_deref().unwrap_or(text).lines().peekable();
         let mut first = true;
         loop {
             let mut chunk = String::new();
-            for (i, line) in lines.by_ref().take(48).enumerate() {
+            for (i, line) in lines.by_ref().take(super::diff::PAGE_LINES).enumerate() {
                 if !failed {
                     self.added += usize::from(line.starts_with('+'));
                     self.removed += usize::from(line.starts_with('-'));

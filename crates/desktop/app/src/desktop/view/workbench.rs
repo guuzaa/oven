@@ -238,15 +238,17 @@ impl Desktop {
                 .flex_1()
                 .child(
                     bar()
-                        .px_3()
-                        .py_2()
+                        .px_2()
+                        .gap_1()
+                        .py_1()
                         .child(t.muted(format!(
                             "{} · {}",
                             self.t(Key::Changes),
                             c.frame.history.files.len()
                         )))
                         .child(div().flex_1())
-                        .child(self.patch_button(self.t(Key::GitDiff), cx)),
+                        .child(self.diff_layout(c, cx))
+                        .child(self.patch_button(self.t(Key::GitDiff), cx).px_2()),
                 )
                 .child(self.transcript_view(c, true, cx))
                 .into_any_element(),

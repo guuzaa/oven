@@ -124,6 +124,26 @@ impl Desktop {
         true
     }
 
+    fn begin_reading(
+        &mut self,
+        panel: Panel,
+        index: BlockId,
+        body: SharedString,
+        range: Range<usize>,
+        clicks: usize,
+    ) {
+        let passage = self
+            .active_session()
+            .and_then(|c| c.diff_passage(panel, index));
+        let reading = self.reading_mut();
+        reading.begin(index, body, range, clicks);
+        if let Some(passage) = passage
+            && let Some(selection) = &mut reading.selection
+        {
+            selection.expand(passage);
+        }
+    }
+
     fn extend_reading(
         &mut self,
         panel: Panel,
@@ -677,7 +697,7 @@ impl Reading {
                     if !e.modifiers.shift
                         || !app.extend_reading(style.panel, index, &body, range.clone(), true)
                     {
-                        app.reading_mut().begin(index, body.clone(), range, clicks);
+                        app.begin_reading(style.panel, index, body.clone(), range, clicks);
                     }
                     cx.stop_propagation();
                     cx.notify();

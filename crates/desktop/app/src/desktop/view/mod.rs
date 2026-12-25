@@ -338,6 +338,7 @@ impl Desktop {
                         .py_3()
                         .child(heading(self.t(Key::Changes)))
                         .child(div().flex_1())
+                        .child(self.diff_layout(session, cx))
                         .child(self.patch_button(self.t(Key::GitDiff), cx)),
                 )
                 .child(self.messages(session, cx)),

@@ -1,5 +1,6 @@
 //! Snapshot tracked changes on demand, independent of the session's tool history.
 use crate::i18n::{Key, error::Localized};
+use crate::model::diff::Diff;
 use std::{path::Path, time::Duration};
 
 /// A detached HEAD or a non-repository has no branch badge.
@@ -54,7 +55,7 @@ async fn failure_key(root: &Path) -> Key {
     }
 }
 
-pub async fn load(root: &Path) -> anyhow::Result<Vec<String>> {
+pub async fn load(root: &Path) -> anyhow::Result<Diff> {
     let mut git = tokio::process::Command::new("git");
     #[cfg(windows)]
     git.creation_flags(0x08000000); // CREATE_NO_WINDOW
@@ -92,22 +93,9 @@ pub async fn load(root: &Path) -> anyhow::Result<Vec<String>> {
                 .context(Localized(key)),
         );
     }
-    // Keep line endings so copying a patch preserves the final newline.
-    let mut chunks = Vec::new();
-    let mut chunk = String::new();
-    for (i, line) in String::from_utf8_lossy(&output.stdout)
-        .split_inclusive('\n')
-        .enumerate()
-    {
-        if i > 0 && i % 48 == 0 {
-            chunks.push(std::mem::take(&mut chunk));
-        }
-        chunk.push_str(line);
-    }
-    if !chunk.is_empty() {
-        chunks.push(chunk)
-    }
-    Ok(chunks)
+    Ok(Diff::git(
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    ))
 }
 
 #[tokio::test]
@@ -155,14 +143,14 @@ async fn tracked_diff_includes_index_and_worktree_but_stays_inside_project() {
         "-qm",
         "base",
     ]);
-    assert!(load(&project).await.unwrap().is_empty());
+    assert!(load(&project).await.unwrap().raw.is_empty());
     fs::write(project.join("new.txt"), "staged\n").unwrap();
     git(&["add", "."]);
     fs::write(&file, "after\n".repeat(100)).unwrap();
     fs::write(root.join("outside"), "unrelated\n").unwrap();
-    let chunks = load(&project).await.unwrap();
-    assert!(chunks.len() >= 3);
-    let patch = chunks.concat();
+    let diff = load(&project).await.unwrap();
+    assert!(diff.pages(false) >= 3);
+    let patch = diff.raw;
     assert!(patch.contains("-before\n") && patch.contains("+staged\n"));
     assert_eq!(patch.matches("+after\n").count(), 100);
     assert!(!patch.contains("unrelated"));

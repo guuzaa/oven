@@ -5,6 +5,7 @@ use super::{
 use super::{branch_arrow, hover::HoverGroup, menu_arrow};
 use crate::{desktop::session::activity::RenderSlice, ui};
 mod answers;
+mod comparison;
 mod files;
 mod media;
 use super::glass;

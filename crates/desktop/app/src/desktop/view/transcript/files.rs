@@ -1,8 +1,10 @@
 use super::*;
-use crate::model::FileChange;
+use crate::model::{FileChange, diff::Diff};
 pub struct FileList {
     pub state: ListState,
+    pub split: bool,
     expanded: HashSet<String>,
+    attempts: HashMap<(usize, usize), (usize, Diff)>,
     // One header followed by a variable number of virtualized diff chunks.
     items: Vec<(usize, Option<usize>)>,
 }
@@ -11,6 +13,8 @@ impl FileList {
     pub fn new(files: &[FileChange]) -> Self {
         let mut list = Self {
             state: ListState::new(0, ListAlignment::Top, px(200.)),
+            split: false,
+            attempts: HashMap::new(),
             expanded: HashSet::new(),
             items: vec![],
         };
@@ -40,12 +44,46 @@ impl FileList {
         }
     }
 
+    pub fn set_split(&mut self, split: bool, files: &[FileChange]) {
+        self.split = split;
+        self.rebuild(files);
+        self.state.remeasure();
+    }
+
     pub fn refresh(&mut self, files: &[FileChange]) {
+        self.attempts.clear();
+        self.rebuild(files);
+    }
+
+    fn rebuild(&mut self, files: &[FileChange]) {
         let mut next = vec![];
         for (i, file) in files.iter().enumerate() {
             next.push((i, None));
-            if self.expanded.contains(&file.path) {
-                next.extend((0..file.chunks.len()).map(|j| (i, Some(j))));
+            if !self.expanded.contains(&file.path) {
+                continue;
+            }
+            let mut start = 0;
+            for chunks in file.chunks.chunk_by(|a, b| a.attempt == b.attempt) {
+                let first = &chunks[0];
+                let build = || {
+                    let text = chunks
+                        .iter()
+                        .map(|c| c.body.as_ref())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (start, Diff::edit(text, &file.path))
+                };
+                let count = if first.failed || first.body.is_empty() {
+                    chunks.len()
+                } else {
+                    let (_, diff) = self
+                        .attempts
+                        .entry((i, first.attempt))
+                        .or_insert_with(build);
+                    diff.pages(self.split)
+                };
+                next.extend((start..start + count).map(|j| (i, Some(j))));
+                start += chunks.len();
             }
         }
         let prefix = self
@@ -61,6 +99,15 @@ impl FileList {
         self.items = next;
     }
 
+    pub(super) fn comparison(&self, index: usize, files: &[FileChange]) -> Option<(&Diff, usize)> {
+        let &(file, Some(chunk)) = self.items.get(index)? else {
+            return None;
+        };
+        let attempt = files[file].chunks[chunk].attempt;
+        let (start, diff) = self.attempts.get(&(file, attempt))?;
+        Some((diff, chunk - start))
+    }
+
     pub(in crate::desktop::view) fn render(
         &self,
         index: usize,
@@ -74,31 +121,34 @@ impl FileList {
         let file = &files[i];
         if let Some(j) = part {
             let chunk = &file.chunks[j];
-            let mut block = column().w_full().px_3();
-            if chunk.first {
+            let mut block = column().w_full();
+            if chunk.first && self.split && !chunk.failed {
+                block = block.child(comparison::headings(style, Some(chunk.attempt)));
+            } else if chunk.first {
                 let label = if chunk.failed { Key::Failed } else { Key::Edit };
                 block = block.child(
                     t.muted(format!("#{} · {}", chunk.attempt, lang.get(label)))
                         .text_color(rgb(if chunk.failed { t.bad } else { t.muted }))
+                        .px_3()
                         .py_1(),
                 );
             }
             if chunk.body.is_empty() {
                 return block
-                    .child(t.muted(lang.get(Key::NoDetail)))
+                    .child(t.muted(lang.get(Key::NoDetail)).px_3())
                     .into_any_element();
             }
-            let highlights = if chunk.failed {
-                vec![]
-            } else {
-                diff(&chunk.body, t)
-            };
+            if let Some((diff, page)) = self.comparison(index, files) {
+                return block
+                    .child(reading.comparison(index, (diff, page), self.split, style, view))
+                    .into_any_element();
+            }
             return reading.text(
                 (index, 0, 0),
                 chunk.body.to_string(),
-                highlights,
+                vec![],
                 (style, true),
-                block,
+                block.px_3(),
                 view,
             );
         }

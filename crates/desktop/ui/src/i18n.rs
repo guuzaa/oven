@@ -586,6 +586,10 @@ catalog! {
     TraceRejected:"已拒绝","Rejected","拒否済み","거부됨";
     TracePending:"还没有步骤执行完毕","No steps completed yet","完了したステップはありません","아직 완료된 단계가 없습니다";
     GitDiff:"Git 差异","Git diff","Git 差分","Git 차이";
+    DiffInline:"行内对比","Inline","インライン","인라인";
+    DiffBefore:"修改前","Before","変更前","변경 전";
+    DiffAfter:"修改后","After","変更後","변경 후";
+    DiffSplit:"左右对比","Side by side","左右に並べて比較","나란히 보기";
     GitScope:"这里显示工作区中所有已跟踪文件相对 HEAD 的改动，也包括这次会话之外的修改。","Shows tracked files that differ from HEAD, including changes made outside this session.","ワークスペース内で Git が追跡しているファイルと HEAD との差分です。このセッション以外での変更も含みます。","작업 공간에서 Git이 추적하는 파일을 HEAD와 비교합니다. 이 세션 밖에서 수정한 내용도 포함됩니다.";
     GitLoading:"正在读取 Git 差异...","Reading Git diff…","Git 差分を読み込み中…","Git 차이 불러오는 중…";
     Changes:"文件变更","Changes","ファイルの変更","파일 변경 사항";
@@ -764,6 +768,16 @@ impl Locale {
             Self::Ko => format!("{n}{ko}"),
         }
     }
+    pub fn hidden_lines(self, n: u32) -> String {
+        match self {
+            Self::Zh => format!("已省略 {n} 行"),
+            Self::En if n == 1 => "1 hidden line".into(),
+            Self::En => format!("{n} hidden lines"),
+            Self::Ja => format!("{n} 行を省略"),
+            Self::Ko => format!("{n}줄 생략됨"),
+        }
+    }
+
     pub fn edits(self, n: usize) -> String {
         match self {
             Self::Zh => format!("{n} 次修改"),

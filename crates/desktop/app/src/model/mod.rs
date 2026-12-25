@@ -1,4 +1,5 @@
 //! GPUI-independent projection of history and live events.
+pub mod diff;
 mod history;
 mod live;
 mod page;
