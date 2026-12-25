@@ -634,12 +634,18 @@ fn retry_open_and_copy_unsaved_edits_after_a_disk_conflict(cx: &mut TestAppConte
                     "{action}"
                 );
             }
+            click(&mut ui, "view-details");
+            let backdrop = ui.cx.debug_bounds("text-preview").unwrap();
+            let body = ui.cx.debug_bounds("preview-body").unwrap();
+            assert!((body.center().x - backdrop.center().x).abs() <= px(1.));
+            assert!((body.center().y - backdrop.center().y).abs() <= px(1.));
+            ui.step(|s, _, _| {
+                assert_eq!(s.text_preview.as_ref().unwrap().text.as_ref(), diagnostic)
+            });
+            ui.cx.simulate_keystrokes("escape");
+            assert!(ui.cx.debug_bounds("text-preview").is_none());
         }
     }
-    click(&mut ui, "view-details");
-    ui.step(|s, _, _| assert_eq!(s.text_preview.as_ref().unwrap().text.as_ref(), diagnostic));
-    ui.cx.simulate_keystrokes("escape");
-    assert!(ui.cx.debug_bounds("text-preview").is_none());
     click(&mut ui, "copy-details");
     assert_eq!(
         ui.cx.read_from_clipboard().unwrap().text(),

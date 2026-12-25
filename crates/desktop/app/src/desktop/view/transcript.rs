@@ -10,6 +10,7 @@ mod media;
 use super::glass;
 mod passage;
 mod selection;
+mod stream;
 mod syntax;
 mod user;
 pub use files::FileList;
@@ -285,12 +286,16 @@ impl Reading {
         id: BlockId,
         language: String,
         mut code: markdown::RichText,
+        folded: bool,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
     ) -> Div {
         let TranscriptContext { theme: t, lang, .. } = style;
         let (index, _, part) = id;
         let source = code.text.clone();
+        if folded {
+            answers::clip_preview(&mut code);
+        }
         let copy_view = view.clone();
         // Keep the final newline for copying without laying out an extra line.
         if code.text.ends_with('\n') {
@@ -356,7 +361,7 @@ impl Reading {
                 .text_size(px(t.session_size))
                 .line_height(px(t.session_size + 10.));
             let id = (index, slice.start, part);
-            let block = match block {
+            let mut block = match block {
                 RenderBlock::Text(text) => text,
                 RenderBlock::Heading(level, text) => {
                     use pulldown_cmark::HeadingLevel::*;
@@ -381,14 +386,17 @@ impl Reading {
                 }
                 RenderBlock::Code(language, text) => {
                     elements.push(
-                        self.code_block(id, language, text, style, view.clone())
+                        self.code_block(id, language, text, folded, style, view.clone())
                             .into_any_element(),
                     );
                     part += 1;
                     continue;
                 }
-                RenderBlock::Table(table) => {
+                RenderBlock::Table(mut table) => {
                     let count = table.rows.len() * table.columns.len();
+                    if folded {
+                        table.rows.truncate(answers::PREVIEW_LINES);
+                    }
                     elements.push(
                         self.table(id, slice, table, style, view.clone())
                             .into_any_element(),
@@ -398,10 +406,11 @@ impl Reading {
                 }
             };
             if folded {
+                answers::clip_preview(&mut block);
                 container = container
                     .flex_shrink_0()
                     .line_height(px(t.session_size + 10.))
-                    .line_clamp(3);
+                    .line_clamp(answers::PREVIEW_LINES);
             }
             elements.push(
                 self.selectable(id, block, (style, false), container, view.clone())
@@ -436,14 +445,18 @@ impl Reading {
                 });
             message = message.child(header);
         }
-        message = message.children(self.answer_blocks(
-            index,
-            slice,
-            markdown(&slice.source(&row.body), t),
-            style,
-            view,
-            false,
-        ));
+        let mut blocks = markdown(&slice.source(&row.body), t);
+        if row.running
+            && last
+            && let Some(
+                RenderBlock::Text(text)
+                | RenderBlock::Heading(_, text)
+                | RenderBlock::Code(_, text),
+            ) = blocks.last_mut()
+        {
+            text.streaming = true;
+        }
+        message = message.children(self.answer_blocks(index, slice, blocks, style, view, false));
         if let BlockKind::Question(options) = &row.kind {
             for option in options {
                 message = message.child(

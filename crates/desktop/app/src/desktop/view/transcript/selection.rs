@@ -567,6 +567,7 @@ impl Reading {
             text,
             mut styles,
             files,
+            streaming,
         } = text;
         let body = SharedString::from(text);
         if !files.is_empty() {
@@ -601,13 +602,27 @@ impl Reading {
         {
             styles = selection_styles(styles, range, t);
         }
-        let styled = StyledText::new(body.clone()).with_highlights(styles);
+        let styled = StyledText::new(body.clone());
         let layout = styled.layout().clone();
         let block = file_links(block, files, index, body.len(), style, &layout, &view);
         let block = if let Some((_, start)) = self.reveal.filter(|(id, _)| *id == index) {
             reveal_after_layout(block, index, start, style, layout.clone(), view.clone())
         } else {
             block
+        };
+        let content = if style.panel != Panel::Session {
+            styled.with_highlights(styles).into_any_element()
+        } else if streaming {
+            super::stream::LiveText {
+                part: index.2,
+                body: body.clone(),
+                text: super::glass::Text(styled, self.glass.clone()),
+                styles,
+            }
+            .into_any_element()
+        } else {
+            super::glass::Text(styled.with_highlights(styles), self.glass.clone())
+                .into_any_element()
         };
         let context_layout = layout.clone();
         let context_view = view.clone();
@@ -691,11 +706,7 @@ impl Reading {
                     }
                 });
             })
-            .child(if style.panel == Panel::Session {
-                super::glass::Text(styled, self.glass.clone()).into_any_element()
-            } else {
-                styled.into_any_element()
-            })
+            .child(content)
     }
 }
 

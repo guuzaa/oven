@@ -45,6 +45,57 @@ fn page_boundaries_survive_streaming_folding_and_replay(cx: &mut TestAppContext)
     });
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn activity_bridges_submission_and_first_delta(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks =
+            vec![Arc::new(Block::new(BlockKind::User, "Hi"))];
+        frame.awaiting_turn = true;
+        session.update(frame, cx);
+    });
+    let waiting = ui.cx.debug_bounds("waiting-for-reply").unwrap();
+    assert!(waiting.top() >= ui.cx.debug_bounds("user-bubble-0").unwrap().bottom());
+    assert!(waiting.bottom() < ui.cx.debug_bounds("composer").unwrap().top());
+    assert!(ui.cx.debug_bounds("process-shimmer").is_some());
+    assert!(ui.cx.debug_bounds("process-cycle").is_some());
+    for phase in [
+        AppPhase::Preparing,
+        AppPhase::Running {
+            turn_id: TurnId::next(),
+        },
+    ] {
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
+            frame.levels.phase = phase;
+            frame.awaiting_turn = false;
+            session.update(frame, cx);
+        });
+        assert_eq!(ui.cx.debug_bounds("waiting-for-reply"), Some(waiting));
+    }
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        let mut reply = Block::new(BlockKind::Assistant, "你👩‍💻好");
+        reply.running = true;
+        frame.live.push(Arc::new(reply));
+        session.update(frame, cx);
+    });
+    assert!(ui.cx.debug_bounds("waiting-for-reply").is_none());
+    assert!(ui.cx.debug_bounds("text-1-0-0").is_some());
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        frame.live.clear();
+        session.update(frame.clone(), cx);
+        assert_eq!(session.list.item_count(), 2);
+        frame.levels.phase = AppPhase::Idle;
+        session.update(frame, cx);
+        assert_eq!(session.list.item_count(), 1);
+    });
+    assert!(ui.cx.debug_bounds("waiting-for-reply").is_none());
+}
+
 fn start_streaming(session: &mut Session, cx: &mut Context<Desktop>) {
     let mut frame = session.frame.clone();
     frame.levels.phase = AppPhase::Running {
@@ -1067,7 +1118,9 @@ fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContex
             projection.reconcile(&state);
             if !fast {
                 session.update(projection.snapshot(), cx);
-                assert_eq!(session.list.item_count(), 1);
+                assert_eq!(session.frame.history.blocks.len(), 1);
+                assert_eq!(session.list.item_count(), 2);
+                assert_eq!(session.activity.item(1), Item::Waiting);
                 session
                     .composer
                     .draft

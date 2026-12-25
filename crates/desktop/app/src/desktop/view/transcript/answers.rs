@@ -1,7 +1,47 @@
 use super::*;
 use crate::i18n::error::describe;
 use crate::{Desktop, model::Page};
-use std::io::Write;
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+use tempfile::NamedTempFile;
+
+pub(super) const PREVIEW_LINES: usize = 3;
+const PREVIEW_BYTES: usize = 4096;
+
+pub(super) fn clip_preview(text: &mut markdown::RichText) {
+    // Clip after parsing so emphasis and links across the cut retain their styles.
+    let prefix = &text.text[..text.text.floor_char_boundary(PREVIEW_BYTES)];
+    let end = prefix
+        .match_indices('\n')
+        .nth(PREVIEW_LINES - 1)
+        .map_or(prefix.len(), |(i, _)| i);
+    text.text.truncate(end);
+    text.styles.retain_mut(|(range, _)| {
+        range.end = range.end.min(end);
+        range.start < range.end
+    });
+    text.files.retain(|(range, _)| range.end <= end);
+}
+
+fn save_answer(path: &Path, source: &str) -> io::Result<()> {
+    let permissions = match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() && !meta.permissions().readonly() => Some(meta.permissions()),
+        Ok(_) => return Err(io::ErrorKind::PermissionDenied.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut file = NamedTempFile::new_in(parent)?;
+    file.write_all(source.as_bytes())?;
+    if let Some(mode) = permissions {
+        file.as_file().set_permissions(mode)?;
+    }
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
 
 impl Session {
     fn toggle_fold(&mut self, index: usize, cx: &mut Context<Desktop>) {
@@ -80,9 +120,7 @@ impl Session {
                     return Ok::<_, anyhow::Error>(());
                 };
                 executor
-                    .spawn(async move {
-                        std::fs::File::create_new(path)?.write_all(source.as_bytes())
-                    })
+                    .spawn(async move { save_answer(&path, &source) })
                     .await?;
                 Ok(())
             },
@@ -112,12 +150,12 @@ impl Session {
             summary.extend(self.reading.answer_blocks(
                 raw,
                 slice,
-                blocks.into_iter().take(3 - summary.len()),
+                blocks.into_iter().take(PREVIEW_LINES - summary.len()),
                 style,
                 view.clone(),
                 true,
             ));
-            if summary.len() >= 3 {
+            if summary.len() >= PREVIEW_LINES {
                 break;
             }
         }
@@ -128,7 +166,7 @@ impl Session {
             .debug_selector(move || format!("folded-answer-{index}"))
             .child(
                 column()
-                    .max_h(px(3. * (style.theme.session_size + 10.)))
+                    .max_h(px(PREVIEW_LINES as f32 * (style.theme.session_size + 10.)))
                     .overflow_hidden()
                     .children(summary),
             )

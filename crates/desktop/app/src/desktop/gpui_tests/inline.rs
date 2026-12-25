@@ -115,6 +115,40 @@ fn inline_cut_paste_undo_and_ime(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn repeatedly_fold_long_answer_from_tail(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    for body in [
+        "## **标题**\n\n一段很长的中文回答，带有 `code`。\n\n".repeat(200),
+        "- **中文** · [link](src/main.rs) 👩‍💻\n".repeat(350),
+        format!("```rs\n{}```\n", "let value = 0;\n".repeat(500)),
+        format!("|a|b|\n|---|---|\n{}", "|中文|long cell|\n".repeat(160)),
+        "**一段长中文** [abc](src/lib.rs) 👩‍💻".repeat(250),
+    ] {
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
+            Arc::make_mut(&mut frame.history).blocks = vec![
+                Arc::new(Block::new(BlockKind::User, "变更")),
+                Arc::new(Block::new(BlockKind::Assistant, body)),
+            ];
+            session.update(frame, cx);
+        });
+        for _ in 0..4 {
+            ui.session(|session, _, _| session.list.scroll_to_end());
+            click(&mut ui, "fold-answer-1");
+            assert!(ui.cx.debug_bounds("folded-answer-1").is_some());
+            if let Some(code) = ui.cx.debug_bounds("code-block-1-0") {
+                assert!(code.size.height < px(160.));
+            }
+            click(&mut ui, "fold-answer-1");
+            ui.session(|session, _, _| {
+                assert!(!session.activity.collapsed(1));
+                assert_eq!(session.list.item_count(), session.activity.len());
+            });
+        }
+    }
+}
+
+#[gpui::test]
 fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let temp = tempfile::tempdir().unwrap();
@@ -152,6 +186,14 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
     ui.advance_frame(500);
     click(&mut ui, "export-answer-3");
     assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    ui.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("# Introduction\n\n{answer}")
+    );
+    std::fs::write(&path, "old content".repeat(500)).unwrap();
+    click(&mut ui, "export-answer-3");
     cx.simulate_new_path_selection(|_| Some(path.clone()));
     ui.cx.run_until_parked();
     assert_eq!(
