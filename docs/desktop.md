@@ -138,6 +138,10 @@ or last entry. Enter or → opens it. Use ← or Backspace to return to the
 parent folder. Hover over a file tab to see its workspace-relative path.
 
 Oven opens regular UTF-8 text files up to 256 KiB and skips symbolic links.
+The editor uses the file name or extension to highlight code as you type.
+It recognizes C++, Zig, JSON, TOML and many other languages. Unrecognized
+files stay in plain text.
+
 New lines and pasted text follow the first line ending in the file (LF or
 CRLF). A dot in the tab marks unsaved edits. Use **Save** or ⌘S / Ctrl+S.
 Oven compares the file on disk with the opened version before replacing it.

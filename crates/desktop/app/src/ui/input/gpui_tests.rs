@@ -1,6 +1,8 @@
-use super::{Field, Key, Locale};
+use super::{Field, Key, Locale, Path, Theme};
 use crate::runtime::preferences::General;
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowAppearance, point, px,
+};
 
 async fn field(cx: &mut TestAppContext, secret: bool) -> (Entity<Field>, VisualTestContext) {
     cx.set_global(Locale::En);
@@ -22,6 +24,34 @@ async fn field(cx: &mut TestAppContext, secret: bool) -> (Entity<Field>, VisualT
         .unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     (window.root(&mut cx).unwrap(), cx)
+}
+
+#[gpui::test]
+async fn file_highlights_track_edits_selection_and_undo(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    let source = "/* 中文 */ return 42;";
+    field.update(&mut cx, |f, cx| {
+        f.hint = Key::FileContents;
+        f.set_file(Path::new("main.cpp"), source.into(), cx);
+    });
+    let check = |cx: &mut VisualTestContext, expected: &str| {
+        field.update(cx, |f, _| {
+            let theme = Theme::new(WindowAppearance::Light);
+            let syntax = f.file_syntax.as_mut().unwrap();
+            let mut runs = syntax.highlights(&f.text, theme);
+            assert!(runs.any(|(range, _)| &f.text[range] == expected));
+        });
+    };
+    check(&mut cx, "return");
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(source)
+    );
+    cx.simulate_input("7");
+    check(&mut cx, "7");
+    cx.simulate_keystrokes("secondary-z");
+    check(&mut cx, "return");
 }
 
 #[gpui::test]

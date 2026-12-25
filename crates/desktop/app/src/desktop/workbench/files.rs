@@ -255,7 +255,7 @@ impl Desktop {
                 };
                 match result {
                     Ok(text) => {
-                        field.update(cx, |f, cx| f.set_file(text.clone(), cx));
+                        field.update(cx, |f, cx| f.set_file(&path, text.clone(), cx));
                         doc.original = Some(text);
                     }
                     Err(e) => doc.error = Some(describe(Key::FileOpenFailed, e)),

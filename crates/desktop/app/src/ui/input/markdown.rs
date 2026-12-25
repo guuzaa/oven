@@ -153,6 +153,13 @@ impl Field {
             }
         } else {
             self.markdown = Default::default();
+            if !empty && let Some(syntax) = &mut self.file_syntax {
+                let runs = syntax.highlights(&self.text, theme);
+                if r.is_empty() {
+                    return input_blocks(value, runs, fonts, blocks, theme);
+                }
+                styles.extend(runs);
+            }
         }
         let selected = self.visual(r.start)..self.visual(r.end);
         let highlight = (!selected.is_empty()).then(|| {

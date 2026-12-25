@@ -359,10 +359,12 @@ mod tests {
     }
 
     #[test]
-    fn syntax_stays_readable_in_code_bubbles_and_selections() {
+    fn syntax_stays_readable_in_files_code_bubbles_and_selections() {
         for t in themes() {
             for kind in TokenKind::all_semantic() {
                 for bg in [
+                    t.page,
+                    t.surface,
                     t.faint,
                     t.bubble,
                     t.highlight,

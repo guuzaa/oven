@@ -5,12 +5,12 @@ pub(crate) mod inline;
 mod layout;
 mod markdown;
 mod paste;
-use super::Theme;
+use super::{Theme, syntax::FileSyntax};
 use crate::i18n::{Key, Locale};
 use gpui::{prelude::*, *};
 use icu_segmenter::WordSegmenter;
 use oven_app::images::ClipboardImages;
-use std::ops::Range;
+use std::{ops::Range, path::Path};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl EventEmitter<ClipboardImages> for Field {}
@@ -43,6 +43,7 @@ pub struct Field {
     hint: Key,
     secret: bool,
     crlf: bool,
+    file_syntax: Option<FileSyntax>,
     anchor: usize,
     cursor: usize,
     preferred_x: Option<Pixels>,
@@ -207,6 +208,7 @@ impl Field {
             hint,
             secret,
             crlf: false,
+            file_syntax: None,
             anchor: 0,
             cursor: 0,
             preferred_x: None,
@@ -231,6 +233,7 @@ impl Field {
         self.imports.clear();
         self.items.clear();
         self.layout = None;
+        self.file_syntax = None;
         self.markdown = Default::default();
         self.source_mode = false;
         self.heading_menu = None;
@@ -242,11 +245,12 @@ impl Field {
         self.reveal.set(true);
         cx.notify();
     }
-    pub fn set_file(&mut self, text: String, cx: &mut Context<Self>) {
+    pub fn set_file(&mut self, path: &Path, text: String, cx: &mut Context<Self>) {
         self.crlf = text
             .split_once('\n')
             .is_some_and(|(line, _)| line.ends_with('\r'));
         self.set(text, cx);
+        self.file_syntax = FileSyntax::for_path(path);
         self.cursor = 0;
         self.anchor = 0;
     }
@@ -429,6 +433,9 @@ impl Field {
     }
 
     fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(syntax) = &mut self.file_syntax {
+            syntax.invalidate();
+        }
         // A second input event can arrive before the next layout. Never use
         // the previous document's delimiter offsets for a new edit.
         self.markdown = Default::default();
