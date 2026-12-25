@@ -153,16 +153,21 @@ impl Preview {
 
 impl Ui {
     fn preview_image(&mut self, arg: &str) {
+        let (source, rest) = arg.split_once(char::is_whitespace).unwrap_or((arg, ""));
+        let archived = source == "archive";
+        let arg = if archived { rest.trim() } else { arg };
         let index = if arg.is_empty() {
             Some(0)
         } else {
             arg.parse::<usize>().ok().and_then(|i| i.checked_sub(1))
         };
         let Some(index) = index else {
-            self.status.set_reply("Usage: /preview N".into());
+            self.status.set_reply("Usage: /preview [archive] N".into());
             return;
         };
-        let image = if !self.input.has_attachments() {
+        let image = if archived {
+            self.transcript.archive_image(index)
+        } else if !self.input.has_attachments() {
             self.state_rx
                 .borrow()
                 .history

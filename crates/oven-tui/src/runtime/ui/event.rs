@@ -95,7 +95,12 @@ impl Ui {
                 self.views.transcript(env.agent_id).on_event(ev);
                 return;
             }
-            AppEventKind::Agent(env) => self.show_request(&env.event),
+            AppEventKind::Agent(env) => {
+                if matches!(env.event, AgentEvent::Turn(TurnEvent::Started)) {
+                    self.awaiting_turn = false;
+                }
+                self.show_request(&env.event);
+            }
             AppEventKind::RequestResolved { request_id } => {
                 if self
                     .prompt
@@ -106,17 +111,30 @@ impl Ui {
                 }
             }
             AppEventKind::ImagesRejected { text, images, .. } => {
+                self.awaiting_turn = false;
                 self.reload_history();
                 if self.input.is_blank() && self.importing.is_none() {
                     self.input.set_image_draft(text, images.clone());
                 }
             }
-            AppEventKind::HistoryChanged { .. } => self.reload_history(),
+            AppEventKind::HistoryChanged { reason } => {
+                // A preflight summary replaces only the committed turns. The
+                // accepted input was already echoed before the agent started.
+                let pending = self.awaiting_turn
+                    && *reason == oven_app::HistoryChangeReason::Compacted
+                    && self.state_rx.borrow().history.len() == 1;
+                let prompt = pending.then(|| self.transcript.rewind_text()).flatten();
+                self.reload_history();
+                if let Some(prompt) = prompt {
+                    self.transcript.start_user_turn(&prompt);
+                }
+                self.awaiting_turn = false;
+            }
+            AppEventKind::Error(_) => self.awaiting_turn = false,
             AppEventKind::Shell(_)
             | AppEventKind::Compaction(_)
             | AppEventKind::Plugin { .. }
-            | AppEventKind::Notification { .. }
-            | AppEventKind::Error(_) => {}
+            | AppEventKind::Notification { .. } => {}
         }
         self.transcript.on_event(ev);
         self.status.on_event(ev);
@@ -126,6 +144,7 @@ impl Ui {
     /// A submitted turn enters the transcript before response events, so its
     /// prompt and response always share one scroll coordinate system.
     pub(super) fn push_submitted(&mut self, input: &Input) {
+        self.awaiting_turn = matches!(input, Input::Chat(_) | Input::Images { .. });
         match input {
             Input::Images { text, images } => self
                 .transcript

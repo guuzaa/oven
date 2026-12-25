@@ -68,7 +68,10 @@ impl Ui {
 
         match self.views.focused() {
             Some(view) => view.draw(f, regions.transcript, &self.state),
-            None => self.transcript.draw(f, regions.transcript, &self.state),
+            None => {
+                self.transcript.draw(f, regions.transcript, &self.state);
+                self.load_visible_archive();
+            }
         }
         if let (Some(queue), Some(first)) = (regions.queue, first) {
             queue::draw(f, queue, &first.label, remaining);

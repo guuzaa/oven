@@ -291,6 +291,7 @@ catalog! {
     ShortcutPrevious:"上一个标签页","Previous tab","前のタブ","이전 탭";
     ShortcutPreview:"预览图片","Preview image","画像をプレビュー","이미지 미리 보기";
     ShortcutPaste:"粘贴图片","Paste image","画像を貼り付け","이미지 붙여넣기";
+    ShortcutSummary:"展开或收起上下文摘要","Toggle context summary","コンテキストの要約を開閉","컨텍스트 요약 펼치기 또는 접기";
     ShortcutPlugin:"填入插件操作","Fill plugin action","プラグイン操作を入力","플러그인 작업 입력";
     ShortcutMode:"切换模式","Cycle modes","モード切替","모드 전환";
     ShortcutSidebar:"切换工作区侧栏","Toggle workspace sidebar","ワークスペースのサイドバーを切り替え","작업 공간 사이드바 전환";

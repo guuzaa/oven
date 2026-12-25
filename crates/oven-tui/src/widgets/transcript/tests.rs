@@ -5915,3 +5915,115 @@ fn double_click_copies_a_word_across_soft_wraps_and_preserves_markdown() {
         Some("中文 **long_identifier**")
     );
 }
+
+#[test]
+fn replacing_archive_pages_keeps_live_thinking_stream_and_active_layouts() {
+    use oven_app::keybindings::{Client, Keymap};
+    use oven_app::{HistoryEntry, session::ArchivedPage};
+    let keys = Keymap::defaults(Client::Tui);
+    let entry = |message| HistoryEntry {
+        message: Arc::new(message),
+        timestamp: 1,
+        model: None,
+        thinking_ms: None,
+    };
+    let mut t = Transcript::new();
+    t.restore_context(
+        &[entry(Message::user_text("intro\n\nsummary"))],
+        true,
+        false,
+        &keys,
+        false,
+    );
+    t.start_user_turn("active question");
+    t.on_event(&thinking("before page"));
+    drawn_rows(&mut t, 75, 25);
+    for (i, size) in [64, 64, 2, 64, 1].into_iter().enumerate() {
+        let messages = (0..size)
+            .flat_map(|n| {
+                [
+                    entry(Message::user_text(format!("page-{i} q{n}"))),
+                    entry(Message::assistant_text(format!("answer {n}"))),
+                ]
+            })
+            .collect();
+        let page = ArchivedPage {
+            messages,
+            earlier: None,
+            starts_with_summary: false,
+        };
+        let prefix = Transcript::archive_page(&page, i != 0, t.area, &keys);
+        t.replace_archive(prefix, false);
+        t.on_event(&thinking(" more"));
+        assert_eq!(t.rewind_text().as_deref(), Some("active question"));
+        assert_eq!(
+            t.rows.iter().filter(|r| r.kind.is_prompt()).count(),
+            size + 1
+        );
+        assert!(
+            drawn_rows(&mut t, 75, 25)
+                .join("\n")
+                .contains(&format!("page-{i} q0"))
+        );
+        let before = t.wrapped();
+        t.rewrap_all();
+        assert_eq!(before, t.wrapped());
+    }
+    t.handle_key(
+        KeyEvent::new(KeyCode::End, crossterm::event::KeyModifiers::NONE),
+        &State::new(),
+    );
+    t.on_event(&text_delta("streamed answer"));
+    let visible = drawn_rows(&mut t, 75, 25).join("\n");
+    assert!(
+        visible.contains("active question") && visible.contains("streamed answer"),
+        "{visible}"
+    );
+}
+
+#[test]
+#[ignore = "manual memory measurement for 96 MiB of archived TUI prompts"]
+fn archive_large_history_in_a_terminal_viewport() {
+    use oven_app::{
+        ContextArchive, HistoryEntry,
+        keybindings::{Client, Keymap},
+        session::{ArchiveCursor, Session},
+    };
+    let dir = tempdir::TempDir::new("tui-archive-stress").unwrap();
+    let segment = dir.path().join("stress.assets/contexts/1");
+    std::fs::create_dir_all(&segment).unwrap();
+    let keys = Keymap::defaults(Client::Tui);
+    let mut t = Transcript::new();
+    let summary = HistoryEntry {
+        message: Arc::new(Message::user_text("summary")),
+        timestamp: 1,
+        model: None,
+        thinking_ms: None,
+    };
+    t.restore_context(&[summary], true, false, &keys, false);
+    drawn_rows(&mut t, 100, 30);
+    let pages = 48u32;
+    {
+        let prompt = serde_json::to_string(&Message::user_text("x".repeat(512 * 1024))).unwrap();
+        let reply = serde_json::to_string(&Message::assistant_text("answer")).unwrap();
+        let data = format!("{prompt}\n{reply}\n").repeat(4);
+        for page in 0..pages {
+            std::fs::write(segment.join(page.to_string()), &data).unwrap();
+        }
+        std::fs::write(segment.join("last"), (pages - 1).to_le_bytes()).unwrap();
+    }
+    let mut cursor = Some(ArchiveCursor::latest(&ContextArchive {
+        segments: 1,
+        first_prompt: "x".into(),
+    }));
+    for i in 0..pages {
+        let page = Session::archive_page(dir.path(), "stress", cursor.unwrap()).unwrap();
+        cursor = page.earlier;
+        let prefix = Transcript::archive_page(&page, i != 0, t.area, &keys);
+        t.replace_archive(prefix, false);
+        assert_eq!(t.rows.iter().filter(|row| row.kind.is_prompt()).count(), 4);
+        assert!(drawn_rows(&mut t, 100, 30).join("\n").contains("answer"));
+        assert!(!t.can_rewind());
+    }
+    assert!(cursor.is_none());
+}

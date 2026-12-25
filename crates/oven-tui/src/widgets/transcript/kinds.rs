@@ -29,6 +29,9 @@ pub(crate) enum LineKind {
     Failed,
     /// A call that waits for the user to approve it.
     Approval,
+    Earlier,
+    Newer,
+    Compacted,
     System,
     Separator,
 }
@@ -47,6 +50,9 @@ impl LineKind {
             | LineKind::Diff
             | LineKind::ToolResult(true)
             | LineKind::ShellResult(true)
+            | LineKind::Earlier
+            | LineKind::Newer
+            | LineKind::Compacted
             | LineKind::System
             | LineKind::Separator => theme::dim(),
             LineKind::ToolResult(false) | LineKind::ShellResult(false) => theme::fail(),
@@ -94,6 +100,9 @@ impl LineKind {
             | LineKind::ShellResult(_)
             | LineKind::Diff
             | LineKind::Error
+            | LineKind::Earlier
+            | LineKind::Newer
+            | LineKind::Compacted
             | LineKind::System
             | LineKind::Separator => "  ",
         }

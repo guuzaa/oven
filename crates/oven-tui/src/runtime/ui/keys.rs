@@ -93,6 +93,14 @@ impl Ui {
             self.views.focus(id);
             return;
         }
+        if self.views.focused_id().is_none()
+            && self.prompt.is_none()
+            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && let Some(key) = self.transcript.archive_click(mouse.column, mouse.row)
+            && self.archive_action(key, Some(mouse.row))
+        {
+            return;
+        }
         // Whichever transcript is on screen takes the mouse: sending it to the
         // hidden one would scroll what nobody can see, and copy the wrong text
         // to the clipboard.
@@ -117,37 +125,50 @@ impl Ui {
         }
     }
 
+    fn reader_key(&mut self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::Esc && self.views.focused_id().is_some() {
+            self.views.close();
+            return false;
+        }
+        let transcript = self.views.focused().unwrap_or(&mut self.transcript);
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => return true,
+            KeyCode::Char('c' | 'd') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return true;
+            }
+            KeyCode::Up | KeyCode::Down => {
+                transcript.scroll_lines(key.code == KeyCode::Up, VIEWER_SCROLL_LINES)
+            }
+            _ => {
+                transcript.handle_key(key, &self.state);
+            }
+        }
+        false
+    }
+
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
         // Discard a pending preview if the user edits or removes its attachment.
         if let Some(task) = self.preview_task.take() {
             task.abort();
         }
-        if self.app.is_read_only() {
-            if key.code == KeyCode::Esc && self.views.focused_id().is_some() {
-                self.views.close();
-                return false;
-            }
-            let transcript = self.views.focused().unwrap_or(&mut self.transcript);
-            match key.code {
-                KeyCode::Char('q') | KeyCode::Esc => return true,
-                KeyCode::Char('c' | 'd') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    return true;
-                }
-                KeyCode::Up | KeyCode::Down => {
-                    transcript.scroll_lines(key.code == KeyCode::Up, VIEWER_SCROLL_LINES)
-                }
-                _ => {
-                    transcript.handle_key(key, &self.state);
-                }
-            }
+        let binding = action(&self.bindings, key);
+        if self.views.focused_id().is_none()
+            && self.prompt.is_none()
+            && (self.app.is_read_only() || self.input.overlay() == Overlay::None)
+            && let Some(shortcut) = binding
+            && self.archive_action(shortcut, None)
+        {
+            self.esc_confirm = None;
             return false;
+        }
+        if self.app.is_read_only() {
+            return self.reader_key(key);
         }
         let pending = self
             .esc_confirm
             .take()
             .filter(|(until, _)| Instant::now() < *until)
             .map(|(_, action)| action);
-        let binding = action(&self.bindings, key);
         let result = match self.handle_prompt_key(key) {
             PromptFlow::Kept | PromptFlow::Closed => return false,
             PromptFlow::Free if self.views.focused_id().is_some() => {

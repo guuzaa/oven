@@ -374,3 +374,339 @@ async fn setup_keeps_the_end_of_a_long_url_in_view_and_restores_it_on_back() {
     screen.shows("› my-proxy");
     screen.ui.app.shutdown().await;
 }
+
+fn write_archive_page(segment: u32, page: u32, messages: &[oven_llm::Message]) {
+    let dir = oven_app::dirs::sessions_dir()
+        .unwrap()
+        .join(format!("example.assets/contexts/{segment}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("last"), page.to_le_bytes()).unwrap();
+    let records = messages
+        .iter()
+        .map(|m| serde_json::to_string(m).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(dir.join(page.to_string()), records).unwrap();
+}
+
+impl Screen {
+    async fn load_page(&mut self) {
+        let read = self
+            .ui
+            .archive
+            .pending
+            .as_mut()
+            .expect("expected a page read");
+        let result = (&mut read.task).await;
+        self.ui.finish_archive(result);
+        self.draw();
+    }
+
+    fn click_archive(&mut self, label: &str) {
+        use crossterm::event::{Event, MouseButton, MouseEvent, MouseEventKind};
+        let row = self
+            .text()
+            .lines()
+            .position(|line| line.contains(label))
+            .unwrap();
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            self.ui
+                .handle_term_event(Event::Mouse(MouseEvent {
+                    kind,
+                    column: 4,
+                    row: row as u16,
+                    modifiers: KeyModifiers::NONE,
+                }))
+                .unwrap();
+        }
+        self.draw();
+    }
+}
+
+fn compacted_state(ui: &Ui) -> AppState {
+    let mut state = ui.app.state();
+    state.levels.session.id = Some("example".into());
+    state.levels.session.persisted = true;
+    state.levels.session.archive = Some(oven_app::ContextArchive {
+        segments: 2,
+        first_prompt: "first".into(),
+    });
+    state.history = vec![oven_app::HistoryEntry {
+        message: Arc::new(oven_llm::Message::user_text("preamble\n\nlatest summary")),
+        timestamp: 1,
+        model: None,
+        thinking_ms: None,
+    }]
+    .into();
+    state
+}
+
+#[tokio::test]
+async fn archive_navigation_with_mouse_keyboard_and_resume() {
+    if !run_in_private_home(
+        "runtime::ui::ui_test::scenarios::archive_navigation_with_mouse_keyboard_and_resume",
+    ) {
+        return;
+    }
+    use oven_llm::Message;
+    let mut screen = Screen::new(90, 38).await;
+    let state = compacted_state(&screen.ui);
+    write_archive_page(
+        1,
+        0,
+        &[
+            Message::user_text("first"),
+            Message::assistant_text("first answer"),
+        ],
+    );
+    write_archive_page(
+        1,
+        1,
+        &[
+            Message::user_text("second"),
+            Message::assistant_text("second answer"),
+        ],
+    );
+    write_archive_page(
+        2,
+        0,
+        &[
+            Message::user_text("preamble\n\nfirst summary"),
+            Message::user_text("third"),
+            Message::assistant_text("third answer"),
+        ],
+    );
+    let (_tx, rx) = watch::channel(state.clone());
+    screen.ui.state_rx = rx;
+    screen.ui.reload_history();
+    screen.draw();
+    screen.shows("Context compacted");
+    assert!(!screen.text().contains("latest summary"));
+    screen.load_page().await;
+    screen.shows("third answer");
+    assert!(!screen.ui.transcript.can_rewind());
+    assert_eq!(screen.ui.transcript.rewind_text(), None);
+    screen.click_archive("Context compacted");
+    screen.shows("first summary");
+    screen.press(KeyCode::F(4));
+    assert!(!screen.text().contains("first summary"));
+    screen.click_archive("Earlier messages");
+    screen.load_page().await;
+    screen.shows("second answer");
+    assert!(!screen.text().contains("third answer"));
+    screen.press(KeyCode::F(2));
+    screen.resize(64, 36);
+    screen.load_page().await;
+    screen.shows("first answer");
+    screen.shows("Beginning of conversation");
+    screen.ui.restore_history(true);
+    screen.draw();
+    screen.shows("first answer");
+    screen.press(KeyCode::F(3));
+    screen.load_page().await;
+    screen.shows("second answer");
+    screen.click_archive("Newer messages");
+    screen.load_page().await;
+    screen.shows("third answer");
+    screen.ui.transcript.start_user_turn("active prompt");
+    screen.draw();
+    assert_eq!(
+        screen.ui.transcript.rewind_text().as_deref(),
+        Some("active prompt")
+    );
+    screen.press(KeyCode::PageUp);
+    screen.shows("third answer");
+    screen.press(KeyCode::End);
+    screen.shows("active prompt");
+    screen.ui.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn archive_image_preview_uses_only_the_displayed_page() {
+    if !run_in_private_home(
+        "runtime::ui::ui_test::scenarios::archive_image_preview_uses_only_the_displayed_page",
+    ) {
+        return;
+    }
+    use oven_llm::{ContentBlock, ImageSource, Message};
+    let mut screen = Screen::new(90, 38).await;
+    let (_tx, rx) = watch::channel(compacted_state(&screen.ui));
+    screen.ui.state_rx = rx;
+    let assets = oven_app::dirs::sessions_dir()
+        .unwrap()
+        .join("example.assets/contexts/2/images.assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let image_message = |width| {
+        let image = oven_app::images::from_rgba(width, 1, vec![70; width as usize * 4]).unwrap();
+        std::fs::write(
+            assets.join(format!("{}.png", image.id)),
+            image.read().unwrap(),
+        )
+        .unwrap();
+        Message::user(vec![ContentBlock::Image {
+            source: ImageSource::Asset(image),
+        }])
+    };
+    write_archive_page(1, 0, &[Message::user_text("oldest")]);
+    write_archive_page(
+        2,
+        0,
+        &[
+            Message::user_text("preamble\n\nprevious"),
+            image_message(1),
+            Message::assistant_text("first reply"),
+            image_message(2),
+            Message::assistant_text("second reply"),
+        ],
+    );
+    screen.ui.reload_history();
+    screen.draw();
+    let area = screen.ui.transcript.area;
+    assert!(
+        screen
+            .ui
+            .transcript
+            .archive_click(area.x, area.bottom() - 1)
+            .is_none()
+    );
+    screen.load_page().await;
+    screen.shows("/preview archive 1");
+    screen.shows("/preview archive 2");
+    screen.ui.restore_history(true);
+    screen.draw();
+    assert_eq!(screen.ui.transcript.archive_image(1).unwrap().width, 2);
+    assert!(screen.ui.image_action("/preview archive 2", false));
+    screen
+        .ui
+        .preview_task
+        .take()
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    screen.press(KeyCode::F(2));
+    screen.load_page().await;
+    assert!(screen.ui.transcript.archive_image(0).is_none());
+    assert!(screen.ui.image_action("/preview archive 1", false));
+    assert!(screen.ui.preview_task.is_none());
+    screen.ui.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn archive_retry_preserves_preflight_and_ignores_a_stale_page() {
+    if !run_in_private_home(
+        "runtime::ui::ui_test::scenarios::archive_retry_preserves_preflight_and_ignores_a_stale_page",
+    ) {
+        return;
+    }
+    let mut screen = Screen::new(82, 34).await;
+    let (tx, rx) = watch::channel(compacted_state(&screen.ui));
+    screen.ui.state_rx = rx;
+    screen
+        .ui
+        .push_submitted(&Input::Chat("pending question".into()));
+    screen
+        .ui
+        .apply_event(&AppEvent::new(AppEventKind::HistoryChanged {
+            reason: oven_app::HistoryChangeReason::Compacted,
+        }));
+    screen.ui.apply_event(&AppEvent::compaction(
+        oven_app::CompactionEvent::Completed {
+            before_tokens: 100,
+            after_tokens: 10,
+        },
+    ));
+    screen.draw();
+    screen.shows("pending question");
+    screen.press(KeyCode::PageUp);
+    screen.load_page().await;
+    screen.shows("Cannot read archived messages");
+    assert!(screen.ui.archive.pending.is_none());
+    write_archive_page(
+        2,
+        0,
+        &[
+            oven_llm::Message::user_text("preamble\n\nold summary"),
+            oven_llm::Message::assistant_text("restored answer"),
+        ],
+    );
+    screen.press(KeyCode::F(2));
+    screen.load_page().await;
+    screen.shows("restored answer");
+    assert_eq!(screen.text().matches("pending question").count(), 1);
+    assert_eq!(
+        screen.ui.transcript.rewind_text().as_deref(),
+        Some("pending question")
+    );
+    write_archive_page(1, 0, &[oven_llm::Message::user_text("stale page")]);
+    screen.press(KeyCode::F(2));
+    tx.send_modify(|state| state.levels.session.id = Some("other".into()));
+    screen.load_page().await;
+    assert!(!screen.text().contains("stale page"));
+    screen.ui.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn read_only_archive_resumes_and_follows_the_writer() {
+    if !run_in_private_home(
+        "runtime::ui::ui_test::scenarios::read_only_archive_resumes_and_follows_the_writer",
+    ) {
+        return;
+    }
+    use oven_llm::Message;
+    let root = tempdir::TempDir::new("tui-reader").unwrap();
+    write_archive_page(
+        1,
+        0,
+        &[
+            Message::user_text("old prompt"),
+            Message::assistant_text("old reply"),
+        ],
+    );
+    let dir = oven_app::dirs::sessions_dir().unwrap();
+    let header = serde_json::json!({
+        "type":"session_meta","format_version":3,"root":root.path(),"created_at":1,
+        "archive":{"segments":1,"first_prompt":"old prompt"}
+    });
+    let summary = serde_json::to_string(&Message::user_text("preamble\n\nsaved summary")).unwrap();
+    std::fs::write(dir.join("example.jsonl"), format!("{header}\n{summary}\n")).unwrap();
+    let builder =
+        oven_app::AppBuilder::new(root.path()).with_trace_mode(oven_app::trace::TraceMode::Quiet);
+    let writer = builder.open_session(Some("example")).await.unwrap();
+    let mut screen = Screen {
+        ui: Ui::new(builder.open_session(Some("example")).await.unwrap()),
+        terminal: Terminal::new(TestBackend::new(80, 28)).unwrap(),
+        _root: root,
+    };
+    screen.ui.reload_history();
+    screen.draw();
+    screen.load_page().await;
+    screen.shows("Read-only");
+    screen.shows("old reply");
+    screen.press(KeyCode::F(4));
+    screen.shows("saved summary");
+    writer
+        .rename_session("example", Some("renamed".into()))
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(4),
+        screen
+            .ui
+            .state_rx
+            .wait_for(|s| s.levels.session.title.as_deref() == Some("renamed")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    screen.ui.sync_state();
+    screen.draw();
+    screen.shows("old reply");
+    screen.shows("saved summary");
+    assert!(screen.ui.outbox.is_empty());
+    screen.ui.app.shutdown().await;
+    writer.shutdown().await;
+}

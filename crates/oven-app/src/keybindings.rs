@@ -75,6 +75,9 @@ shortcuts! {
     Mode: Tui, "mode.next", &["shift+tab"];
     PasteImage: Tui, "image.paste", &["ctrl+v"];
     Preview: Tui, "image.preview", &["alt+p"];
+    Earlier: Tui, "history.earlier", &["f2"];
+    Newer: Tui, "history.newer", &["f3"];
+    Summary: Tui, "history.summary", &["f4"];
     Plugin: Tui, "plugin.fill", &["ctrl+y"];
 }
 
@@ -374,6 +377,20 @@ impl Keymap {
                 map.set(action, keys);
             }
         }
+        // A pre-pagination keymap may already use F2–F4. Keep its explicit
+        // bindings and leave only the conflicting new defaults unbound.
+        if client == Client::Tui {
+            for action in [Shortcut::Earlier, Shortcut::Newer, Shortcut::Summary] {
+                if !table.contains_key(action.id())
+                    && map
+                        .keys(action)
+                        .iter()
+                        .any(|key| map.conflict(action, key).is_some())
+                {
+                    map.set(action, Vec::new());
+                }
+            }
+        }
         map.validate().map_err(KeymapError::Invalid)?;
         Ok(map)
     }
@@ -443,6 +460,18 @@ mod tests {
             let map = Keymap::parse(Client::Desktop, &source).unwrap();
             assert_eq!(map.keys(action)[0].to_string(), "f7", "{id}");
         }
+    }
+
+    #[test]
+    fn history_defaults_respect_existing_tui_bindings() {
+        let source = "[tui]\n'mode.next'=['f2']\n'image.preview'=['f4']";
+        let map = Keymap::parse(Client::Tui, source).unwrap();
+        assert_eq!(map.keys(Shortcut::Mode)[0].to_string(), "f2");
+        assert!(map.keys(Shortcut::Earlier).is_empty());
+        assert_eq!(map.keys(Shortcut::Newer)[0].to_string(), "f3");
+        assert!(map.keys(Shortcut::Summary).is_empty());
+        let conflict = format!("{source}\n'history.summary'=['f4']");
+        assert!(Keymap::parse(Client::Tui, &conflict).is_err());
     }
 
     #[test]

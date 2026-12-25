@@ -345,11 +345,13 @@ fn wrap_prompt_frame_into(
     let left_edge = format!("{} ", set.vertical_left);
     let continuation = " ".repeat(marker_width);
     let mut chunks = Vec::new();
-    for part in trim_message(text).split('\n') {
+    // Long archived prompts can span thousands of lines. Borrow the
+    // slices until we know which ones actually fit the prompt frame.
+    for part in text.trim_matches(['\n', '\r']).split('\n') {
         let mut rest = part.strip_suffix('\r').unwrap_or(part);
         loop {
             let (chunk, next) = split_at_width(rest, body_width);
-            chunks.push(chunk.to_string());
+            chunks.push(chunk);
             if next.is_empty() {
                 break;
             }
@@ -368,7 +370,7 @@ fn wrap_prompt_frame_into(
                 mem::replace(&mut marker, &continuation).to_string(),
                 frame.marker_style,
             ),
-            Span::styled(chunk, frame.body),
+            Span::styled(chunk.to_owned(), frame.body),
             Span::styled(format!("{pad} {}", set.vertical_right), style),
         ]));
     }
@@ -1169,7 +1171,9 @@ pub(crate) fn split_at_width(s: &str, max_width: usize) -> (&str, &str) {
     if max_width == 0 {
         return ("", s);
     }
-    if s.width() <= max_width {
+    // Scanning the full remaining suffix on every wrap is quadratic.
+    // Keep the exact string-width check for short runs (e.g. joined emoji).
+    if s.len() <= max_width.saturating_mul(8) && s.width() <= max_width {
         return (s, "");
     }
     split_prefix(s, max_width)

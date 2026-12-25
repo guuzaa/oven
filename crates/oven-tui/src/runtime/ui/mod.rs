@@ -32,6 +32,7 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(80);
 /// when the producer never leaves its queue empty.
 const EVENT_BATCH: usize = 64;
 
+mod archive;
 mod images;
 
 const RELOAD_KEYS: &str = "/reload-keys";
@@ -61,6 +62,8 @@ pub struct Ui {
     /// A second Esc only confirms the action offered before this deadline.
     esc_confirm: Option<(Instant, EscAction)>,
 
+    archive: archive::Archive,
+    awaiting_turn: bool,
     transcript: Transcript,
     /// Every subagent, its own transcript, and the one on screen. The driver's
     /// own conversation stays in `transcript`. The driver's id lives here too.
@@ -90,7 +93,7 @@ impl Ui {
             ),
             (
                 "preview".into(),
-                "Preview image N from the draft or latest image message.".into(),
+                "Preview image N from the draft or latest image message. Use /preview archive N for this page.".into(),
             ),
             ("attach".into(), "Attach a PNG or JPEG from a path.".into()),
             ("detach".into(), "Remove an image by number.".into()),
@@ -162,6 +165,8 @@ impl Ui {
 
             esc_confirm: None,
 
+            archive: Default::default(),
+            awaiting_turn: false,
             transcript: Transcript::new(),
             views,
             agents_area: None,
@@ -178,14 +183,12 @@ impl Ui {
 
     /// Rebuilds the single scrollable transcript from backend history.
     fn reload_history(&mut self) {
-        let mut transcript = Transcript::new();
-        transcript.seed_timed(&self.state_rx.borrow().history_timed_shared());
-        self.transcript = transcript;
-        self.rewinding = false;
+        self.restore_history(false);
     }
 
     fn apply_keymap(&mut self, map: Keymap) {
         self.hints = draw::custom_hints(&map);
+        self.transcript.archive_labels(&map);
         self.bindings = map;
     }
 
@@ -274,6 +277,10 @@ impl Ui {
                         dirty = false;
                         self.draw_frame(terminal)?;
                     }
+                }
+                result = async { (&mut self.archive.pending.as_mut().unwrap().task).await }, if self.archive.pending.is_some() => {
+                    self.finish_archive(result);
+                    dirty = true;
                 }
                 result=async { self.importing.as_mut().unwrap().await }, if self.importing.is_some()=>{
                     self.importing=None;
@@ -395,8 +402,7 @@ impl Ui {
             Arc::clone(&state.levels.subagents)
         };
         if self.app.is_read_only() && (!self.app.is_connected() || !self.state.busy) {
-            self.transcript
-                .refresh_saved(&self.state_rx.borrow().history_timed_shared());
+            self.restore_history(true);
         }
         if commands_changed {
             self.input.update_commands(Self::commands(&self.app));

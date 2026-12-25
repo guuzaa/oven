@@ -23,6 +23,9 @@ pub(in crate::desktop) fn group(id: S) -> Key {
         | S::Pin
         | S::Terminal
         | S::Mode
+        | S::Earlier
+        | S::Newer
+        | S::Summary
         | S::Plugin => Key::ShortcutNavigation,
         _ => Key::ShortcutEditing,
     }
@@ -67,6 +70,9 @@ pub(in crate::desktop) fn label(id: S, lang: Locale) -> String {
         S::Mode => Key::ShortcutMode,
         S::PasteImage => Key::ShortcutPaste,
         S::Preview => Key::ShortcutPreview,
+        S::Earlier => Key::EarlierMessages,
+        S::Newer => Key::NewerMessages,
+        S::Summary => Key::ShortcutSummary,
         S::Plugin => Key::ShortcutPlugin,
     };
     let scope = match id {

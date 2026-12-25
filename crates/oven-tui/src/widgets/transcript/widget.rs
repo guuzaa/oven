@@ -1,7 +1,9 @@
+mod archive;
 use oven_errors::{Code, Report};
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -79,6 +81,8 @@ struct Layout {
 
 pub struct Transcript {
     pub(super) rows: Vec<Row>,
+    archive_rows: usize,
+    archive_images: Vec<oven_llm::ImageRef>,
     history_lines: usize,
     layouts: Vec<OnceCell<Layout>>,
     // Only visit resident rows when trimming, regardless of history length.
@@ -100,7 +104,7 @@ pub struct Transcript {
     stream_copies: Vec<LineCopy>,
     /// None follows newest content; Some is an anchored wrapped-line index.
     pub(super) top: Option<usize>,
-    pub(super) area: Rect,
+    pub(crate) area: Rect,
     pub(super) select_anchor: Option<SelPos>,
     select_head: Option<SelPos>,
     pub(super) dragging: bool,
@@ -127,6 +131,8 @@ impl Transcript {
     pub fn new() -> Self {
         Self {
             rows: Vec::new(),
+            archive_rows: 0,
+            archive_images: Vec::new(),
             history_lines: 0,
             layouts: Vec::new(),
             resident: RefCell::default(),
@@ -201,11 +207,16 @@ impl Transcript {
     }
 
     pub(crate) fn can_rewind(&self) -> bool {
-        !self.prompt_rows.is_empty()
+        self.rewind_row().is_some()
+    }
+
+    fn rewind_row(&self) -> Option<&Row> {
+        let idx = *self.prompt_rows.last()?;
+        (idx >= self.archive_rows).then(|| &self.rows[idx])
     }
 
     pub(crate) fn rewind_text(&self) -> Option<String> {
-        let row = &self.rows[*self.prompt_rows.last()?];
+        let row = self.rewind_row()?;
         Some(if row.kind == LineKind::Shell {
             oven_app::display_shell_line(&row.text)
         } else {
@@ -240,21 +251,25 @@ impl Transcript {
         self.seed_timed(&timed_messages(messages));
     }
 
-    /// Preserve the reader's scroll position while another client adds turns.
-    pub(crate) fn refresh_saved(&mut self, messages: &[(Arc<Message>, u64, Option<u64>)]) {
-        let top = self.top;
-        *self = Self::new();
-        self.seed_timed(messages);
-        self.top = top;
+    #[cfg(test)]
+    pub fn seed_timed(&mut self, messages: &[(Arc<Message>, u64, Option<u64>)]) {
+        self.seed_messages(
+            messages.iter().map(|(m, ts, ms)| (m.as_ref(), *ts, *ms)),
+            false,
+        );
     }
 
-    pub fn seed_timed(&mut self, messages: &[(Arc<Message>, u64, Option<u64>)]) {
+    fn seed_messages<'a>(
+        &mut self,
+        messages: impl Iterator<Item = (&'a Message, u64, Option<u64>)>,
+        archived: bool,
+    ) {
         let mut turn_started_at: Option<u64> = None;
         for (m, ts, thinking_ms) in messages {
             match m.role {
-                Role::User => self.seed_user(m, *ts, &mut turn_started_at),
+                Role::User => self.seed_user(m, ts, &mut turn_started_at, archived),
                 Role::Tool => self.seed_tool(m),
-                Role::Assistant => self.seed_assistant(m, *ts, *thinking_ms, turn_started_at),
+                Role::Assistant => self.seed_assistant(m, ts, thinking_ms, turn_started_at),
                 Role::System => {}
             }
         }
@@ -276,16 +291,32 @@ impl Transcript {
         }
     }
 
-    fn seed_user(&mut self, m: &Message, ts: u64, turn_started_at: &mut Option<u64>) {
+    fn seed_user(
+        &mut self,
+        m: &Message,
+        ts: u64,
+        turn_started_at: &mut Option<u64>,
+        archived: bool,
+    ) {
         let images: Vec<_> = m.image_refs().cloned().collect();
         if !images.is_empty() {
             *turn_started_at = Some(ts);
             self.seal_activity();
             self.close_changes();
-            self.push_row(
-                LineKind::User,
-                &crate::widgets::input::image_prompt(&m.text(), &images),
-            );
+            let label = if archived {
+                let start = self.archive_images.len() + 1;
+                let label = crate::widgets::input::image_prompt_from(
+                    &m.text(),
+                    &images,
+                    start,
+                    "/preview archive ",
+                );
+                self.archive_images.extend(images);
+                label
+            } else {
+                crate::widgets::input::image_prompt(&m.text(), &images)
+            };
+            self.push_row(LineKind::User, &label);
             return;
         }
         for block in &m.content {
@@ -1303,7 +1334,7 @@ impl Transcript {
             return;
         }
         let pos = self.pos_at(column, row);
-        let header = self.collapsible_header_at(column, row);
+        let header = self.collapsible_header_at(row);
         let target = header
             .as_ref()
             .map_or(Click::Text(pos), |(_, h)| Click::Header(h.line));
@@ -1356,18 +1387,14 @@ impl Transcript {
         }
     }
 
-    fn pos_at(&self, column: u16, row: u16) -> SelPos {
-        let total = self.total_lines();
-        if total == 0 {
-            return SelPos::default();
-        }
+    fn screen_line_at(&self, row: u16) -> usize {
         let height = self.area.height.max(1);
         let rel_y = if row <= self.area.y {
             0
         } else {
             usize::from(row.saturating_sub(self.area.y)).min(usize::from(height - 1))
         };
-        let raw_line = match self.sticky_prompt {
+        match self.sticky_prompt {
             Some((start, sticky_height)) if rel_y < usize::from(sticky_height) => {
                 self.sticky_wrapped_line(start, sticky_height, rel_y)
             }
@@ -1375,7 +1402,15 @@ impl Transcript {
                 .render_start
                 .saturating_add(rel_y.saturating_sub(usize::from(sticky_height))),
             None => self.current_top().saturating_add(rel_y),
-        };
+        }
+    }
+
+    fn pos_at(&self, column: u16, row: u16) -> SelPos {
+        let total = self.total_lines();
+        if total == 0 {
+            return SelPos::default();
+        }
+        let raw_line = self.screen_line_at(row);
         let last = total - 1;
         let line = raw_line.min(last);
         let width = self.line_width_at(line);
@@ -1457,9 +1492,20 @@ impl Transcript {
         let end = self
             .prompt_rows
             .partition_point(|&idx| self.row_offsets[idx] <= line);
+        // The last archived question must not pin over the active summary.
+        let start = if self.archive_rows > 0
+            && self
+                .row_offsets
+                .get(self.archive_rows)
+                .is_some_and(|&i| line >= i)
+        {
+            self.prompt_rows.partition_point(|&i| i < self.archive_rows)
+        } else {
+            0
+        };
         // The separator belongs to the new row for scrolling, but the
         // previous prompt stays pinned until the new frame actually starts.
-        self.prompt_rows[..end].iter().rev().find_map(|&idx| {
+        self.prompt_rows[start..end].iter().rev().find_map(|&idx| {
             self.row_wrapped_range(idx)
                 .filter(|&(start, _)| start <= line)
         })
@@ -1515,11 +1561,11 @@ impl Transcript {
         }
     }
 
-    fn collapsible_header_at(&self, column: u16, row: u16) -> Option<(usize, Header)> {
+    fn collapsible_header_at(&self, row: u16) -> Option<(usize, Header)> {
         if self.follow_hint == Some(row) {
             return None;
         }
-        let line = self.pos_at(column, row).line;
+        let line = self.screen_line_at(row);
         let idx = self.row_at_line(line)?;
         let headers = &self.rows[idx].headers;
         let pos = headers
@@ -1532,10 +1578,9 @@ impl Transcript {
         Some((idx, header))
     }
 
-    fn update_hover(&mut self, in_area: bool, column: u16, row: u16) -> bool {
+    fn update_hover(&mut self, in_area: bool, row: u16) -> bool {
         let hovered = if in_area {
-            self.collapsible_header_at(column, row)
-                .map(|(_, header)| header)
+            self.collapsible_header_at(row).map(|(_, header)| header)
         } else {
             None
         };
@@ -1778,14 +1823,14 @@ impl Transcript {
                 if !self.scroll_prompt_at(mouse.column, mouse.row, -PROMPT_WHEEL_STEP) {
                     self.scroll_up(MOUSE_SCROLL_STEP);
                 }
-                self.update_hover(in_area, mouse.column, mouse.row);
+                self.update_hover(in_area, mouse.row);
                 KeyResult::Handled
             }
             MouseEventKind::ScrollDown if in_area => {
                 if !self.scroll_prompt_at(mouse.column, mouse.row, PROMPT_WHEEL_STEP) {
                     self.scroll_down(MOUSE_SCROLL_STEP);
                 }
-                self.update_hover(in_area, mouse.column, mouse.row);
+                self.update_hover(in_area, mouse.row);
                 KeyResult::Handled
             }
             MouseEventKind::Down(MouseButton::Left)
@@ -1804,7 +1849,7 @@ impl Transcript {
                 KeyResult::Handled
             }
             MouseEventKind::Moved => {
-                if self.update_hover(in_area, mouse.column, mouse.row) {
+                if self.update_hover(in_area, mouse.row) {
                     KeyResult::Handled
                 } else {
                     KeyResult::Ignored
@@ -1964,7 +2009,7 @@ impl Transcript {
                 }
             },
             AppEventKind::Compaction(ev) => match ev {
-                CompactionEvent::Completed { .. } => {
+                CompactionEvent::Completed { .. } if self.archive_rows == 0 => {
                     self.push_row(LineKind::System, "context compacted");
                     self.push_separator();
                 }
@@ -1972,7 +2017,7 @@ impl Transcript {
                     self.push_row(LineKind::System, COMPACTION_CANCELLED);
                     self.push_separator();
                 }
-                CompactionEvent::Started | CompactionEvent::Failed { .. } => {}
+                _ => {}
             },
             AppEventKind::HistoryChanged { .. }
             | AppEventKind::Exited

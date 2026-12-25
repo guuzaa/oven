@@ -475,13 +475,22 @@ fn setup_opens(text: &str) -> bool {
 }
 
 pub(crate) fn image_prompt(text: &str, images: &[oven_llm::ImageRef]) -> String {
+    image_prompt_from(text, images, 1, "")
+}
+
+pub(crate) fn image_prompt_from(
+    text: &str,
+    images: &[oven_llm::ImageRef],
+    start: usize,
+    prefix: &str,
+) -> String {
     let mut parts: Vec<_> = images
         .iter()
         .enumerate()
         .map(|(i, img)| {
             format!(
-                "[{} · {}×{} · {} KiB]",
-                i + 1,
+                "[{prefix}{} · {}×{} · {} KiB]",
+                i + start,
                 img.width,
                 img.height,
                 img.bytes.div_ceil(1024)
