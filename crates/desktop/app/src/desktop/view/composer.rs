@@ -691,6 +691,10 @@ impl Desktop {
                     .relative()
                     .occlude()
                     .when(expanded, |card| card.flex_1())
+                    .children(
+                        self.side_source(c, session, cx)
+                            .map(|row| row.pr(px(ACTION_SIZE))),
+                    )
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("attachment-drop")
                     .debug_selector(|| "composer".into())

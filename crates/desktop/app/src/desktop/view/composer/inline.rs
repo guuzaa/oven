@@ -53,7 +53,7 @@ impl TextPreview {
 }
 
 impl Desktop {
-    fn show_text_preview(
+    pub(in crate::desktop::view) fn show_text_preview(
         &mut self,
         id: LocalSessionId,
         q: Arc<str>,

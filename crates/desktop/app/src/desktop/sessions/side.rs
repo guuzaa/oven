@@ -28,6 +28,7 @@ impl Desktop {
             return;
         };
         session.switch_panel(Panel::Session);
+        session.close_pickers();
         session.child = None;
         session.composer.expanded = false;
         session.reading.hide_popup();

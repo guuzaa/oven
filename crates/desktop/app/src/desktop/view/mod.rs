@@ -394,9 +394,6 @@ impl Desktop {
                 && session.pending().is_none(),
             |b| b.child(self.composer(w, session, cx)),
         );
-        if session.background_panel() == Panel::Session && session.chat.origin.is_some() {
-            return self.side_page(session, self.session_body(w, session, content, cx), cx);
-        }
         if review || session.background_panel() == Panel::Session {
             return self.session_body(w, session, content, cx);
         }

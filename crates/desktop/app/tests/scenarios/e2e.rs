@@ -423,11 +423,14 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
             let home = common::test_home(".first-chat-test")?;
             let project = home.path().join("project");
             fs::create_dir(&project)?;
+            for i in 0..6 {
+                fs::write(project.join(format!("sample-{i}.md")), "sample")?;
+            }
             let _model = Model::start(
                 home.path(),
                 &[
                     Chat("main", ANSWER),
-                    Chat("why?\n> same", "detail"),
+                    Chat("@\"sample-0.md\" why?\n> same", "detail"),
                     Chat("> same\nmore", "ok"),
                 ],
             )
@@ -512,7 +515,10 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                 ui.run
                     .step("only the selected excerpt is sent", |d, _, _| {
                         let c = d.active_session()?;
-                        assert_eq!(c.frame.history.blocks[0].body.trim(), "why?\n> same");
+                        assert_eq!(
+                            c.frame.history.blocks[0].body.trim(),
+                            "@\"sample-0.md\" why?\n> same"
+                        );
                         Some(())
                     })?;
                 ui.click("parent-chat")?;
@@ -535,6 +541,85 @@ impl Composer<'_> {
     fn open_yellow(&mut self) -> Result<()> {
         let pos = self.bounds("text-1-0-0")?.origin + gpui::point(px(48.), px(9.));
         self.run.app.simulate_click(pos, Default::default());
+        Ok(())
+    }
+
+    fn check_side_source(&mut self, selector: &'static str) -> Result<()> {
+        let composer = self.bounds(selector)?;
+        let source = self.bounds("side-chat-source")?;
+        ensure!(
+            composer.contains(&source.center())
+                && source.top() >= composer.top()
+                && source.bottom() <= composer.bottom(),
+            "source outside composer {source:?} {composer:?}"
+        );
+        ensure!(source.contains(&self.bounds("side-excerpt")?.center()));
+        self.click("side-excerpt")?;
+        self.bounds("text-preview")?;
+        self.press("escape");
+        ensure!(self.run.app.debug_bounds("text-preview").is_none());
+        self.bounds(selector)?;
+        Ok(())
+    }
+
+    fn check_side_mentions(&mut self) -> Result<()> {
+        self.run
+            .app
+            .simulate_input("one\ntwo\nthree\nfour\nfive\n@sample");
+        self.run.step("popup file matches", |d, _, _| {
+            let m = &d.sessions[&d.side_id()?].composer.mentions;
+            (m.matches.len() == 6).then_some(())
+        })?;
+        self.press("up");
+        self.run
+            .step("scroll to last popup suggestion", |d, _, _| {
+                assert_eq!(d.sessions[&d.side_id()?].composer.mentions.selected, 5);
+                Some(())
+            })?;
+        let popup = self.bounds("side-popup")?;
+        let list = self.bounds("mention-list")?;
+        let composer = self.bounds("side-composer")?;
+        ensure!(
+            list.top() >= popup.top()
+                && list.bottom() <= popup.bottom()
+                && (list.top() >= composer.bottom() || list.bottom() <= composer.top()),
+            "misplaced suggestions {list:?} in {popup:?} with {composer:?}"
+        );
+        let last = self.bounds("mention-5")?;
+        ensure!(
+            list.contains(&last.center()),
+            "last suggestion clipped {last:?} {list:?}"
+        );
+        self.press("escape");
+        ensure!(self.run.app.debug_bounds("mention-list").is_none());
+        self.bounds("side-popup")?;
+        self.press("secondary-a backspace");
+        for action in ["down tab", "enter", "click"] {
+            self.run.app.simulate_input("@sample");
+            let expected = self.run.step("select popup file", |d, _, _| {
+                let m = &d.sessions[&d.side_id()?].composer.mentions;
+                m.matches.get(usize::from(action == "down tab")).cloned()
+            })?;
+            if action == "click" {
+                self.click("mention-0")?;
+            } else {
+                self.press(action);
+            }
+            self.run.step("attachment belongs to popup", |d, _, cx| {
+                let c = &d.sessions[&d.side_id().expect("popup")];
+                let draft = c.composer.draft.read(cx);
+                assert_eq!(draft.items.len(), 1, "{action}");
+                let crate::ui::input::inline::Item::File { path, .. } = &draft.items[0].item else {
+                    panic!("expected a file after {action}");
+                };
+                assert_eq!(path, &c.root.join(&expected));
+                let main = d.active_session()?.composer.draft.read(cx);
+                assert!(main.text.is_empty() && main.items.is_empty());
+                Some(())
+            })?;
+            self.bounds("attachment-file-0")?;
+            self.press("secondary-a backspace");
+        }
         Ok(())
     }
 
@@ -576,6 +661,9 @@ impl Composer<'_> {
                     popup.size.width == px(420.) && popup.contains(&field.center()),
                     "misplaced field {field:?} {popup:?}"
                 );
+                self.check_side_source("side-composer")?;
+                ensure!(self.bounds("side-chat-source")?.bottom() <= field.top());
+                self.check_side_mentions()?;
                 for id in ["side-composer", "side-expand", "side-close", "side-send"] {
                     ensure!(
                         popup.contains(&self.bounds(id)?.center()),
@@ -584,18 +672,25 @@ impl Composer<'_> {
                 }
             }
         }
+        self.run.app.simulate_input("@sample-0");
+        self.run.step("file for first side question", |d, _, _| {
+            let m = &d.sessions[&d.side_id()?].composer.mentions;
+            (m.matches.first()? == "sample-0.md").then_some(())
+        })?;
+        self.press("tab");
         self.run.app.simulate_input("why?");
         self.press("escape");
         self.run.step("dismiss draft", |d, _, cx| {
             assert!(d.side_id().is_none());
-            assert_eq!(d.sessions[&child].composer.draft.read(cx).text, "why?");
+            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
             Some(())
         })?;
         self.open_yellow()?;
         self.run.step("restore draft", |d, w, cx| {
             assert_eq!(d.side_id(), Some(child));
             let draft = d.sessions[&child].composer.draft.read(cx);
-            assert_eq!(draft.text, "why?");
+            assert_eq!(draft.text, "\u{fffc} why?");
+            assert_eq!(draft.items.len(), 1);
             assert!(draft.focus.is_focused(w));
             Some(())
         })?;
@@ -619,6 +714,7 @@ impl Composer<'_> {
             c.list.bounds_for_item(1)?;
             Some(())
         })?;
+        self.check_side_mentions()?;
         self.select_word(4.)?;
         ensure!(self.run.app.debug_bounds("selection-side-chat").is_none());
         self.click("selection-quote")?;
@@ -635,6 +731,7 @@ impl Composer<'_> {
             assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
             Some(())
         })?;
+        self.check_side_source("composer")?;
         ensure!(
             self.bounds("side-chat-source")?
                 .contains(&self.bounds("parent-chat")?.center())

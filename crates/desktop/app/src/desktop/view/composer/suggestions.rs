@@ -54,45 +54,10 @@ impl Desktop {
         c: &Session,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if !c.showing_draft() || c.picker_open() {
+        if self.navigation.popup.is_some() {
             return None;
         }
-        let t = self.theme;
-        let m = &c.composer.mentions;
-        let (id, rows, keys) = if m.open() {
-            (
-                "mention-list",
-                self.mention_rows(c, cx),
-                (!m.matches.is_empty()).then_some(Key::MentionKeys),
-            )
-        } else {
-            if c.background_panel() != Panel::Session {
-                return None;
-            }
-            (
-                "command-list",
-                self.command_rows(c, cx)?,
-                Some(Key::CommandKeys),
-            )
-        };
-        let menu = column()
-            .debug_selector(move || id.into())
-            .occlude()
-            .text_color(rgb(t.ink))
-            .p_1()
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .rounded(px(ui::RADIUS))
-            .shadow_sm()
-            .child(
-                rows.id(id)
-                    .overflow_y_scroll()
-                    .track_scroll(&c.composer.suggestion_scroll),
-            )
-            .when_some(keys, |menu, keys| {
-                menu.child(t.muted(self.t(keys)).flex_shrink_0().px_2().py_1())
-            });
+        let menu = self.suggestion_menu(c, cx)?;
         let limit = self.picker_height(w);
         if c.composer.expanded {
             return Some(at_caret(c.composer.draft.clone(), menu, limit));
@@ -111,9 +76,57 @@ impl Desktop {
         })
     }
 
+    pub(in crate::desktop::view) fn suggestion_menu(
+        &self,
+        c: &Session,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if !c.showing_draft() || c.picker_open() {
+            return None;
+        }
+        let t = self.theme;
+        let m = &c.composer.mentions;
+        let (id, rows, keys) = if m.open() {
+            (
+                "mention-list",
+                self.mention_rows(c, cx),
+                (!m.matches.is_empty() && self.side_id().is_none()).then_some(Key::MentionKeys),
+            )
+        } else {
+            if c.background_panel() != Panel::Session {
+                return None;
+            }
+            (
+                "command-list",
+                self.command_rows(c, cx)?,
+                Some(Key::CommandKeys),
+            )
+        };
+        Some(
+            column()
+                .debug_selector(move || id.into())
+                .occlude()
+                .text_color(rgb(t.ink))
+                .p_1()
+                .bg(rgb(t.page))
+                .border_1()
+                .border_color(rgb(t.line))
+                .rounded(px(ui::RADIUS))
+                .shadow_sm()
+                .child(
+                    rows.id(id)
+                        .overflow_y_scroll()
+                        .track_scroll(&c.composer.suggestion_scroll),
+                )
+                .when_some(keys, |menu, keys| {
+                    menu.child(t.muted(self.t(keys)).flex_shrink_0().px_2().py_1())
+                }),
+        )
+    }
+
     fn mention_rows(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let id = self.active.unwrap();
+        let id = c.transcript.read(cx).session;
         let m = &c.composer.mentions;
         if m.matches.is_empty() {
             return column().child(
@@ -134,6 +147,7 @@ impl Desktop {
                 Icon::Files
             };
             t.choice_row(t.nav(("mention", i), icon, path.clone()), m.selected == i)
+                .debug_selector(move || format!("mention-{i}"))
                 .on_click(cx.listener(move |s, _, w, cx| s.fill_mention(id, &chosen, w, cx)))
         }))
     }

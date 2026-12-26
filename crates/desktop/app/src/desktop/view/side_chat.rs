@@ -13,54 +13,63 @@ pub(super) fn left(w: &Window, x: Pixels) -> Pixels {
 }
 
 impl Desktop {
-    fn excerpt(&self, text: &str) -> Div {
+    pub(super) fn side_source(
+        &self,
+        c: &Session,
+        id: LocalSessionId,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let anchor = c.chat.origin.as_ref()?;
         let t = self.theme;
+        let text = anchor.text.clone();
         let snippet = text
+            .trim_start()
             .chars()
             .take(160)
             .collect::<String>()
             .replace(['\n', '\r'], " ");
-        bar()
-            .min_w_0()
+        let excerpt = t
+            .control("side-excerpt")
+            .debug_selector(|| "side-excerpt".into())
+            .aria_label(self.t(Key::Quote))
             .flex_1()
+            .min_w_0()
+            .justify_start()
             .gap_2()
-            .text_color(rgb(t.muted))
+            .px_2()
+            .bg(rgb(t.faint))
             .child(Icon::Quote.draw(14.).flex_shrink_0())
             .child(div().min_w_0().truncate().child(snippet))
-    }
-
-    pub(super) fn side_page(&self, c: &Session, content: Div, cx: &Context<Self>) -> Div {
-        let Some(anchor) = c.chat.origin.clone() else {
-            return content;
-        };
-        let t = self.theme;
-        let root = c.root.clone();
-        let return_to = anchor.clone();
-        let back = t
-            .control("parent-chat")
-            .debug_selector(|| "parent-chat".into())
-            .aria_label(self.t(Key::ParentChat))
-            .gap_1()
-            .px_2()
-            .text_color(rgb(t.muted))
-            .child(Icon::Back.draw(15.))
-            .child(self.t(Key::ParentChat))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.open_parent(root.clone(), return_to.clone(), cx);
-            }));
-
-        let source = bar()
-            .debug_selector(|| "side-chat-source".into())
-            .border_color(rgb(t.line))
-            .border_b_1()
-            .flex_shrink_0()
-            .gap_2()
-            .px_3()
-            .pb_2()
-            .when(!c.show_empty_session(), |b| b.pt(px(ui::HEADER)))
-            .child(back.flex_shrink_0())
-            .child(self.excerpt(&anchor.text));
-        column().flex_1().min_w_0().child(source).child(content)
+            .on_click(
+                cx.listener(move |s, _, _, cx| s.show_text_preview(id, text.clone(), None, cx)),
+            );
+        Some(
+            bar()
+                .debug_selector(|| "side-chat-source".into())
+                .min_w_0()
+                .flex_shrink_0()
+                .gap_1()
+                .text_size(px(ui::LABEL))
+                .text_color(rgb(t.muted))
+                .when(self.active == Some(id), |row| {
+                    let root = c.root.clone();
+                    let anchor = anchor.clone();
+                    row.child(
+                        t.control("parent-chat")
+                            .debug_selector(|| "parent-chat".into())
+                            .aria_label(self.t(Key::ParentChat))
+                            .flex_shrink_0()
+                            .gap_1()
+                            .px_1()
+                            .child(Icon::Back.draw(15.))
+                            .child(self.t(Key::ParentChat))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.open_parent(root.clone(), anchor.clone(), cx);
+                            })),
+                    )
+                })
+                .child(excerpt),
+        )
     }
 
     pub(super) fn side_popup(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -133,16 +142,13 @@ impl Desktop {
                     .into_any_element(),
             );
         };
+        let mut suggestions = if c.composer.mentions.open() {
+            self.suggestion_menu(c, cx)
+                .map(|menu| menu.min_h_0().mx_2().max_h(height * 0.5))
+        } else {
+            None
+        };
         let card = card
-            .when_some(c.chat.origin.as_ref(), |b, a| {
-                b.child(
-                    bar()
-                        .flex_shrink_0()
-                        .px_3()
-                        .pb_2()
-                        .child(self.excerpt(&a.text)),
-                )
-            })
             .when(!c.show_empty_session(), |b| {
                 b.h(height).child(
                     column()
@@ -152,7 +158,11 @@ impl Desktop {
                         .child(self.messages(c, cx)),
                 )
             })
-            .child(self.side_composer(id, c, w, cx));
+            .when(above || !c.show_empty_session(), |b| {
+                b.children(suggestions.take())
+            })
+            .child(self.side_composer(id, c, w, cx))
+            .children(suggestions);
         Some(card.into_any_element())
     }
 
@@ -207,6 +217,7 @@ impl Desktop {
             .relative()
             .occlude()
             .debug_selector(|| "side-composer".into())
+            .children(self.side_source(c, id, cx))
             .when_some(pending, |b, p| b.child(self.request(c, p, w, cx)))
             .when(pending.is_none_or(|p| p.free), |b| {
                 b.child(

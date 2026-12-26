@@ -181,9 +181,7 @@ impl Render for Transcript {
             let load = archived && !c.archive.attempted;
             let item = div()
                 .w_full()
-                .when(index == 0 && !side && c.chat.origin.is_none(), |b| {
-                    b.pt(px(ui::HEADER))
-                })
+                .when(index == 0 && !side, |b| b.pt(px(ui::HEADER)))
                 .when(archived, |b| b.child(archive::navigation(c, &view, style)))
                 .on_scroll(move |event, w, cx| {
                     let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
