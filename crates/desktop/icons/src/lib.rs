@@ -76,6 +76,7 @@ icons! {
     Copy => "icons/ui/copy.svg",
     Cpu => "icons/ui/cpu.svg",
     Dot => "icons/ui/dot.svg",
+    LoaderCircle => "icons/ui/loader-circle.svg",
     Down => "icons/ui/down.svg",
     Files => "icons/ui/files.svg",
     Folder => "icons/ui/folder.svg",

@@ -68,8 +68,8 @@ impl Desktop {
             && self.sessions[&session].child == Some(id)
             && !self.in_settings();
         let status = self.t(status_key(&node.status));
-        let title = format!("{} · {}", node.name, node.label);
-        let label = format!("{title} · {status}");
+        let title = SharedString::from(format!("{} · {}", node.name, node.label));
+        let label = SharedString::from(format!("{title} · {status}"));
         let color = if matches!(node.status, NodeStatus::Failed { .. }) {
             t.bad
         } else {
@@ -79,7 +79,14 @@ impl Desktop {
             .debug_selector(move || format!("subagent-row-{}", id.0))
             .aria_label(label.clone())
             .aria_selected(selected)
-            .tooltip(ui::hint(t, label))
+            .tooltip(ui::hint(
+                t,
+                if matches!(node.status, NodeStatus::Completed) {
+                    title.clone()
+                } else {
+                    label
+                },
+            ))
             .pl(px(56.))
             .pr_2()
             .gap_1()
@@ -99,18 +106,12 @@ impl Desktop {
                 .left(px(41.)),
             )
             .child(Icon::Bot.draw(14.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(t.marquee(SharedString::from(title))),
-            )
-            .when_else(
-                matches!(node.status, NodeStatus::Running { .. }),
-                |row| row.child(self.answer_dots()),
-                |row| row.child(t.muted(status).text_color(rgb(color)).flex_shrink_0()),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(t.marquee(title)))
+            .map(|row| match node.status {
+                NodeStatus::Running { .. } => row.child(self.answer_spinner()),
+                NodeStatus::Completed => row,
+                _ => row.child(t.muted(status).text_color(rgb(color)).flex_shrink_0()),
+            })
             .on_click(cx.listener(move |s, _, _, cx| s.open_child(session, id, cx)))
             .into_any_element()
     }
@@ -151,7 +152,9 @@ impl Desktop {
                     .truncate()
                     .child(format!("{} · {}", node.name, node.label)),
             )
-            .child(t.muted(self.t(status_key(&node.status))));
+            .when(!matches!(node.status, NodeStatus::Completed), |row| {
+                row.child(t.muted(self.t(status_key(&node.status))))
+            });
         if active && !session.read_only() {
             header = header.child(self.action(
                 "child-stop",
@@ -203,7 +206,7 @@ impl Desktop {
                 NodeStatus::Failed { error } => div().text_color(rgb(t.bad)).child(error.clone()),
                 NodeStatus::Completed => div().child(SharedString::from(exchange.answer.clone())),
                 NodeStatus::Cancelled => t.muted(self.t(Key::TodoCancelled)),
-                _ => div().child(self.answer_dots()),
+                _ => div().child(self.answer_spinner()),
             };
             messages = messages.child(
                 column()

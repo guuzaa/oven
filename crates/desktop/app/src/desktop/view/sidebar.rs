@@ -519,10 +519,13 @@ impl Desktop {
             Some(Key::Unread) => t.good,
             _ => t.accent,
         };
-        let caption = status.map(|key| self.t(key).to_owned()).or_else(|| {
-            item.modified
-                .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
-        });
+        let caption = match status {
+            Some(Key::Running | Key::Unread) => None,
+            Some(key) => Some(self.t(key).to_owned()),
+            None => item
+                .modified
+                .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs())),
+        };
         let highlighted = search_result
             && self
                 .sidebar
@@ -601,7 +604,7 @@ impl Desktop {
                 row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))
             })
             .when(matches!(status, Some(Key::Running)), |b| {
-                b.child(self.answer_dots())
+                b.child(self.answer_spinner())
             })
             .when(unread, |b| {
                 b.child(
@@ -612,17 +615,14 @@ impl Desktop {
                         .bg(rgb(color)),
                 )
             })
-            .when_some(
-                caption.filter(|_| !matches!(status, Some(Key::Running))),
-                |b, text| {
-                    let label = t.muted(text).flex_shrink_0();
-                    if status.is_some() {
-                        b.child(label.text_color(rgb(color)))
-                    } else {
-                        b.child(hover.controls(label))
-                    }
-                },
-            )
+            .when_some(caption, |b, text| {
+                let label = t.muted(text).flex_shrink_0();
+                if status.is_some() {
+                    b.child(label.text_color(rgb(color)))
+                } else {
+                    b.child(hover.controls(label))
+                }
+            })
             .when(!remote_draft, |b| {
                 let actions = t
                     .icon_button("session-actions", self.t(Key::SessionActions), "⋯")

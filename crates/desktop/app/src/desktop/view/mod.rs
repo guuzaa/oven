@@ -97,30 +97,21 @@ struct TranscriptContext {
 impl Desktop {
     // GPUI updates only the sprite between presents. All visible indicators
     // share the scene clock and respect the system's reduced-motion setting.
-    fn answer_dots(&self) -> Stateful<Div> {
+    fn answer_spinner(&self) -> Stateful<Div> {
         bar()
-            .id("answer-dots")
+            .id("answer-spinner")
             .aria_label(self.t(Key::Running))
-            .gap(px(3.))
             .flex_shrink_0()
-            .children((0..3).map(|_| {
-                div()
-                    .size(px(5.))
-                    .rounded_full()
-                    .bg(rgb(self.theme.accent))
-                    .opacity(0.35)
-            }))
             .child(
-                Icon::Dot
-                    .draw(5.)
-                    .absolute()
-                    .left_0()
+                Icon::LoaderCircle
+                    .draw(14.)
                     .text_color(rgb(self.theme.accent))
                     .with_timed_transformation(
-                        TimedTransformation::new(Duration::from_millis(1000))
-                            .to(Transformation::translate(point(px(16.), px(0.))))
-                            .alternate()
-                            .with_max_fps(4.),
+                        TimedTransformation::rotation(
+                            Duration::from_millis(900),
+                            Default::default(),
+                        )
+                        .with_max_fps(30.),
                     ),
             )
     }
