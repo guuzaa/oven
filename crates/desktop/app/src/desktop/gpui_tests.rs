@@ -250,10 +250,14 @@ fn about_auto_download_shows_sidebar_install_only_when_ready(cx: &mut TestAppCon
             let sidebar = cx.debug_bounds("sidebar").unwrap();
             let usage = cx.debug_bounds("usage-nav").unwrap();
             let install = cx.debug_bounds("install-update").unwrap();
+            let dot = cx.debug_bounds("update-dot").unwrap();
+            assert_eq!(dot.size, gpui::size(px(6.), px(6.)));
+            assert!(dot.is_contained_within(&install));
+            assert!(dot.left() > install.center().x && dot.bottom() < install.center().y);
             assert!(install.is_contained_within(&sidebar));
             assert!(usage.right() < install.left());
             assert_eq!(usage.center().y, install.center().y);
-            cx.simulate_click(install.center(), Default::default());
+            cx.simulate_click(dot.center(), Default::default());
             assert!(cx.has_pending_prompt());
             cx.simulate_prompt_answer("Cancel");
         }

@@ -211,11 +211,22 @@ impl Desktop {
                 t.icon_button(
                     "install-update",
                     format!("{} · v{version}", self.t(Key::RestartUpdate)),
-                    Icon::CircleArrowUp.draw(19.).text_color(rgb(t.good)),
+                    Icon::CircleArrowUp.draw(19.).text_color(rgb(t.muted)),
                 )
                 .debug_selector(|| "install-update".into())
+                .relative()
                 .w(px(ui::CONTROL))
                 .rounded_full()
+                .child(
+                    div()
+                        .debug_selector(|| "update-dot".into())
+                        .absolute()
+                        .top(px(5.))
+                        .right(px(5.))
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(rgb(t.update_dot())),
+                )
                 .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx))),
             )
         })

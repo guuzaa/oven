@@ -930,20 +930,20 @@ impl Desktop {
     }
 
     fn preference_switch(&self, enabled: bool) -> Div {
-        let t = self.theme;
+        let (track, thumb) = self.theme.switch_colors(enabled);
         bar()
             .flex_shrink_0()
             .w(px(34.))
             .h(px(20.))
             .px(px(2.))
             .rounded_full()
-            .bg(rgb(if enabled { t.good } else { t.line }))
+            .bg(rgb(track))
             .when(enabled, |track| track.justify_end())
             .child(
                 div()
                     .size(px(16.))
                     .rounded_full()
-                    .bg(rgb(0xffffff))
+                    .bg(rgb(thumb))
                     .shadow_sm(),
             )
     }

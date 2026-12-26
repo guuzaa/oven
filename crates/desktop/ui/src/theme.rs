@@ -60,6 +60,18 @@ pub struct Theme {
     pub removed: u32,
 }
 impl Theme {
+    pub fn switch_colors(self, enabled: bool) -> (u32, u32) {
+        match (enabled, self.dark) {
+            (false, _) => (self.line, 0xffffff),
+            (true, false) => (0x171717, 0xffffff),
+            (true, true) => (0xf5f5f5, 0x202022),
+        }
+    }
+
+    pub fn update_dot(self) -> u32 {
+        if self.dark { 0xfdba74 } else { 0xd4550a }
+    }
+
     pub fn selected_segment(self) -> u32 {
         if self.dark { self.selected } else { self.page }
     }
@@ -386,6 +398,9 @@ mod tests {
     #[test]
     fn text_contrast_in_both_themes() {
         for t in themes() {
+            let (track, thumb) = t.switch_colors(true);
+            check(track, thumb);
+            check(track, t.page);
             for bg in [t.page, t.surface, t.faint, t.hover, t.selected, t.bubble] {
                 for text in [t.ink, t.muted, t.accent, t.brand, t.good, t.bad] {
                     check(text, bg);
