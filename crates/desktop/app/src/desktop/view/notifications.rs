@@ -157,6 +157,14 @@ impl Desktop {
 
     fn notice_toast(&self, text: &str, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let text = match text.strip_prefix("model switched to ") {
+            Some(model) if self.lang != Locale::En => {
+                let model =
+                    model.replacen(" (effort: ", &format!(" ({} · ", self.t(Key::Effort)), 1);
+                format!("{} {model}", self.t(Key::ModelSwitched))
+            }
+            _ => text.to_owned(),
+        };
         let dismiss = t
             .icon_button(
                 "dismiss-notice",
@@ -181,7 +189,7 @@ impl Desktop {
                     .min_w_0()
                     .flex_shrink(1.)
                     .truncate()
-                    .child(t.marquee(text.to_owned())),
+                    .child(t.marquee(text)),
             )
             .child(dismiss)
     }

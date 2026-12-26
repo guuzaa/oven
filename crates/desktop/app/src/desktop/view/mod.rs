@@ -492,19 +492,24 @@ impl Render for Desktop {
         });
         #[cfg(windows)]
         let root = {
-            let mut title = bar()
+            let controls = bar()
+                .relative()
+                .gap_0()
+                .child(self.sidebar_button(w, visible, cx))
+                .children(self.menu_buttons(px(40.), cx))
+                .when(!self.title_controls_available(), |controls| {
+                    controls
+                        .opacity(0.55)
+                        .child(div().absolute().inset_0().occlude())
+                });
+            let title = bar()
                 .h(px(super::app_menu::TITLE_HEIGHT))
                 .gap_0()
                 .bg(rgb(t.surface))
                 .text_color(rgb(t.muted))
                 .text_size(px(ui::LABEL))
-                .line_height(px(18.));
-            if self.menus_available() {
-                title = title
-                    .child(self.sidebar_button(w, visible, cx))
-                    .children(self.menu_buttons(px(40.), cx));
-            }
-            title = title
+                .line_height(px(18.))
+                .child(controls)
                 .child(
                     div()
                         .flex_1()

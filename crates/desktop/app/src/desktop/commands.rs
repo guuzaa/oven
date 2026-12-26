@@ -321,6 +321,13 @@ impl Desktop {
             && self.usage.is_none()
             && self.preview.is_none()
             && self.text_preview.is_none()
+            && !self.settings_dialog_open()
+    }
+
+    // Search advertises workspace shortcuts, but its backdrop must also
+    // block the Windows title bar, which sits outside the content area.
+    pub(super) fn title_controls_available(&self) -> bool {
+        !self.sidebar.filtering && self.menus_available()
     }
 
     pub(super) fn menu_bar(&mut self, root: Div, w: &Window, cx: &Context<Self>) -> Div {

@@ -408,6 +408,30 @@ fn plugin_panel_is_live_only_while_registered_and_never_submits(cx: &mut TestApp
 }
 
 #[gpui::test]
+#[cfg(debug_assertions)]
+fn reload_document_reads_external_changes_but_protects_unsaved_edits(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let dir = open_file(&mut ui, "original");
+    std::fs::write(dir.path().join(DOCUMENT), "外部修改").unwrap();
+    click(&mut ui, "reload-document");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert_eq!(doc.field.read(cx).text, "外部修改");
+        assert!(!doc.dirty(cx));
+    });
+    ui.cx.simulate_keystrokes("secondary-a x");
+    assert!(ui.cx.debug_bounds("reload-document").is_none());
+    ui.step(|s, w, cx| s.read_document(DOCUMENT.into(), w, cx));
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert_eq!(doc.field.read(cx).text, "x");
+        assert!(doc.dirty(cx));
+    });
+}
+
+#[gpui::test]
 fn workbench_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let dir = open_file(&mut ui, "start");
@@ -785,8 +809,9 @@ fn browser_tabs_and_pause_preserve_manual_control(cx: &mut TestAppContext) {
         assert!(b.address.read(cx).text.is_empty());
     });
     click(&mut ui, "browser-close");
-    ui.session(|session, _, cx| {
+    ui.session(|session, w, cx| {
         let b = &mut session.dock.browser;
+        assert!(b.address.read(cx).focus.is_focused(w));
         assert_eq!(b.number, 1);
         assert_eq!(b.address.read(cx).text, "localhost:3000");
     });
@@ -794,6 +819,34 @@ fn browser_tabs_and_pause_preserve_manual_control(cx: &mut TestAppContext) {
     ui.session(|session, _, _| assert!(session.dock.browser.paused));
     click(&mut ui, "browser-pause");
     ui.session(|session, _, _| assert!(!session.dock.browser.paused));
+}
+
+#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
+#[gpui::test]
+fn narrow_browser_reveals_the_active_tab(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_accessibility_activation();
+    ui.session(|session, _, cx| {
+        session.dock.width = px(crate::ui::workbench::MIN_DOCK);
+        cx.set_reduce_motion(true);
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-b b");
+    for _ in 2..=8 {
+        click(&mut ui, "browser-new");
+    }
+    ui.advance_frame(30);
+    let strip = ui.cx.debug_bounds("browser-tabs").unwrap();
+    assert!(
+        ui.cx
+            .debug_bounds("browser-close")
+            .unwrap()
+            .is_contained_within(&strip)
+    );
+    click(&mut ui, "browser-close");
+    ui.advance_frame(30);
+    ui.session(|session, _, _| assert_eq!(session.dock.browser.number, 7));
+    let active = ui.cx.debug_bounds("browser-tab-7").unwrap();
+    assert!(active.left() >= strip.left() && active.right() <= strip.right());
 }
 
 #[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
@@ -993,10 +1046,26 @@ fn checklist_scrolls_under_the_workbench_header(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn empty_saved_session_has_no_trace_reload(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        cx.set_reduce_motion(true);
+        session.frame.levels.session.id = Some("empty".into());
+        session.trace = crate::desktop::session::trace::TracePanel::from_runs(Vec::new());
+        session.dock.select(Some(Tool::Trace));
+    });
+    ui.advance_frame(30);
+    assert!(ui.cx.debug_bounds("workbench").is_some());
+    assert!(ui.cx.debug_bounds("reload-trace").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn trace_layout_live_inspection_and_folding(cx: &mut TestAppContext) {
     use crate::runtime::preferences::{Appearance, General};
     use oven_app::{AgentEventEnvelope, ToolCallId, ToolView, TurnEvent};
     let mut ui = Ui::new(cx);
+    ui.cx.simulate_accessibility_activation();
     let turn_id = TurnId::next();
     let call_id = ToolCallId::next();
     ui.session(|c, _, cx| {
@@ -1046,6 +1115,7 @@ fn trace_layout_live_inspection_and_folding(cx: &mut TestAppContext) {
         });
         ui.advance_frame(300);
         let workbench = ui.cx.debug_bounds("workbench").unwrap();
+        assert!(ui.cx.debug_bounds("reload-trace").is_none());
         let strip = ui.cx.debug_bounds("trace-distribution").unwrap();
         let row = ui.cx.debug_bounds("trace-event-2").unwrap();
         assert!(

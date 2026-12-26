@@ -113,6 +113,9 @@ impl Popup {
 }
 impl Desktop {
     pub(in crate::desktop) fn toggle_app_menu(&mut self, cx: &mut Context<Self>) {
+        if !self.title_controls_available() {
+            return;
+        }
         self.menu = None;
         self.app_menu = self.app_menu.is_none().then(Popup::default);
         cx.notify();

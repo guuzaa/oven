@@ -137,6 +137,7 @@ catalog! {
     DiscardEdits:"放弃更改","Discard edits","変更を破棄","변경 삭제";
     UnsavedEdits:"有未保存的更改","Unsaved edits","未保存の変更","저장하지 않은 변경 사항";
     NoTasks:"暂无任务","No tasks yet","タスクはありません","작업 없음";
+    NoTasksHint:"智能体创建清单后，可在这里查看本次会话的任务进度。","When the agent creates a checklist in this session, you can track its progress here.","このセッションでエージェントがタスク一覧を作成すると、ここで進捗を確認できます。","이 세션에서 에이전트가 작업 목록을 만들면 여기에서 진행 상황을 확인할 수 있습니다.";
     ToolOutput:"工具输出","Tool output","ツール出力","도구 출력";
     InsertCommand:"填入空白草稿","Insert into empty draft","空の下書きに挿入","빈 초안에 삽입";
     ShellExited:"终端会话已结束","Shell exited","シェルが終了しました","셸 종료됨";
@@ -191,6 +192,9 @@ catalog! {
     InspectPlugin:"查看插件","Inspect plugin","プラグインを確認","플러그인 확인";
     Trace:"执行记录","Trace","実行履歴","실행 기록";
     Effort:"推理强度","Reasoning","推論の強度","추론 강도";
+    ModelSwitched:"已切换模型","Model switched to","モデルを切り替えました","모델 변경 완료";
+    ImageInput:"支持图片","Image input","画像対応","이미지 지원";
+    TextOnly:"仅文本","Text only","テキストのみ","텍스트 전용";
     GenericEffort:"通用推理强度","Reasoning (generic)","推論の強度（汎用）","일반 추론 강도";
     GenericEffortHint:"模型未列出可选的推理强度。服务商可能忽略此设置或拒绝请求","The model doesn’t list supported reasoning levels. The provider may ignore this setting or reject the request.","対応する推論の強度が不明です。この設定が無視されたり、リクエストが拒否されたりすることがあります。","모델이 지원하는 추론 강도를 알 수 없습니다. 제공업체가 이 설정을 무시하거나 요청을 거부할 수 있습니다.";
     EffortDefault:"默认","Default","既定","기본값";
@@ -457,7 +461,11 @@ catalog! {
     ScheduleInterval:"固定间隔","Interval","間隔","반복 간격";
     ScheduleMinutes:"间隔（分钟）","Interval in minutes","間隔（分）","간격(분)";
     ScheduleWhen:"本地时间","Local time","現地時間","현지 시간";
-    ScheduleInvalid:"请填写名称、指令和有效的执行时间","Enter a name, instructions and a valid future time or interval.","名前、指示、有効な実行時刻を入力してください","이름, 지침, 유효한 실행 시간을 입력하세요";
+    ScheduleMissingName:"请填写任务名称","Enter a task name.","タスク名を入力してください","작업 이름을 입력하세요";
+    ScheduleMissingPrompt:"请填写任务指令","Enter task instructions.","タスクの指示を入力してください","작업 지침을 입력하세요";
+    ScheduleInvalidDaily:"请输入有效的本地时间，例如 09:30","Enter a valid local time, such as 09:30.","有効な現地時間を入力してください（例 09:30）","올바른 현지 시간을 입력하세요(예 09:30)";
+    ScheduleInvalidMinutes:"间隔分钟数必须是正整数","Enter a positive whole number of minutes.","間隔は正の整数で入力してください（分）","간격은 양의 정수로 입력하세요(분)";
+    ScheduleInvalidOnce:"请输入未来的本地时间，格式为 YYYY-MM-DD HH:MM","Enter a future local time in YYYY-MM-DD HH:MM format.","未来の現地時間を YYYY-MM-DD HH:MM 形式で入力してください","미래의 현지 시간을 YYYY-MM-DD HH:MM 형식으로 입력하세요";
     ScheduleSave:"保存并启用","Save and enable","保存して有効化","저장 및 활성화";
     ScheduleDelete:"删除任务","Delete task","タスクを削除","작업 삭제";
     ScheduleEnable:"启用任务","Enable task","有効にする","작업 활성화";
@@ -472,7 +480,7 @@ catalog! {
     QuickActions:"快捷操作","Quick actions","クイック操作","빠른 작업";
     SearchLabel:"搜索","Search","検索","검색";
     Search:"搜索工作区或会话","Search workspaces and sessions","ワークスペースやセッションを検索","작업 공간 및 세션 검색";
-    NoMatch:"未找到匹配的工作区或会话","No matching workspaces or sessions","該当する項目がありません","검색 결과 없음";
+    NoMatch:"未找到匹配项","No matches found","該当する項目がありません","검색 결과 없음";
     LoadingSession:"正在加载会话...","Loading session…","セッションを読み込み中…","세션 불러오는 중…";
     Opening:"正在打开工作区...","Opening workspace…","ワークスペースを開いています…","작업 공간 여는 중…";
     ReadOnlySession:"会话只读","Read-only","読み取り専用","읽기 전용";
@@ -605,6 +613,7 @@ catalog! {
     TraceTurn:"会话轮次","Turn","ターン","턴";
     TraceModel:"模型请求","Model","モデル要求","모델 요청";
     TraceRejected:"已拒绝","Rejected","拒否済み","거부됨";
+    AwaitingApproval:"等待审批","Awaiting approval","承認待ち","승인 대기 중";
     TracePending:"还没有步骤执行完毕","No steps completed yet","完了したステップはありません","아직 완료된 단계가 없습니다";
     GitDiff:"Git 差异","Git diff","Git 差分","Git 차이";
     DiffInline:"行内对比","Inline","インライン","인라인";
@@ -617,7 +626,8 @@ catalog! {
     NoChanges:"暂无文件变更","No changes yet","変更はまだありません","변경 사항 없음";
     Edit:"修改","Edit","編集","수정";
     NoDetail:"无详细内容","No details","詳細なし","세부 정보 없음";
-    ChangesHint:"这里会按文件列出写入、修改和失败原因。","Writes, edits and errors appear here, grouped by file.","書き込みや編集の内容、失敗の原因をファイルごとに表示します。","파일별로 쓰기와 수정 내역, 실패 원인을 표시합니다.";
+    NoSessionChanges:"本次会话暂无智能体文件操作","No agent edits in this session","このセッションでのエージェントの編集はありません","이 세션에 에이전트의 파일 수정이 없습니다";
+    ChangesHint:"查看编辑器和终端对已跟踪文件的修改，请打开「Git 差异」。","Open Git diff to see changes to tracked files from the editor and terminal.","エディターやターミナルでの追跡ファイルの変更は「Git 差分」で確認できます。","편집기와 터미널에서 수정한 추적 파일은 Git 차이에서 확인하세요.";
     Start:"今天想在 {workspace} 中做什么？","What would you like to do in {workspace} today?","今日は {workspace} で何をしますか？","오늘 {workspace}에서 무엇을 할까요?";
     AgentHelp:"直接执行任务，可以修改文件、运行命令","Runs tasks directly. Can edit files and run commands.","すぐに作業を始めます。ファイルの編集やコマンドの実行ができます。","바로 작업을 시작합니다. 파일을 수정하고 명령을 실행할 수 있습니다.";
     PlanHelp:"先列步骤，再跟踪进度。可以修改文件、运行命令","Lists the steps and tracks progress. Can edit files and run commands.","手順を整理し、進捗を記録します。ファイルの編集やコマンドの実行もできます。","작업 순서를 정하고 진행 상황을 기록합니다. 파일 수정과 명령 실행도 가능합니다.";

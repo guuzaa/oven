@@ -14,6 +14,8 @@ mod navigation;
 pub(in crate::desktop) struct Browser {
     current: Tab,
     #[cfg(any(target_os = "macos", windows))]
+    pub tabs_scroll: ScrollHandle,
+    #[cfg(any(target_os = "macos", windows))]
     others: Vec<Tab>,
     #[cfg(any(target_os = "macos", windows))]
     next: u32,
@@ -39,6 +41,8 @@ impl Browser {
     pub(super) fn new(cx: &mut Context<Desktop>) -> Self {
         Self {
             current: Tab::new(1, cx),
+            #[cfg(any(target_os = "macos", windows))]
+            tabs_scroll: ScrollHandle::new(),
             #[cfg(any(target_os = "macos", windows))]
             others: Vec::new(),
             #[cfg(any(target_os = "macos", windows))]

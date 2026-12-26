@@ -149,6 +149,7 @@ async fn model_and_effort_navigation_keep_focus_in_one_visible_row() {
     let mut levels = screen.ui.state_rx.borrow().levels.clone();
     levels.models = (0..9)
         .map(|n| oven_app::ModelChoice {
+            supports_vision: None,
             id: format!("model-{n}"),
             provider: "mock".into(),
             effort_support: oven_llm::EffortSupport::Unknown,

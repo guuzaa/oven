@@ -20,6 +20,18 @@ pub(super) struct Turn {
 }
 
 impl Turn {
+    pub fn sync_approval(&self, rows: &mut [Arc<Block>], pending: Option<ToolCallId>) {
+        for (&id, &index) in &self.calls {
+            let Some(row) = rows.get_mut(index) else {
+                continue;
+            };
+            let status = (pending == Some(id)).then_some(crate::i18n::Key::AwaitingApproval);
+            if row.tool_status != status {
+                Arc::make_mut(row).tool_status = status;
+            }
+        }
+    }
+
     pub fn tool(&mut self, rows: &mut Vec<Arc<Block>>, at: u64, event: &ToolEvent) {
         match event {
             ToolEvent::Started {
@@ -31,7 +43,7 @@ impl Turn {
                 // The exclusive answer request carries the full structured question.
                 if name != AnswerTool::NAME {
                     self.calls.insert(*call_id, rows.len());
-                    let mut row = Block::tool(view.clone());
+                    let mut row = Block::tool(name, view.clone());
                     row.running = true;
                     rows.push(Arc::new(row));
                 }
@@ -70,6 +82,11 @@ impl Turn {
                 });
                 let row = Arc::make_mut(&mut rows[index]);
                 row.running = false;
+                row.tool_status = match result {
+                    oven_app::ToolResult::Rejected { .. } => Some(crate::i18n::Key::TraceRejected),
+                    oven_app::ToolResult::Cancelled => Some(crate::i18n::Key::Stopped),
+                    _ => None,
+                };
                 row.failed = !result.is_success();
                 if !result.output().is_empty() {
                     row.body = result.output().into();
@@ -197,6 +214,14 @@ mod tests {
             );
         }
         assert!(!rows[0].running);
+        tools.sync_approval(&mut rows, Some(b));
+        assert_eq!(rows[1].tool_status, None);
+        assert_eq!(
+            rows[2].tool_status,
+            Some(crate::i18n::Key::AwaitingApproval)
+        );
+        tools.sync_approval(&mut rows, None);
+        assert_eq!(rows[2].tool_status, None);
         tools.tool(
             &mut rows,
             1000,
@@ -239,6 +264,7 @@ mod tests {
         assert_eq!(rows[1].body, "complete");
         assert!(!rows[1].running);
         assert_eq!(rows[2].body, "refused");
+        assert_eq!(rows[2].tool_status, Some(crate::i18n::Key::TraceRejected));
         assert!(rows[2].failed);
     }
 }

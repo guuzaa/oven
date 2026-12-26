@@ -705,6 +705,104 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn schedule_ime_keys_do_not_discard_the_form(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    for selector in ["schedules-nav", "schedule-new"] {
+        let bounds = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(bounds.center(), Default::default());
+    }
+    ui.step(|d, w, cx| {
+        let name = d
+            .schedules
+            .as_ref()
+            .unwrap()
+            .form
+            .as_ref()
+            .unwrap()
+            .name
+            .clone();
+        name.update(cx, |f, cx| {
+            f.replace_and_mark_text_in_range(None, "ren", None, w, cx);
+        });
+        d.key(&key("escape"), w, cx);
+        assert!(d.schedules.as_ref().unwrap().form.is_some());
+        d.key(&key("tab"), w, cx);
+        assert!(name.read(cx).focus.is_focused(w));
+        d.key(&key("ctrl-enter"), w, cx);
+        assert!(d.schedules.as_ref().unwrap().error.is_none());
+        name.update(cx, |f, cx| f.replace_text_in_range(None, "任", w, cx));
+        d.key(&key("escape"), w, cx);
+        assert!(d.schedules.as_ref().unwrap().form.is_none());
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn schedule_frequency_switches_preserve_inputs_and_validation_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    for selector in ["schedules-nav", "schedule-new", "schedule-frequency-2"] {
+        let bounds = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(bounds.center(), Default::default());
+    }
+    ui.step(|d, _, cx| {
+        let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
+        form.time
+            .update(cx, |f, cx| f.set("2000-01-01 11:07".into(), cx));
+    });
+    for (selector, value) in [
+        ("schedule-frequency-0", "07:15"),
+        ("schedule-frequency-1", "15"),
+        ("schedule-frequency-2", "2000-01-01 11:07"),
+    ] {
+        let bounds = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(bounds.center(), Default::default());
+        ui.step(|d, w, cx| {
+            let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
+            assert!(form.time.read(cx).focus.is_focused(w));
+            if selector == "schedule-frequency-2" {
+                assert_eq!(form.time.read(cx).text, value);
+            } else {
+                form.time.update(cx, |f, cx| f.set(value.into(), cx));
+            }
+        });
+    }
+    for (index, input) in ["Task", "Instructions", ""].into_iter().enumerate() {
+        let save = ui.cx.debug_bounds("schedule-save").unwrap();
+        ui.cx.simulate_click(save.center(), Default::default());
+        ui.step(|d, w, cx| {
+            let panel = d.schedules.as_ref().unwrap();
+            let form = panel.form.as_ref().unwrap();
+            assert!(panel.error.is_some());
+            assert!(
+                [&form.name, &form.prompt, &form.time][index]
+                    .read(cx)
+                    .focus
+                    .is_focused(w)
+            );
+        });
+        if !input.is_empty() {
+            ui.cx.simulate_input(" ");
+            ui.step(|d, _, _| assert!(d.schedules.as_ref().unwrap().error.is_some()));
+            ui.cx.simulate_input(input);
+            ui.step(|d, _, _| assert!(d.schedules.as_ref().unwrap().error.is_none()));
+        }
+    }
+    for (selector, expected) in [
+        ("schedule-frequency-0", "07:15"),
+        ("schedule-frequency-1", "15"),
+    ] {
+        let bounds = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(bounds.center(), Default::default());
+        ui.step(|d, _, cx| {
+            let panel = d.schedules.as_ref().unwrap();
+            assert!(panel.error.is_none());
+            assert_eq!(panel.form.as_ref().unwrap().time.read(cx).text, expected);
+        });
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn schedules_open_above_workspaces_and_keep_the_active_draft(cx: &mut TestAppContext) {
     use crate::desktop::schedules::Frequency;
     use crate::runtime::preferences::{Appearance, General};

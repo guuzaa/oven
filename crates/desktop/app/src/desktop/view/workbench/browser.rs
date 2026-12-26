@@ -103,6 +103,7 @@ impl Desktop {
         bar()
             .id("browser-tabs")
             .debug_selector(|| "browser-tabs".into())
+            .track_scroll(&b.tabs_scroll)
             .overflow_x_scroll()
             .px_2()
             .pt_1()
@@ -151,10 +152,11 @@ impl Desktop {
                             .mr_1()
                             .debug_selector(|| "browser-close".into())
                             .on_click(cx.listener(
-                                move |s, _, _, cx| {
+                                move |s, _, w, cx| {
                                     let b = &mut s.active_session_mut().unwrap().dock.browser;
                                     b.revoke();
                                     let _ = b.close(number, cx);
+                                    b.address.read(cx).focus.clone().focus(w, cx);
                                     cx.notify();
                                 },
                             )),

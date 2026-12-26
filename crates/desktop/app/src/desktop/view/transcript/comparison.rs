@@ -184,6 +184,7 @@ impl Comparison<'_> {
                         .child(Icon::Diff.draw(15.).text_color(rgb(t.muted)))
                         .child(
                             div()
+                                .id(format!("diff-file-{item}-{row}"))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
@@ -199,7 +200,12 @@ impl Comparison<'_> {
                 .when(gap > 0, |d| {
                     d.child(t.muted(lang.hidden_lines(gap)).flex_shrink_0())
                 })
-                .child(t.muted_marquee(label.to_owned()).min_w_0().truncate()),
+                .child(
+                    t.muted_marquee(label.to_owned())
+                        .id(format!("diff-hunk-{item}-{row}"))
+                        .min_w_0()
+                        .truncate(),
+                ),
             Kind::Note => t.muted(label.to_owned()).px_3().py_1(),
             _ if self.split => div().flex().w_full().children(
                 self.diff

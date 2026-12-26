@@ -262,6 +262,7 @@ impl Session {
                     .gap_0()
                     .min_w_0()
                     .children(fold)
+                    .children(self.retry_stopped(index, can_branch, style, view.clone()))
                     .child(hover.controls(actions));
                 if self.activity.collapsed(index) {
                     self.folded_answer(index, actions, style, view)
@@ -539,10 +540,13 @@ impl Reading {
         let title = bar()
             .min_w_0()
             .flex_1()
-            .when(row.running && !thinking, |b| {
+            .when_some(row.tool_status, |b, status| b.child(lang.get(status)))
+            .when(row.running && !thinking && row.tool_status.is_none(), |b| {
                 b.child(lang.get(Key::Running))
             })
-            .when(row.failed, |b| b.child(lang.get(Key::Failed)))
+            .when(row.failed && row.tool_status.is_none(), |b| {
+                b.child(lang.get(Key::Failed))
+            })
             .child(div().min_w_0().truncate().child(t.marquee(label)));
         let tools = bar()
             .gap_1()
@@ -575,7 +579,7 @@ impl Reading {
             .pr_6()
             .child(header);
         if !expanded {
-            return block.when(row.failed, |b| {
+            return block.when(row.failed && row.tool_status.is_none(), |b| {
                 b.child(
                     t.muted_marquee(row.body.lines().next().unwrap_or_default().to_owned())
                         .px_2()

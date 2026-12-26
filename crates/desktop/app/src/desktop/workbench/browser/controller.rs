@@ -184,7 +184,18 @@ impl Browser {
         let next = Tab::new(self.next, cx);
         self.next += 1;
         self.others.push(std::mem::replace(&mut self.current, next));
+        self.reveal_tab();
         Ok(())
+    }
+
+    fn reveal_tab(&self) {
+        // The tab strip is sorted by number, while others follows switching order.
+        let index = self
+            .others
+            .iter()
+            .filter(|tab| tab.number < self.number)
+            .count();
+        self.tabs_scroll.scroll_to_item(index);
     }
 
     pub fn switch(&mut self, number: u32) -> Result<()> {
@@ -198,6 +209,7 @@ impl Browser {
             .ok_or_else(|| anyhow!("Unknown tab"))?;
         self.current.hide();
         std::mem::swap(other, &mut self.current);
+        self.reveal_tab();
         Ok(())
     }
 
@@ -216,6 +228,7 @@ impl Browser {
                 .ok_or_else(|| anyhow!("Unknown tab"))?;
             self.others.remove(index);
         }
+        self.reveal_tab();
         Ok(())
     }
 

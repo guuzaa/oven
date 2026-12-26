@@ -10,6 +10,21 @@ enum SessionRow {
     Tree { last: bool },
 }
 
+fn status_dot(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
+    let color = match status {
+        Key::Waiting => t.update_dot(),
+        Key::Failed => t.bad,
+        _ => t.good,
+    };
+    div()
+        .id("status-dot")
+        .flex_shrink_0()
+        .size(px(6.))
+        .rounded_full()
+        .bg(rgb(color))
+        .tooltip(ui::hint(t, label))
+}
+
 fn session_branch(t: Theme, selected: bool, last: bool) -> Div {
     // Align the 1px trunk with the folder icon centered at 16.5px.
     tree_guide(
@@ -199,6 +214,11 @@ impl Desktop {
 
     fn workspace_folder(&self, i: usize, group: &Group, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.sidebar_theme();
+        let status = if group.expanded {
+            None
+        } else {
+            self.sidebar.workspace_status(&group.root, &self.sessions)
+        };
         let path = group.root.clone();
         let toggle = path.clone();
         let delete = path.clone();
@@ -206,7 +226,10 @@ impl Desktop {
         let toggle = HoverToggle {
             button: bar()
                 .id("toggle")
-                .aria_label(group.name.clone())
+                .aria_label(status.map_or_else(
+                    || group.name.clone(),
+                    |key| format!("{} · {}", group.name, self.t(key)).into(),
+                ))
                 .flex_1()
                 .flex_shrink(1.)
                 .min_w_0()
@@ -257,6 +280,20 @@ impl Desktop {
             .rounded(px(ui::RADIUS))
             .hover(move |b| b.bg(rgb(t.hover).opacity(0.45)))
             .child(toggle)
+            .when_some(status, |row, key| {
+                let badge = bar()
+                    .flex_shrink_0()
+                    .debug_selector(move || format!("workspace-status-{i}"));
+                row.child(match key {
+                    Key::Running => badge.child(self.answer_spinner()),
+                    Key::Waiting | Key::Unread => badge.child(status_dot(t, key, self.t(key))),
+                    _ => badge.child(t.muted(self.t(key)).text_color(rgb(if key == Key::Failed {
+                        t.bad
+                    } else {
+                        t.accent
+                    }))),
+                })
+            })
             .child(hover.controls(actions));
         column()
             .id(("workspace", i))
@@ -390,10 +427,14 @@ impl Desktop {
                         .child(t.marquee(group.name.clone())),
                 )
                 .when(highlighted, |b| b.bg(rgb(t.selected)))
-                .child(
-                    t.button("search-new-session", self.t(Key::New), false)
-                        .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
-                )
+                .when(self.sidebar.scope != Key::MenuSession, |row| {
+                    row.child(
+                        t.button("search-new-session", self.t(Key::New), false)
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)),
+                            ),
+                    )
+                })
                 .into_any_element()
         } else {
             self.session_row(
@@ -513,14 +554,9 @@ impl Desktop {
             .sidebar
             .status(&item.target, &self.sessions)
             .or_else(|| self.sidebar.unread(&item.target, &self.sessions));
-        let unread = matches!(status, Some(Key::Unread | Key::Failed));
-        let color = match status {
-            Some(Key::Failed) => t.bad,
-            Some(Key::Unread) => t.good,
-            _ => t.accent,
-        };
+        let dot = status.filter(|key| matches!(key, Key::Waiting | Key::Unread | Key::Failed));
         let caption = match status {
-            Some(Key::Running | Key::Unread) => None,
+            Some(Key::Running | Key::Unread | Key::Waiting) => None,
             Some(key) => Some(self.t(key).to_owned()),
             None => item
                 .modified
@@ -606,19 +642,11 @@ impl Desktop {
             .when(matches!(status, Some(Key::Running)), |b| {
                 b.child(self.answer_spinner())
             })
-            .when(unread, |b| {
-                b.child(
-                    div()
-                        .flex_shrink_0()
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(rgb(color)),
-                )
-            })
+            .when_some(dot, |b, key| b.child(status_dot(t, key, self.t(key))))
             .when_some(caption, |b, text| {
                 let label = t.muted(text).flex_shrink_0();
                 if status.is_some() {
-                    b.child(label.text_color(rgb(color)))
+                    b.child(label.text_color(rgb(t.bad)))
                 } else {
                     b.child(hover.controls(label))
                 }

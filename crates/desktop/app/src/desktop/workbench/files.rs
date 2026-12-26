@@ -28,6 +28,13 @@ pub(in crate::desktop) struct Document {
     pub error: Option<Caption>,
 }
 impl Document {
+    pub fn can_reload(&self, cx: &App) -> bool {
+        self.original.is_some()
+            && !self.saving
+            && !self.dirty(cx)
+            && !self.field.read(cx).composing()
+    }
+
     pub fn dirty(&self, cx: &App) -> bool {
         self.original
             .as_ref()
@@ -209,7 +216,10 @@ impl Desktop {
         if c.dock
             .docs
             .get(&path)
-            .is_some_and(|doc| doc.original.is_some() || doc.error.is_none())
+            .is_some_and(|doc| match doc.original {
+                Some(_) => !doc.can_reload(cx),
+                None => doc.error.is_none(),
+            })
         {
             return;
         }

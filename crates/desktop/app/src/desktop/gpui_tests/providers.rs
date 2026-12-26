@@ -204,6 +204,7 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
         session.frame.levels.models = ["openai/example", "deepseek/example"]
             .into_iter()
             .map(|id| oven_app::ModelChoice {
+                supports_vision: None,
                 id: id.into(),
                 provider: oven_llm::ProviderName::from(id.split_once('/').unwrap().0).to_string(),
                 effort_support: Default::default(),
@@ -544,6 +545,7 @@ fn saved_provider_switches_without_setup_and_adds_models_without_connection_fiel
         levels.provider.has_api_key = true;
         levels.configured_providers = vec!["openai".into(), "gateway".into()];
         levels.models = vec![oven_app::ModelChoice {
+            supports_vision: None,
             id: "gateway/local".into(),
             provider: "Custom(gateway)".into(),
             effort_support: Default::default(),
@@ -615,6 +617,7 @@ fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut T
         levels.provider.alternate_urls = vec!["https://other.example/v1".into()];
         levels.configured_providers = vec!["openai".into()];
         levels.models = vec![oven_app::ModelChoice {
+            supports_vision: None,
             id: levels.model.clone(),
             provider: "OpenAI".into(),
             effort_support: Default::default(),
@@ -690,6 +693,7 @@ fn builtin_reasoning_settings_edit_deepseek_and_keep_its_protocol(cx: &mut TestA
         levels.provider.has_api_key = true;
         levels.configured_providers = vec!["deepseek".into(), "openai".into()];
         levels.models = vec![oven_app::ModelChoice {
+            supports_vision: None,
             id: levels.model.clone(),
             provider: "DeepSeek".into(),
             effort_support: oven_llm::model_support(&ProviderName::DeepSeek, "deepseek-v4-flash"),
@@ -748,6 +752,7 @@ fn custom_reasoning_editor_reads_saved_overrides_and_resets_to_inherit(cx: &mut 
         levels.configured_providers = vec!["gateway".into()];
         let support = EffortSupport::Levels(vec![Off, Low, High].into());
         levels.models = vec![oven_app::ModelChoice {
+            supports_vision: None,
             id: levels.model.clone(),
             provider: "Custom(gateway)".into(),
             effort_support: support.clone(),

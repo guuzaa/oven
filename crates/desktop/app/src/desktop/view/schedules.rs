@@ -124,7 +124,7 @@ impl Desktop {
                                         true,
                                     )
                                     .debug_selector(|| "schedule-save".into())
-                                    .on_click(cx.listener(|s, _, _, cx| s.save_schedule(cx))),
+                                    .on_click(cx.listener(|s, _, w, cx| s.save_schedule(w, cx))),
                                 ),
                         )
                     }),
@@ -150,11 +150,12 @@ impl Desktop {
                             .flex_1()
                             .when(active, |b| b.bg(rgb(t.page)).shadow_sm())
                             .on_click(cx.listener(move |s, _, w, cx| {
-                                if let Some(f) = s.schedules.as_mut().and_then(|p| p.form.as_mut())
+                                if let Some(panel) = s.schedules.as_mut()
+                                    && let Some(f) = panel.form.as_mut()
                                     && f.frequency != freq
                                 {
-                                    f.frequency = freq;
-                                    f.time.update(cx, |field, cx| field.set(freq.example(), cx));
+                                    panel.error = None;
+                                    f.switch_frequency(freq, cx);
                                     f.time.read(cx).focus.clone().focus(w, cx);
                                     cx.notify();
                                 }

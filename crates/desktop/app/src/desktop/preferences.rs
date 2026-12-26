@@ -354,6 +354,22 @@ impl Desktop {
         self.preferences.open || self.active.is_some_and(|i| self.sessions[&i].in_settings())
     }
 
+    pub(super) fn settings_dialog_open(&self) -> bool {
+        if self.active_session().is_some_and(|s| s.in_settings()) {
+            return true;
+        }
+        let p = &self.preferences;
+        p.open
+            && match p.section {
+                Some(Section::Keybindings) => p.shortcuts.as_ref().is_some_and(|e| e.dialog_open()),
+                Some(Section::Mcp) => p.extension.as_ref().is_some_and(|ext| ext.editing),
+                Some(Section::Memory) => self
+                    .active_session()
+                    .is_some_and(|s| s.notes.selected.is_some()),
+                _ => false,
+            }
+    }
+
     pub(super) fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         let preferences_open = self.preferences.open;
         let Some(session) = self.active_session_mut() else {

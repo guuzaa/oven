@@ -75,7 +75,7 @@ fn summary<'a>(
             BlockKind::Tool(_) => tools += 1,
             _ => messages += 1,
         }
-        failed += usize::from(row.failed);
+        failed += usize::from(row.failed && row.tool_status.is_none());
     }
     Item::Summary {
         first,
@@ -113,7 +113,10 @@ impl Activity {
         // A folded row replaces the entire answer, including its final block.
         // The first replacement is also the scroll anchor in either direction.
         let first = self.refresh(rows, list);
-        if top.item_ix >= first || list.is_following_tail() {
+        if self.live.is_empty() && self.items.last() == Some(&Item::Folded(index)) {
+            // The final preview is already at the bottom. Keep following new messages.
+            list.set_follow_mode(gpui::FollowMode::Tail);
+        } else if top.item_ix >= first || list.is_following_tail() {
             list.scroll_to(gpui::ListOffset {
                 item_ix: first,
                 offset_in_item: -gpui::px(crate::ui::HEADER),
@@ -519,6 +522,7 @@ impl Activity {
                 && f.live[shared].failed == previous.live[shared].failed
                 && f.live[shared].kind == previous.live[shared].kind
                 && f.live[shared].running == previous.live[shared].running
+                && f.live[shared].tool_status == previous.live[shared].tool_status
                 && matches!(self.live.last(), Some(Item::Summary { open: false, .. }))
             {
                 return None;

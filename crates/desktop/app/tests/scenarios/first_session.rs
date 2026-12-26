@@ -146,6 +146,7 @@ fn first_session_waits_for_idle_after_setup_notice(cx: &mut TestAppContext) {
         frame.levels.phase = AppPhase::Preparing;
         frame.levels.provider.has_api_key = true;
         frame.levels.models.push(ModelChoice {
+            supports_vision: None,
             id: "fixture/second".into(),
             provider: "fixture".into(),
             effort_support: Default::default(),

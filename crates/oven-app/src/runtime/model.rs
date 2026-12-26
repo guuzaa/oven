@@ -129,6 +129,9 @@ impl Control {
         }
         let router = self.shared.router_snapshot();
         let support = router.effort_support(&id);
+        let supports_vision = router
+            .resolve_model(&id)
+            .map(|m| m.capabilities.supports_vision);
         let effective = support
             .resolve(id.as_str(), outcome.reasoning_effort)
             .effective;
@@ -141,8 +144,10 @@ impl Control {
             let slug = ModelId::without_variant(&outcome.model);
             if let Some(choice) = levels.models.iter_mut().find(|choice| choice.id == slug) {
                 choice.effort_support = support;
+                choice.supports_vision = supports_vision;
             } else if let Some(name) = &outcome.provider.name {
                 levels.models.push(oven_proto::ModelChoice {
+                    supports_vision,
                     id: slug.to_owned(),
                     provider: oven_llm::ProviderName::from(name.as_str()).to_string(),
                     effort_support: support,

@@ -323,7 +323,7 @@ impl Desktop {
         };
         if files && state.item_count() == 0 {
             return self
-                .empty_panel(Icon::Files, Key::NoChanges, Key::ChangesHint)
+                .empty_panel(Icon::Files, Key::NoSessionChanges, Key::ChangesHint)
                 .into_any_element();
         }
         if !files {
@@ -577,6 +577,17 @@ fn transcript_item(
             let live = first >= c.frame.history.blocks.len();
             let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
             let title = match Activity::block(&c.frame, first) {
+                Some(Block {
+                    kind: BlockKind::Tool(name),
+                    tool_status: Some(status),
+                    ..
+                }) if tools == 1 && messages == 0 => {
+                    format!(
+                        "{} · {}",
+                        style.lang.get(*status),
+                        Activity::tool_label(name, style.lang)
+                    )
+                }
                 _ if duration_ms.is_some() => Activity::title(duration_ms, style.lang),
                 Some(Block {
                     kind: BlockKind::Tool(name),
@@ -598,7 +609,7 @@ fn transcript_item(
                 .h(px(32.))
                 .w_full()
                 .text_color(rgb(t.muted))
-                .aria_label(if duration_ms.is_some() {
+                .aria_label(if title != label {
                     format!("{title} · {label}")
                 } else {
                     label.clone()

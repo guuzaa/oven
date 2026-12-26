@@ -1,6 +1,25 @@
 use portable_pty::CommandBuilder;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+fn drive_shell(default: CommandBuilder) -> CommandBuilder {
+    let shell = Path::new(
+        default
+            .get_env("ComSpec")
+            .unwrap_or_else(|| "cmd.exe".as_ref()),
+    );
+    if !shell
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"))
+    {
+        return default;
+    }
+    // ConPTY carries UTF-8, but cmd otherwise decodes Git's UTF-8 output
+    // using the machine's legacy console code page. Only change this PTY.
+    let mut cmd = CommandBuilder::new(shell);
+    cmd.args(["/K", r"%SystemRoot%\System32\chcp.com 65001 >nul"]);
+    cmd
+}
+
 pub(super) fn command(root: &Path) -> anyhow::Result<CommandBuilder> {
     let root = oven_host::shell_path(root);
     let mut components = root.components();
@@ -12,7 +31,7 @@ pub(super) fn command(root: &Path) -> anyhow::Result<CommandBuilder> {
         Some(Prefix::UNC(server, share)) => (server, share),
         _ => {
             // cmd.exe mistakes verbatim drive paths for network shares.
-            let mut cmd = CommandBuilder::new_default_prog();
+            let mut cmd = drive_shell(CommandBuilder::new_default_prog());
             cmd.cwd(root.as_ref());
             return Ok(cmd);
         }
@@ -90,11 +109,13 @@ mod tests {
     }
 
     #[test]
-    fn drive_paths_keep_the_default_shell() {
+    fn drive_paths_keep_the_workspace_and_custom_shells() {
         for root in [r"E:\code\rust\oven", r"\\?\E:\code\rust\oven"] {
             let cmd = command(Path::new(root)).unwrap();
-            assert!(cmd.is_default_prog());
             assert_eq!(cmd.get_cwd().unwrap(), r"E:\code\rust\oven");
         }
+        let mut custom = CommandBuilder::new_default_prog();
+        custom.env("ComSpec", r"C:\tools\custom.exe");
+        assert!(drive_shell(custom).is_default_prog());
     }
 }

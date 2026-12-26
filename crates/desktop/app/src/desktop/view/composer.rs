@@ -281,16 +281,12 @@ impl Desktop {
             .id(("queue", c.composer.draft.entity_id()))
             .max_h(px(104.))
             .overflow_y_scroll();
-        for (i, input) in c
-            .frame
-            .queued_inputs
-            .iter()
-            .filter(|q| q.deferred)
-            .enumerate()
-        {
+        let deferred = c.frame.queued_inputs.iter().filter(|q| q.deferred);
+        let total = deferred.clone().count();
+        for (i, input) in deferred.enumerate() {
             let input_id = input.id;
             let row = bar().flex_shrink_0().gap_2().child(t.muted(format!(
-                "{} {}",
+                "{} {}/{total}",
                 self.t(Key::Queued),
                 i + 1
             )));
@@ -304,17 +300,26 @@ impl Desktop {
                         .truncate()
                         .child(t.marquee(input.label.clone())),
                 )
-                .child(
-                    t.icon_button(("unqueue", i), self.t(Key::Unqueue), Icon::Close.draw(15.))
-                        .debug_selector(move || format!("unqueue-{i}"))
-                        .px_2()
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(session) = s.sessions.get_mut(&id) {
-                                session.command(oven_app::Command::Withdraw { id: input_id });
-                                cx.notify();
-                            }
-                        })),
-                ),
+                .when(!c.read_only(), |row| {
+                    row.child(
+                        t.icon_button(("unqueue", i), self.t(Key::Unqueue), Icon::Close.draw(15.))
+                            .debug_selector(move || format!("unqueue-{i}"))
+                            .px_2()
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if s.active == Some(id)
+                                    && let Some(session) = s.sessions.get_mut(&id)
+                                    && session
+                                        .frame
+                                        .queued_inputs
+                                        .iter()
+                                        .any(|q| q.deferred && q.id == input_id)
+                                {
+                                    session.command(oven_app::Command::Withdraw { id: input_id });
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                }),
             );
         }
         queue
@@ -753,6 +758,17 @@ impl Desktop {
                             card.child(field)
                         }
                     })
+                    .when(
+                        c.image_model_mismatch(cx) && !c.draft_needs_setup(cx),
+                        |card| {
+                            card.child(
+                                t.muted(self.t(Key::VisionUnavailable))
+                                    .debug_selector(|| "draft-vision-warning".into())
+                                    .text_color(rgb(t.bad))
+                                    .flex_shrink_0(),
+                            )
+                        },
+                    )
                     .child(controls)
                     .when(pending.is_none_or(|p| p.free), |card| {
                         card.child(

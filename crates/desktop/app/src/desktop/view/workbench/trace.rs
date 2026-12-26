@@ -50,18 +50,27 @@ impl Desktop {
                         .when(status == Key::Failed, |d| d.text_color(rgb(t.bad))),
                 )
             })
-            .child(
-                t.icon_button(
-                    "reload-trace",
-                    self.t(Key::Reload),
-                    Icon::Refresh.draw(15.).text_color(rgb(t.muted)),
-                )
-                .size(px(28.))
-                .when(state.loading, |d| d.opacity(0.5))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.load_trace(id, cx);
-                    cx.notify();
-                })),
+            .when(
+                session.frame.levels.session.id.is_some()
+                    && (run.is_some()
+                        || state.error.is_some()
+                        || !session.frame.history.blocks.is_empty()),
+                |b| {
+                    b.child(
+                        t.icon_button(
+                            "reload-trace",
+                            self.t(Key::Reload),
+                            Icon::Refresh.draw(15.).text_color(rgb(t.muted)),
+                        )
+                        .size(px(28.))
+                        .debug_selector(|| "reload-trace".into())
+                        .when(state.loading, |d| d.opacity(0.5))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.load_trace(id, cx);
+                            cx.notify();
+                        })),
+                    )
+                },
             );
         let mut panel = column()
             .flex_1()

@@ -233,9 +233,13 @@ impl Desktop {
         c.close_pickers();
         let open = !c.dock.open;
         c.dock.set_open(open);
+        let refresh = open && c.dock.active == Some(Tool::Patch);
         self.refocus = !open;
         if open {
             c.dock.target(cx).focus(w, cx);
+        }
+        if refresh {
+            self.refresh_patch(self.active.unwrap(), cx);
         }
         self.remember_layout(cx, |layout| layout.workbench_open = open);
         cx.notify()
@@ -252,8 +256,11 @@ impl Desktop {
         c.close_pickers();
         let fresh = tool.as_ref().is_some_and(|t| !c.dock.tabs.contains(t));
         let opening = !c.dock.open;
+        let returning = tool == Some(Tool::Patch) && (opening || c.dock.active != tool);
         c.dock.select(tool.clone());
-        if fresh {
+        if returning && !fresh {
+            self.refresh_patch(id, cx);
+        } else if fresh {
             match tool {
                 Some(Tool::Trace) => self.load_trace(id, cx),
                 Some(Tool::Patch) => self.load_patch(id, cx),
@@ -316,6 +323,9 @@ impl Desktop {
         if dock.active.as_ref() == Some(&tool) {
             dock.select(dock.tabs.get(index).or_else(|| dock.tabs.last()).cloned());
             dock.target(cx).focus(w, cx);
+            if dock.active == Some(Tool::Patch) {
+                self.refresh_patch(self.active.unwrap(), cx);
+            }
         }
         cx.notify();
     }

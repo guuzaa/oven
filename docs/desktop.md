@@ -20,6 +20,17 @@ answer questions or approve actions. The sidebar shows which sessions are
 running or waiting. Open the **workbench** on the right to review the checklist,
 inspect changes or run a terminal alongside that session.
 
+When a workspace is collapsed, its folder shows the highest-priority session
+status, in order of waiting for input, failed, unread and running. An orange
+dot means a session needs input. A green dot means a reply is unread.
+Expand the folder to see individual sessions. Unread sessions are visible even beyond
+the first page. Select a background notification to open the session that
+needs input or has finished.
+
+Queued follow-ups show their position and the total number waiting in that
+session. Use the × beside a pending message to withdraw it before delivery.
+Read-only sessions can view the queue.
+
 Hover for half a second over a clipped session title, tab or file name to
 scroll through it in place. The text pauses at the end and repeats while
 the pointer stays over it. With reduced motion enabled, the full label
@@ -512,8 +523,8 @@ the title. Other sessions show the time since their last activity.
 
 Each folder starts with six sessions, with pinned sessions first. The selected
 session, running sessions and sessions awaiting a reply stay visible even if this
-takes more than six rows. Choose **More** to see the next six. Searching
-includes sessions you haven't expanded with **More**.
+takes more than six rows. Choose **More** to see the next six. Collapsing and
+reopening a folder in the same window keeps the number of rows you loaded.
 
 Pin a blank session to keep it when switching sessions. Until its first
 save, the pin lasts only in the current window. After Oven saves the first
@@ -521,8 +532,11 @@ turn, the pin survives restarts even if the turn finished in the background.
 You can delete a completed background session directly from the sidebar once
 other clients have released it.
 
-Use the filter icon to search workspaces and session titles, including
-collapsed folders. Type a query, use ↑/↓ to select a session and press Enter
+Use the search icon to browse sessions across all folders, including collapsed
+folders and sessions beyond the sidebar's current page. **All** matches workspace
+names, session titles and quick actions. Choose **Session** to match titles only.
+After renaming a result, you can continue typing in the search field.
+Type a query, use ↑/↓ to select a session and press Enter
 to open it. Enter defaults to the first match. Shift+F10 opens the selected
 session’s menu. In session, workspace and message menus, use ↑/↓ or Tab to choose
 an action, Enter to activate it and Esc to dismiss the menu. Esc in the
@@ -608,6 +622,9 @@ PNG or JPEG images can travel with a message. When images appear between
 words or you attach multiple images, the prompt uses numbered markers in
 the same order as the attachments. A single image at the end keeps the
 original caption. Removing an image leaves its source file intact.
+The model picker shows image support when the runtime knows it. If you add
+an image to a draft with a text-only model selected, Oven keeps the draft
+and disables sending until you remove the image or switch models.
 Follow-up prompts send the images still in context to the selected model.
 For backup, keep the [attachment directory](image-input.md) with the JSONL file.
 
@@ -692,16 +709,25 @@ refreshes from saved history when the turn settles.
 
 When Oven asks a question, click a response,
 use the arrow keys and Enter, or type a free answer. Approvals require
-an explicit choice. Returning to a waiting session brings its request back
+an explicit choice. While a command awaits approval, its tool row shows
+**Awaiting approval**. A declined command shows **Rejected**. Expand the
+row to read the original reason. Returning to a waiting session brings its request back
 into view. An unaccepted response keeps its draft until the request ID
 changes. Holding Enter or Esc does not repeat submission or cancellation.
 During composition the input method handles Esc. Clear an active search or
 dismiss a menu or panel with Esc before cancelling the turn. Repeated presses
 send only one cancellation for that turn.
 
+If you stop a streaming reply, the partial text stays visible in the open
+session. Use **Edit and resend** below the latest stopped reply to review
+the original editable prompt. Confirm to resend it or press Esc to return
+to your draft. Stopping a reply does not undo tools that already ran.
+
 Brief notices use one line in the header for four seconds. Errors take
 priority. You can view or copy the details without dismissing the error. In the
-file editor, **Copy edits** copies your unsaved text.
+file editor, **Copy edits** copies your unsaved text. Use **Reload** to
+read changes made on disk, for example by a terminal command. Reload is
+available when the file has no unsaved edits.
 
 **Changes** (文件变更) groups file_edit and file_write calls by path.
 Expand a file to read numbered attempts and failure messages in order, in
@@ -714,8 +740,9 @@ supplied contents as additions. Counts include every edit to the same line.
 Choose **Changes → Git diff** for a separate snapshot of tracked changes
 under the workspace directory relative to HEAD. This includes staged and
 unstaged work, shell commands and edits made outside Oven. Untracked files
-are excluded. Git and an initial commit are required. Use **Reload** to
-refresh and **Copy** for the entire patch. Git represents binary changes
+are excluded. Git and an initial commit are required. Returning to the
+Git diff tab refreshes the snapshot. Use **Reload** while the tab is open
+and **Copy** for the entire patch. Git represents binary changes
 with a notice. Non-UTF-8 text is displayed with replacement characters.
 
 Use the **Inline** and **Side by side** buttons in either toolbar. The

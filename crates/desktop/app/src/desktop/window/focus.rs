@@ -21,6 +21,10 @@ impl Desktop {
             focus.focus(w, cx);
             return;
         }
+        if self.sidebar.filtering && self.editor.is_none() {
+            self.sidebar.search.read(cx).focus.clone().focus(w, cx);
+            return;
+        }
         let returning = if self.usage.is_some() || self.in_settings() {
             self.remember_workbench_focus(w, cx);
             None

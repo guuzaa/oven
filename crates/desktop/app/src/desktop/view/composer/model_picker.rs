@@ -144,10 +144,20 @@ impl Desktop {
         let selected = m.id == active;
         let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
         let qualified = m.id.as_str() != label;
+        let image_hint = m.supports_vision.map(|supported| {
+            self.t(if supported {
+                Key::ImageInput
+            } else {
+                Key::TextOnly
+            })
+        });
         t.control(m.id.clone())
             .pl_4()
-            .aria_label(m.id.clone())
+            .aria_label(
+                image_hint.map_or_else(|| m.id.clone(), |hint| format!("{} · {hint}", m.id)),
+            )
             .child(div().min_w_0().truncate().child(t.marquee(label)))
+            .when_some(image_hint, |b, hint| b.child(t.muted(hint).flex_shrink_0()))
             .when(focused, |b| t.focused_row(b))
             .aria_selected(selected || focused)
             .justify_start()
@@ -450,6 +460,7 @@ mod tests {
     #[test]
     fn groups_interleaved_models_and_keeps_qualified_ids() {
         let model = |provider: &str, id: &str| ModelChoice {
+            supports_vision: None,
             provider: provider.into(),
             id: id.into(),
             effort_support: Default::default(),

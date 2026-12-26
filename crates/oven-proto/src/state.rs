@@ -162,6 +162,9 @@ pub struct ModelSettings {
 /// One model the app can run, as a frontend sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelChoice {
+    /// None when the runtime cannot resolve this model's image capability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_vision: Option<bool>,
     /// The model slug, e.g. `deepseek/deepseek-v4-flash`.
     pub id: String,
     /// The vendor that serves it.
@@ -372,6 +375,7 @@ mod tests {
                 context_window: None,
                 session: SessionState::default(),
                 models: vec![ModelChoice {
+                    supports_vision: None,
                     id: "deepseek-chat".into(),
                     provider: "DeepSeek".into(),
                     effort_support: EffortSupport::Unknown,

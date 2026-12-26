@@ -437,11 +437,11 @@ mod tests {
             .prefix("oven workspace ")
             .tempdir()
             .unwrap();
-        std::fs::write(workspace.path().join("marker.txt"), "oven-ready\r\n").unwrap();
+        std::fs::write(workspace.path().join("marker.txt"), "oven-ready 中文\r\n").unwrap();
         assert_shell_reply(
             workspace.path().canonicalize().unwrap(),
             b"type marker.txt\r",
-            "oven-ready",
+            "oven-ready 中文",
         );
     }
 

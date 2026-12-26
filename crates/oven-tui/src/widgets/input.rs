@@ -800,6 +800,7 @@ mod tests {
     fn models() -> Vec<ModelChoice> {
         vec![
             ModelChoice {
+                supports_vision: None,
                 id: "gpt-4o".into(),
                 provider: "OpenAI".into(),
                 effort_support: levels(&[
@@ -811,11 +812,13 @@ mod tests {
                 ]),
             },
             ModelChoice {
+                supports_vision: None,
                 id: "gpt-4o-mini".into(),
                 provider: "OpenAI".into(),
                 effort_support: levels(&[ReasoningEffort::Off, ReasoningEffort::Low]),
             },
             ModelChoice {
+                supports_vision: None,
                 id: "deepseek-chat".into(),
                 provider: "DeepSeek".into(),
                 effort_support: levels(&[
@@ -1280,6 +1283,7 @@ mod tests {
         let mut view = InputView::new(commands(), ProviderView::default());
         view.sync(&AppLevels {
             models: vec![ModelChoice {
+                supports_vision: None,
                 id: "kimi-k2".into(),
                 provider: "Moonshot".into(),
                 effort_support: EffortSupport::Unknown,

@@ -109,6 +109,8 @@ pub(in crate::desktop) struct Sidebar {
     pub revision: u64,
     remote: Vec<Summary>,
     unread: HashMap<String, Unread>,
+    waiting_notifications: HashMap<String, PathBuf>,
+    last_outcome: HashMap<String, TurnEnd>,
     saved: runtime::WorkspaceHistory,
     scan: u64,
     last_scan: HashMap<PathBuf, u64>,
@@ -153,6 +155,8 @@ impl Sidebar {
             loading_history: true,
             remote: Vec::new(),
             unread: HashMap::new(),
+            waiting_notifications: HashMap::new(),
+            last_outcome: HashMap::new(),
             saved: Default::default(),
             scan: 0,
             last_scan: HashMap::new(),
@@ -191,6 +195,13 @@ impl Sidebar {
     ) -> (Vec<PathBuf>, Vec<(Summary, bool)>) {
         let mut roots = HashSet::new();
         let mut finished = Vec::new();
+        self.waiting_notifications.retain(|id, _| {
+            let waiting = list.iter().any(|s| s.id == *id && s.active && s.waiting);
+            if !waiting {
+                cx.dismiss_system_notification(id).detach();
+            }
+            waiting
+        });
         for old in &self.remote {
             if !list
                 .iter()
@@ -198,7 +209,10 @@ impl Sidebar {
             {
                 roots.insert(old.root.clone());
                 if old.active {
-                    finished.push((old.clone(), true));
+                    // A disappeared worker has no outcome for its current turn.
+                    let mut lost = old.clone();
+                    lost.end = None;
+                    finished.push((lost, true));
                 }
             }
         }
@@ -243,6 +257,7 @@ impl Sidebar {
         end: Option<TurnEnd>,
     ) -> bool {
         let status = if failed { Key::Failed } else { Key::Unread };
+        self.waiting_notifications.remove(id);
         if self
             .unread
             .get(id)
@@ -258,19 +273,34 @@ impl Sidebar {
                 end,
             },
         );
-        self.revision += 1;
+        self.invalidate();
         true
     }
 
+    pub(super) fn first_outcome(&mut self, id: &str, end: TurnEnd) -> bool {
+        // Both the live stream and the directory can report the same turn,
+        // even after the user has already read the first notification.
+        self.last_outcome.insert(id.to_owned(), end) != Some(end)
+    }
+
+    pub(super) fn mark_waiting(&mut self, id: &str, root: &Path) {
+        self.waiting_notifications
+            .insert(id.to_owned(), root.to_owned());
+    }
+
     pub(super) fn mark_read(&mut self, id: &str, cx: &App) {
-        if self.unread.remove(id).is_some() {
+        let waiting = self.waiting_notifications.remove(id).is_some();
+        if self.unread.remove(id).is_some() || waiting {
             cx.dismiss_system_notification(id).detach();
-            self.revision += 1;
+            self.invalidate();
         }
     }
 
     pub(super) fn unread_root(&self, id: &str) -> Option<PathBuf> {
-        self.unread.get(id).map(|entry| entry.root.clone())
+        self.unread
+            .get(id)
+            .map(|entry| entry.root.clone())
+            .or_else(|| self.waiting_notifications.get(id).cloned())
     }
 
     pub(in crate::desktop) fn unread(
@@ -364,6 +394,42 @@ impl Sidebar {
             None
         }
     }
+    pub(in crate::desktop) fn workspace_status(
+        &self,
+        root: &Path,
+        live: &BTreeMap<LocalSessionId, Session>,
+    ) -> Option<Key> {
+        let local = live
+            .iter()
+            .filter(|(_, s)| s.root == root && !s.detached())
+            .filter_map(|(&id, _)| self.status(&Target::Live(id), live));
+        let remote = self
+            .remote
+            .iter()
+            .filter(|s| s.active && s.root == root)
+            .map(|s| {
+                if s.waiting {
+                    Key::Waiting
+                } else {
+                    Key::Running
+                }
+            });
+        let unread = self
+            .unread
+            .values()
+            .filter(|s| s.root == root)
+            .map(|s| s.status);
+        local
+            .chain(remote)
+            .chain(unread)
+            .max_by_key(|key| match key {
+                Key::Waiting => 3,
+                Key::Failed => 2,
+                Key::Unread => 1,
+                _ => 0,
+            })
+    }
+
     pub fn merge_recent(&mut self, roots: Vec<PathBuf>) {
         self.invalidate();
         for root in roots {
@@ -405,7 +471,6 @@ impl Sidebar {
             self.expanded.insert(root.to_owned());
             true
         } else {
-            self.session_limits.remove(root);
             false
         }
     }
@@ -458,6 +523,7 @@ impl Sidebar {
         self.removed.remove(id);
     }
     pub fn forget(&mut self, root: &Path, id: &str) -> bool {
+        self.last_outcome.remove(id);
         self.invalidate();
         if let Some(entries) = self.saved.get_mut(root) {
             entries.shift_remove(id);
@@ -465,6 +531,13 @@ impl Sidebar {
         self.pins.saved.remove(id)
     }
     pub fn forget_workspace(&mut self, root: &Path, ids: Vec<String>, cx: &App) {
+        self.waiting_notifications.retain(|id, path| {
+            if path.as_path() != root {
+                return true;
+            }
+            cx.dismiss_system_notification(id).detach();
+            false
+        });
         self.unread.retain(|id, entry| {
             if entry.root != root {
                 return true;
@@ -478,6 +551,7 @@ impl Sidebar {
         self.session_limits.remove(root);
         Arc::make_mut(&mut self.recent).retain(|p| p != root);
         for id in ids {
+            self.last_outcome.remove(&id);
             self.pins.saved.remove(&id);
             self.removed.insert(id);
         }
@@ -632,6 +706,7 @@ impl Sidebar {
         search: Option<&str>,
     ) -> Vec<Group> {
         let query = search.unwrap_or_default();
+        let titles_only = search.is_some() && self.scope == Key::MenuSession;
         let mut counts = HashMap::new();
         let mut roots = Vec::with_capacity(self.recent.len());
         for path in self.recent.iter() {
@@ -647,7 +722,8 @@ impl Sidebar {
                     label = oven_host::display_path(root);
                 }
                 let expanded = self.expanded.contains(root) || search.is_some();
-                let folder_match = query.is_empty() || label.to_lowercase().contains(query);
+                let folder_match =
+                    !titles_only && (query.is_empty() || label.to_lowercase().contains(query));
                 let mut group = Group {
                     root: root.clone(),
                     name: label.into(),
@@ -658,7 +734,9 @@ impl Sidebar {
                     return Some(group);
                 }
                 let sessions = &mut group.sessions;
-                let matches = |title: &str| folder_match || title.to_lowercase().contains(query);
+                let matches = |title: &str| {
+                    query.is_empty() || folder_match || title.to_lowercase().contains(query)
+                };
                 let mut live_ids = HashSet::new();
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
                     if self.workspace_draft(c) {
@@ -692,7 +770,26 @@ impl Sidebar {
                         SystemTime::now(),
                     );
                 }
-                let limit = query.is_empty().then(|| self.session_limit(root));
+                let limit = search.is_none().then(|| self.session_limit(root));
+                // Unread sessions may be older than the first page, especially
+                // when pinned sessions occupy every visible slot.
+                if limit.is_some()
+                    && let Some(history) = self.saved.get(root)
+                {
+                    for (id, unread) in &self.unread {
+                        if &unread.root == root
+                            && !self.removed.contains(id)
+                            && let Some(item) = history.get(id)
+                            && live_ids.insert(id)
+                        {
+                            add_saved(
+                                id,
+                                item.custom_title.as_ref().unwrap_or(&item.title),
+                                item.modified,
+                            );
+                        }
+                    }
+                }
                 let saved = self.saved.get(root).into_iter().flat_map(|history| {
                     saved_rows(history, &self.pins, &live_ids, &self.removed, limit)
                 });
@@ -704,9 +801,7 @@ impl Sidebar {
                     );
                 }
                 sort_sessions(sessions, |id| live[&id].saved_id());
-                if sessions.is_empty()
-                    && (!folder_match || (search.is_some() && self.scope == Key::MenuSession))
-                {
+                if sessions.is_empty() && !folder_match {
                     return None;
                 }
                 group.expanded &= !sessions.is_empty();

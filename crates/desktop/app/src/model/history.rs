@@ -26,6 +26,7 @@ pub struct Block {
     pub images: Vec<oven_llm::ImageRef>,
     pub body: String,
     pub failed: bool,
+    pub tool_status: Option<crate::i18n::Key>,
     pub running: bool,
     pub detail: Option<String>,
     pub file: Option<(String, bool)>,
@@ -82,7 +83,7 @@ impl Block {
         {
             Self::question(q)
         } else {
-            let mut row = Self::tool(present_tool(call.name(), call.input()));
+            let mut row = Self::tool(call.name(), present_tool(call.name(), call.input()));
             if matches!(call.name(), "file_read" | "file_edit" | "file_write")
                 && let Some(path) = call.input()["path"].as_str()
             {
@@ -92,7 +93,11 @@ impl Block {
         }
     }
 
-    pub fn tool(view: ToolView) -> Self {
+    pub fn tool(name: &str, mut view: ToolView) -> Self {
+        // The same label is shown before approval, on refusal and after execution.
+        if name == "bash" && view.summary.starts_with("Ran ") {
+            view.summary.drain(..4);
+        }
         let mut row = Self::new(BlockKind::Tool(view.summary), "");
         row.detail = view.detail;
         row
@@ -121,6 +126,7 @@ impl Block {
             images: Vec::new(),
             body: body.into(),
             failed: false,
+            tool_status: None,
             running: false,
             detail: None,
             file: None,
@@ -430,6 +436,12 @@ impl History {
             row.timestamp_ms = Some(timestamp);
             row.body = output;
             row.failed = is_error;
+            // Saved tool results retain only the error flag and the original reason.
+            if is_error
+                && row.body == "tool execution was not performed: the user declined permission"
+            {
+                row.tool_status = Some(crate::i18n::Key::TraceRejected);
+            }
             if matches!(call.name(), "file_edit" | "file_write")
                 && let Some(path) = call.input()["path"].as_str()
                 && let Some(detail) = if is_error {
@@ -638,6 +650,29 @@ mod tests {
         assert_eq!(cache.project_test(&messages, &[]).blocks[0].body, "changed");
         assert_eq!(cache.project_test(&messages[..1], &[]).blocks.len(), 1);
         assert!(cache.project_test(&[], &[]).blocks.is_empty());
+    }
+
+    #[test]
+    fn declined_shell_command_is_not_presented_as_executed() {
+        let mut cache = HistoryCache::default();
+        let messages = [
+            Arc::new(Message::assistant(vec![ContentBlock::tool_use(
+                "check",
+                "bash",
+                serde_json::json!({"command":"echo hello"}),
+            )])),
+            Arc::new(Message::tool_result(
+                "check",
+                "tool execution was not performed: the user declined permission",
+                true,
+            )),
+        ];
+        let history = cache.project_test(&messages, &[]);
+        assert_eq!(history.blocks[0].kind, BlockKind::Tool("echo hello".into()));
+        assert_eq!(
+            history.blocks[0].tool_status,
+            Some(crate::i18n::Key::TraceRejected)
+        );
     }
 
     #[test]

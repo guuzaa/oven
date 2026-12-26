@@ -93,6 +93,7 @@ fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut Test
     ui.session(|c, _, cx| {
         assert_eq!(c.composer.draft.read(cx).text, "keep me");
         c.frame.levels.models = vec![oven_app::ModelChoice {
+            supports_vision: None,
             id: "deepseek/deepseek-v4-flash".into(),
             provider: "deepseek".into(),
             effort_support: EffortSupport::Fixed,
@@ -278,6 +279,80 @@ fn title_menu_tracks_the_active_session(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("hint").is_none());
     ui.cx.simulate_keystrokes("down down enter");
     ui.step(|d, _, _| assert!(d.editor.is_some()));
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[gpui::test]
+fn windows_title_controls_stay_visible_but_inactive_over_schedules(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let controls = [
+        "toggle-sidebar",
+        "window-menu-0",
+        "window-menu-1",
+        "window-menu-6",
+    ]
+    .map(|id| (id, ui.cx.debug_bounds(id).unwrap()));
+    for selector in ["schedules-nav", "schedule-new"] {
+        let button = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(button.center(), Default::default());
+        for (id, bounds) in controls {
+            assert_eq!(ui.cx.debug_bounds(id), Some(bounds));
+            ui.cx.simulate_click(bounds.center(), Default::default());
+            ui.step(|d, _, _| {
+                assert!(d.sidebar.open);
+                assert!(d.app_menu.is_none());
+            });
+        }
+        ui.cx.simulate_keystrokes("f10");
+        ui.step(|d, _, _| assert!(d.app_menu.is_none()));
+    }
+    ui.cx.simulate_keystrokes("escape escape");
+    ui.cx
+        .simulate_click(controls[2].1.center(), Default::default());
+    ui.step(|d, _, _| assert!(d.schedules.is_none() && d.app_menu.is_some()));
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[gpui::test]
+fn windows_search_and_usage_block_title_actions_until_dismissed(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    for shortcut in ["secondary-f", "secondary-shift-u"] {
+        ui.cx.simulate_keystrokes(shortcut);
+        for id in ["toggle-sidebar", "window-menu-1"] {
+            let button = ui.cx.debug_bounds(id).unwrap();
+            ui.cx.simulate_click(button.center(), Default::default());
+            ui.step(|d, _, _| {
+                assert!(d.sidebar.open && (d.sidebar.filtering || d.usage.is_some()));
+                assert!(d.app_menu.is_none());
+            });
+        }
+        ui.cx.simulate_keystrokes("f10");
+        ui.step(|d, _, _| assert!(d.app_menu.is_none()));
+        ui.cx.simulate_keystrokes("escape");
+        ui.step(|d, _, _| assert!(d.title_controls_available()));
+    }
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[gpui::test]
+fn windows_settings_dialog_blocks_back_and_menu_buttons(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Models, cx);
+        d.open_panel(Panel::Providers, cx);
+    });
+    for id in ["settings-back", "window-menu-1"] {
+        let button = ui.cx.debug_bounds(id).unwrap();
+        ui.cx.simulate_click(button.center(), Default::default());
+        assert!(ui.cx.debug_bounds("settings-dialog").is_some());
+        ui.step(|d, _, _| assert!(d.app_menu.is_none()));
+    }
+    ui.cx.simulate_keystrokes("f10");
+    ui.step(|d, _, _| assert!(d.app_menu.is_none()));
+    let close = ui.cx.debug_bounds("settings-close").unwrap();
+    ui.cx.simulate_click(close.center(), Default::default());
+    ui.step(|d, _, _| assert!(d.in_settings() && d.title_controls_available()));
 }
 
 #[cfg(all(windows, debug_assertions))]

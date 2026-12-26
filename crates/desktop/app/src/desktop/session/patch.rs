@@ -63,10 +63,16 @@ impl Desktop {
             c.switch_panel(Panel::Patch);
         }
         c.patch = Patch::default();
-        let request = c.patch.request.clone();
-        let root = c.root.clone();
         self.refocus = c.panel() != Panel::Session;
         cx.notify();
+        self.refresh_patch(id, cx);
+    }
+
+    pub(in crate::desktop) fn refresh_patch(&mut self, id: LocalSessionId, cx: &mut Context<Self>) {
+        let c = self.sessions.get_mut(&id).unwrap();
+        c.patch.request = Default::default();
+        let request = c.patch.request.clone();
+        let root = c.root.clone();
         let job = self
             .workers
             .rt
@@ -79,6 +85,13 @@ impl Desktop {
             else {
                 return;
             };
+            // Preserve the reading position when returning to an unchanged diff.
+            if let (Some(Ok(old)), Ok(new)) = (&c.patch.result, &result)
+                && old.raw == new.raw
+            {
+                return;
+            }
+            c.patch.reading = Default::default();
             c.patch.loaded(result, c.files.split);
         });
     }

@@ -350,7 +350,7 @@ impl Runtime {
         let vendor = ModelId::from(model.as_str())
             .vendor()
             .map_or_else(|| router.provider_name(), ProviderName::from);
-        let models = merge_model_choices(router.known_models(), dynamic, &model, &vendor);
+        let models = merge_model_choices(router.as_ref(), dynamic, &model, &vendor);
         self.shared
             .state
             .send_modify(|state| state.levels.models = models);
@@ -807,7 +807,7 @@ impl Runtime {
         }
         let model = active.effective_model();
         let vendor = active.effective_provider_name();
-        let mut models = merge_model_choices(router.known_models(), dynamic, &model, &vendor);
+        let mut models = merge_model_choices(&router, dynamic, &model, &vendor);
         let mut seen: HashSet<_> = models.iter().map(|m| m.id.clone()).collect();
         for choice in &self.shared.state.borrow().levels.models {
             if (model_edit.is_some()
@@ -1112,11 +1112,17 @@ fn remember_discovery(config: &mut AppConfig, dynamic: &[ModelInfo]) -> bool {
 }
 
 fn merge_model_choices(
-    known: Vec<ModelInfo>,
+    router: &oven_llm::Router,
     dynamic: Vec<ModelInfo>,
     current_model: &str,
     current_provider: &ProviderName,
 ) -> Vec<ModelChoice> {
+    let known = router.known_models();
+    let vision = |id: &str| {
+        router
+            .resolve_model(&ModelId::from(id))
+            .map(|m| m.capabilities.supports_vision)
+    };
     let current_id = slug_without_variant(current_model);
     let current_support = known
         .iter()
@@ -1135,6 +1141,7 @@ fn merge_model_choices(
     if !current_id.is_empty() {
         seen.insert(current_id.clone());
         out.push(ModelChoice {
+            supports_vision: vision(&current_id),
             id: current_id,
             provider: current_provider.to_string(),
             effort_support: current_support,
@@ -1145,6 +1152,7 @@ fn merge_model_choices(
         let id = slug_without_variant(&model.id);
         if !id.is_empty() && seen.insert(id.clone()) {
             out.push(ModelChoice {
+                supports_vision: vision(&id),
                 id,
                 provider: model.provider.to_string(),
                 effort_support: model.effort_support,

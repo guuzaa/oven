@@ -225,9 +225,10 @@ impl Desktop {
         let mut header_glass = None;
         let body = match &dock.active {
             None => self.launcher(c, &entries, cx).into_any_element(),
-            Some(Tool::Tasks) if c.frame.levels.todos.items.is_empty() => {
-                self.dock_empty(Key::NoTasks).into_any_element()
-            }
+            Some(Tool::Tasks) if c.frame.levels.todos.items.is_empty() => self
+                .empty_panel(Icon::Plan, Key::NoTasks, Key::NoTasksHint)
+                .px_3()
+                .into_any_element(),
             Some(Tool::Tasks) => {
                 let glass = std::rc::Rc::new(glass::Glass::default());
                 let list = self.checklist(c, &glass);
@@ -373,7 +374,7 @@ impl Desktop {
                         .to_string_lossy()
                         .into_owned(),
                 ),
-                Tool::Patch => (Icon::Diff, self.t(Key::GitDiff).into()),
+                Tool::Patch => (Icon::Fork, self.t(Key::GitDiff).into()),
                 Tool::Output => (Icon::Terminal, self.t(Key::ToolOutput).into()),
                 _ => {
                     let Some(entry) = entries.iter().find(|e| &e.tool == tool) else {
@@ -641,6 +642,21 @@ impl Desktop {
                             .child(t.marquee(location)),
                     )
                     .when(doc.saving, |b| b.child(t.muted(self.t(Key::SavingFile))))
+                    .when(doc.can_reload(cx), |b| {
+                        let reload = path.clone();
+                        b.child(
+                            t.icon_button(
+                                "reload-document",
+                                self.t(Key::Reload),
+                                Icon::Refresh.draw(15.),
+                            )
+                            .debug_selector(|| "reload-document".into())
+                            .size(px(28.))
+                            .on_click(cx.listener(
+                                move |s, _, w, cx| s.read_document(reload.clone(), w, cx),
+                            )),
+                        )
+                    })
                     .when(doc.dirty(cx) && !doc.saving, |b| {
                         b.child(
                             t.button("save-document", self.t(Key::NoteSave), false)

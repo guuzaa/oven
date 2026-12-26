@@ -156,6 +156,63 @@ fn session_tree_ends_at_the_last_visible_session_after_loading_more(cx: &mut Tes
     ui.cx.simulate_click(more.center(), Default::default());
     check_end(&mut ui, "session-row-6");
     assert!(ui.cx.debug_bounds("more-sessions").is_none());
+    ui.step(|d, _, _| {
+        let root = d.active_session().unwrap().root.clone();
+        assert!(!d.sidebar.toggle_folder(&root));
+        assert!(d.sidebar.toggle_folder(&root));
+    });
+    check_end(&mut ui, "session-row-6");
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn session_search_matches_titles_across_pages_and_returns_from_rename(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_accessibility_activation();
+    ui.step(|d, _, _| {
+        let root = d.active_session().unwrap().root.clone();
+        for i in 0..14 {
+            d.sidebar.remember(
+                root.clone(),
+                i.to_string(),
+                runtime::SavedSession {
+                    title: if i == 0 {
+                        "Fixture notes".into()
+                    } else {
+                        format!("Chat {i}")
+                    },
+                    custom_title: None,
+                    modified: SystemTime::UNIX_EPOCH + Duration::from_secs(i),
+                },
+            );
+        }
+    });
+    ui.cx.simulate_keystrokes("secondary-f");
+    let count = |ui: &mut Ui| {
+        ui.step(|d, _, cx| {
+            d.sidebar
+                .results(&d.sessions, d.lang, cx)
+                .iter()
+                .map(|g| g.sessions.len())
+                .sum::<usize>()
+        })
+    };
+    assert_eq!(count(&mut ui), 14);
+    ui.cx.simulate_keystrokes("f i x");
+    assert_eq!(count(&mut ui), 14);
+    let scope = ui.cx.debug_bounds("search-scope-1").unwrap();
+    ui.cx.simulate_click(scope.center(), Default::default());
+    assert_eq!(count(&mut ui), 1);
+    ui.cx.simulate_keystrokes("down");
+    ui.step(|d, w, cx| d.open_editor("0".into(), "Fixture notes".into(), w, cx));
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, w, cx| {
+        assert!(d.editor.is_none() && d.sidebar.filtering);
+        assert!(d.sidebar.search.read(cx).focus.is_focused(w));
+        assert_eq!(d.sidebar.search.read(cx).text, "fix");
+    });
+    ui.cx.simulate_keystrokes("z");
+    assert_eq!(count(&mut ui), 0);
 }
 
 #[gpui::test]
@@ -702,6 +759,117 @@ fn reply_notifications_follow_window_focus_and_open_the_finished_session(cx: &mu
         assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
     });
     assert!(cx.delivered_system_notifications().is_empty());
+}
+
+#[gpui::test]
+fn waiting_notification_and_collapsed_workspace_track_background_session(cx: &mut TestAppContext) {
+    use oven_client::{Summary, TurnEnd};
+    let mut ui = Ui::new(cx);
+    let root = std::path::PathBuf::from("parallel");
+    let mut entry = Summary {
+        id: "session-9".into(),
+        root: root.clone(),
+        title: None,
+        active: true,
+        waiting: false,
+        persisted: true,
+        end: None,
+        message_count: 1,
+    };
+    ui.step(|d, _, cx| {
+        let history = (0..10)
+            .map(|i| {
+                let title = format!("session-{i}");
+                (
+                    title.clone(),
+                    runtime::SavedSession {
+                        title: title.into(),
+                        custom_title: None,
+                        modified: SystemTime::UNIX_EPOCH,
+                    },
+                )
+            })
+            .collect();
+        d.sidebar
+            .finish_startup_history(Ok([(root.clone(), history)].into()))
+            .unwrap();
+        d.apply_directory(vec![entry.clone()], cx);
+        assert_eq!(
+            d.sidebar.workspace_status(&root, &d.sessions),
+            Some(Key::Running)
+        );
+        entry.waiting = true;
+        d.apply_directory(vec![entry.clone()], cx);
+        d.apply_directory(vec![entry.clone()], cx);
+        assert_eq!(
+            d.sidebar.workspace_status(&root, &d.sessions),
+            Some(Key::Waiting)
+        );
+    });
+    let shown = cx.shown_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].title, Locale::En.get(Key::Waiting));
+    ui.step(|d, _, cx| {
+        entry.waiting = false;
+        d.apply_directory(vec![entry.clone()], cx);
+    });
+    assert!(cx.delivered_system_notifications().is_empty());
+    ui.step(|d, _, cx| {
+        entry.active = false;
+        entry.end = Some(TurnEnd::Completed(TurnId::next()));
+        d.apply_directory(vec![entry.clone()], cx);
+        assert_eq!(
+            d.sidebar.workspace_status(&root, &d.sessions),
+            Some(Key::Unread)
+        );
+        d.sidebar.activate(&root);
+        let group = d
+            .sidebar
+            .groups(&d.sessions, d.lang, cx)
+            .iter()
+            .find(|g| g.root == root)
+            .unwrap();
+        assert_eq!(
+            group
+                .sessions
+                .iter()
+                .filter(|s| s.target == Target::Saved(root.clone(), entry.id.clone()))
+                .count(),
+            1
+        );
+    });
+}
+
+#[gpui::test]
+fn late_directory_outcome_does_not_notify_after_viewing_reply(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, w, cx| {
+        w.activate_window();
+        let id = d.active.unwrap();
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.frame.levels.session.id = Some("seen".into());
+        session.frame.levels.session.persisted = true;
+        let mut frame = session.frame.clone();
+        let mut entry = oven_client::Summary {
+            id: "seen".into(),
+            root: session.root.clone(),
+            title: None,
+            active: true,
+            waiting: false,
+            persisted: true,
+            end: None,
+            message_count: 1,
+        };
+        d.apply_directory(vec![entry.clone()], cx);
+        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
+        entry.end = frame.end;
+        d.apply_frame(id, frame, cx);
+        fixture::add_session(d, cx);
+        entry.active = false;
+        d.apply_directory(vec![entry], cx);
+        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
+    });
+    assert!(cx.shown_system_notifications().is_empty());
 }
 
 #[gpui::test]

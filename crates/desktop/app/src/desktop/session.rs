@@ -885,6 +885,18 @@ impl Session {
                 || self.composer.draft.read(cx).text.split_whitespace().next() != Some("/plugins"))
     }
 
+    pub(super) fn image_model_mismatch(&self, cx: &App) -> bool {
+        if !self.showing_draft() || self.composer.draft.read(cx).images().next().is_none() {
+            return false;
+        }
+        let levels = &self.frame.levels;
+        let active = oven_llm::ModelId::without_variant(&levels.model);
+        levels
+            .models
+            .iter()
+            .any(|m| m.id == active && m.supports_vision == Some(false))
+    }
+
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
         if self.composer.edit.is_some()
             || self.read_only()
@@ -895,7 +907,8 @@ impl Session {
             return false;
         }
         self.draft_needs_setup(cx)
-            || (!self.composer.draft.read(cx).importing()
+            || (!self.image_model_mismatch(cx)
+                && !self.composer.draft.read(cx).importing()
                 && (!self.composer.draft.read(cx).items.is_empty()
                     || !self.composer.draft.read(cx).text.trim().is_empty()))
     }

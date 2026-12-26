@@ -676,6 +676,13 @@ fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAp
         assert!(label.size.width > px(0.) && label.right() + px(4.) <= remove.left());
         ui.cx.simulate_click(remove.center(), Default::default());
         assert!(matches!(rx.try_recv(), Ok(Command::Withdraw { id: removed }) if removed == id));
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
+            frame.levels.session.read_only = true;
+            session.update(frame, cx);
+        });
+        assert!(ui.cx.debug_bounds("queued-label-0").is_some());
+        assert!(ui.cx.debug_bounds("unqueue-0").is_none());
     }
     ui.session(|session, _, cx| {
         session
@@ -778,6 +785,50 @@ fn selecting_existing_session_discards_only_unused_placeholders(cx: &mut TestApp
         desktop.toggle_pin(&Target::Live(pinned), cx);
         assert!(!desktop.sessions.contains_key(&pinned));
     });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn image_draft_survives_text_only_model_and_becomes_sendable_again(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let mut rx = ui.session(|c, _, _| {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        c.tx = tx;
+        let levels = &mut c.frame.levels;
+        levels.provider.has_api_key = true;
+        levels.models.push(oven_app::ModelChoice {
+            id: levels.model.clone(),
+            provider: "openai".into(),
+            supports_vision: Some(false),
+            effort_support: Default::default(),
+        });
+        rx
+    });
+    ui.step(|d, _, cx| {
+        d.observe_composer(d.active.unwrap(), cx);
+        d.attach_paths(
+            vec![
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/scenarios/button.png"),
+            ],
+            cx,
+        );
+    });
+    ui.cx.run_until_parked();
+    ui.advance_frame(30);
+    assert!(ui.cx.debug_bounds("draft-vision-warning").is_some());
+    ui.cx.simulate_keystrokes("enter");
+    assert!(rx.try_recv().is_err());
+    ui.session(|c, _, cx| {
+        assert_eq!(c.composer.draft.read(cx).images().count(), 1);
+        assert!(!c.can_submit_message(cx));
+        c.frame.levels.models[0].supports_vision = None;
+        assert!(c.can_submit_message(cx));
+        c.frame.levels.models[0].supports_vision = Some(true);
+        assert!(c.can_submit_message(cx));
+    });
+    ui.advance_frame(30);
+    assert!(ui.cx.debug_bounds("draft-vision-warning").is_none());
 }
 
 #[cfg(debug_assertions)]
@@ -1053,7 +1104,10 @@ fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut 
         row.message_index = Some(0);
         row.timestamp_ms = Some(42);
         let history = Arc::make_mut(&mut frame.history);
-        history.blocks = vec![Arc::new(row)];
+        history.blocks = vec![
+            Arc::new(row),
+            Arc::new(Block::new(BlockKind::Stopped, "partial")),
+        ];
         history.message_count = 1;
         session.update(frame, cx);
         session
@@ -1061,7 +1115,12 @@ fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut 
             .draft
             .update(cx, |f, cx| f.set("draft".into(), cx));
     });
-    ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    let retry = ui.cx.debug_bounds("retry-stopped").unwrap();
+    ui.cx.simulate_click(retry.center(), Default::default());
+    ui.session(|session, _, cx| {
+        assert_eq!(session.composer.input().read(cx).text, "original");
+    });
+    assert!(rx.try_recv().is_err());
     ui.cx.simulate_keystrokes("x escape");
     ui.session(|session, w, cx| {
         assert!(session.composer.edit.is_none());

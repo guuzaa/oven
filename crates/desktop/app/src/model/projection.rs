@@ -22,6 +22,26 @@ fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Block>)]) -> Ar
     Arc::new(history)
 }
 
+// Local partial replies are anchored between saved blocks. An edit or rewind
+// replaces the suffix, even when the new turn has exactly the same length.
+fn unchanged_prefix(old: &History, new: &History) -> usize {
+    old.blocks
+        .iter()
+        .zip(&new.blocks)
+        .take_while(|(a, b)| {
+            Arc::ptr_eq(a, b)
+                || (a.message_index == b.message_index
+                    && a.timestamp_ms == b.timestamp_ms
+                    && a.kind == b.kind
+                    && a.body == b.body
+                    && a.images
+                        .iter()
+                        .map(|image| &image.id)
+                        .eq(b.images.iter().map(|image| &image.id)))
+        })
+        .count()
+}
+
 pub struct Projection {
     frame: Frame,
     turn: live::Turn,
@@ -335,6 +355,10 @@ impl Projection {
                 &current.deferred_history,
                 current.levels.session.archive.is_some(),
             );
+            if !self.interrupted.is_empty() && !Arc::ptr_eq(&old, &base) {
+                let prefix = unchanged_prefix(&old, &base);
+                self.interrupted.retain(|(at, _)| *at <= prefix);
+            }
             // The scheduler can dequeue before the turn starts (e.g. image import).
             // A fast turn may also settle between two frames.
             if idle && !queued && (frame.error.is_some() || !Arc::ptr_eq(&base, &old)) {
@@ -383,6 +407,13 @@ impl Projection {
         frame.awaiting_turn = self.submitted.is_some();
         frame.levels = levels;
         frame.pending = pending_prompt(current);
+        let approval = match &current.pending_request {
+            Some((_, AgentEvent::Tool(oven_app::ToolEvent::ApprovalRequested { call_id, .. }))) => {
+                Some(*call_id)
+            }
+            _ => None,
+        };
+        self.turn.sync_approval(&mut frame.live, approval);
     }
 }
 
@@ -395,6 +426,26 @@ fn pending_prompt(state: &AppState) -> Option<Prompt> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retry_replaces_stopped_turn_but_preserves_earlier_turns() {
+        use super::{Block, BlockKind, History, unchanged_prefix};
+        use std::sync::Arc;
+        let mut before = History::default();
+        before.blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "first")),
+            Arc::new(Block::new(BlockKind::User, "retry")),
+        ];
+        let mut after = before.clone();
+        after
+            .blocks
+            .push(Arc::new(Block::new(BlockKind::Tool("echo".into()), "ok")));
+        assert_eq!(unchanged_prefix(&before, &after), 2);
+        Arc::make_mut(&mut after.blocks[1]).timestamp_ms = Some(123);
+        assert_eq!(unchanged_prefix(&before, &after), 1);
+        after.blocks[1] = Arc::new(Block::new(BlockKind::User, "edited"));
+        assert_eq!(unchanged_prefix(&before, &after), 1);
+    }
+
     use super::{Key, request};
     use crate::i18n::Caption;
     use oven_app::AgentError;

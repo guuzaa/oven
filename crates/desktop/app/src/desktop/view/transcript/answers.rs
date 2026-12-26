@@ -44,6 +44,53 @@ fn save_answer(path: &Path, source: &str) -> io::Result<()> {
 }
 
 impl Session {
+    pub(super) fn retry_stopped(
+        &self,
+        index: usize,
+        can_branch: bool,
+        style: TranscriptContext,
+        target: WeakEntity<Desktop>,
+    ) -> Option<Stateful<Div>> {
+        let history = &self.frame.history;
+        if !can_branch
+            || !self.idle()
+            || index + 1 != history.blocks.len()
+            || history.blocks[index].kind != BlockKind::Stopped
+        {
+            return None;
+        }
+        let user = self.activity.turns.last()?.user;
+        let prompt = &history.blocks[user];
+        if prompt.branch_action() != Some(Key::Edit)
+            || prompt.body.trim().is_empty()
+            || history.deferred_message(user).is_some()
+        {
+            return None;
+        }
+        // Reuse the edit confirmation so stopping never silently replays a tool call.
+        let history = history.clone();
+        Some(
+            style
+                .theme
+                .button(
+                    ("retry-stopped", index),
+                    style.lang.get(Key::EditSend),
+                    false,
+                )
+                .debug_selector(|| "retry-stopped".into())
+                .on_click(move |_, w, cx| {
+                    let _ = target.update(cx, |s, cx| {
+                        if style
+                            .current(s)
+                            .is_some_and(|c| history.same_generation(&c.frame.history))
+                        {
+                            s.message_action(user, Key::Edit, w, cx);
+                        }
+                    });
+                }),
+        )
+    }
+
     fn toggle_fold(&mut self, index: usize, cx: &mut Context<Desktop>) {
         self.reading.clear_selection();
         self.activity

@@ -307,9 +307,16 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<RenderBlock> {
                 flush_text(&mut block, &mut blocks)
             }
             Event::End(TagEnd::Paragraph | TagEnd::Item) => {
-                if !block.text.ends_with('\n') {
+                if !block.text.is_empty() && !block.text.ends_with('\n') {
                     block.text.push('\n')
                 }
+            }
+            Event::InlineHtml(tag)
+                if ["<br>", "<br/>", "<br />"]
+                    .iter()
+                    .any(|form| tag.eq_ignore_ascii_case(form)) =>
+            {
+                block.text.push('\n')
             }
             Event::HardBreak | Event::SoftBreak => block.text.push('\n'),
             Event::Start(Tag::Link { dest_url, .. }) => {
@@ -361,6 +368,33 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<RenderBlock> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_breaks_wrap_quotes_and_cells_but_leave_code_literal() {
+        let blocks = markdown(
+            "> 甲<br>乙\n\n|状态|\n|---|\n|一<BR />**二**<br/>`<br>`|",
+            Theme::new(gpui::WindowAppearance::Light),
+        );
+        let [RenderBlock::Text(quote), RenderBlock::Table(table)] = blocks.as_slice() else {
+            panic!("expected quote and table")
+        };
+        assert_eq!(quote.text, "│ 甲\n│ 乙");
+        let cell = &table.rows[1][0];
+        assert_eq!(cell.text, "一\n二\n<br>");
+        assert_eq!(&cell.text[cell.styles[0].0.clone()], "二");
+    }
+
+    #[test]
+    fn numbered_list_resumes_after_code_without_blank_line() {
+        let blocks = markdown(
+            "1. 运行\n\n   ```sh\n   echo ok\n   ```\n\n2. 查看",
+            Theme::new(gpui::WindowAppearance::Light),
+        );
+        let [_, RenderBlock::Code(_, _), RenderBlock::Text(next)] = blocks.as_slice() else {
+            panic!("expected list interrupted by code")
+        };
+        assert_eq!(next.text, "2.  查看");
+    }
+
     #[test]
     fn file_targets_decode_once_and_ignore_non_workspace_schemes() {
         for url in [

@@ -136,6 +136,7 @@ fn repeatedly_fold_long_answer_from_tail(cx: &mut TestAppContext) {
             ui.session(|session, _, _| session.list.scroll_to_end());
             click(&mut ui, "fold-answer-1");
             assert!(ui.cx.debug_bounds("folded-answer-1").is_some());
+            assert!(ui.cx.debug_bounds("jump-latest").is_none());
             if let Some(code) = ui.cx.debug_bounds("code-block-1-0") {
                 assert!(code.size.height < px(160.));
             }

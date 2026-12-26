@@ -545,6 +545,25 @@ fn streaming_keeps_an_earlier_page_visible(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn multiple_patch_headers_have_distinct_accessibility_nodes(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_accessibility_activation();
+    let raw = ["demo.txt", "示例.md"].map(|name| {
+        format!("diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-old\n+new\n")
+    }).concat();
+    ui.session(|session, _, _| {
+        session.dock.select(Some(crate::desktop::Tool::Patch));
+        session.patch.loaded(Ok(Diff::git(raw)), false);
+    });
+    ui.cx.update(|w, cx| {
+        w.simulate_next_frame(cx);
+        assert!(w.is_a11y_active());
+    });
+    assert!(ui.cx.debug_bounds("copy-patch").is_some());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn copying_selected_patch_text_clears_the_workbench_selection(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let diff = "- old\n+ 新版本";

@@ -23,7 +23,10 @@ impl Prompt {
                 id: request_id,
                 text: Caption::Approval(
                     name,
-                    format!("{}\n{}", view.summary, view.detail.unwrap_or_default()),
+                    match view.detail.filter(|s| !s.is_empty()) {
+                        Some(detail) => format!("{}\n{detail}", view.summary),
+                        None => view.summary,
+                    },
                 ),
                 options: vec![
                     (Key::Reject.into(), Approval(ApprovalDecision::Rejected)),

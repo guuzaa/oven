@@ -303,14 +303,7 @@ impl Desktop {
     ) -> bool {
         let p = &self.preferences;
         let Some(field) = &p.search else { return false };
-        if p.shortcuts
-            .as_ref()
-            .is_some_and(|editor| editor.dialog_open())
-            || p.extension.as_ref().is_some_and(|ext| ext.editing)
-            || self
-                .memory_session()
-                .is_some_and(|id| self.sessions[&id].notes.selected.is_some())
-        {
+        if self.settings_dialog_open() {
             return false;
         }
         let search = field.read(cx);

@@ -13,7 +13,7 @@ pub(super) struct Panel {
     _refresh: Task<()>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Frequency {
     Daily,
     Minutes,
@@ -79,24 +79,61 @@ pub(super) struct Form {
     pub prompt: Entity<Field>,
     pub frequency: Frequency,
     pub time: Entity<Field>,
+    inactive_times: std::collections::HashMap<Frequency, Entity<Field>>,
+    validation: Option<gpui::Subscription>,
 }
 
 impl Form {
-    fn operation(&self, cx: &App) -> Option<Operation> {
+    fn fields(&self) -> [&Entity<Field>; 3] {
+        [&self.name, &self.prompt, &self.time]
+    }
+
+    pub fn switch_frequency(&mut self, frequency: Frequency, cx: &mut App) {
+        if frequency == self.frequency {
+            return;
+        }
+        self.validation = None;
+        let next = self.inactive_times.remove(&frequency).unwrap_or_else(|| {
+            let field = Field::new(Key::ScheduleWhen, false, cx);
+            field.update(cx, |f, cx| f.set(frequency.example(), cx));
+            field
+        });
+        self.inactive_times
+            .insert(self.frequency, std::mem::replace(&mut self.time, next));
+        self.frequency = frequency;
+    }
+
+    fn validate(&self, cx: &App) -> Result<Timing, (Key, &Entity<Field>)> {
         let name = self.name.read(cx).text.trim();
         let prompt = self.prompt.read(cx).text.trim();
-        if name.is_empty() || prompt.is_empty() {
-            return None;
+        if name.is_empty() {
+            return Err((Key::ScheduleMissingName, &self.name));
         }
-        Some(Operation::Save {
+        if prompt.is_empty() {
+            return Err((Key::ScheduleMissingPrompt, &self.prompt));
+        }
+        self.frequency
+            .parse(&self.time.read(cx).text)
+            .ok_or_else(|| {
+                let key = match self.frequency {
+                    Frequency::Daily => Key::ScheduleInvalidDaily,
+                    Frequency::Minutes => Key::ScheduleInvalidMinutes,
+                    Frequency::Once => Key::ScheduleInvalidOnce,
+                };
+                (key, &self.time)
+            })
+    }
+
+    fn operation(&self, timing: Timing, cx: &App) -> Operation {
+        Operation::Save {
             id: self.id.clone(),
             task: schedule::Task {
-                name: name.to_owned(),
+                name: self.name.read(cx).text.trim().to_owned(),
                 root: self.root.clone(),
-                prompt: prompt.to_owned(),
-                timing: self.frequency.parse(&self.time.read(cx).text)?,
+                prompt: self.prompt.read(cx).text.trim().to_owned(),
+                timing,
             },
-        })
+        }
     }
 }
 
@@ -206,22 +243,49 @@ impl Desktop {
             prompt,
             frequency,
             time,
+            inactive_times: Default::default(),
+            validation: None,
         });
         panel.error = None;
         self.refocus = true;
         cx.notify();
     }
 
-    pub(super) fn save_schedule(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_schedule(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = &mut self.schedules else {
             return;
         };
-        let Some(op) = panel.form.as_ref().and_then(|f| f.operation(cx)) else {
-            panel.error = Some(self.lang.get(Key::ScheduleInvalid).to_owned());
-            cx.notify();
+        let Some(form) = &mut panel.form else { return };
+        if panel.saving || form.fields().iter().any(|f| f.read(cx).composing()) {
             return;
+        }
+        form.validation = None;
+        match form.validate(cx) {
+            Ok(timing) => {
+                let op = form.operation(timing, cx);
+                self.schedule_request(op, cx);
+            }
+            Err((key, field)) => {
+                panel.error = Some(self.lang.get(key).to_owned());
+                field.read(cx).focus.clone().focus(w, cx);
+                form.validation = Some(cx.observe(field, |s, field, cx| {
+                    let Some(panel) = &mut s.schedules else {
+                        return;
+                    };
+                    let Some(form) = &mut panel.form else { return };
+                    if !field.read(cx).composing()
+                        && !form
+                            .validate(cx)
+                            .is_err_and(|(_, invalid)| invalid == &field)
+                    {
+                        form.validation = None;
+                        panel.error = None;
+                        cx.notify();
+                    }
+                }));
+                cx.notify();
+            }
         };
-        self.schedule_request(op, cx);
     }
 
     pub(super) fn back_schedule(&mut self, cx: &mut Context<Self>) {
@@ -242,16 +306,24 @@ impl Desktop {
 
     pub(super) fn schedule_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
         let form = self.schedules.as_ref().and_then(|p| p.form.as_ref());
+        if form.is_some_and(|f| {
+            f.fields().iter().any(|field| {
+                let field = field.read(cx);
+                field.focus.is_focused(w) && field.composing()
+            })
+        }) {
+            return;
+        }
         match k.key.as_str() {
             "escape" => self.back_schedule(cx),
             "n" if form.is_none() => self.edit_schedule(None, cx),
             "r" if form.is_none() => self.schedule_request(Operation::List, cx),
             "tab" if let Some(f) = form => {
-                keyboard::cycle_focus(&[&f.name, &f.prompt, &f.time], k.modifiers.shift, w, cx);
+                keyboard::cycle_focus(&f.fields(), k.modifiers.shift, w, cx);
                 cx.notify();
             }
             "enter" if form.is_some() && (k.modifiers.platform || k.modifiers.control) => {
-                self.save_schedule(cx)
+                self.save_schedule(w, cx)
             }
             _ => return,
         }
