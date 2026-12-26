@@ -36,7 +36,7 @@ pub(crate) struct Args {
     #[arg(long)]
     protocol: Option<String>,
     /// API key to save
-    #[arg(long)]
+    #[arg(long, conflicts_with = "api_key_env")]
     api_key: Option<String>,
     /// Read the key from `OVEN_API_KEY` instead of saving it
     #[arg(long)]
@@ -50,8 +50,10 @@ pub(crate) struct Args {
     /// Max output tokens; `200k` and `1m` are accepted
     #[arg(long)]
     max_output_tokens: Option<String>,
+    /// Mark the model as lacking tool support
     #[arg(long)]
     no_tools: bool,
+    /// Mark the model as lacking image input support
     #[arg(long)]
     no_vision: bool,
     /// Model reasoning override (default, on, none, minimal, low, medium, high, xhigh, max or tokens)
@@ -131,12 +133,7 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
     } else {
         resolve_key(p, saved, &provider, args, preset)?
     };
-    // The key that will run: the project file takes precedence over the user one.
-    provider.api_key = provider
-        .api_key
-        .clone()
-        .filter(|key| !key.is_empty())
-        .or_else(|| user_key.clone());
+    provider.api_key = draft_key(ctx, &slug, user_key.as_deref()).await?;
     let effort = args
         .reasoning_effort
         .as_deref()
@@ -187,6 +184,22 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
         provider,
         activate,
     })
+}
+
+// Discovery and verification must use the new key. The merged config still
+// contains the old user key, so read the project override independently.
+async fn draft_key(
+    ctx: &Context,
+    slug: &str,
+    user_key: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    let project = AppConfig::load_file(&ctx.project_path).await?;
+    Ok(project
+        .as_ref()
+        .and_then(|config| config.providers.get(slug))
+        .and_then(|provider| provider.api_key.as_deref())
+        .or(user_key)
+        .map(str::to_owned))
 }
 
 async fn verify_draft(
@@ -883,6 +896,29 @@ model = "deepseek-v4-flash""#,
             error.to_string(),
             "invalid protocol 'chat'; expected completions, responses, messages, llamacpp, ollama"
         );
+    }
+
+    #[tokio::test]
+    async fn draft_uses_the_replacement_or_environment_unless_the_project_sets_a_key() {
+        let tmp = tempdir::TempDir::new("oven-draft").unwrap();
+        let mut ctx = context("[providers.openai]\napi_key = 'old'");
+        ctx.project_path = tmp.path().join(".oven.toml");
+        assert_eq!(
+            draft_key(&ctx, "openai", Some("new"))
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("new")
+        );
+        assert_eq!(draft_key(&ctx, "openai", None).await.unwrap(), None);
+
+        std::fs::write(&ctx.project_path, "[providers.openai]\napi_key = 'old'").unwrap();
+        for key in [Some("new"), None] {
+            assert_eq!(
+                draft_key(&ctx, "openai", key).await.unwrap().as_deref(),
+                Some("old")
+            );
+        }
     }
 
     #[tokio::test]

@@ -35,7 +35,7 @@ pub(crate) fn build_router(config: &AppConfig) -> Result<Router, AppError> {
         return Err(last_err.unwrap_or_else(|| {
             Report::new(
                 Code::CredentialMissing,
-                "no API key for any provider; set provider.api_key or run /setup",
+                "no API key for any provider; set OVEN_API_KEY or run `oven model add --activate`",
             )
             .into()
         }));

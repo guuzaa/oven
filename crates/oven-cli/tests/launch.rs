@@ -25,6 +25,42 @@ fn expect(output: Output, status: i32, error: &str) {
 }
 
 #[test]
+fn model_add_rejects_conflicting_key_sources_without_writing_config() {
+    let home = TempDir::new("oven").unwrap();
+    let result = oven(home.path())
+        .args([
+            "model",
+            "add",
+            "openai",
+            "--api-key",
+            "dummy-secret",
+            "--api-key-env",
+            "--model",
+            "gpt-4",
+            "--no-verify",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("dummy-secret"));
+    expect(result, 2, "--api-key-env");
+    assert!(!home.path().join(".oven/config.toml").exists());
+}
+
+#[test]
+fn query_without_credentials_points_to_cli_setup() {
+    let home = TempDir::new("oven").unwrap();
+    let result = oven(home.path())
+        .env_remove("OVEN_API_KEY")
+        .env_remove("OVEN_MODEL")
+        .env_remove("OVEN_BASE_URL")
+        .args(["-Q", "hello"])
+        .output()
+        .unwrap();
+    expect(result, 1, "oven model add --activate");
+}
+
+#[test]
 fn terminal_modes_do_not_attempt_desktop_discovery() {
     let home = TempDir::new("oven").unwrap();
     for args in [
