@@ -10,6 +10,7 @@ mod files;
 mod media;
 use super::glass;
 mod passage;
+mod results;
 mod selection;
 mod stream;
 mod syntax;
@@ -26,35 +27,48 @@ const ACTIVITY_INSET: f32 = 32.;
 fn message_details(index: usize, row: &Block, t: Theme) -> Option<Div> {
     let time = super::local_timestamp(row.timestamp_ms?, "%Y-%m-%d %H:%M:%S")?;
     Some(
-        div()
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap_1()
-            .line_height(px(16.))
-            .child(
-                t.muted(time)
-                    .debug_selector(move || format!("message-time-{index}"))
-                    .flex_shrink_0()
-                    .whitespace_nowrap(),
-            )
-            .when_some(
-                row.model.as_deref().filter(|m| !m.is_empty()),
-                |b, model| {
-                    let model = SharedString::from(model.to_owned());
-                    b.child(t.muted("·")).child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(t.muted))
-                            .id(("reply-model", index))
-                            .debug_selector(move || format!("reply-model-{index}"))
-                            .min_w_0()
-                            .truncate()
-                            .child(t.marquee(model)),
-                    )
-                },
-            ),
+        div().line_height(px(16.)).child(
+            t.muted(time)
+                .debug_selector(move || format!("message-time-{index}"))
+                .flex_shrink_0()
+                .whitespace_nowrap(),
+        ),
     )
+}
+
+fn message_menu(
+    index: usize,
+    row: &Block,
+    target: WeakEntity<crate::Desktop>,
+    style: TranscriptContext,
+) -> Stateful<Div> {
+    let TranscriptContext { theme: t, lang, .. } = style;
+    let mut label = lang.get(Key::MessageActions).to_string();
+    if let Some(time) = row
+        .timestamp_ms
+        .and_then(|ms| super::local_timestamp(ms, "%Y-%m-%d %H:%M:%S"))
+    {
+        label.push_str(&format!(" · {time}"));
+    }
+    if let Some(model) = row.model.as_deref() {
+        label.push_str(&format!(" · {model}"));
+    }
+
+    t.icon_button(("message-more", index), label, "⋯")
+        .debug_selector(move || format!("message-more-{index}"))
+        .w(px(28.))
+        .text_color(rgb(t.muted))
+        .on_click(move |_, w, cx| {
+            let _ = target.update(cx, |app, cx| {
+                if style.current(app).is_some() {
+                    app.show_menu(
+                        w.mouse_position(),
+                        crate::desktop::menu::Subject::Message(index),
+                    );
+                    cx.notify();
+                }
+            });
+        })
 }
 
 fn activity_label(row: &Block, lang: crate::i18n::Locale) -> String {
@@ -140,6 +154,7 @@ pub struct Reading {
     pub(super) revision: u64,
     media: media::Cache,
     expanded: HashSet<usize>,
+    file_lists: HashMap<usize, bool>,
     user_slices: HashMap<usize, usize>,
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<selection::Selection>,
@@ -151,6 +166,7 @@ impl Reading {
         self.revision += 1;
         self.media.clear_from(start);
         self.user_slices.retain(|&i, _| i < start);
+        self.file_lists.retain(|&i, _| i < start);
         self.expanded.retain(|&i| i < start);
         self.table_scroll.get_mut().retain(|&(i, _), _| i < start);
     }
@@ -248,16 +264,13 @@ impl Session {
                 })
             }
             BlockKind::Assistant | BlockKind::Stopped | BlockKind::Question(_) => {
-                let (fold, actions) = if self.activity.is_final_reply(index) {
-                    self.answer_controls(actions, index, view.clone(), style)
-                } else {
-                    (None, actions)
-                };
-                let actions = actions
-                    .child(copy)
-                    .when_some(message_details(index, row, t), |b, details| {
-                        b.child(details.ml_2())
-                    });
+                let fold = self
+                    .activity
+                    .is_final_reply(index)
+                    .then(|| self.answer_fold(index, view.clone(), style))
+                    .flatten();
+                let more = message_menu(index, row, view.clone(), style);
+                let actions = bar().gap_0().child(copy).child(actions).child(more);
                 let actions = bar()
                     .gap_0()
                     .min_w_0()
@@ -267,6 +280,10 @@ impl Session {
                 if self.activity.collapsed(index) {
                     self.folded_answer(index, actions, style, view)
                 } else {
+                    let actions = column()
+                        .gap_1()
+                        .children(self.results((index, position), &view, style))
+                        .child(actions);
                     self.reading
                         .assistant_message(index, row, slice, view, style, Some(actions))
                 }
@@ -332,8 +349,7 @@ impl Reading {
                     .truncate(),
             )
             .child(copy);
-        // Keep code slightly smaller than prose, as at the default 15 px.
-        let code_size = (t.session_size - 2.).max(12.);
+        let code_size = (t.session_size - 1.).max(12.);
         let body = self
             .selectable(id, code, (style, true), div(), view)
             .text_size(px(code_size))
@@ -361,7 +377,9 @@ impl Reading {
         let mut elements = Vec::new();
         // Allocate one selection ID per text block or table cell.
         let mut part = 0;
+        let mut previous_marker = false;
         for block in blocks {
+            let follows_marker = std::mem::take(&mut previous_marker);
             let mut container = div()
                 .w_full()
                 .text_size(px(t.session_size))
@@ -372,14 +390,14 @@ impl Reading {
                 RenderBlock::Heading(level, text) => {
                     use pulldown_cmark::HeadingLevel::*;
                     let size = match level {
-                        H1 => 19.,
-                        H2 => 17.,
-                        _ => 16.,
+                        H1 => 18.,
+                        H2 => 16.,
+                        _ => 15.,
                     } + t.session_size
                         - ui::BODY;
                     container = markdown::heading(container, size)
                         .line_height(px(size + 8.))
-                        .when(!folded && (slice.start != 0 || part > 0), |b| b.mt_2());
+                        .when(!folded && (slice.start != 0 || part > 0), |b| b.mt_3());
                     text
                 }
                 RenderBlock::Image(url, alt) => {
@@ -411,6 +429,7 @@ impl Reading {
                     continue;
                 }
             };
+            let marker = block.take_marker();
             if folded {
                 answers::clip_preview(&mut block);
                 container = container
@@ -418,10 +437,40 @@ impl Reading {
                     .line_height(px(t.session_size + 10.))
                     .line_clamp(answers::PREVIEW_LINES);
             }
-            elements.push(
-                self.selectable(id, block, (style, false), container, view.clone())
-                    .into_any_element(),
-            );
+            if let Some(marker) = marker {
+                previous_marker = true;
+                let color = if marker.contains('☑') {
+                    t.good
+                } else {
+                    t.muted
+                };
+                let text = self.selectable(
+                    id,
+                    block,
+                    (style, false),
+                    container.flex_1().min_w_0(),
+                    view.clone(),
+                );
+                elements.push(
+                    div()
+                        .flex()
+                        .items_start()
+                        .w_full()
+                        .pl_2()
+                        .gap_1()
+                        .when(follows_marker && !folded, |d| d.mt(px(-5.)))
+                        .text_size(px(t.session_size))
+                        .line_height(px(t.session_size + 10.))
+                        .child(div().flex_shrink_0().text_color(rgb(color)).child(marker))
+                        .child(text)
+                        .into_any_element(),
+                );
+            } else {
+                elements.push(
+                    self.selectable(id, block, (style, false), container, view.clone())
+                        .into_any_element(),
+                );
+            }
             part += 1;
         }
         elements
@@ -439,7 +488,11 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let first = slice.start == 0;
         let last = slice.end == row.body.len();
-        let mut message = column().id(("message", index)).w_full().flex_1().gap_2();
+        let mut message = column()
+            .id(("message", index))
+            .w_full()
+            .flex_1()
+            .gap(px(10.));
         if first && row.kind != BlockKind::Assistant {
             let header = bar()
                 .gap_2()
@@ -486,7 +539,9 @@ impl Reading {
             .px_6()
             .when(first, |b| b.pt_2())
             .when(!first && !slice.continuation(), |b| b.pt_3())
-            .when(last, |b| b.pb_2())
+            .when(last, |b| {
+                b.pb(if actions.is_some() { px(16.) } else { px(8.) })
+            })
             .child(message.children(actions))
     }
     fn activity_row(
@@ -771,7 +826,9 @@ mod tests {
     fn finished_turn_closes_only_its_own_details() {
         let mut r = super::Reading::default();
         r.expanded.extend([1, 4, 6]);
+        r.file_lists.extend([(2, false), (5, true)]);
         r.end_turn(4);
+        assert_eq!(r.file_lists.into_iter().collect::<Vec<_>>(), [(2, false)]);
         assert_eq!(r.expanded.into_iter().collect::<Vec<_>>(), [1]);
     }
 
@@ -791,13 +848,11 @@ mod tests {
                 assert_eq!(style.background_color, Some(gpui::rgb(t.highlight).into()));
             }
         }
-        assert_eq!(styles[1].1.font_weight, Some(gpui::FontWeight::BOLD));
+        assert_eq!(styles[1].1.font_weight, Some(gpui::FontWeight::SEMIBOLD));
         assert_eq!(styles[3].1.color, None);
         assert_eq!(styles[4].1.color, None);
-        assert_eq!(
-            styles[4].1.background_color,
-            Some(gpui::rgb(t.faint).into())
-        );
+        assert_eq!(styles[4].1.background_color, None);
+        assert_eq!(&block.text[block.inline[0].clone()], "code");
         assert_eq!(styles[5].1.font_style, Some(gpui::FontStyle::Italic));
     }
 

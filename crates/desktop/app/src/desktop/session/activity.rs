@@ -341,10 +341,14 @@ impl Activity {
     }
 
     pub fn is_final_reply(&self, index: usize) -> bool {
+        self.reply_turn(index).is_some()
+    }
+
+    pub fn reply_turn(&self, index: usize) -> Option<&Turn> {
         let end = self.turns.partition_point(|turn| turn.user < index);
         self.turns[..end]
             .last()
-            .is_some_and(|turn| turn.reply == Some(index))
+            .filter(|turn| turn.reply == Some(index))
     }
 
     pub fn render_slices(&self, index: usize, row: &Block) -> impl Iterator<Item = RenderSlice> {
@@ -480,10 +484,10 @@ impl Activity {
         let seconds = ms / 1000;
         let time = match seconds {
             0..60 if lang == Locale::Zh && ms / 100 % 10 != 0 => {
-                format!("{seconds}.{}秒", ms / 100 % 10)
+                format!("{seconds}.{} 秒", ms / 100 % 10)
             }
-            0..60 if lang == Locale::Zh => format!("{seconds}秒"),
-            _ if lang == Locale::Zh => format!("{}分钟{}秒", seconds / 60, seconds % 60),
+            0..60 if lang == Locale::Zh => format!("{seconds} 秒"),
+            _ if lang == Locale::Zh => format!("{} 分钟 {} 秒", seconds / 60, seconds % 60),
             0..60 if ms / 100 % 10 != 0 => format!("{seconds}.{}s", ms / 100 % 10),
             0..60 => format!("{seconds}s"),
             _ => format!("{}m {}s", seconds / 60, seconds % 60),
@@ -718,8 +722,11 @@ mod tests {
             Activity::title(Some(181_000), Locale::En),
             "Worked for 3m 1s"
         );
-        assert_eq!(Activity::title(Some(1500), Locale::Zh), "用时 1.5秒");
-        assert_eq!(Activity::title(Some(500_000), Locale::Zh), "用时 8分钟20秒");
+        assert_eq!(Activity::title(Some(1500), Locale::Zh), "用时 1.5 秒");
+        assert_eq!(
+            Activity::title(Some(500_000), Locale::Zh),
+            "用时 8 分钟 20 秒"
+        );
         assert_eq!(Activity::title(None, Locale::En), "Activity");
     }
 

@@ -594,85 +594,107 @@ fn transcript_item(
                 .into_any_element();
             activity_child(content, branch, row, slice.start == 0, t)
         }
-        Item::Summary {
-            first,
-            duration_ms,
-            thoughts,
-            messages,
-            tools,
-            failed,
-            open,
-        } => {
-            let live = first >= c.frame.history.blocks.len();
-            let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
-            let title = process_label(
-                Activity::block(&c.frame, first),
-                tools == 1 && messages == 0,
-                failed,
-                duration_ms,
-                style.lang,
-                &label,
-            );
-            let active = live
-                && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
-                && c.frame.levels.phase.is_active()
-                && c.frame.pending.is_none()
-                && first + thoughts + tools == c.frame.history.blocks.len() + c.frame.live.len();
-            let toggle = view.clone();
-            let button = bar()
-                .id(("process", first))
-                .debug_selector(|| "process-toggle".into())
-                .h(px(32.))
-                .w_full()
-                .text_color(rgb(t.muted))
-                .aria_label(if title != label {
-                    format!("{title} · {label}")
-                } else {
-                    label.clone()
-                })
-                .when(title != label, |b| b.tooltip(ui::hint(t, label)))
-                .on_click(move |_, _, cx| {
-                    let _ = toggle.update(cx, |app, cx| {
-                        let Some(session) = style.current(app) else {
-                            return;
-                        };
-                        // Grow the group below the pointer instead of lifting it to follow the tail.
-                        if !open {
-                            session.list.pause_following_tail();
-                        }
-                        if live {
-                            session.activity.refresh_live(
-                                &session.frame,
-                                &session.list,
-                                Some(first),
-                            );
-                        } else {
-                            session.activity.toggle(
-                                first,
-                                &session.frame.history.blocks,
-                                &session.list,
-                            );
-                        }
-                        cx.notify();
-                    });
-                });
-            div()
-                .px_6()
-                .h(px(40.))
-                .flex()
-                .items_center()
-                .child(HoverToggle {
-                    button,
-                    title: process_title(title, first, t, active),
-                    icon: if active {
-                        ToggleIcon::Cycle
-                    } else {
-                        ToggleIcon::Activity(Icon::Layers)
-                    },
-                    expanded: open,
-                    theme: t,
-                })
-                .into_any_element()
-        }
+        Item::Summary { .. } => summary_row(c, item, view, style),
     }
+}
+
+fn summary_row(
+    c: &Session,
+    item: Item,
+    view: &WeakEntity<Desktop>,
+    style: TranscriptContext,
+) -> AnyElement {
+    let t = style.theme;
+    let Item::Summary {
+        first,
+        duration_ms,
+        thoughts,
+        messages,
+        tools,
+        failed,
+        open,
+    } = item
+    else {
+        unreachable!()
+    };
+    let live = first >= c.frame.history.blocks.len();
+    let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
+    let title = process_label(
+        Activity::block(&c.frame, first),
+        tools == 1 && messages == 0,
+        failed,
+        duration_ms,
+        style.lang,
+        &label,
+    );
+    let active = live
+        && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
+        && c.frame.levels.phase.is_active()
+        && c.frame.pending.is_none()
+        && first + thoughts + tools == c.frame.history.blocks.len() + c.frame.live.len();
+    let toggle = view.clone();
+    let button = bar()
+        .id(("process", first))
+        .debug_selector(|| "process-toggle".into())
+        .h(px(32.))
+        .w_full()
+        .text_color(rgb(t.muted))
+        .aria_label(if title != label {
+            format!("{title} · {label}")
+        } else {
+            label.clone()
+        })
+        .when(title != label, |b| b.tooltip(ui::hint(t, label)))
+        .on_click(move |_, _, cx| {
+            let _ = toggle.update(cx, |app, cx| {
+                let Some(session) = style.current(app) else {
+                    return;
+                };
+                // Grow the group below the pointer instead of lifting it to follow the tail.
+                if !open {
+                    session.list.pause_following_tail();
+                }
+                if live {
+                    session
+                        .activity
+                        .refresh_live(&session.frame, &session.list, Some(first));
+                } else {
+                    session
+                        .activity
+                        .toggle(first, &session.frame.history.blocks, &session.list);
+                }
+                cx.notify();
+            });
+        });
+    let container = div().px_6().h(px(40.)).flex().items_center();
+    if !live && duration_ms.is_some() && failed == 0 {
+        return container
+            .child(
+                button
+                    .role(Role::Button)
+                    .cursor_pointer()
+                    .aria_expanded(open)
+                    .text_size(px(ui::LABEL))
+                    .gap_1()
+                    .hover(move |b| b.text_color(rgb(t.ink)))
+                    .child(process_title(title, first, t, false))
+                    .child(branch_arrow(t.muted, 13., open)),
+            )
+            .into_any_element();
+    }
+    container
+        .child(HoverToggle {
+            button,
+            title: process_title(title, first, t, active),
+            icon: if active {
+                ToggleIcon::Cycle
+            } else if failed > 0 {
+                ToggleIcon::Activity(Icon::Close)
+            } else {
+                ToggleIcon::Activity(Icon::Layers)
+            },
+            expanded: open,
+            theme: t,
+        })
+        .into_any_element()
 }

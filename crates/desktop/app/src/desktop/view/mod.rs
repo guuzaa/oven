@@ -418,6 +418,7 @@ impl Render for Desktop {
             .bg(rgb(t.surface))
             .text_color(rgb(t.ink))
             .text_size(px(14.))
+            .font_weight(FontWeight::NORMAL)
             .line_height(px(21.))
             .when_some(
                 cx.global::<runtime::preferences::General>()

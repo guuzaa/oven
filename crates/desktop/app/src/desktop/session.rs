@@ -484,7 +484,7 @@ impl Session {
     }
     fn refresh_transcript(&mut self, frame: &Frame, cx: &mut App) {
         if let Some(first) = self.activity.update_list(frame, &self.list, &self.frame) {
-            self.reading.retain_user_slices(&self.frame, frame);
+            self.reading.retain_block_state(&self.frame, frame);
             self.transcript
                 .update(cx, |view, cx| view.refresh_from(first, &self.list, cx));
         }

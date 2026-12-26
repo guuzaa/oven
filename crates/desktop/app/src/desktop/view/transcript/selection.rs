@@ -70,11 +70,15 @@ impl Selection {
         let Some(old) = self.block(self.origin) else {
             return;
         };
-        if !passage.text[new.clone()].starts_with(&self.text[old.start..self.anchor.end]) {
-            return;
+        // Select All anchors at byte zero, before the first list marker.
+        // Only anchors inside the selectable text need block-relative offsets.
+        if self.anchor.start >= old.start {
+            if !passage.text[new.clone()].starts_with(&self.text[old.start..self.anchor.end]) {
+                return;
+            }
+            let remap = |pos| new.start + (pos - old.start);
+            self.anchor = remap(self.anchor.start)..remap(self.anchor.end);
         }
-        let remap = |pos| new.start + (pos - old.start);
-        self.anchor = remap(self.anchor.start)..remap(self.anchor.end);
         self.head = self.anchor.clone();
         self.parts = passage.parts;
         self.text = passage.text.into();
@@ -366,6 +370,60 @@ fn reveal_after_layout(
     })
 }
 
+// Draw behind the text so selections, links and quote marks stay visible.
+fn inline_code(
+    styled: StyledText,
+    block: Div,
+    inline: Vec<Range<usize>>,
+    t: Theme,
+) -> (StyledText, Div) {
+    if inline.is_empty() {
+        return (styled, block);
+    }
+    let layout = styled.layout().clone();
+    let family = if cfg!(windows) {
+        "Consolas"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "monospace"
+    };
+    let styled =
+        styled.with_font_family_overrides(inline.iter().map(|r| (r.clone(), family.into())));
+    let paint = layout;
+    let bg = gpui::canvas(
+        |_, _, _| (),
+        move |_, _, w, _| {
+            let bounds = paint.bounds();
+            let height = paint.line_height();
+            for range in &inline {
+                let (Some(start), Some(end)) = (
+                    paint.position_for_index(range.start),
+                    paint.position_for_index(range.end),
+                ) else {
+                    continue;
+                };
+                let mut y = start.y;
+                while y <= end.y && y < bounds.bottom() {
+                    let left = if y == start.y { start.x } else { bounds.left() };
+                    let right = if y == end.y { end.x } else { bounds.right() };
+                    if right > left {
+                        let rect = gpui::Bounds::from_corners(
+                            gpui::point(left - px(2.), y + px(2.)),
+                            gpui::point(right + px(2.), y + height - px(2.)),
+                        );
+                        w.paint_quad(gpui::fill(rect, rgb(t.faint)).corner_radii(px(5.)));
+                    }
+                    y += height;
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
+    (styled, block.relative().child(bg))
+}
+
 fn file_links(
     block: Div,
     files: Vec<(Range<usize>, std::path::PathBuf)>,
@@ -587,6 +645,8 @@ impl Reading {
             text,
             mut styles,
             files,
+            inline,
+            prefix: _,
             streaming,
         } = text;
         let body = SharedString::from(text);
@@ -624,6 +684,7 @@ impl Reading {
         }
         let styled = StyledText::new(body.clone());
         let layout = styled.layout().clone();
+        let (styled, block) = inline_code(styled, block, inline, t);
         let block = file_links(block, files, index, body.len(), style, &layout, &view);
         let block = if let Some((_, start)) = self.reveal.filter(|(id, _)| *id == index) {
             reveal_after_layout(block, index, start, style, layout.clone(), view.clone())

@@ -2,6 +2,7 @@
 pub mod diff;
 mod history;
 mod live;
+pub mod outcome;
 mod page;
 pub use page::Page;
 mod projection;

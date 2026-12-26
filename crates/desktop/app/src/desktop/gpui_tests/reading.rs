@@ -212,12 +212,9 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
     assert!(ui.cx.debug_bounds("message-time-0").is_some());
     ui.advance_frame(60);
     assert!(ui.cx.debug_bounds("message-time-0").is_none());
-    let reply_time = ui.cx.debug_bounds("message-time-1").unwrap();
-    let model = ui.cx.debug_bounds("reply-model-1").unwrap();
-    assert!(model.left() > reply_time.right() && model.right() <= code.right());
-    assert!(model.size.width > px(0.));
-    assert_eq!(reply_time.size.width, user_time.size.width);
-    assert!(reply_time.top() >= code.bottom() && reply_time.right() <= code.right());
+    let more = ui.cx.debug_bounds("message-more-1").unwrap();
+    assert!(more.top() >= code.bottom() && more.right() <= code.right());
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
     ui.cx
         .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
     ui.advance_frame(120);
@@ -276,7 +273,7 @@ fn only_the_final_reply_reserves_space_for_hover_actions(cx: &mut TestAppContext
     ui.cx
         .simulate_mouse_move(reply.center(), None, Default::default());
     assert!(ui.cx.debug_bounds("branch-4").is_some());
-    assert!(ui.cx.debug_bounds("message-time-4").is_some());
+    assert!(ui.cx.debug_bounds("message-more-4").is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -326,7 +323,7 @@ fn reply_copy_and_time_wait_for_turn_completion(cx: &mut TestAppContext) {
     });
     hover(&mut ui);
     let copy = ui.cx.debug_bounds("message-copy-1").unwrap();
-    assert!(ui.cx.debug_bounds("message-time-1").is_some());
+    assert!(ui.cx.debug_bounds("message-more-1").is_some());
     ui.cx.simulate_click(copy.center(), Default::default());
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().as_deref(),
@@ -902,6 +899,31 @@ fn answer_selection_tracks_words_lines_and_rendered_blocks(cx: &mut TestAppConte
     );
     ui.cx.simulate_keystrokes("escape");
     assert_eq!(selected(&mut ui), None);
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn repeated_select_all_includes_list_markers_and_streamed_items(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "- [x] 一\n- 二"))];
+        session.update(frame, cx);
+    });
+    let second = ui.cx.debug_bounds("text-0-0-1").unwrap();
+    ui.cx.simulate_click(second.center(), Default::default());
+    ui.cx.simulate_keystrokes("secondary-a");
+    ui.session(|session, _, cx| {
+        assert_eq!(session.reading.selected(0), Some("☑  一\n•  二"));
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.live[0]).body.push_str("\n- 三");
+        session.update(frame, cx);
+    });
+    ui.cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("☑  一\n•  二\n•  三")
+    );
 }
 
 #[cfg(debug_assertions)]

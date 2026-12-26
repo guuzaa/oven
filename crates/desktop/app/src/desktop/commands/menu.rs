@@ -79,6 +79,9 @@ impl Desktop {
                         (Key::Fork, Icon::Fork)
                     });
                 }
+                if session.activity.is_final_reply(*index) {
+                    items.push((Key::ExportAnswer, Icon::External));
+                }
             }
             Subject::Session(item) => {
                 items.push((

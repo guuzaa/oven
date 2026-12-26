@@ -20,14 +20,75 @@ pub(in crate::desktop) struct Explorer {
     pub loading: bool,
     request: u64,
 }
+#[derive(Clone)]
+pub(in crate::desktop) enum DocumentAction {
+    Line(usize),
+    Undo(Vec<crate::model::outcome::Edits>),
+}
+
+// Prepare an unsaved draft only. Never reverse a partial or ambiguous batch.
+fn reverse_edits(
+    original: &str,
+    batches: &[crate::model::outcome::Edits],
+) -> Option<(String, usize)> {
+    if batches.iter().map(|batch| batch.len()).sum::<usize>() > 128 {
+        return None;
+    }
+    let mut result = original.to_owned();
+    let mut first = 0;
+    for (before, after) in batches.iter().rev().flat_map(|batch| batch.iter().rev()) {
+        if after.is_empty() {
+            return None;
+        }
+        first = result.find(after)?;
+        if result.rfind(after)? != first {
+            return None;
+        }
+        result.replace_range(first..first + after.len(), before);
+        check_text(result.as_bytes()).ok()?;
+    }
+    let line = result[..first].bytes().filter(|&b| b == b'\n').count() + 1;
+    (result != original).then_some((result, line))
+}
+
 pub(in crate::desktop) struct Document {
     pub field: Entity<Field>,
     pub original: Option<String>,
+    pending: Option<DocumentAction>,
     pub saving: bool,
     pub confirm: bool,
     pub error: Option<Caption>,
 }
 impl Document {
+    fn apply_pending(&mut self, w: &mut Window, cx: &mut Context<Desktop>) -> bool {
+        let Some(original) = &self.original else {
+            return true;
+        };
+        let Some(action) = self.pending.take() else {
+            return true;
+        };
+        let line = match action {
+            DocumentAction::Line(line) => line,
+            DocumentAction::Undo(batches) => {
+                if !self.can_reload(cx) {
+                    return false;
+                }
+                let Some((draft, line)) = reverse_edits(original, &batches) else {
+                    return false;
+                };
+                self.field
+                    .update(cx, |f, cx| f.replace_file_contents(&draft, w, cx));
+                line
+            }
+        };
+        self.field.update(cx, |f, cx| {
+            if !f.composing() {
+                f.reveal_line(line, cx);
+            }
+        });
+        true
+    }
+
     pub fn can_reload(&self, cx: &App) -> bool {
         self.original.is_some()
             && !self.saving
@@ -326,6 +387,46 @@ impl Desktop {
         });
         cx.notify();
     }
+    pub(in crate::desktop) fn open_result(
+        &mut self,
+        path: PathBuf,
+        action: DocumentAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.active_session() else {
+            return;
+        };
+        if matches!(action, DocumentAction::Undo(_)) && (session.read_only() || !session.idle()) {
+            return;
+        }
+        let path = oven_host::project_relative(&path, &session.root).unwrap_or(&path);
+        let path = path.strip_prefix(".").unwrap_or(path).to_owned();
+        if path.as_os_str().is_empty()
+            || path
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return;
+        }
+        let refresh =
+            session.dock.docs.contains_key(&path) && matches!(action, DocumentAction::Undo(_));
+        self.select_tool(Some(Tool::Document(path.clone())), w, cx);
+        if refresh {
+            self.read_document(path.clone(), w, cx);
+        }
+        if let Some(doc) = self
+            .active_session_mut()
+            .and_then(|c| c.dock.docs.get_mut(&path))
+        {
+            doc.pending = Some(action);
+            if !doc.apply_pending(w, cx) {
+                self.error = Some(Key::UndoConflict.into());
+            }
+        }
+        cx.notify();
+    }
+
     pub(in crate::desktop) fn read_document(
         &mut self,
         path: PathBuf,
@@ -367,6 +468,7 @@ impl Desktop {
             Document {
                 field: field.clone(),
                 original: None,
+                pending: None,
                 saving: false,
                 confirm: false,
                 error: None,
@@ -390,6 +492,9 @@ impl Desktop {
                         doc.original = Some(text);
                     }
                     Err(e) => doc.error = Some(describe(Key::FileOpenFailed, e)),
+                }
+                if !doc.apply_pending(w, cx) {
+                    s.error = Some(Key::UndoConflict.into());
                 }
                 if doc.original.is_some()
                     && s.active == Some(id)
@@ -450,6 +555,21 @@ impl Desktop {
 mod tests {
     use super::{Key, Path, describe, fs, read, resolve, save};
     use crate::runtime::files::TEXT_LIMIT;
+    #[test]
+    fn undo_requires_unique_matches_and_reverses_calls_in_order() {
+        let edits = vec![
+            vec![("a".into(), "b".into())].into(),
+            vec![("b".into(), "后".into())].into(),
+        ];
+        assert_eq!(
+            super::reverse_edits("first\n后", &edits),
+            Some(("first\na".into(), 2))
+        );
+        assert!(super::reverse_edits("后 后", &edits).is_none());
+        assert!(super::reverse_edits("missing", &edits).is_none());
+        assert!(super::reverse_edits("b 后", &edits).is_none());
+    }
+
     #[test]
     fn editor_checks_disk_and_rejects_unreadable_targets() {
         let dir = tempfile::tempdir().unwrap();

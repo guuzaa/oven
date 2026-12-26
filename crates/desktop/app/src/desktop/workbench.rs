@@ -3,7 +3,7 @@ use super::commands::bindings::pressed;
 use oven_app::keybindings::Shortcut as S;
 mod browser;
 mod files;
-pub(super) use files::resolve;
+pub(super) use files::{DocumentAction, resolve};
 mod terminal;
 
 use super::*;

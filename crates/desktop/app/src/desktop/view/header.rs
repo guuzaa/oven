@@ -98,7 +98,7 @@ impl Desktop {
                         .min_w_0()
                         .truncate()
                         .debug_selector(|| "session-title-label".into())
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(label),
                 )
                 .on_mouse_down(

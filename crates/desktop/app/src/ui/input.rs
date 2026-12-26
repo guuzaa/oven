@@ -286,6 +286,18 @@ impl Field {
         self.cursor = 0;
         self.anchor = 0;
     }
+    pub(crate) fn reveal_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.cursor = self
+            .text
+            .split_inclusive('\n')
+            .take(line.saturating_sub(1))
+            .map(str::len)
+            .sum();
+        self.anchor = self.cursor;
+        self.preferred_x = None;
+        self.reveal.set(true);
+        cx.notify();
+    }
     pub(crate) fn snapshot_for_save(&mut self) -> String {
         self.history.boundary();
         self.text.clone()
@@ -410,6 +422,26 @@ impl Field {
         } else {
             text
         };
+        self.replace_exact(range, text, typing, w, cx);
+    }
+
+    pub(crate) fn replace_file_contents(
+        &mut self,
+        text: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_exact(0..self.text.len(), text, false, w, cx);
+    }
+
+    fn replace_exact(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        typing: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let composing = self.marked.take().is_some();
         let range = if text.is_empty() && !composing && !range.is_empty() && self.hint == Key::Draft
         {

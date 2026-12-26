@@ -14,6 +14,7 @@ struct ContextHint {
     lang: Locale,
     meter: UsageMeter,
     rows: [Share; 3],
+    cache: Option<String>,
 }
 
 #[derive(Clone)]
@@ -97,6 +98,9 @@ impl Render for ContextHint {
                     .child(row.tokens.clone())
                     .child(div().w(px(54.)).text_right().child(row.percent.clone()))
             }))
+            .when_some(self.cache.clone(), |b, cache| {
+                b.child(t.muted(cache).debug_selector(|| "cache-details".into()))
+            })
             .when_some(meter.speed.clone(), |panel, speed| {
                 panel.child(
                     bar()
@@ -118,7 +122,7 @@ fn usage_meter(t: Theme, id: &'static str, meter: &UsageMeter) -> Stateful<Div> 
         .debug_selector(move || id.into())
         .role(Role::Meter)
         .gap_1()
-        .child(t.muted(meter.label))
+        .child(t.muted(format!("{} {}", meter.label, meter.percent)))
         .child(usage_ring(t, meter.fraction))
 }
 
@@ -127,9 +131,14 @@ fn context_meter(
     lang: Locale,
     meter: UsageMeter,
     metrics: ResponseMetrics,
+    cache: Option<UsageMeter>,
 ) -> Stateful<Div> {
     let element = usage_meter(t, "context-usage", &meter);
     let mut details = meter.details();
+    let cache = cache.map(|m| m.details());
+    if let Some(cache) = &cache {
+        let _ = write!(details, " · {cache}");
+    }
     let Some(rows) = shares(t, lang, metrics) else {
         return element
             .aria_label(details.clone())
@@ -144,6 +153,7 @@ fn context_meter(
         theme: t,
         lang,
         meter,
+        cache,
         rows,
     };
     element
@@ -212,17 +222,20 @@ impl Desktop {
                     .child(t.muted_marquee(branch).min_w_0().truncate())
             })
             .child(div().flex_1())
-            .when_some(context, |b, meter| {
-                b.child(context_meter(t, self.lang, meter, metrics))
-            })
-            .when_some(cache, |b, meter| {
-                let details = SharedString::from(meter.details());
-                b.child(
-                    usage_meter(t, "cache-hit", &meter)
-                        .ml_2()
-                        .aria_label(details.clone())
-                        .tooltip(ui::hint(t, details)),
-                )
+            .map(|b| {
+                if let Some(meter) = context {
+                    b.child(context_meter(t, self.lang, meter, metrics, cache))
+                } else {
+                    b.when_some(cache, |b, meter| {
+                        let details = SharedString::from(meter.details());
+                        b.child(
+                            usage_meter(t, "cache-hit", &meter)
+                                .ml_2()
+                                .aria_label(details.clone())
+                                .tooltip(ui::hint(t, details)),
+                        )
+                    })
+                }
             })
     }
 }

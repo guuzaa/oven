@@ -1,4 +1,4 @@
-use super::diff::unified_edit;
+use super::{diff::unified_edit, outcome::Outcome};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
 use oven_llm::{ContentBlock, ImageSource, Role, ToolUse};
@@ -30,6 +30,7 @@ pub struct Block {
     pub running: bool,
     pub detail: Option<String>,
     pub file: Option<(String, bool)>,
+    pub outcome: Option<Arc<Outcome>>,
 }
 impl Block {
     pub fn with_images(text: String, images: Vec<oven_llm::ImageRef>) -> Self {
@@ -74,7 +75,11 @@ impl Block {
         } else {
             BlockKind::Assistant
         };
-        Self::new(kind, text)
+        let mut row = Self::new(kind, text);
+        if role == Role::Assistant {
+            row.outcome = Outcome::review(text).map(Arc::new);
+        }
+        row
     }
 
     fn tool_use(call: &ToolUse) -> Self {
@@ -130,6 +135,7 @@ impl Block {
             running: false,
             detail: None,
             file: None,
+            outcome: None,
         }
     }
 }
@@ -263,9 +269,15 @@ impl HistoryCache {
                 })
                 .filter(|body| !body.trim().is_empty());
             for (row, body) in rows.iter_mut().zip(bodies) {
-                history.cache_bytes -= row.body.capacity();
-                Arc::make_mut(row).body = body.clone();
-                history.cache_bytes += row.body.capacity();
+                let row = Arc::make_mut(row);
+                history.cache_bytes -=
+                    row.body.capacity() + row.outcome.as_ref().map_or(0, |o| o.bytes());
+                row.body = body.clone();
+                if row.kind == BlockKind::Assistant {
+                    row.outcome = Outcome::review(body).map(Arc::new);
+                }
+                history.cache_bytes +=
+                    row.body.capacity() + row.outcome.as_ref().map_or(0, |o| o.bytes());
             }
             self.messages[i] = next.clone();
         }
@@ -336,6 +348,7 @@ impl HistoryCache {
             .map(|row| {
                 std::mem::size_of::<Block>()
                     + row.body.capacity()
+                    + row.outcome.as_ref().map_or(0, |o| o.bytes())
                     + row.detail.as_ref().map_or(0, String::capacity)
             })
             .sum::<usize>()
@@ -436,6 +449,11 @@ impl History {
             row.timestamp_ms = Some(timestamp);
             row.body = output;
             row.failed = is_error;
+            if call.name() == "bash"
+                && let Some(command) = call.input()["command"].as_str()
+            {
+                row.outcome = Outcome::shell(command, &row.body, is_error).map(Arc::new);
+            }
             // Saved tool results retain only the error flag and the original reason.
             if is_error
                 && row.body == "tool execution was not performed: the user declined permission"
@@ -461,7 +479,16 @@ impl History {
                         });
                         files.len() - 1
                     });
-                files[index].append(detail, is_error);
+                let file = &mut files[index];
+                let (added, removed) = (file.added, file.removed);
+                file.append(detail, is_error);
+                if !is_error {
+                    row.outcome = Some(Arc::new(Outcome::edit(
+                        call,
+                        file.added - added,
+                        file.removed - removed,
+                    )));
+                }
             }
         } else {
             let mut row = Block::new(BlockKind::Tool(String::new()), output);
@@ -693,7 +720,55 @@ mod tests {
         assert!(before.files.is_empty());
         assert_eq!(after.files[0].path, "a.rs");
         assert_eq!(after.files[0].edits, 1);
+        assert!(before.blocks[0].outcome.is_none());
+        assert!(matches!(
+            after.blocks[0].outcome.as_deref(),
+            Some(Outcome::Edit {
+                added: 1,
+                removed: 1,
+                undo: Some(_)
+            })
+        ));
     }
+    #[test]
+    fn execution_results_stay_attached_to_their_calls() {
+        let mut cache = HistoryCache::default();
+        let call = |id, command: &str| {
+            ContentBlock::tool_use(id, "bash", serde_json::json!({"command":command}))
+        };
+        let history = cache.project_test(
+            &[
+                Arc::new(Message::user_text("check")),
+                Arc::new(Message::assistant(vec![
+                    call("a", "git log --oneline"),
+                    call("b", "cargo test"),
+                ])),
+                Arc::new(Message::tool_result(
+                    "b",
+                    "test result: ok. 1 passed; 0 failed; 0 ignored;",
+                    false,
+                )),
+                Arc::new(Message::tool_result("a", "aabbccdd Fix title", false)),
+                Arc::new(Message::assistant(vec![ContentBlock::Text {
+                    text: "[P1] src/lib.rs:10".into(),
+                }])),
+            ],
+            &[],
+        );
+        assert!(matches!(
+            history.blocks[1].outcome.as_deref(),
+            Some(Outcome::Commits(_))
+        ));
+        assert!(matches!(
+            history.blocks[2].outcome.as_deref(),
+            Some(Outcome::Tests { passed: 1, .. })
+        ));
+        assert!(matches!(
+            history.blocks[3].outcome.as_deref(),
+            Some(Outcome::Findings(_))
+        ));
+    }
+
     #[test]
     fn failed_write_keeps_reason_in_order_without_changing_diff() {
         let mut cache = HistoryCache::default();

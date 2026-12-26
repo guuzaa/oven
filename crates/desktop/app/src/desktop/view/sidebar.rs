@@ -168,14 +168,28 @@ impl Desktop {
         if self.in_settings() {
             return side.child(self.settings_navigation(w, cx));
         }
-        side = side
+        let shortcuts = column()
+            .flex_shrink_0()
+            .child(
+                t.nav("new-chat", Icon::New, self.t(Key::New))
+                    .debug_selector(|| "new-chat".into())
+                    .h(px(32.))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(session) = s.active_session() {
+                            s.open(session.root.clone(), None, cx);
+                        } else {
+                            s.choose(cx);
+                        }
+                    })),
+            )
             .child(
                 t.nav("schedules", Icon::Clock, self.t(Key::Schedules))
                     .debug_selector(|| "schedules-nav".into())
-                    .mb_2()
-                    .flex_shrink_0()
+                    .h(px(32.))
                     .on_click(cx.listener(|s, _, _, cx| s.show_schedules(cx))),
-            )
+            );
+        side = side
+            .child(shortcuts.mb_2())
             .child(
                 bar()
                     .pl_2()
@@ -276,7 +290,7 @@ impl Desktop {
             .id("workspace-header")
             .debug_selector(move || format!("workspace-row-{i}"))
             .gap_0()
-            .h(px(ui::CONTROL))
+            .h(px(32.))
             .rounded(px(ui::RADIUS))
             .hover(move |b| b.bg(rgb(t.hover).opacity(0.45)))
             .child(toggle)
@@ -555,13 +569,8 @@ impl Desktop {
             .status(&item.target, &self.sessions)
             .or_else(|| self.sidebar.unread(&item.target, &self.sessions));
         let dot = status.filter(|key| matches!(key, Key::Waiting | Key::Unread | Key::Failed));
-        let caption = match status {
-            Some(Key::Running | Key::Unread | Key::Waiting) => None,
-            Some(key) => Some(self.t(key).to_owned()),
-            None => item
-                .modified
-                .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs())),
-        };
+        let caption =
+            status.filter(|key| !matches!(key, Key::Running | Key::Unread | Key::Waiting));
         let highlighted = search_result
             && self
                 .sidebar
@@ -600,14 +609,18 @@ impl Desktop {
                 }),
             )
             .justify_start()
-            .pl(px(33.))
+            .relative()
+            .h(px(32.))
+            .pl(px(32.))
             .pr_1()
             .gap_1()
             .text_color(rgb(if selected { t.ink } else { t.muted }))
             .when(selected, |b| b.bg(rgb(t.selected)))
             .children(match row {
-                SessionRow::Tree { last } => Some(session_branch(t, selected, last)),
-                SessionRow::Search => None,
+                SessionRow::Tree { last } if children.is_some() => {
+                    Some(session_branch(t, selected, last))
+                }
+                _ => None,
             })
             .when_some(children, |row, id| {
                 let expanded = !self.sessions[&id].children_folded;
@@ -643,13 +656,8 @@ impl Desktop {
                 b.child(self.answer_spinner())
             })
             .when_some(dot, |b, key| b.child(status_dot(t, key, self.t(key))))
-            .when_some(caption, |b, text| {
-                let label = t.muted(text).flex_shrink_0();
-                if status.is_some() {
-                    b.child(label.text_color(rgb(t.bad)))
-                } else {
-                    b.child(hover.controls(label))
-                }
+            .when_some(caption, |b, key| {
+                b.child(t.muted(self.t(key)).flex_shrink_0().text_color(rgb(t.bad)))
             })
             .when(!remote_draft, |b| {
                 let actions = t
@@ -660,10 +668,29 @@ impl Desktop {
                         cx.stop_propagation();
                         cx.notify();
                     }));
-                if selected || highlighted {
-                    b.child(actions)
+                if status.is_some() || item.pinned {
+                    return b.child(hover.controls(bar().child(actions)));
+                }
+                let overlay = bar()
+                    .absolute()
+                    .right_1()
+                    .h_full()
+                    .gap_1()
+                    .px_1()
+                    .rounded(px(ui::RADIUS))
+                    .bg(rgb(if selected || highlighted {
+                        t.selected
+                    } else {
+                        t.hover
+                    }))
+                    .children(item.modified.map(|time| {
+                        t.muted(self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
+                    }))
+                    .child(actions);
+                if highlighted {
+                    b.child(overlay)
                 } else {
-                    b.child(hover.controls(bar().child(actions)))
+                    b.child(hover.controls(overlay))
                 }
             })
             .on_click(cx.listener(move |s, _, _, cx| s.select_session(item.target.clone(), cx)));

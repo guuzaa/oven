@@ -18,10 +18,12 @@ pub use overlay::{backdrop, overlay, popup};
 pub use theme::{Preset, Theme};
 
 pub const HEADER: f32 = if cfg!(windows) { 46. } else { 56. };
-pub const CONTENT: f32 = 800.;
+pub const READING_WIDTH: f32 = 752.;
+// Transcript and composer each have 24 px horizontal padding on both sides.
+pub const CONTENT: f32 = READING_WIDTH + 48.;
 pub const CONTROL: f32 = 34.;
 pub const LABEL: f32 = 13.;
-pub const BODY: f32 = 15.;
+pub const BODY: f32 = 14.;
 pub const RADIUS: f32 = 8.;
 pub const PANEL_RADIUS: f32 = 12.;
 // Critically damped, settles within 0.1% in about 230 ms.

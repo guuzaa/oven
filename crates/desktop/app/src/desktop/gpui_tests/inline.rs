@@ -181,11 +181,12 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("text-3-0-0").is_some());
     let folded = ui.cx.debug_bounds("folded-answer-3").unwrap();
     assert!(ui.cx.debug_bounds("fold-answer-3").is_some());
-    assert!(ui.cx.debug_bounds("export-answer-3").is_none());
+    assert!(ui.cx.debug_bounds("message-more-3").is_none());
     ui.cx
         .simulate_mouse_move(folded.center(), None, Default::default());
     ui.advance_frame(500);
-    click(&mut ui, "export-answer-3");
+    click(&mut ui, "message-more-3");
+    ui.cx.simulate_keystrokes("up enter");
     assert!(cx.did_prompt_for_new_path());
     cx.simulate_new_path_selection(|_| Some(path.clone()));
     ui.cx.run_until_parked();
@@ -194,7 +195,8 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
         format!("# Introduction\n\n{answer}")
     );
     std::fs::write(&path, "old content".repeat(500)).unwrap();
-    click(&mut ui, "export-answer-3");
+    click(&mut ui, "message-more-3");
+    ui.cx.simulate_keystrokes("up enter");
     cx.simulate_new_path_selection(|_| Some(path.clone()));
     ui.cx.run_until_parked();
     assert_eq!(

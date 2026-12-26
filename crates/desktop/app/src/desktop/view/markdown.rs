@@ -17,6 +17,8 @@ pub(super) type Styles = Vec<(Range<usize>, HighlightStyle)>;
 pub(super) struct RichText {
     pub streaming: bool,
     pub text: String,
+    pub inline: Vec<Range<usize>>,
+    pub prefix: usize,
     pub styles: Styles,
     pub files: Vec<(Range<usize>, PathBuf)>,
 }
@@ -92,6 +94,7 @@ impl RichText {
         } else {
             self.text.push_str("•  ")
         }
+        self.prefix = self.text.len();
     }
 
     fn task(&mut self, checked: bool, t: Theme) {
@@ -108,6 +111,7 @@ impl RichText {
             },
         ));
         self.text.push_str("  ");
+        self.prefix = self.text.len();
     }
 
     fn finish_link(&mut self, start: usize, url: &str) {
@@ -149,6 +153,9 @@ impl RichText {
         }
         let start = self.text.len();
         self.text.push_str(value);
+        if inline && !value.is_empty() {
+            self.inline.push(start..self.text.len());
+        }
         if inline
             && !link
             && !value.contains(char::is_whitespace)
@@ -167,18 +174,44 @@ impl RichText {
             self.styles.push((
                 start..self.text.len(),
                 HighlightStyle {
-                    font_weight: (bold > 0).then_some(FontWeight::BOLD),
+                    font_weight: if inline {
+                        Some(FontWeight::NORMAL)
+                    } else {
+                        (bold > 0).then_some(FontWeight::SEMIBOLD)
+                    },
                     font_style: (italic > 0 || quoted).then_some(FontStyle::Italic),
                     strikethrough: (strike > 0).then(|| StrikethroughStyle {
                         thickness: px(1.),
                         ..Default::default()
                     }),
-                    background_color: inline.then(|| rgb(t.faint).into()),
+
                     color: quoted.then(|| rgb(t.muted).into()),
                     ..Default::default()
                 },
             ));
         }
+    }
+
+    // Keep markers in the plain-text passage, but give them a separate column
+    // when shaping list items so wrapped lines align with the first word.
+    pub fn take_marker(&mut self) -> Option<String> {
+        let n = std::mem::take(&mut self.prefix);
+        if n == 0 {
+            return None;
+        }
+        let marker = self.text.drain(..n).collect();
+        self.styles.retain(|(r, _)| r.start >= n);
+        for r in self
+            .styles
+            .iter_mut()
+            .map(|(r, _)| r)
+            .chain(self.files.iter_mut().map(|(r, _)| r))
+            .chain(self.inline.iter_mut())
+        {
+            r.start -= n;
+            r.end -= n;
+        }
+        Some(marker)
     }
 
     pub fn styled(self) -> StyledText {
@@ -301,7 +334,10 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<RenderBlock> {
                     flush_text(&mut block, &mut blocks);
                 }
             }
-            Event::Start(Tag::Item) => block.list_item(attributes.quote, &mut lists),
+            Event::Start(Tag::Item) => {
+                flush_text(&mut block, &mut blocks);
+                block.list_item(attributes.quote, &mut lists)
+            }
             Event::TaskListMarker(checked) => block.task(checked, t),
             Event::End(TagEnd::Paragraph) if lists.is_empty() => {
                 flush_text(&mut block, &mut blocks)
@@ -384,6 +420,21 @@ mod tests {
     }
 
     #[test]
+    fn hanging_indent_keeps_code_and_file_link_offsets_local() {
+        let mut blocks = markdown(
+            "- [x] **中文** `src/lib.rs`\n- 另一个",
+            Theme::new(gpui::WindowAppearance::Light),
+        );
+        let RenderBlock::Text(first) = &mut blocks[0] else {
+            panic!()
+        };
+        assert_eq!(first.take_marker().as_deref(), Some("☑  "));
+        assert_eq!(&first.text[first.styles[0].0.clone()], "中文");
+        assert_eq!(&first.text[first.inline[0].clone()], "src/lib.rs");
+        assert_eq!(first.files[0].0, first.inline[0]);
+    }
+
+    #[test]
     fn numbered_list_resumes_after_code_without_blank_line() {
         let blocks = markdown(
             "1. 运行\n\n   ```sh\n   echo ok\n   ```\n\n2. 查看",
@@ -444,6 +495,7 @@ mod tests {
             RenderBlock::Heading(HeadingLevel::H2, title),
             RenderBlock::Text(body),
             RenderBlock::Text(list),
+            RenderBlock::Text(second),
             RenderBlock::Text(link),
             RenderBlock::Text(url),
         ] = blocks.as_slice()
@@ -453,7 +505,8 @@ mod tests {
         assert_eq!(title.text, "見出し");
         assert_eq!(body.text, "본문\n줄 바꿈");
         assert_eq!(&body.text[body.styles[0].0.clone()], "본문");
-        assert_eq!(list.text, "•  一\n•  二");
+        assert_eq!(list.text, "•  一");
+        assert_eq!(second.text, "•  二");
         assert_eq!(link.text, "文档 (https://example.com)");
         assert_eq!(url.text, "https://example.com");
     }
@@ -463,7 +516,9 @@ mod tests {
         let text = "- [ ] 未完成\n- [x] ~~已完成~~\n- 普通\n\n1. [X] 编号\n\n> 引用\n> 下一行\n\n```\n- [x] raw\n```";
         let blocks = markdown(text, Theme::new(gpui::WindowAppearance::Light));
         let [
+            RenderBlock::Text(first),
             RenderBlock::Text(tasks),
+            RenderBlock::Text(last),
             RenderBlock::Text(ordered),
             RenderBlock::Text(quote),
             RenderBlock::Code(_, code),
@@ -471,7 +526,9 @@ mod tests {
         else {
             panic!("expected checklist, ordered task, quote and literal code")
         };
-        assert_eq!(tasks.text, "☐  未完成\n☑  已完成\n•  普通");
+        assert_eq!(first.text, "☐  未完成");
+        assert_eq!(tasks.text, "☑  已完成");
+        assert_eq!(last.text, "•  普通");
         assert!(
             tasks
                 .styles
@@ -490,9 +547,10 @@ mod tests {
             "3. **开始**\n4. 第二项\n\n```rust ignore\n  let x = 1;\n```\n**结束**\n\n```\n还在生成",
             t,
         );
-        assert_eq!(blocks.len(), 4);
+        assert_eq!(blocks.len(), 5);
         let [
             RenderBlock::Text(start),
+            RenderBlock::Text(second),
             RenderBlock::Code(language, code),
             RenderBlock::Text(end),
             RenderBlock::Code(_, partial),
@@ -500,7 +558,8 @@ mod tests {
         else {
             panic!("unexpected block sequence")
         };
-        assert!(start.text.starts_with("3.  开始\n4.  第二项"));
+        assert_eq!(start.text, "3.  开始");
+        assert_eq!(second.text, "4.  第二项");
         assert_eq!(code.text, "  let x = 1;\n");
         assert_eq!(language, "rust");
         assert_eq!(&end.text[end.styles[0].0.clone()], "结束");
@@ -532,7 +591,7 @@ mod tests {
         assert_eq!(&cells[0].text[cells[0].styles[0].0.clone()], "中文");
         assert_eq!(cells[1].text, "a|b");
         assert_eq!(cells[2].styles[0].1.color, None);
-        assert!(cells[2].styles[0].1.background_color.is_some());
+        assert_eq!(&cells[2].text[cells[2].inline[0].clone()], "12");
         assert!(table.rows[2][1].text.is_empty());
         assert_eq!(&after.text[after.styles[0].0.clone()], "后文");
     }

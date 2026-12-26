@@ -106,7 +106,7 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
             assert!(intro.bottom() < card.top());
             assert!((intro.center().x - card.center().x).abs() <= px(1.));
             assert!(window.height - card.bottom() <= px(44.));
-            assert!(card.size.width <= px(800.));
+            assert!(card.size.width <= px(crate::ui::READING_WIDTH));
             ui.session(|session, _, cx| conversation(session, "Review", cx));
             assert!(ui.cx.debug_bounds("intro").is_none());
             assert_eq!(bounds(&mut ui.cx, "composer"), card);
@@ -119,7 +119,10 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
                 ui.cx.simulate_mouse_up(end, button, Default::default());
                 ui.step(|_, _, _| {});
                 assert!(bounds(&mut ui.cx, "session-right").center().x > start.x);
-                assert_eq!(bounds(&mut ui.cx, "composer").size.width, px(800.));
+                assert_eq!(
+                    bounds(&mut ui.cx, "composer").size.width,
+                    px(crate::ui::READING_WIDTH)
+                );
                 ui.step(|d, _, cx| fixture::add_session(d, cx));
                 assert_eq!(bounds(&mut ui.cx, "composer"), card);
                 assert!(ui.cx.debug_bounds("session-left").is_none());

@@ -1055,13 +1055,14 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
             let composer = ui.cx.debug_bounds("composer").unwrap();
             let context = ui.cx.debug_bounds("context-usage").unwrap();
-            let cache = ui.cx.debug_bounds("cache-hit").unwrap();
+            assert!(ui.cx.debug_bounds("cache-hit").is_none());
             assert!(context.top() >= composer.bottom());
-            assert!(context.right() < cache.left() && cache.right() <= composer.right());
-            assert!(cache.bottom() <= size.height);
+            assert!(context.right() <= composer.right());
+            assert!(context.bottom() <= size.height);
         }
     }
-    for id in ["context-usage", "cache-hit"] {
+    {
+        let id = "context-usage";
         let bounds = ui.cx.debug_bounds(id).unwrap();
         assert!(ui.cx.debug_bounds("hint").is_none());
         ui.cx
@@ -1102,6 +1103,7 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
             .advance_clock(std::time::Duration::from_secs(1));
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
         let panel = ui.cx.debug_bounds("context-hint").unwrap();
+        assert!(ui.cx.debug_bounds("cache-details").is_some());
         assert!(panel.left() >= px(0.) && panel.right() <= size.width);
         assert!(panel.top() >= px(0.) && panel.bottom() <= size.height);
         let widths = ["context-share-0", "context-share-1", "context-share-2"]

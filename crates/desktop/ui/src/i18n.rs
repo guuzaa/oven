@@ -630,6 +630,15 @@ catalog! {
     DiffSplit:"左右对比","Side by side","左右に並べて比較","나란히 보기";
     GitScope:"这里显示工作区中所有已跟踪文件相对 HEAD 的改动，也包括这次会话之外的修改。","Shows tracked files that differ from HEAD, including changes made outside this session.","ワークスペース内で Git が追跡しているファイルと HEAD との差分です。このセッション以外での変更も含みます。","작업 공간에서 Git이 추적하는 파일을 HEAD와 비교합니다. 이 세션 밖에서 수정한 내용도 포함됩니다.";
     GitLoading:"正在读取 Git 差异...","Reading Git diff…","Git 差分を読み込み中…","Git 차이 불러오는 중…";
+    ViewChanges:"查看更改","View changes","変更を表示","변경 보기";
+    TurnCommits:"Git 提交","Git commits","Git コミット","Git 커밋";
+    TurnTests:"测试结果","Test results","テスト結果","테스트 결과";
+    TurnFindings:"审查问题","Review findings","レビュー指摘","검토 결과";
+    TestPassed:"通过","Passed","成功","통과";
+    TestSkipped:"跳过","Skipped","スキップ","건너뜀";
+    PreviewUndo:"在编辑器预览撤销，保存后生效","Preview undo in editor, then save to apply","取り消しを確認し、保存して適用","편집기에서 실행 취소를 검토하고 저장하여 적용";
+    UndoConflict:"无法唯一匹配本轮改动，或文件有未保存的编辑。请核对差异。","Could not uniquely match the edits, or the file has unsaved changes. Review the diff.","変更箇所を特定できないか、未保存の編集があります。差分を確認してください。","변경 위치가 불명확하거나 저장하지 않은 편집이 있습니다. 차이를 확인하세요.";
+    MessageActions:"消息操作","Message actions","メッセージ操作","메시지 작업";
     Changes:"文件变更","Changes","ファイルの変更","파일 변경 사항";
     NoChanges:"暂无文件变更","No changes yet","変更はまだありません","변경 사항 없음";
     Edit:"修改","Edit","編集","수정";
@@ -824,6 +833,16 @@ impl Locale {
             Self::En => format!("{n} hidden lines"),
             Self::Ja => format!("{n} 行を省略"),
             Self::Ko => format!("{n}줄 생략됨"),
+        }
+    }
+
+    pub fn edited_files(self, n: usize) -> String {
+        match self {
+            Self::Zh => format!("已编辑 {n} 个文件"),
+            Self::En if n == 1 => "Edited 1 file".into(),
+            Self::En => format!("Edited {n} files"),
+            Self::Ja => format!("{n} 個のファイルを編集"),
+            Self::Ko => format!("파일 {n}개 편집"),
         }
     }
 

@@ -536,10 +536,12 @@ impl Desktop {
                             }),
                         ),
                 })
+                .child(div().flex_1().min_w_0())
                 .child(self.model_trigger(c, cx))
                 .children(self.effort_trigger(c, cx));
+        } else {
+            controls = controls.child(div().flex_1());
         }
-        controls = controls.child(div().flex_1());
 
         if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
             controls = controls.child(
@@ -631,7 +633,7 @@ impl Desktop {
         let workspace = c.background_panel() == Panel::Session && c.show_empty_session();
         let content = column()
             .w_full()
-            .max_w(px(ui::CONTENT))
+            .max_w(px(ui::READING_WIDTH))
             .when(workspace && progress < 1., |b| {
                 let picker = self.regions.workspace.element(
                     self,
@@ -722,6 +724,7 @@ impl Desktop {
                     .when(expanded, |card| card.flex_1())
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("attachment-drop")
+                    .group("composer")
                     .debug_selector(|| "composer".into())
                     .when(c.showing_draft(), |card| {
                         card.on_drop(cx.listener(Self::drop_attachments))
@@ -797,6 +800,10 @@ impl Desktop {
                     .when(pending.is_none_or(|p| p.free), |card| {
                         card.child(
                             self.expand_button(c, cx)
+                                .when(
+                                    !expanded && input.read(cx).compact_height() <= px(24.),
+                                    |b| b.opacity(0.).group_hover("composer", |b| b.opacity(1.)),
+                                )
                                 .absolute()
                                 .right_3()
                                 .top_2()
@@ -838,6 +845,8 @@ impl Desktop {
                 ))
         } else if c.model_menu {
             popup
+                .left_auto()
+                .w_full()
                 .max_w(px(400.))
                 .child(ui::reveal(self.model_menu(w, c, cx), "model-enter"))
         } else {

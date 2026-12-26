@@ -459,6 +459,36 @@ fn reload_document_reads_external_changes_but_protects_unsaved_edits(cx: &mut Te
 }
 
 #[gpui::test]
+fn result_undo_refreshes_a_clean_tab_and_preserves_mixed_line_endings(cx: &mut TestAppContext) {
+    use crate::desktop::workbench::DocumentAction;
+    let mut ui = Ui::new(cx);
+    let dir = open_file(&mut ui, "before");
+    let path = dir.path().join(DOCUMENT);
+    let latest = "header\r\nafter\nuntouched\n";
+    std::fs::write(&path, latest).unwrap();
+    ui.step(|s, w, cx| {
+        let edits = vec![("before".into(), "after".into())].into();
+        s.open_result(
+            "./demo.txt".into(),
+            DocumentAction::Undo(vec![edits]),
+            w,
+            cx,
+        );
+    });
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        assert_eq!(c.dock.active, Some(Tool::Document(DOCUMENT.into())));
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert_eq!(doc.original.as_deref(), Some(latest));
+        assert_eq!(doc.field.read(cx).text, "header\r\nbefore\nuntouched\n");
+        assert!(doc.dirty(cx));
+    });
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), latest);
+    ui.cx.simulate_keystrokes("secondary-z");
+    ui.session(|c, _, cx| assert!(!c.dock.docs[Path::new(DOCUMENT)].dirty(cx)));
+}
+
+#[gpui::test]
 fn workbench_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let dir = open_file(&mut ui, "start");
@@ -1386,4 +1416,134 @@ fn diff_layout_is_shared_by_changes_and_git_in_one_session(cx: &mut TestAppConte
     assert!(ui.cx.debug_bounds("text-0-0-1").is_some());
     click(&mut ui, "diff-inline");
     ui.session(|c, _, _| assert_eq!(c.patch.list.item_count(), 2));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn turn_cards_open_changes_and_preview_undo_without_writing(cx: &mut TestAppContext) {
+    use crate::model::{FileChange, outcome::Outcome};
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DOCUMENT);
+    std::fs::write(&path, "one\nafter\n").unwrap();
+    ui.session(|c, _, cx| {
+        c.root = dir.path().to_owned();
+        let mut frame = c.frame.clone();
+        let history = Arc::make_mut(&mut frame.history);
+        let mut file = FileChange {
+            path: DOCUMENT.into(),
+            ..Default::default()
+        };
+        file.append("- before\n+ after", false);
+        history.files = Arc::new(vec![file]);
+        let mut edit = Block::new(BlockKind::Tool("edit".into()), "ok");
+        edit.file = Some((DOCUMENT.into(), true));
+        edit.message_index = Some(1);
+        edit.outcome = Some(Arc::new(Outcome::Edit {
+            added: 1,
+            removed: 1,
+            undo: Some(vec![("before".into(), "after".into())].into()),
+        }));
+        let mut answer = Block::new(BlockKind::Assistant, "[P1] demo.txt:2");
+        answer.outcome = Outcome::review(&answer.body).map(Arc::new);
+        history.blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "edit")),
+            Arc::new(edit),
+            Arc::new(answer),
+            Arc::new(Block::new(BlockKind::User, "hello")),
+            Arc::new(Block::new(BlockKind::Assistant, "hello")),
+        ];
+        c.update(frame, cx);
+    });
+    let expanded = ui.cx.debug_bounds("turn-results-2").unwrap();
+    click(&mut ui, "turn-toggle-2");
+    let compact = ui.cx.debug_bounds("turn-results-2").unwrap();
+    assert!(compact.size.height < expanded.size.height);
+    assert!(ui.cx.debug_bounds("turn-file-1").is_none());
+    assert!(ui.cx.debug_bounds("turn-undo-1").is_none());
+    assert!(ui.cx.debug_bounds("turn-finding-0").is_some());
+    assert!(ui.cx.debug_bounds("turn-changes-2").is_some());
+    ui.session(|c, _, _| assert!(c.dock.active.is_none()));
+    click(&mut ui, "turn-toggle-2");
+    assert_eq!(
+        ui.cx.debug_bounds("turn-results-2").unwrap().size,
+        expanded.size
+    );
+    assert!(ui.cx.debug_bounds("turn-results-4").is_none());
+    ui.cx.simulate_resize(crate::minimum_size());
+    let card = ui.cx.debug_bounds("turn-results-2").unwrap();
+    assert!(ui.cx.debug_bounds("turn-undo-1").unwrap().right() <= card.right());
+    click(&mut ui, "turn-changes-2");
+    ui.step(|d, w, cx| {
+        assert!(d.dock_overlay(w));
+        d.toggle_dock(w, cx);
+    });
+    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    click(&mut ui, "turn-file-1");
+    ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Changes)));
+    click(&mut ui, "turn-finding-0");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Document(DOCUMENT.into()))));
+    ui.session(|c, _, cx| {
+        assert_eq!(
+            c.dock.docs[Path::new(DOCUMENT)].field.read(cx).caret(),
+            Some(4)
+        )
+    });
+    click(&mut ui, "turn-undo-1");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert!(doc.dirty(cx));
+        assert_eq!(doc.field.read(cx).text, "one\nbefore\n");
+    });
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\nafter\n");
+    click(&mut ui, "turn-undo-1");
+    ui.step(|d, _, cx| {
+        assert!(d.error.is_some());
+        let doc = &d.active_session().unwrap().dock.docs[Path::new(DOCUMENT)];
+        assert_eq!(doc.field.read(cx).text, "one\nbefore\n");
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn turn_files_expand_all_paths_independently(cx: &mut TestAppContext) {
+    use crate::model::outcome::Outcome;
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1400.), px(1280.)));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.session(|c, _, cx| {
+        let mut frame = c.frame.clone();
+        let blocks = &mut Arc::make_mut(&mut frame.history).blocks;
+        blocks.clear();
+        for count in [1, 9] {
+            blocks.push(Arc::new(Block::new(BlockKind::User, "edit")));
+            for n in 0..count {
+                let mut edit = Block::new(BlockKind::Tool("edit".into()), "ok");
+                edit.file = Some((format!("src/目录/file-{n}.rs"), true));
+                edit.message_index = Some(blocks.len());
+                edit.outcome = Some(Arc::new(Outcome::Edit {
+                    added: n + 1,
+                    removed: n,
+                    undo: None,
+                }));
+                blocks.push(Arc::new(edit));
+            }
+            blocks.push(Arc::new(Block::new(BlockKind::Assistant, "done")));
+        }
+        c.update(frame, cx);
+    });
+    assert!(ui.cx.debug_bounds("turn-file-1").is_some());
+    assert!(ui.cx.debug_bounds("turn-file-4").is_none());
+    click(&mut ui, "turn-toggle-13");
+    assert!(ui.cx.debug_bounds("turn-file-4").is_some());
+    assert!(ui.cx.debug_bounds("turn-file-12").is_some());
+    click(&mut ui, "turn-toggle-2");
+    assert!(ui.cx.debug_bounds("turn-file-1").is_none());
+    assert!(ui.cx.debug_bounds("turn-file-12").is_some());
+    click(&mut ui, "turn-toggle-13");
+    assert!(ui.cx.debug_bounds("turn-file-12").is_none());
 }

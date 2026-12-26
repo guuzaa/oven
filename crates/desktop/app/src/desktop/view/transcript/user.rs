@@ -158,16 +158,18 @@ fn file_chip(
 
 impl Reading {
     // A compacted or replaced history can reuse the same row index.
-    pub(in crate::desktop) fn retain_user_slices(
+    pub(in crate::desktop) fn retain_block_state(
         &mut self,
         old: &crate::model::Frame,
         new: &crate::model::Frame,
     ) {
-        self.user_slices.retain(|&index, _| {
+        let unchanged = |index| {
             Activity::block(old, index)
                 .zip(Activity::block(new, index))
                 .is_some_and(|(before, after)| std::ptr::eq(before, after))
-        });
+        };
+        self.user_slices.retain(|&index, _| unchanged(index));
+        self.file_lists.retain(|&index, _| unchanged(index));
     }
 
     pub(in crate::desktop::view) fn user_slice(

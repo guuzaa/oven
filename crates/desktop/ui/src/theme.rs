@@ -99,12 +99,16 @@ impl Theme {
 
     #[cfg(any(target_os = "macos", test))]
     pub fn glass_tint(self) -> gpui::Rgba {
-        gpui::rgb(self.surface).opacity(0.76)
+        gpui::rgb(self.surface).opacity(if self.dark { 0.82 } else { 0.95 })
     }
 
     #[cfg(any(target_os = "macos", test))]
     pub fn on_glass(mut self) -> Self {
-        let muted = gpui::rgb(self.muted).blend(gpui::rgb(self.ink).opacity(0.5));
+        let muted = gpui::rgb(self.muted).blend(gpui::rgb(self.ink).opacity(if self.dark {
+            0.5
+        } else {
+            0.24
+        }));
         self.muted = u32::from(muted) >> 8;
         self
     }
@@ -304,21 +308,21 @@ impl Theme {
                 dark: false,
                 session_size: super::BODY,
                 page: 0xffffff,
-                surface: 0xf7f7f7,
+                surface: 0xfafafa,
                 faint: 0xf5f5f5,
                 line: 0xe8e8e8,
-                ink: 0x171717,
-                muted: 0x606060,
-                hover: 0xefefef,
-                selected: 0xe9e9e9,
+                ink: 0x202124,
+                muted: 0x666666,
+                hover: 0xf2f2f2,
+                selected: 0xebebeb,
                 accent: 0x242424,
                 primary: 0x171717,
                 pressed: 0x383838,
-                bubble: 0xe8f3ff,
+                bubble: 0xe7f2ff,
                 highlight: 0xdadada,
                 brand: 0x943900,
-                send: 0xb54708,
-                send_hover: 0x943900,
+                send: 0x2d64c8,
+                send_hover: 0x2453ae,
                 focus: 0x777777,
                 good: 0x14633c,
                 bad: 0x982139,

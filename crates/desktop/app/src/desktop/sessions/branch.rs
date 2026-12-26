@@ -164,6 +164,10 @@ impl Desktop {
                 .clear_selection();
             return;
         }
+        if action == Key::ExportAnswer && c.activity.is_final_reply(index) {
+            c.export_answer(index, cx);
+            return;
+        }
         if action == Key::Copy {
             self.copy_message(index, true, cx);
             return;

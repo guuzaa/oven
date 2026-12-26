@@ -51,8 +51,8 @@ impl Theme {
             .shadow(vec![BoxShadow {
                 inset: false,
                 color: black().opacity(0.05),
-                offset: point(px(0.), px(4.)),
-                blur_radius: px(24.),
+                offset: point(px(0.), px(3.)),
+                blur_radius: px(32.),
                 spread_radius: px(0.),
             }])
             .border_1()
@@ -65,7 +65,7 @@ impl Theme {
                     .rounded(radius)
                     .border_1()
                     .border_color(if focused {
-                        rgb(self.line).blend(rgb(self.focus).opacity(0.32))
+                        rgb(self.line).blend(rgb(self.focus).opacity(0.22))
                     } else {
                         rgb(self.line)
                     }),

@@ -127,7 +127,7 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn session_tree_ends_at_the_last_visible_session_after_loading_more(cx: &mut TestAppContext) {
+fn regular_session_rows_stay_uncluttered_after_loading_more(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, _| {
         let root = d.active_session().unwrap().root.clone();
@@ -147,9 +147,9 @@ fn session_tree_ends_at_the_last_visible_session_after_loading_more(cx: &mut Tes
     let check_end = |ui: &mut Ui, selector| {
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
         let row = ui.cx.debug_bounds(selector).unwrap();
-        let end = ui.cx.debug_bounds("session-tree-end").unwrap();
-        assert_eq!(end.top(), row.top());
-        assert_eq!(end.bottom(), row.center().y);
+        assert_eq!(row.size.height, px(32.));
+        assert!(ui.cx.debug_bounds("session-tree-end").is_none());
+        assert!(ui.cx.debug_bounds("new-chat").is_some());
     };
     check_end(&mut ui, "session-row-5");
     let more = ui.cx.debug_bounds("more-sessions").unwrap();

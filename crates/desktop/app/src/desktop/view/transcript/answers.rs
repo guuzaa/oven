@@ -22,6 +22,10 @@ pub(super) fn clip_preview(text: &mut markdown::RichText) {
         range.end = range.end.min(end);
         range.start < range.end
     });
+    text.inline.retain_mut(|range| {
+        range.end = range.end.min(end);
+        range.start < range.end
+    });
     text.files.retain(|(range, _)| range.end <= end);
 }
 
@@ -97,13 +101,12 @@ impl Session {
             .toggle_answer(index, &self.frame.history.blocks, &self.list);
         cx.notify();
     }
-    pub(super) fn answer_controls(
+    pub(super) fn answer_fold(
         &self,
-        actions: Div,
         index: usize,
         view: WeakEntity<Desktop>,
         style: TranscriptContext,
-    ) -> (Option<Stateful<Div>>, Div) {
+    ) -> Option<Stateful<Div>> {
         let TranscriptContext { theme: t, lang, .. } = style;
         let folded = self.activity.collapsed(index);
         let mut chars = 0;
@@ -114,7 +117,7 @@ impl Session {
             lines += part.lines().take(12).count();
             chars > 600 || lines >= 12
         });
-        let fold = (long || folded).then(|| {
+        (long || folded).then(|| {
             let key = if folded { Key::Expand } else { Key::Collapse };
             let target = view.clone();
             t.control(("fold-answer", index))
@@ -133,31 +136,10 @@ impl Session {
                             .map(|session| session.toggle_fold(index, cx));
                     });
                 })
-        });
-        let actions = actions.child(
-            t.icon_button(
-                ("export-answer", index),
-                lang.get(Key::ExportAnswer),
-                Icon::External.draw(15.).text_color(rgb(t.muted)),
-            )
-            .debug_selector(move || format!("export-answer-{index}"))
-            .w(px(28.))
-            .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |s, cx| {
-                    let Some(session) = style
-                        .current(s)
-                        .filter(|c| c.activity.is_final_reply(index))
-                    else {
-                        return;
-                    };
-                    session.export_answer(index, cx);
-                });
-            }),
-        );
-        (fold, actions)
+        })
     }
 
-    fn export_answer(&self, index: usize, cx: &mut Context<Desktop>) {
+    pub(in crate::desktop) fn export_answer(&self, index: usize, cx: &mut Context<Desktop>) {
         let source = Page::answer_source(&self.frame.history.blocks, index);
         let dialog = cx.prompt_for_new_path(&self.root, Some("answer.md"));
         let executor = cx.background_executor().clone();

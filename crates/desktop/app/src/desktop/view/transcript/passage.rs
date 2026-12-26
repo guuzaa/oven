@@ -42,9 +42,13 @@ impl Passage {
         for block in markdown(&slice.source(body), theme) {
             let id = (index, slice.start, part);
             match block {
-                RenderBlock::Text(text)
-                | RenderBlock::Image(_, text)
-                | RenderBlock::Heading(_, text) => self.push(id, &text.text, '\n'),
+                RenderBlock::Text(text) => {
+                    self.push(id, &text.text, '\n');
+                    self.parts.last_mut().unwrap().1.start += text.prefix;
+                }
+                RenderBlock::Image(_, text) | RenderBlock::Heading(_, text) => {
+                    self.push(id, &text.text, '\n')
+                }
                 RenderBlock::Code(_, code) => {
                     self.push(id, code.text.strip_suffix('\n').unwrap_or(&code.text), '\n');
                 }

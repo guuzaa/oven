@@ -389,7 +389,7 @@ impl Desktop {
         let width = MARK_WIDTHS[distance.unwrap_or(4).min(4)];
         let opacity = match distance {
             Some(0) => 1.,
-            None if (first..=last).contains(&i) => 0.6,
+            None if (first..=last).contains(&i) => 0.38,
             _ => 0.2,
         };
         bar()
@@ -418,7 +418,7 @@ impl Desktop {
                 div()
                     .debug_selector(move || format!("turn-line-{i}"))
                     .w(px(width))
-                    .h(px(if distance == Some(0) { 4. } else { 3.5 }))
+                    .h(px(if distance == Some(0) { 3. } else { 2. }))
                     .bg(rgb(t.ink))
                     .opacity(opacity),
             )
