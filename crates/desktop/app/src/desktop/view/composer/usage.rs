@@ -205,10 +205,7 @@ impl Desktop {
             .h(px(USAGE_HEIGHT))
             .debug_selector(|| "composer-usage".into())
             .block_mouse_except_scroll()
-            .bg(rgb(t.page))
-            .text_color(rgb(t.ink))
-            .rounded_full()
-            .px_1()
+            .px_3()
             .gap_1()
             .when_some(self.git_branch.clone(), |b, branch| {
                 b.child(Icon::Fork.draw(13.).text_color(rgb(t.muted)))

@@ -1185,14 +1185,20 @@ fn transcript_extends_behind_usage_and_clears_the_draft_at_the_tail(cx: &mut Tes
             let viewport = list.viewport_bounds();
             assert_eq!(viewport.bottom(), size.height);
             assert!(usage.bottom() < viewport.bottom());
-            // Sample the code background below the Git row, outside its rounded surface.
+            // Sample the code background below the transparent usage row.
             let sample = point(usage.center().x, usage.bottom() + px(3.));
             ui.step(|d, w, _| {
                 let p = sample.scale(w.scale_factor());
+                let row = usage.scale(w.scale_factor());
                 let code = gpui::Background::from(gpui::rgb(d.theme.faint));
-                assert!(w.painted_quads().iter().any(|q| q.background == code
+                let quads = w.painted_quads();
+                assert!(quads.iter().any(|q| q.background == code
                     && q.bounds.contains(&p)
                     && q.content_mask.bounds.contains(&p)));
+                assert!(!quads.iter().any(|q| q.bounds == row));
+                assert!(quads.iter().any(|q| q.background.as_solid().is_none()
+                    && q.bounds.top() < row.top()
+                    && q.bounds.contains(&p)));
                 list.set_follow_mode(gpui::FollowMode::Tail);
             });
             if expanded {

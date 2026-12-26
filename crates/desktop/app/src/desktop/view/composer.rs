@@ -11,6 +11,7 @@ mod inline;
 pub(in crate::desktop) use inline::TextPreview;
 
 const USAGE_HEIGHT: f32 = 21.;
+const FOOTER_FADE_HEIGHT: f32 = 96.;
 const TOOLBAR_HEIGHT: f32 = 45.;
 const ACTION_SIZE: f32 = 32.;
 
@@ -652,7 +653,21 @@ impl Desktop {
             .px_6()
             .when(!workspace && c.background_panel() == Panel::Session, |b| {
                 // Expanding the editor overlays the session without moving the reading position.
-                b.mt(-growth)
+                let page = rgb(self.theme.page);
+                b.mt(-growth).relative().child(
+                    // Fade the transcript behind the card so its shadow stays continuous.
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(FOOTER_FADE_HEIGHT))
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(page.opacity(0.), 0.),
+                            linear_color_stop(page, 0.66),
+                        )),
+                )
             })
             .items_center()
             .child(content)
