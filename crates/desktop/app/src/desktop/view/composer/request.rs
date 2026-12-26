@@ -1,12 +1,13 @@
 use super::*;
 impl Desktop {
-    pub(super) fn request(
+    pub(in crate::desktop::view) fn request(
         &self,
         c: &Session,
         p: &crate::model::Prompt,
         w: &Window,
         cx: &Context<Self>,
     ) -> Div {
+        let session = c.transcript.read(cx).session;
         let t = self.theme;
         // Reserve room for multiline answers and diagnostics at minimum height.
         let height = w.viewport_size().height;
@@ -25,7 +26,7 @@ impl Desktop {
         for (j, (label, response)) in p.options.iter().enumerate() {
             let answer = response.clone();
             let id = p.id;
-            let session = self.active;
+
             let selected = c.prompt.selected == Some(j);
             choices = choices.child(
                 t.choice_row(
@@ -47,13 +48,15 @@ impl Desktop {
                 }))
                 .child(div().flex_1().min_w_0().child(label.render(self.lang)))
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    if s.active != session {
+                    if s.active != Some(session) && s.side_id() != Some(session) {
                         return;
                     }
-                    let c = s.sessions.get_mut(&session.unwrap()).unwrap();
+                    let c = s.sessions.get_mut(&session).unwrap();
                     if c.pending().is_some_and(|p| p.id == id) {
                         c.respond(answer.clone());
                         s.refocus = true;
+                        s.workbench_return =
+                            (s.side_id() == Some(session)).then(|| s.dock_target(cx).downgrade());
                         cx.notify()
                     }
                 })),
@@ -86,7 +89,7 @@ impl Desktop {
                 // Keep the question visible even while reading earlier messages.
                 let row = Block::new(BlockKind::Question(vec![]), p.text.render(self.lang));
                 let style = TranscriptContext {
-                    session: self.active.unwrap(),
+                    session,
                     panel: Panel::Session,
                     lang: self.lang,
                     theme: t,

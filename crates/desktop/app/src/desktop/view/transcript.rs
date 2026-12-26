@@ -184,6 +184,7 @@ impl Session {
             .on_click(move |_, w, cx| {
                 let _ = target.update(cx, |s, cx| {
                     if style.current(s).is_some() {
+                        s.select_reading_owner(style.session);
                         s.message_action(index, key, w, cx);
                     }
                 });
@@ -228,6 +229,7 @@ impl Session {
             .on_click(move |_, _, cx| {
                 let _ = copy_view.update(cx, |s, cx| {
                     if style.current(s).is_some() {
+                        s.select_reading_owner(style.session);
                         s.copy_message(index, false, cx);
                     }
                 });
@@ -519,7 +521,7 @@ impl Reading {
         let inspect_tool = move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
             let _ = inspect.update(cx, |app, cx| {
                 if style.current(app).is_some() {
-                    app.inspect_tool(index, w, cx);
+                    app.inspect_tool(style.session, index, w, cx);
                 }
             });
         };

@@ -557,7 +557,7 @@ impl Desktop {
             self.sidebar_theme()
         };
         let selected = !search_result
-            && matches!(item.target, Target::Live(id) if self.active == Some(id) && self.sessions[&id].child.is_none() && !self.in_settings());
+            && matches!(item.target, Target::Live(id) if self.side_id().or(self.active) == Some(id) && self.sessions[&id].child.is_none() && !self.in_settings());
         let status = self
             .sidebar
             .status(&item.target, &self.sessions)

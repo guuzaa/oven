@@ -5,7 +5,7 @@ use super::{
 use crate::desktop::session::links::{locate, message_key};
 use crate::ui::input::inline::{Item, Quote, QuotePart};
 use crate::{
-    desktop::{Desktop, Panel, menu::Subject},
+    desktop::{Desktop, LocalSessionId, Panel, menu::Subject},
     ui::{Icon, input::clicked_range},
 };
 use gpui::{
@@ -113,6 +113,58 @@ impl Selection {
 }
 
 impl Desktop {
+    pub(in crate::desktop::view) fn select_reading_owner(&mut self, id: LocalSessionId) {
+        let side = self.side_id() == Some(id);
+        if let Some(c) = self.active_session_mut() {
+            c.dock.side_selection = side;
+        }
+    }
+
+    fn open_marker(&mut self, block: BlockId, offset: usize, cx: &mut Context<Self>) {
+        let Some(c) = self.active_session() else {
+            return;
+        };
+        let Some(sel) = &c.reading.selection else {
+            return;
+        };
+        if sel.origin != block || !sel.range().is_empty() || sel.popup.is_none() {
+            return;
+        }
+        let matches = |q: &Quote| {
+            q.parts
+                .iter()
+                .any(|p| p.block == block && (p.start..p.start + p.excerpt.len()).contains(&offset))
+        };
+        if c.reading
+            .marks
+            .saved
+            .iter()
+            .chain(&c.reading.quotes)
+            .any(matches)
+        {
+            return;
+        }
+        let Some(anchor) = c
+            .reading
+            .marks
+            .side
+            .iter()
+            .find(|q| matches(q))
+            .and_then(|q| q.anchor.as_ref())
+        else {
+            return;
+        };
+        let Some(link) = c
+            .chat
+            .links
+            .iter()
+            .find(|l| l.side() && l.anchor == *anchor)
+        else {
+            return;
+        };
+        self.open(c.root.clone(), Some(link.target.clone()), cx);
+    }
+
     pub(in crate::desktop) fn reading_focused(&self, w: &Window) -> bool {
         !self.in_settings()
             && self
@@ -126,7 +178,7 @@ impl Desktop {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session) = self.active_session_mut() else {
+        let Some(session) = self.reading_id().and_then(|id| self.sessions.get_mut(&id)) else {
             return false;
         };
         let reading = if index.is_some() {
@@ -201,7 +253,7 @@ impl Desktop {
 
     fn expand_selection(&mut self, through: Option<usize>) {
         let theme = self.theme;
-        let Some(session) = self.active_session_mut() else {
+        let Some(session) = self.reading_id().and_then(|id| self.sessions.get_mut(&id)) else {
             return;
         };
         let Some(sel) = &mut session.reading.selection else {
@@ -352,30 +404,28 @@ impl super::Session {
             })
     }
 
-    pub(in crate::desktop) fn side_context(
-        &self,
-        anchor: &Anchor,
-        theme: Theme,
-    ) -> Option<(SharedString, Range<usize>)> {
-        let raw = locate(&self.frame.history.blocks, &anchor.message)?;
-        let passage = self.passage(raw, theme)?;
-        let text = passage.text;
-        if !text.get(anchor.start..)?.starts_with(anchor.text.as_ref()) {
-            return None;
-        }
-        let start = text.ceil_char_boundary(anchor.start.saturating_sub(240));
-        let end =
-            text.floor_char_boundary((anchor.start + anchor.text.len() + 2400).min(text.len()));
-        let from = anchor.start - start;
-        Some((
-            text[start..end].to_owned().into(),
-            from..from + anchor.text.len(),
-        ))
-    }
-
     fn resolve_anchor(&self, anchor: &Arc<Anchor>, theme: Theme) -> Option<Quote> {
+        if let Some(quote) = self
+            .reading
+            .marks
+            .side
+            .iter()
+            .find(|q| q.anchor.as_ref() == Some(anchor))
+        {
+            let mut quote = quote.clone();
+            quote.owner = Some(self.composer.draft.entity_id());
+            return Some(quote);
+        }
         let raw = locate(&self.frame.history.blocks, &anchor.message)?;
-        let mut quote = self.passage(raw, theme)?.resolve(anchor)?;
+        let row = &self.frame.history.blocks[raw];
+        let mut passage = Passage::default();
+        for slice in self.activity.render_slices(raw, row) {
+            passage.append(raw, slice, &row.body, theme);
+            if passage.text.len() >= anchor.start.saturating_add(anchor.text.len()) {
+                break;
+            }
+        }
+        let mut quote = passage.resolve(anchor)?;
         quote.owner = Some(self.composer.draft.entity_id());
         Some(quote)
     }
@@ -405,15 +455,18 @@ impl Desktop {
 
     pub(in crate::desktop::view) fn reveal_quote(&mut self, quote: &Quote) -> bool {
         let theme = self.theme;
-        let Some(session) = self.active_session_mut() else {
+        let Some(id) = self
+            .active
+            .into_iter()
+            .chain(self.side_id())
+            .find(|id| quote.owner == Some(self.sessions[id].composer.draft.entity_id()))
+        else {
             return false;
         };
+        let session = self.sessions.get_mut(&id).unwrap();
         let Some(first) = quote.parts.first() else {
             return false;
         };
-        if quote.owner != Some(session.composer.draft.entity_id()) {
-            return false;
-        }
         let (raw, offset, _) = first.block;
         let Some(row) = Activity::block(&session.frame, raw) else {
             return false;
@@ -492,6 +545,20 @@ fn reveal_after_layout(
             });
         });
     })
+}
+
+fn file_styles(styles: Styles, files: &[(Range<usize>, std::path::PathBuf)]) -> Styles {
+    if files.is_empty() {
+        return styles;
+    }
+    let style = HighlightStyle {
+        underline: Some(gpui::UnderlineStyle {
+            thickness: px(1.),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    combine_highlights(styles, files.iter().map(|(r, _)| (r.clone(), style))).collect()
 }
 
 fn file_links(
@@ -740,29 +807,12 @@ impl Reading {
     ) -> Div {
         let RichText {
             text,
-            mut styles,
+            styles,
             files,
             streaming,
         } = text;
         let body = SharedString::from(text);
-        if !files.is_empty() {
-            styles = combine_highlights(
-                styles,
-                files.iter().map(|(r, _)| {
-                    (
-                        r.clone(),
-                        HighlightStyle {
-                            underline: Some(gpui::UnderlineStyle {
-                                thickness: px(1.),
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                    )
-                }),
-            )
-            .collect();
-        }
+        let styles = file_styles(styles, &files);
         let (style, tool) = presentation;
         let t = style.theme;
         let plain = !streaming && styles.is_empty();
@@ -798,6 +848,8 @@ impl Reading {
             super::glass::Text(styled.with_highlights(styles), self.glass.clone())
                 .into_any_element()
         };
+        let click_layout = layout.clone();
+        let click_view = view.clone();
         let context_layout = layout.clone();
         let context_view = view.clone();
         let drag = layout.clone();
@@ -826,6 +878,7 @@ impl Reading {
                     if !session.reading.contains(index, pos) {
                         session.reading.clear_selection();
                     }
+                    app.select_reading_owner(style.session);
                     app.show_menu(e.position, Subject::Message(index.0));
                     cx.stop_propagation();
                     cx.notify();
@@ -843,8 +896,10 @@ impl Reading {
                         return;
                     };
                     session.dock.selection = style.panel;
-                    if session.panel() != style.panel {
-                        session.dock.focus.focus(w, cx);
+                    let dock = session.panel() != style.panel || app.active != Some(style.session);
+                    app.select_reading_owner(style.session);
+                    if dock {
+                        app.active_session().unwrap().dock.focus.focus(w, cx);
                     } else {
                         app.focus.focus(w, cx);
                     }
@@ -857,6 +912,19 @@ impl Reading {
                     cx.notify();
                 });
             })
+            .on_mouse_up(MouseButton::Left, move |e, _, cx| {
+                if e.click_count != 1 || e.modifiers.shift || style.panel != Panel::Session {
+                    return;
+                }
+                let Ok(offset) = click_layout.index_for_position(e.position) else {
+                    return;
+                };
+                let _ = click_view.update(cx, |app, cx| {
+                    if app.active == Some(style.session) && app.reading_id() == app.active {
+                        app.open_marker(index, offset, cx);
+                    }
+                });
+            })
             .on_mouse_move(move |e, _, cx| {
                 if !e.dragging() {
                     return;
@@ -865,7 +933,9 @@ impl Reading {
                     let Some(session) = style.current(app) else {
                         return;
                     };
-                    if session.dock.selection != style.panel {
+                    if session.dock.selection != style.panel
+                        || app.reading_id() != Some(style.session)
+                    {
                         return;
                     }
                     let Some(sel) = &app.reading_mut().selection else {
@@ -915,14 +985,20 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         use super::Key;
-        let session = self.active_session()?;
+        let id = self.reading_id()?;
+        let session = &self.sessions[&id];
+        let focus = if self.active == Some(id) {
+            &self.focus
+        } else {
+            &self.active_session()?.dock.focus
+        };
         let sel = session.reading.selection.as_ref()?;
         let index = sel.origin.0;
         let mut pos = sel.popup?;
         if self.menu.is_some()
             || self.text_preview.is_some()
             || self.preview.is_some()
-            || !self.focus.is_focused(w)
+            || !focus.is_focused(w)
             || !session.quotable(index)
             || session.composer.draft.read(cx).composing()
         {
@@ -945,7 +1021,7 @@ impl Desktop {
             ("quote", Key::Quote, Icon::Quote),
             ("copy", Key::Copy, Icon::Copy),
         ] {
-            if key == Key::SideChat && !session.can_ask_side(index) {
+            if key == Key::SideChat && (self.active != Some(id) || !session.can_ask_side(index)) {
                 continue;
             }
             row = row.child(

@@ -50,7 +50,8 @@ impl Desktop {
     ) {
         let viewing = cx.active_window() == Some(self.window)
             && !self.in_settings()
-            && self.active_session().is_some_and(|session| {
+            && self.active.into_iter().chain(self.side_id()).any(|key| {
+                let session = &self.sessions[&key];
                 session.frame.levels.session.id.as_deref() == Some(id)
                     && session.panel() == Panel::Session
             });

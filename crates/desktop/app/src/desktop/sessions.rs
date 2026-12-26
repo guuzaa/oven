@@ -4,9 +4,10 @@ mod connection;
 mod editor;
 mod navigation;
 mod notifications;
+mod side;
 pub(super) mod sidebar;
 
-use super::{Desktop, Key, runtime};
+use super::{Desktop, Key, Tool, runtime};
 use crate::i18n::error::describe;
 use actions::Pins;
 pub(super) use connection::OpenRequest;
@@ -30,11 +31,12 @@ fn history_charge(bytes: usize, direct_parent: bool) -> usize {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct LocalSessionId(u64);
+pub(super) struct LocalSessionId(pub(in crate::desktop) u64);
 
 #[derive(Default)]
 pub(super) struct Navigation {
     next: u64,
+    visible_side: Option<LocalSessionId>,
     // Oldest first. This order is independent of sidebar modification times.
     usage: Vec<LocalSessionId>,
     closing: HashMap<String, oneshot::Receiver<()>>,
@@ -182,7 +184,7 @@ fn sort_sessions<'a>(items: &mut [Rc<Item>], saved_id: impl Fn(LocalSessionId) -
 
 impl Desktop {
     // A live session may already have an ID before its first write.
-    fn live_session_id(&self, saved: &str) -> Option<LocalSessionId> {
+    pub(in crate::desktop) fn live_session_id(&self, saved: &str) -> Option<LocalSessionId> {
         self.sessions.iter().find_map(|(&id, session)| {
             (session.frame.levels.session.id.as_deref() == Some(saved)).then_some(id)
         })
@@ -191,8 +193,9 @@ impl Desktop {
     pub(super) fn trim_sessions(&mut self, cx: &App) {
         // Keep other workspaces available for workspace navigation and deletion fallback.
         // Retry on frame updates in case a startup command was still pending.
+        let side = self.side_id();
         self.navigation.usage.retain(|&id| {
-            if self.active == Some(id) {
+            if self.active == Some(id) || side == Some(id) {
                 return true;
             }
             let session = &self.sessions[&id];
@@ -201,6 +204,10 @@ impl Desktop {
                 .is_none_or(|current| self.sessions[&current].root != session.root)
                 || self.sidebar.draft_pinned(id)
                 || !self.sidebar.unused_composer(session, cx)
+                || self
+                    .sessions
+                    .values()
+                    .any(|s| s.dock.tabs.contains(&Tool::SideChat(id.0)))
             {
                 return true;
             }
@@ -215,13 +222,20 @@ impl Desktop {
             .and_then(|key| self.live_session_id(key));
         while let Some(id) = self.navigation.evict(|id| {
             let session = &self.sessions[&id];
-            (!self.sidebar.draft_pinned(id) && self.sidebar.can_evict(session, cx)).then_some(
-                history_charge(session.frame.history.cache_bytes, parent == Some(id)),
-            )
+            (self.active != Some(id)
+                && side != Some(id)
+                && !self.sidebar.draft_pinned(id)
+                && self.sidebar.can_evict(session, cx)
+                && (session.saved_id().is_some() || session.chat.origin.is_none()))
+            .then_some(history_charge(
+                session.frame.history.cache_bytes,
+                parent == Some(id),
+            ))
         }) {
             let session = self.sessions.remove(&id).unwrap();
             self.sidebar.remove_session(id);
             let saved = session.saved_id().map(str::to_owned);
+            self.detach_side(id, saved.as_deref());
             // Keep the sidebar entry available even during asynchronous shutdown.
             if let (Some(key), Some(modified)) = (&saved, session.modified)
                 && !session.frame.history.blocks.is_empty()

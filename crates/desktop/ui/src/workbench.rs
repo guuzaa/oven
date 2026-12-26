@@ -13,6 +13,8 @@ pub enum Tool {
     Terminal,
     Browser,
     Document(PathBuf),
+    SideChat(u64),
+    SavedChat(String),
     Output,
     Plugin { id: String, command: String },
 }

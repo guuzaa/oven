@@ -65,7 +65,7 @@ impl Desktop {
             && c.dock.open
             && !c.picker_open()
             && let Some(focus) = returning
-            && (focus == c.dock.focus || focus == c.dock.target(cx))
+            && (focus == c.dock.focus || focus == self.dock_target(cx))
         {
             focus.focus(w, cx);
             return;
@@ -79,7 +79,7 @@ impl Desktop {
             return;
         }
         if c.panel() == Panel::Session && c.dock.open && self.dock_overlay(w) {
-            c.dock.target(cx).focus(w, cx);
+            self.dock_target(cx).focus(w, cx);
             return;
         }
         let input = match c.panel() {

@@ -12,6 +12,7 @@ pub(in crate::desktop) struct OpenRequest {
     id: Option<String>,
     modified: Option<SystemTime>,
     origin: Option<Arc<Anchor>>,
+    child: Option<LocalSessionId>,
 }
 
 impl Desktop {
@@ -27,23 +28,26 @@ impl Desktop {
                 id,
                 modified: None,
                 origin: None,
+                child: None,
             },
             cx,
         )
     }
 
-    pub(in crate::desktop) fn open_parent(
+    pub(super) fn load_side_parent(
         &mut self,
         root: PathBuf,
-        anchor: Arc<Anchor>,
+        key: String,
+        child: LocalSessionId,
         cx: &mut Context<Self>,
     ) {
         self.start_open(
             OpenRequest {
                 root,
-                id: Some(anchor.session.clone()),
+                id: Some(key),
                 modified: None,
-                origin: Some(anchor),
+                origin: None,
+                child: Some(child),
             },
             cx,
         );
@@ -61,6 +65,7 @@ impl Desktop {
                 id: None,
                 modified: None,
                 origin: Some(anchor),
+                child: None,
             },
             cx,
         );
@@ -88,9 +93,6 @@ impl Desktop {
         if let Some(id) = id {
             if let Some(i) = self.live_session_id(id) {
                 self.activate(i, cx);
-                if let Some(anchor) = request.origin {
-                    self.reveal_anchor(&anchor);
-                }
                 return;
             }
             if self.sidebar.removed(id) {
@@ -132,6 +134,7 @@ impl Desktop {
                 id,
                 modified,
                 origin: None,
+                child: None,
             },
             ready,
             done,
@@ -188,6 +191,7 @@ impl Desktop {
             id,
             modified,
             origin,
+            child,
         } = request;
         // Opening a session is not activity. A pending scan can supply its timestamp later.
         let modified = id
@@ -196,18 +200,9 @@ impl Desktop {
             .map(|item| item.modified)
             .or(modified);
         let frame = conn.frames.borrow_and_update().clone();
-        let mut session = Session::new(root, modified, frame, conn.send, conn.memory, done, cx);
-        let mut reveal = origin.filter(|a| !self.sidebar.removed(&a.session));
-        if id.is_none()
-            && let Some(anchor) = reveal.take()
-        {
-            session.chat.context = self
-                .sessions
-                .values()
-                .find(|c| c.saved_id() == Some(&anchor.session))
-                .and_then(|c| c.side_context(&anchor, self.theme));
-            session.chat.origin = Some(anchor);
-        }
+        let mut session =
+            Session::new(i, root, modified, frame, (conn.send, done), conn.memory, cx);
+        session.chat.origin = origin.filter(|a| !self.sidebar.removed(&a.session));
         session.visible = Some(conn.visible);
         session.viewport = Some(conn.viewport);
         session.retry_writer = Some(conn.retry_writer);
@@ -226,10 +221,12 @@ impl Desktop {
         self.observe_composer(i, cx);
         self.load_links(i, cx);
         self.sidebar.invalidate();
-        self.show_session(i, cx);
-        if let Some(anchor) = reveal {
-            self.reveal_anchor(&anchor);
-        }
+        self.show_session(
+            child
+                .filter(|id| self.sessions.contains_key(id))
+                .unwrap_or(i),
+            cx,
+        );
         Self::watch(conn.frames, cx, move |s, frame, cx| {
             s.apply_frame(i, frame, cx)
         });
@@ -272,6 +269,7 @@ impl Desktop {
         let (ready, done) = self.workers.open(session.root.clone(), Some(saved), None);
         session.done = done;
         Self::on_result(ready, cx, move |s, result, cx| {
+            let visible = s.active == Some(i) || s.side_id() == Some(i);
             let Some(session) = s.sessions.get_mut(&i) else {
                 return;
             };
@@ -279,7 +277,7 @@ impl Desktop {
             match result {
                 Ok(conn) => {
                     // Navigation may have moved on while the session was opening.
-                    conn.visible.send_replace(s.active == Some(i));
+                    conn.visible.send_replace(visible);
                     #[cfg(any(target_os = "macos", windows))]
                     let (conn, browser) = {
                         let mut conn = conn;
@@ -412,7 +410,11 @@ impl Desktop {
         }
         // Background token deltas change no visible rows. Keep processing
         // their snapshots, but repaint only on a sidebar or active session change.
-        if self.active == Some(i) || status_changed || self.sidebar.revision != sidebar_revision {
+        if self.active == Some(i)
+            || self.side_id() == Some(i)
+            || status_changed
+            || self.sidebar.revision != sidebar_revision
+        {
             cx.notify();
         }
     }
