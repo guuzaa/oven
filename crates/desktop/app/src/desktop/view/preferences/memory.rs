@@ -140,26 +140,18 @@ impl Desktop {
                     }),
             )
             .child(
-                bar().gap_1().children(
-                    [
-                        ("all-notes", Key::NoteAll, None),
-                        ("current-notes", Key::NoteCurrent, Some(true)),
-                        ("old-notes", Key::NoteOld, Some(false)),
-                    ]
-                    .into_iter()
-                    .map(|(id, key, filter)| {
-                        let active = n.results.current == filter;
-                        self.action(id, self.t(key), false, cx, move |c, _| {
-                            c.notes.filter(filter)
-                        })
-                        .aria_selected(active)
-                        .h(px(28.))
-                        .when(active, |b| {
-                            b.bg(rgb(t.selected))
-                                .text_color(rgb(t.accent))
-                                .font_weight(FontWeight::MEDIUM)
-                        })
-                    }),
+                bar().child(
+                    self.segmented().children(
+                        [
+                            ("all-notes", Key::NoteAll, None),
+                            ("current-notes", Key::NoteCurrent, Some(true)),
+                            ("old-notes", Key::NoteOld, Some(false)),
+                        ]
+                        .map(|(id, key, filter)| {
+                            let button = self.segment(id, self.t(key), n.results.current == filter);
+                            self.bind_action(button, cx, move |c, _| c.notes.filter(filter))
+                        }),
+                    ),
                 ),
             )
             .when(count == 0 && n.error.is_none(), |d| {

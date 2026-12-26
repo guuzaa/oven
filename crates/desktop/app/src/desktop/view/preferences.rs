@@ -11,6 +11,11 @@ use crate::desktop::preferences::{
 };
 use runtime::preferences::{Appearance, General};
 
+const SETTINGS_WIDTH: f32 = 720.;
+const CARD_RADIUS: f32 = 16.;
+const ROW_INSET: f32 = 16.;
+const FIELD_HEIGHT: f32 = 32.;
+
 impl Desktop {
     pub(super) fn settings_panel(&self, w: &Window, cx: &Context<Self>) -> Div {
         let content = match self.preferences.section {
@@ -46,29 +51,28 @@ impl Desktop {
         };
         let header = self
             .panel_header(w)
-            .border_b_1()
-            .border_color(rgb(self.theme.line))
+            .px_6()
+            .justify_center()
             .debug_selector(|| "settings-header".into())
+            .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
             .child(
-                self.header_space()
-                    .gap_3()
+                bar()
+                    .w_full()
+                    .max_w(px(SETTINGS_WIDTH))
+                    .px_2()
                     .child(
                         div()
-                            .text_color(rgb(self.theme.muted))
-                            .child(self.t(Key::Preferences)),
-                    )
-                    .child(div().text_color(rgb(self.theme.muted)).child("/"))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(16.))
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(22.))
                             .truncate()
                             .child(self.theme.marquee(self.t(section.title()))),
-                    ),
-            )
-            .when_some(save_hint, |header, key| {
-                header.child(self.settings_hint(key))
-            });
+                    )
+                    .when_some(save_hint, |header, key| {
+                        header.child(self.settings_hint(key))
+                    }),
+            );
         self.panel_surface().child(header).child(content)
     }
 
@@ -287,22 +291,39 @@ impl Desktop {
         let t = self.theme;
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
-        let page = column().size_full().flex_1().items_center().px_4();
+        let page = column().size_full().flex_1().items_center().px_6();
         let body = column()
             .debug_selector(|| "settings-body".into())
             .w_full()
-            .max_w(px(ui::CONTENT))
+            .max_w(px(SETTINGS_WIDTH))
+            .px_1()
             .flex_1();
         let content = match p.section {
             None | Some(Section::General) => {
-                // The nine regular rows and group headings need room for a wrapped mode hint.
-                let compact = panel_body_height(w) < px(648.);
+                // Reserve the controls, headings and wrapped hints before distributing
+                // the remaining height across row padding and group gaps.
+                let spacing = ((panel_body_height(w) - px(415.)) / 27.)
+                    .clamp(px(3.), px(14.))
+                    .floor();
                 return page.child(
                     body.id("general-scroll")
                         .overflow_y_scroll()
                         .track_scroll(&p.general_scroll)
-                        .py(if compact { px(6.) } else { px(16.) })
-                        .children(self.general_preferences(compact, w, cx)),
+                        .py(spacing + px(2.))
+                        .gap(spacing * 2. + px(4.))
+                        .children(Setting::GENERAL_GROUPS.map(|(title, items)| {
+                            let rows = items
+                                .iter()
+                                .map(|&item| self.general_row(item, spacing, w, cx));
+                            column()
+                                .flex_shrink_0()
+                                .gap(spacing.min(px(10.)))
+                                .child(self.group_title(title))
+                                .child(
+                                    self.settings_card(rows)
+                                        .debug_selector(move || format!("settings-card-{title:?}")),
+                                )
+                        })),
                 );
             }
             // The virtualized list owns its scroll view.
@@ -355,6 +376,46 @@ impl Desktop {
             Update::InstallFailed => (Key::Retry, self.t(Key::InstallFailed).to_string()),
         };
         let labels = [self.t(Key::Website), "GitHub"];
+        let links = ABOUT_LINKS.into_iter().enumerate().map(|(i, url)| {
+            t.control(("about-link", i))
+                .debug_selector(move || format!("about-link-{i}"))
+                .aria_label(format!("{} · {url}", labels[i]))
+                .h(px(56.))
+                .px(px(ROW_INSET))
+                .text_size(px(14.))
+                .when(i == 0, |b| b.rounded_t(px(CARD_RADIUS)))
+                .gap_2()
+                .when(self.preferences.cursor == Some(i), |row| t.focused_row(row))
+                .child(div().flex_1().child(labels[i]))
+                .child(
+                    t.muted_marquee(url.trim_start_matches("https://"))
+                        .truncate(),
+                )
+                .child(Icon::Forward.draw(16.))
+                .on_click(move |_, _, cx| cx.open_url(url))
+        });
+        let update = t
+            .control("about-update")
+            .debug_selector(|| "about-update".into())
+            .aria_label(format!("{} {status}", self.t(action)))
+            .h(px(56.))
+            .px(px(ROW_INSET))
+            .text_size(px(14.))
+            .rounded_b(px(CARD_RADIUS))
+            .gap_2()
+            .when(self.preferences.cursor == Some(ABOUT_LINKS.len()), |row| {
+                t.focused_row(row)
+            })
+            .child(div().flex_1().child(self.t(action)))
+            .child(t.muted_marquee(status).truncate())
+            .when_else(
+                self.preferences.update.busy(),
+                |row| row.cursor_default(),
+                |row| {
+                    row.child(Icon::Forward.draw(16.))
+                        .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx)))
+                },
+            );
         column()
             .gap_2()
             .child(
@@ -370,43 +431,7 @@ impl Desktop {
                             .child(t.muted(self.t(Key::Slogan)).text_size(px(ui::LABEL))),
                     ),
             )
-            .children(ABOUT_LINKS.into_iter().enumerate().map(|(i, url)| {
-                t.control(("about-link", i))
-                    .debug_selector(move || format!("about-link-{i}"))
-                    .aria_label(format!("{} · {url}", labels[i]))
-                    .h(px(48.))
-                    .px_3()
-                    .gap_2()
-                    .when(self.preferences.cursor == Some(i), |row| t.focused_row(row))
-                    .child(div().flex_1().child(labels[i]))
-                    .child(
-                        t.muted_marquee(url.trim_start_matches("https://"))
-                            .truncate(),
-                    )
-                    .child(Icon::Forward.draw(16.))
-                    .on_click(move |_, _, cx| cx.open_url(url))
-            }))
-            .child(
-                t.control("about-update")
-                    .debug_selector(|| "about-update".into())
-                    .aria_label(format!("{} {status}", self.t(action)))
-                    .h(px(48.))
-                    .px_3()
-                    .gap_2()
-                    .when(self.preferences.cursor == Some(ABOUT_LINKS.len()), |row| {
-                        t.focused_row(row)
-                    })
-                    .child(div().flex_1().child(self.t(action)))
-                    .child(t.muted_marquee(status).truncate())
-                    .when_else(
-                        self.preferences.update.busy(),
-                        |row| row.cursor_default(),
-                        |row| {
-                            row.child(Icon::Forward.draw(16.))
-                                .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx)))
-                        },
-                    ),
-            )
+            .child(self.settings_card(links.chain([update])))
             .when_some(
                 match &self.preferences.update {
                     Update::Downloading(percent) => Some(*percent),
@@ -457,40 +482,59 @@ impl Desktop {
         button.on_click(cx.listener(move |s, _, _, cx| s.activate_general(control, cx)))
     }
 
-    fn appearance_cards(&self, g: &General, cx: &Context<Self>) -> Div {
+    fn segmented(&self) -> Div {
+        bar()
+            .p(px(3.))
+            .gap_0()
+            .rounded(px(ui::PANEL_RADIUS))
+            .bg(rgb(self.theme.faint))
+    }
+
+    fn segment(
+        &self,
+        id: impl Into<ElementId>,
+        label: &'static str,
+        selected: bool,
+    ) -> Stateful<Div> {
         let t = self.theme;
-        let mut cards = bar().gap_1().flex_wrap().justify_end();
-        for (appearance, icon, key) in [
-            (Appearance::Light, Icon::Sun, Key::Light),
-            (Appearance::Dark, Icon::Moon, Key::Dark),
-            (Appearance::System, Icon::Monitor, Key::System),
-        ] {
-            let selected = g.appearance == appearance;
-            let control = GeneralControl::Theme(appearance);
-            let card = t
-                .control(("appearance", appearance as usize))
-                .aria_label(self.t(key))
-                .aria_selected(selected)
-                .px_2()
-                .gap_1()
-                .rounded(px(ui::PANEL_RADIUS))
-                .when(selected, |b| b.bg(rgb(t.faint)))
-                .child(
-                    icon.draw(18.)
-                        .text_color(rgb(if selected { t.ink } else { t.muted })),
-                )
-                .child(self.t(key))
-                .when(selected, |b| {
-                    b.child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
-                });
-            cards = cards.child(
-                self.general_button(card, control, cx)
-                    .when(!self.general_focus(control), |b| {
-                        b.border_color(rgb(if selected { t.focus } else { t.line }))
-                    }),
-            );
-        }
-        cards
+        t.base_control(
+            id,
+            if selected {
+                t.selected_segment()
+            } else {
+                t.hover
+            },
+        )
+        .aria_label(label)
+        .aria_selected(selected)
+        .h(px(28.))
+        .px(px(10.))
+        .text_size(px(14.))
+        .text_color(rgb(if selected { t.ink } else { t.muted }))
+        .when(selected, |b| b.bg(rgb(t.selected_segment())).shadow_sm())
+        .child(label)
+    }
+
+    fn appearance_control(&self, g: &General, cx: &Context<Self>) -> Div {
+        self.segmented()
+            .debug_selector(|| "appearance-control".into())
+            .children(
+                [
+                    (Appearance::System, Key::System),
+                    (Appearance::Light, Key::Light),
+                    (Appearance::Dark, Key::Dark),
+                ]
+                .map(|(appearance, key)| {
+                    let button = self
+                        .segment(
+                            ("appearance", appearance as usize),
+                            self.t(key),
+                            g.appearance == appearance,
+                        )
+                        .debug_selector(move || format!("appearance-{key:?}"));
+                    self.general_button(button, GeneralControl::Theme(appearance), cx)
+                }),
+            )
     }
 
     fn dropdown<const N: usize>(
@@ -522,14 +566,18 @@ impl Desktop {
             .button(("settings-dropdown", menu as usize), current.clone(), false)
             .debug_selector(move || format!("settings-dropdown-{menu:?}"))
             .aria_label(format!("{title} · {current}"))
+            .h(px(FIELD_HEIGHT))
             .w_full()
             .gap_1()
             .justify_between()
-            .bg(rgb(t.faint))
+            .bg(rgb(t.page))
+            .rounded(px(10.))
+            .shadow_xs()
+            .text_size(px(14.))
             .aria_expanded(open)
             .when(menu == Dropdown::Preset, |b| b.child(swatches(selected)))
             .border_1()
-            .border_color(gpui::transparent_black())
+            .border_color(rgb(t.line))
             .when(
                 open || self.general_focus(GeneralControl::Menu(menu)),
                 |b| b.border_color(rgb(t.ink)),
@@ -610,7 +658,7 @@ impl Desktop {
                     anchored()
                         .position_mode(AnchoredPositionMode::Local)
                         .attach(
-                            Bounds::new(Point::default(), size(width, px(ui::CONTROL))),
+                            Bounds::new(Point::default(), size(width, px(FIELD_HEIGHT))),
                             Anchor::BottomLeft,
                         )
                         .offset(point(px(0.), px(4.)))
@@ -629,10 +677,29 @@ impl Desktop {
             .line_height(px(19.))
     }
 
+    fn settings_card(&self, rows: impl IntoIterator<Item = impl IntoElement>) -> Div {
+        let t = self.theme;
+        let mut card = column()
+            .flex_shrink_0()
+            .rounded(px(CARD_RADIUS))
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .shadow_xs();
+        for (i, row) in rows.into_iter().enumerate() {
+            if i > 0 {
+                card = card.child(div().h(px(1.)).flex_shrink_0().bg(rgb(t.line)));
+            }
+            card = card.child(row);
+        }
+        card
+    }
+
     fn group_title(&self, key: Key) -> Div {
         div()
-            .text_size(px(16.))
-            .line_height(px(22.))
+            .pl_1()
+            .text_size(px(14.))
+            .line_height(px(20.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(self.t(key))
     }
@@ -643,6 +710,8 @@ impl Desktop {
         let disabled =
             matches!(item, Setting::Browser(i) if i > 0 && !cx.global::<General>().browser_use);
         let title = bar()
+            .text_size(px(14.))
+            .line_height(px(20.))
             .gap_1()
             .child(div().min_w_0().child(self.t(key)))
             .when(!disabled && self.modified(item, cx), |label| {
@@ -670,96 +739,82 @@ impl Desktop {
             })
     }
 
-    fn general_preferences(&self, compact: bool, w: &Window, cx: &Context<Self>) -> Vec<Div> {
+    fn general_row(
+        &self,
+        item: Setting,
+        spacing: Pixels,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = self.theme;
         let g = cx.global::<General>();
-        Setting::GENERAL
-            .into_iter()
-            .map(|item| {
-                let mut block = column().flex_shrink_0();
-                let group = match item {
-                    Setting::Menu(Dropdown::Mode) => Some(Key::StartupGroup),
-                    Setting::Menu(Dropdown::Language) => Some(Key::InterfaceGroup),
-                    Setting::Size => Some(Key::MessageGroup),
-                    _ => None,
-                };
-                if let Some(title) = group {
-                    let space = if compact { px(6.) } else { px(16.) };
-                    block = block
-                        .when(title != Key::StartupGroup, |b| {
-                            b.mt(space).pt(space).border_t_1().border_color(rgb(t.line))
-                        })
-                        .child(
-                            self.group_title(title)
-                                .mb(if compact { px(0.) } else { px(6.) }),
-                        );
-                }
-                let row = bar()
-                    .py(if compact { px(3.) } else { px(7.) })
-                    .child(self.setting_label(item, cx));
-                let row = match item {
-                    Setting::Menu(menu) => row.child(match menu {
-                        Dropdown::Mode => self.dropdown(
-                            menu,
-                            MODES.map(|mode| {
-                                mode.map_or_else(
-                                    || self.t(Key::AutoMode).to_owned(),
-                                    |m| super::composer::mode_info(m).0,
-                                )
-                            }),
-                            w,
-                            cx,
-                        ),
-                        Dropdown::Language => {
-                            self.dropdown(menu, Locale::ALL.map(|l| l.name().to_owned()), w, cx)
-                        }
-                        Dropdown::Preset => self.dropdown(
-                            menu,
-                            ui::Preset::ALL.map(|p| self.t(p.label()).to_owned()),
-                            w,
-                            cx,
-                        ),
-                        Dropdown::Font => {
-                            self.dropdown(menu, [self.t(Key::System).to_owned()], w, cx)
-                        }
-                        Dropdown::Steps | Dropdown::Replies => {
-                            let options = if menu == Dropdown::Steps {
-                                [Key::FoldAfter, Key::KeepOpen]
-                            } else {
-                                [Key::FinalOnly, Key::AllReplies]
-                            };
-                            self.dropdown(menu, options.map(|key| self.t(key).to_owned()), w, cx)
-                        }
+        let row = bar()
+            .px(px(ROW_INSET))
+            .py(spacing)
+            .gap_3()
+            .child(self.setting_label(item, cx));
+        match item {
+            Setting::Menu(menu) => row.child(match menu {
+                Dropdown::Mode => self.dropdown(
+                    menu,
+                    MODES.map(|mode| {
+                        mode.map_or_else(
+                            || self.t(Key::AutoMode).to_owned(),
+                            |m| super::composer::mode_info(m).0,
+                        )
                     }),
-                    Setting::Restore => {
-                        let toggle = row
-                            .id("restore-window")
-                            .debug_selector(|| "restore-window".into())
-                            .role(Role::Switch)
-                            .aria_label(self.t(Key::RestoreWindow))
-                            .aria_toggled(g.restore_window.into())
-                            .rounded(px(ui::RADIUS))
-                            .cursor_pointer()
-                            .hover(move |b| b.bg(rgb(t.hover)))
-                            .child(self.preference_switch(g.restore_window));
-                        return block.child(self.general_button(
-                            toggle,
-                            GeneralControl::RestoreWindow,
-                            cx,
-                        ));
-                    }
-                    Setting::Appearance => row.child(self.appearance_cards(g, cx)),
-                    Setting::Size => row.child(self.font_size_control(g, cx)),
-                    _ => unreachable!("unexpected general setting"),
-                };
-                block.child(row)
-            })
-            .collect()
+                    w,
+                    cx,
+                ),
+                Dropdown::Language => {
+                    self.dropdown(menu, Locale::ALL.map(|l| l.name().to_owned()), w, cx)
+                }
+                Dropdown::Preset => self.dropdown(
+                    menu,
+                    ui::Preset::ALL.map(|p| self.t(p.label()).to_owned()),
+                    w,
+                    cx,
+                ),
+                Dropdown::Font => self.dropdown(menu, [self.t(Key::System).to_owned()], w, cx),
+                Dropdown::Steps | Dropdown::Replies => {
+                    let options = if menu == Dropdown::Steps {
+                        [Key::FoldAfter, Key::KeepOpen]
+                    } else {
+                        [Key::FinalOnly, Key::AllReplies]
+                    };
+                    self.dropdown(menu, options.map(|key| self.t(key).to_owned()), w, cx)
+                }
+            }),
+            Setting::Restore => {
+                let toggle = row
+                    .id("restore-window")
+                    .debug_selector(|| "restore-window".into())
+                    .role(Role::Switch)
+                    .aria_label(self.t(Key::RestoreWindow))
+                    .aria_toggled(g.restore_window.into())
+                    .rounded_b(px(CARD_RADIUS))
+                    .min_h(px(FIELD_HEIGHT) + spacing * 2.)
+                    .px(px(ROW_INSET - 1.))
+                    .cursor_pointer()
+                    .hover(move |b| b.bg(rgb(t.hover)))
+                    .child(
+                        self.preference_switch(g.restore_window)
+                            .debug_selector(|| "restore-switch".into()),
+                    );
+                return self
+                    .general_button(toggle, GeneralControl::RestoreWindow, cx)
+                    .into_any_element();
+            }
+            Setting::Appearance => row.child(self.appearance_control(g, cx)),
+            Setting::Size => row.child(self.font_size_control(g, cx)),
+            _ => unreachable!("unexpected general setting"),
+        }
+        .into_any_element()
     }
 
     fn font_size_control(&self, g: &General, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut size = bar();
+        let mut size = self.segmented().debug_selector(|| "size-control".into());
         for delta in [-1i8, 1] {
             let (label, key) = if delta < 0 {
                 ("−", Key::DecreaseFont)
@@ -770,13 +825,18 @@ impl Desktop {
                 .button(("font-size", usize::from(delta > 0)), label, false)
                 .aria_label(self.t(key))
                 .tooltip(ui::hint(t, self.t(key)))
-                .w(px(ui::CONTROL))
+                .size(px(28.))
                 .px_0()
-                .bg(rgb(t.faint))
                 .text_size(px(18.));
             size = size.child(self.general_button(button, GeneralControl::Size(delta), cx));
             if delta < 0 {
-                size = size.child(format!("{} px", g.font_size));
+                size = size.child(
+                    div()
+                        .w(px(60.))
+                        .text_center()
+                        .text_size(px(14.))
+                        .child(format!("{} px", g.font_size)),
+                );
             }
         }
         size
@@ -836,9 +896,9 @@ impl Desktop {
         let t = self.theme;
         bar()
             .flex_shrink_0()
-            .w(px(38.))
-            .h(px(22.))
-            .px(px(3.))
+            .w(px(34.))
+            .h(px(20.))
+            .px(px(2.))
             .rounded_full()
             .bg(rgb(if enabled { t.good } else { t.line }))
             .when(enabled, |track| track.justify_end())
@@ -854,27 +914,19 @@ impl Desktop {
     fn browser_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let g = cx.global::<General>();
-        let mut page = column().gap_2().child(self.settings_hint(Key::BrowserHint));
-        for (i, checked) in browser_values(g).into_iter().enumerate() {
+        let values = browser_values(g);
+        let row = |i: usize| {
+            let checked = values[i];
             let enabled = i == 0 || g.browser_use;
-            if i == 1 {
-                page = page
-                    .child(
-                        self.group_title(Key::BrowserAccess)
-                            .mt_2()
-                            .pt_4()
-                            .border_t_1()
-                            .border_color(rgb(t.line)),
-                    )
-                    .when(!enabled, |p| {
-                        p.child(self.settings_hint(Key::BrowserPaused))
-                    });
-            }
-            let row = bar()
+            bar()
                 .id(("browser-setting", i))
-                .py_2()
+                .px(px(ROW_INSET - 1.))
+                .py_3()
                 .gap_3()
-                .rounded(px(ui::RADIUS))
+                .when(i <= 1, |b| b.rounded_t(px(CARD_RADIUS)))
+                .when(i == 0 || i == values.len() - 1, |b| {
+                    b.rounded_b(px(CARD_RADIUS))
+                })
                 .role(Role::Switch)
                 .aria_label(self.t(BROWSER_OPTIONS[i].0))
                 .aria_toggled((enabled && checked).into())
@@ -899,10 +951,17 @@ impl Desktop {
                 .child(
                     self.preference_switch(enabled && checked)
                         .when(!enabled, |b| b.opacity(0.5)),
-                );
-            page = page.child(row);
-        }
-        page
+                )
+        };
+        column()
+            .gap_3()
+            .child(self.settings_hint(Key::BrowserHint))
+            .child(self.settings_card([row(0)]))
+            .child(self.group_title(Key::BrowserAccess).mt_3())
+            .when(!g.browser_use, |p| {
+                p.child(self.settings_hint(Key::BrowserPaused))
+            })
+            .child(self.settings_card((1..values.len()).map(row)))
     }
 
     fn plugin_preferences(&self, cx: &Context<Self>) -> Div {
@@ -929,7 +988,7 @@ impl Desktop {
             return content.child(self.settings_hint(Key::NoPlugins));
         }
         let content = content.child(self.settings_hint(Key::PluginApprovalHint));
-        content.children(plugins.iter().enumerate().map(|(i, plugin)| {
+        let rows = plugins.iter().enumerate().map(|(i, plugin)| {
             let enabled = plugin.generation.is_some();
             let summary = column()
                 .id(("plugin-summary", i))
@@ -975,13 +1034,9 @@ impl Desktop {
                         s.run_plugin_command(id, format!("enable {name} {digest:.12}"), cx);
                     }
                 }));
-            bar()
-                .pb_3()
-                .border_b_1()
-                .border_color(rgb(t.line))
-                .child(summary)
-                .child(toggle)
-        }))
+            bar().px(px(ROW_INSET)).py_3().child(summary).child(toggle)
+        });
+        content.child(self.settings_card(rows))
     }
 
     fn run_plugin_command(&mut self, id: LocalSessionId, args: String, cx: &mut Context<Self>) {
@@ -1023,21 +1078,9 @@ impl Desktop {
         if let Some(form) = &p.config
             && !p.busy
         {
-            for (i, field) in form.fields.iter().enumerate() {
+            let row = |i: usize| {
                 let item = Setting::Config(i);
-                match item.label() {
-                    Key::Timeout => config = config.child(self.group_title(Key::RequestGroup)),
-                    Key::Iterations => {
-                        config = config.child(
-                            self.group_title(Key::ExecutionGroup)
-                                .mt_3()
-                                .pt_4()
-                                .border_t_1()
-                                .border_color(rgb(t.line)),
-                        )
-                    }
-                    _ => {}
-                }
+                let field = &form.fields[i];
                 let input = t
                     .field(field, w, cx)
                     .debug_selector(move || format!("config-field-{i}"))
@@ -1045,22 +1088,32 @@ impl Desktop {
                         item.label() == Key::CompactThreshold
                             && !field.read(cx).text.trim_end().ends_with(['%', '％']),
                         |field| {
-                            field.flex().items_center().gap_1().child(
+                            field.relative().pr(px(32.)).child(
                                 div()
-                                    .flex_shrink_0()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .right_3()
+                                    .flex()
+                                    .items_center()
                                     .debug_selector(|| "threshold-unit".into())
                                     .text_color(rgb(t.muted))
                                     .child("%"),
                             )
                         },
                     );
-                config = config.child(
-                    bar()
-                        .py_1()
-                        .child(self.setting_label(item, cx))
-                        .child(div().w(px(115.)).child(input)),
-                );
-            }
+                bar()
+                    .px(px(ROW_INSET))
+                    .py_3()
+                    .gap_3()
+                    .child(self.setting_label(item, cx))
+                    .child(div().w(px(115.)).flex_shrink_0().child(input.shadow_xs()))
+            };
+            config = config
+                .child(self.group_title(Key::RequestGroup))
+                .child(self.settings_card([row(0), row(1)]))
+                .child(self.group_title(Key::ExecutionGroup).mt_4())
+                .child(self.settings_card((2..form.fields.len()).map(row)));
         }
         if let Some(status) = p.status {
             let status = if status == Key::ConfigChanged {
@@ -1080,9 +1133,6 @@ impl Desktop {
             config = config.child(
                 bar()
                     .mt_3()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(rgb(t.line))
                     .child(
                         t.button("open-config", self.t(Key::EditConfig), false)
                             .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
@@ -1185,15 +1235,18 @@ impl Desktop {
             self.t(section.title()),
             ext.catalog.rows.len()
         )));
-        for (i, (name, path)) in ext.catalog.rows.iter().enumerate() {
-            let file = path.clone();
-            let reveal = path.clone();
-            content = content.child(
+        let rows = ext
+            .catalog
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, (name, path))| {
+                let file = path.clone();
+                let reveal = path.clone();
                 bar()
                     .id(("extension-row", i))
-                    .pb_3()
-                    .border_b_1()
-                    .border_color(rgb(t.line))
+                    .px(px(ROW_INSET))
+                    .py_3()
                     .child(
                         column()
                             .flex_1()
@@ -1224,9 +1277,10 @@ impl Desktop {
                         )
                         .w(px(34.))
                         .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
-                    ),
-            );
-        }
-        content
+                    )
+            });
+        content.when(!ext.catalog.rows.is_empty(), |c| {
+            c.child(self.settings_card(rows))
+        })
     }
 }

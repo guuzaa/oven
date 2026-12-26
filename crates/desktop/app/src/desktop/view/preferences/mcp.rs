@@ -89,7 +89,7 @@ impl Desktop {
 
     pub(super) fn server_list(&self, ext: &Extensions, buttons: Div, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut list = column().gap_3().child(
+        let list = column().gap_3().child(
             buttons.child(div().flex_1()).child(
                 t.button("add-server", self.t(Key::McpAdd), true)
                     .child(Icon::Plus.draw(15.).text_color(rgb(t.page)))
@@ -109,7 +109,7 @@ impl Desktop {
                     .child(t.muted(self.t(Key::McpEmpty))),
             );
         }
-        for (i, server) in ext.catalog.servers.iter().enumerate() {
+        let rows = ext.catalog.servers.iter().enumerate().map(|(i, server)| {
             let remote = server.remote();
             let source = if server.workspace.is_some() {
                 Key::McpWorkspace
@@ -124,9 +124,8 @@ impl Desktop {
             let mut row = bar()
                 .id(("mcp-row", i))
                 .gap_3()
-                .pb_3()
-                .border_b_1()
-                .border_color(rgb(t.line))
+                .px(px(ROW_INSET))
+                .py_3()
                 .child(
                     if remote {
                         Icon::Language
@@ -183,8 +182,8 @@ impl Desktop {
                         .on_click(cx.listener(move |s, _, _, cx| s.remove_server(i, cx))),
                     );
             }
-            list = list.child(row);
-        }
-        list
+            row
+        });
+        list.child(self.settings_card(rows))
     }
 }

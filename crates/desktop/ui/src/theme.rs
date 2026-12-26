@@ -60,6 +60,10 @@ pub struct Theme {
     pub removed: u32,
 }
 impl Theme {
+    pub fn selected_segment(self) -> u32 {
+        if self.dark { self.selected } else { self.page }
+    }
+
     pub fn composer_background(self) -> u32 {
         if self.dark { self.page } else { 0xffffff }
     }

@@ -125,21 +125,45 @@ fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) 
             let header = window.debug_bounds("settings-header").unwrap();
             assert!(body.size.width <= px(crate::ui::CONTENT));
             assert!((body.center().x - header.center().x).abs() <= px(1.));
-            for label in [
-                "settings-dropdown-Mode",
-                "settings-dropdown-Language",
-                "settings-dropdown-Font",
-                "settings-dropdown-Preset",
-                "settings-dropdown-Steps",
-                "settings-dropdown-Replies",
+            let mut bottom = body.top();
+            for (group, controls) in [
+                (
+                    "settings-card-StartupGroup",
+                    &["settings-dropdown-Mode", "restore-switch"][..],
+                ),
+                (
+                    "settings-card-InterfaceGroup",
+                    &[
+                        "settings-dropdown-Language",
+                        "appearance-control",
+                        "settings-dropdown-Font",
+                        "settings-dropdown-Preset",
+                    ][..],
+                ),
+                (
+                    "settings-card-MessageGroup",
+                    &[
+                        "size-control",
+                        "settings-dropdown-Steps",
+                        "settings-dropdown-Replies",
+                    ][..],
+                ),
             ] {
-                let row = window.debug_bounds(label).unwrap();
+                let card = window.debug_bounds(group).unwrap();
                 assert!(
-                    row.top() >= body.top()
-                        && row.bottom() <= body.bottom()
-                        && row.right() == body.right(),
-                    "{lang:?} {label} {row:?} {body:?}"
+                    card.is_contained_within(&body) && card.top() > bottom,
+                    "{lang:?} {group} {card:?} {body:?}"
                 );
+                assert!((card.center().x - body.center().x).abs() <= px(1.));
+                bottom = card.bottom();
+                for &label in controls {
+                    let control = window.debug_bounds(label).unwrap();
+                    assert!(
+                        control.is_contained_within(&card)
+                            && control.right() == card.right() - px(17.),
+                        "{lang:?} {label} {control:?} {card:?}"
+                    );
+                }
             }
             view.read_with(&window, |d, _| {
                 assert_eq!(
@@ -247,9 +271,31 @@ fn font_search_survives_menu_scrolling_and_selects_chinese_result(cx: &mut TestA
     });
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn appearance_segments_keep_their_positions_when_switching_themes(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::Appearance;
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-,");
+    let bounds = window.debug_bounds("appearance-control").unwrap();
+    for (label, appearance) in [
+        ("appearance-Dark", Appearance::Dark),
+        ("appearance-Light", Appearance::Light),
+        ("appearance-System", Appearance::System),
+    ] {
+        let button = window.debug_bounds(label).unwrap();
+        assert!(button.is_contained_within(&bounds));
+        window.simulate_click(button.center(), Default::default());
+        view.read_with(&window, |_, cx| {
+            assert_eq!(cx.global::<General>().appearance, appearance)
+        });
+        assert_eq!(window.debug_bounds("appearance-control").unwrap(), bounds);
+    }
+}
+
 #[test]
 fn general_keyboard_order_follows_visible_settings() {
     let mut items = GeneralControl::ALL.map(GeneralControl::setting).to_vec();
     items.dedup();
-    assert_eq!(items, Setting::GENERAL);
+    assert!(items.into_iter().eq(Setting::general_items()));
 }

@@ -26,17 +26,36 @@ impl GeneralControl {
 }
 
 impl Setting {
-    pub const GENERAL: [Self; 9] = [
-        Self::Menu(Dropdown::Mode),
-        Self::Restore,
-        Self::Menu(Dropdown::Language),
-        Self::Appearance,
-        Self::Menu(Dropdown::Preset),
-        Self::Menu(Dropdown::Font),
-        Self::Size,
-        Self::Menu(Dropdown::Steps),
-        Self::Menu(Dropdown::Replies),
+    pub const GENERAL_GROUPS: [(Key, &'static [Self]); 3] = [
+        (
+            Key::StartupGroup,
+            &[Self::Menu(Dropdown::Mode), Self::Restore],
+        ),
+        (
+            Key::InterfaceGroup,
+            &[
+                Self::Menu(Dropdown::Language),
+                Self::Appearance,
+                Self::Menu(Dropdown::Preset),
+                Self::Menu(Dropdown::Font),
+            ],
+        ),
+        (
+            Key::MessageGroup,
+            &[
+                Self::Size,
+                Self::Menu(Dropdown::Steps),
+                Self::Menu(Dropdown::Replies),
+            ],
+        ),
     ];
+
+    pub fn general_items() -> impl Iterator<Item = Self> {
+        Self::GENERAL_GROUPS
+            .into_iter()
+            .flat_map(|(_, items)| items)
+            .copied()
+    }
 
     pub fn label(self) -> Key {
         match self {
@@ -98,8 +117,11 @@ impl Preferences {
     }
     pub fn reveal_general(&self, index: usize) {
         let item = GeneralControl::ALL[index].setting();
-        if let Some(row) = Setting::GENERAL.iter().position(|s| *s == item) {
-            self.general_scroll.scroll_to_item(row);
+        if let Some(group) = Setting::GENERAL_GROUPS
+            .iter()
+            .position(|(_, items)| items.contains(&item))
+        {
+            self.general_scroll.scroll_to_item(group);
         }
     }
 }
@@ -186,7 +208,7 @@ impl Desktop {
                 }
             };
             match section {
-                Section::General => Setting::GENERAL.into_iter().for_each(add),
+                Section::General => Setting::general_items().for_each(add),
                 Section::Config => (0..settings::LABELS.len())
                     .map(Setting::Config)
                     .for_each(add),

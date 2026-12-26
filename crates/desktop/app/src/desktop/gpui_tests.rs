@@ -453,11 +453,11 @@ fn interface_font_can_be_selected_and_reset(cx: &mut TestAppContext) {
 fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut TestAppContext) {
     use runtime::preferences::{Appearance, General};
     let (view, mut window) = desktop(cx);
-    window.simulate_keystrokes("secondary-, down enter tab tab tab tab enter");
+    window.simulate_keystrokes("secondary-, down enter tab tab tab tab tab enter");
     view.read_with(&window, |_, cx| {
         assert_eq!(cx.global::<General>().appearance, Appearance::Light)
     });
-    window.simulate_keystrokes("tab tab tab enter down enter");
+    window.simulate_keystrokes("tab tab enter down enter");
     view.read_with(&window, |_, cx| {
         let g = cx.global::<General>();
         assert_eq!(g.preset, oven_ui::Preset::Bay);

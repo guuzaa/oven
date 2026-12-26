@@ -21,16 +21,14 @@ impl Desktop {
             return div();
         };
         let client = e.map.client;
-        let mut header = bar().gap_1().flex_wrap();
+        let mut header = self.segmented();
         for (target, text) in [
             (Client::Desktop, self.t(Key::ShortcutDesktop)),
             (Client::Tui, "TUI"),
         ] {
             header = header.child(
-                t.button(target.table(), text, false)
+                self.segment(target.table(), text, client == target)
                     .debug_selector(move || format!("shortcuts-{}", target.table()))
-                    .aria_selected(client == target)
-                    .when(client == target, |b| b.bg(rgb(t.selected)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if client != target {
                             s.open_shortcuts(target, cx)
@@ -38,7 +36,12 @@ impl Desktop {
                     })),
             );
         }
-        let mut panel = column().min_w_0().flex_1().py_4().gap_2().child(header);
+        let mut panel = column()
+            .min_w_0()
+            .flex_1()
+            .py_4()
+            .gap_3()
+            .child(bar().child(header));
         if let Some(error) = &e.error {
             return panel.child(self.shortcut_error(e, error, cx));
         }
