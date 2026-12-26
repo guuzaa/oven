@@ -7,6 +7,9 @@ use crate::{desktop::session::activity::RenderSlice, ui};
 mod answers;
 mod comparison;
 mod files;
+#[cfg(target_os = "macos")]
+mod glyphs;
+mod marker_layer;
 mod marks;
 mod media;
 use super::glass;
@@ -138,6 +141,8 @@ use crate::ui::input::inline::{BlockId, Quote};
 
 #[derive(Default)]
 pub struct Reading {
+    #[cfg(target_os = "macos")]
+    glyphs: RefCell<glyphs::Warmup>,
     pub(in crate::desktop) glass: std::rc::Rc<glass::Glass>,
     pub(super) revision: u64,
     media: media::Cache,

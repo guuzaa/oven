@@ -16,21 +16,50 @@ use oven_store::chat::Anchor;
 use std::{ops::Range, sync::Arc};
 use unicode_segmentation::GraphemeCursor;
 
+const DENSE_MARKS: usize = 32;
+
 pub(super) fn selection_styles(styles: Styles, selected: Range<usize>, t: Theme) -> Styles {
     background(styles, selected, t.highlight)
 }
 
 fn background(styles: Styles, selected: Range<usize>, color: u32) -> Styles {
-    // Split at selection boundaries before assigning the background. GPUI
-    // doesn't guarantee precedence when two highlights set the same color.
-    combine_highlights(styles, [(selected.clone(), HighlightStyle::default())])
+    backgrounds(styles, std::slice::from_ref(&selected), color)
+}
+
+// Split all boundaries of one color together. GPUI doesn't guarantee
+// precedence when two highlights set the same background.
+fn backgrounds(styles: Styles, ranges: &[Range<usize>], color: u32) -> Styles {
+    if ranges.is_empty() {
+        return styles;
+    }
+    let boundaries = ranges
+        .iter()
+        .cloned()
+        .map(|range| (range, HighlightStyle::default()));
+    let mut remaining = ranges;
+    combine_highlights(styles, boundaries)
         .map(|(range, mut style)| {
-            if selected.contains(&range.start) {
+            while remaining.first().is_some_and(|r| r.end <= range.start) {
+                remaining = &remaining[1..];
+            }
+            if remaining.first().is_some_and(|r| r.start <= range.start) {
                 style.background_color = Some(rgb(color).into());
             }
             (range, style)
         })
         .collect()
+}
+
+fn markers_background(styles: Styles, mut ranges: Vec<Range<usize>>, color: u32) -> Styles {
+    ranges.sort_unstable_by_key(|r| r.start);
+    ranges.dedup_by(|next, previous| {
+        if next.start > previous.end {
+            return false;
+        }
+        previous.end = previous.end.max(next.end);
+        true
+    });
+    backgrounds(styles, &ranges, color)
 }
 
 pub(super) struct Selection {
@@ -683,12 +712,9 @@ impl Reading {
     ) -> Styles {
         let t = style.theme;
         if style.panel == Panel::Session {
-            for range in self.side_markers(index, body) {
-                styles = background(styles, range, t.selection_marker());
-            }
-            for range in self.markers(index, body) {
-                styles = background(styles, range, t.quote_marker());
-            }
+            styles =
+                markers_background(styles, self.side_markers(index, body), t.selection_marker());
+            styles = markers_background(styles, self.markers(index, body), t.quote_marker());
         }
         if let Some(range) = self
             .selection
@@ -739,9 +765,19 @@ impl Reading {
         }
         let (style, tool) = presentation;
         let t = style.theme;
-        let styles = self.mark_text(styles, index, &body, style);
+        let plain = !streaming && styles.is_empty();
+        let mut styles = self.mark_text(styles, index, &body, style);
         let styled = StyledText::new(body.clone());
         let layout = styled.layout().clone();
+        let block = block.when(
+            plain && styles.len() >= DENSE_MARKS && !body.contains('\n'),
+            |b| {
+                b.child(super::marker_layer::behind_text(
+                    layout.clone(),
+                    std::mem::take(&mut styles),
+                ))
+            },
+        );
         let block = file_links(block, files, index, body.len(), style, &layout, &view);
         let block = if let Some((_, start)) = self.reveal.filter(|(id, _)| *id == index) {
             reveal_after_layout(block, index, start, style, layout.clone(), view.clone())
@@ -935,5 +971,48 @@ impl Desktop {
             )
             .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HighlightStyle, Styles, background, markers_background, rgb};
+
+    #[test]
+    fn batched_markers_preserve_overlap_precedence_and_inline_styles() {
+        let syntax = HighlightStyle {
+            color: Some(rgb(0x123456).into()),
+            background_color: Some(rgb(0x444444).into()),
+            ..Default::default()
+        };
+        let mut sequential = vec![(1..7, syntax)];
+        let mut batched = sequential.clone();
+        for (color, ranges) in [
+            (0xffff00, vec![8..12, 0..4, 2..5, 8..12, 12..14]),
+            (0x0000ff, vec![9..10, 3..6, 4..5]),
+            (0xffff00, vec![4..5, 10..11]),
+        ] {
+            for range in &ranges {
+                sequential = background(sequential, range.clone(), color);
+            }
+            batched = markers_background(batched, ranges, color);
+        }
+        for i in 0..16 {
+            let at = |runs: &Styles| {
+                runs.iter()
+                    .find(|(r, _)| r.contains(&i))
+                    .map(|(_, s)| (s.color, s.background_color))
+            };
+            assert_eq!(at(&batched), at(&sequential), "offset {i}");
+        }
+    }
+
+    #[test]
+    fn duplicate_and_touching_markers_share_one_run() {
+        let ranges = (0..512).rev().map(|start| start..start + 2).collect();
+        let styles = markers_background(Vec::new(), ranges, 0xffee00);
+        assert_eq!(styles.len(), 1);
+        assert_eq!(styles[0].0, 0..513);
+        assert_eq!(styles[0].1.background_color, Some(rgb(0xffee00).into()));
     }
 }

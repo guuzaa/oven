@@ -489,6 +489,12 @@ impl Render for Desktop {
                     })
             }
         };
+        #[cfg(target_os = "macos")]
+        let root = root.children(
+            self.active_session()
+                .filter(|s| !settings && s.panel() == Panel::Session)
+                .and_then(|s| s.reading.warm_glyphs(s, t)),
+        );
         #[cfg(test)]
         let root = root
             .children(probe)

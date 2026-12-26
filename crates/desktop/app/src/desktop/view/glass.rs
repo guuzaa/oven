@@ -122,7 +122,11 @@ impl Text {
                         let (y, x) = (i as f32 * 2.3999631).sin_cos();
                         let radius = px(4. * ((i as f32 + 0.5) / SAMPLES as f32).sqrt());
                         let mut shifted = bounds;
-                        shifted.origin += point(radius * x, radius * y);
+                        // Keep each sample on the same subpixel phase as the
+                        // sharp text so the blur can reuse its atlas entries.
+                        let scale = w.scale_factor();
+                        let dx = (radius * x * scale).round() / scale;
+                        shifted.origin += point(dx, radius * y);
                         self.0.prepaint(None, None, shifted, &mut (), w, cx);
                         let _ = self.0.layout().paint_foreground(w, cx);
                     }
