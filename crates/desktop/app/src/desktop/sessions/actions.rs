@@ -137,6 +137,7 @@ impl Desktop {
         Self::on_result(job, cx, move |s, result, cx| match result {
             Ok(()) => {
                 s.sidebar.mark_read(&id, cx);
+                s.forget_links(&id);
                 if s.sidebar.forget(&root, &id) {
                     s.save_pins(cx);
                 }

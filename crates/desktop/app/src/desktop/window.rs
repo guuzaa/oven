@@ -246,6 +246,7 @@ impl Desktop {
             }
         })
         .detach();
+        desktop.load_parents(cx);
         let runtime::Startup {
             mut opening,
             mut recent,

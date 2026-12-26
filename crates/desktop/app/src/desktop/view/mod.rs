@@ -17,6 +17,7 @@ mod regions;
 pub(super) mod session_view;
 pub(super) use regions::Regions;
 mod schedules;
+mod side_chat;
 mod sidebar;
 mod subagents;
 pub(in crate::desktop) mod transcript;
@@ -390,6 +391,9 @@ impl Desktop {
                 && session.pending().is_none(),
             |b| b.child(self.composer(w, session, cx)),
         );
+        if session.background_panel() == Panel::Session && session.chat.origin.is_some() {
+            return self.side_by_side(w, session, self.session_body(w, session, content, cx), cx);
+        }
         if review || session.background_panel() == Panel::Session {
             return self.session_body(w, session, content, cx);
         }
@@ -419,7 +423,7 @@ impl Render for Desktop {
         let t = self.theme;
         self.sync_pictures(cx);
         if let Some(session) = self.active_session_mut() {
-            session.sync_quotes(cx);
+            session.sync_quotes(t, cx);
         }
         self.advance_panels(w, cx);
         self.sync_workbench_focus(w, cx);

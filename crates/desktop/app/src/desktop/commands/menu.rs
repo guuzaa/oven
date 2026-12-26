@@ -66,6 +66,9 @@ impl Desktop {
                 if row.is_some() || session.pending().is_some() {
                     items.push((Key::Copy, Icon::Copy));
                 }
+                if session.can_ask_side(*index) {
+                    items.push((Key::SideChat, Icon::Chat));
+                }
                 if session.quotable(*index) {
                     items.push((Key::Quote, Icon::Quote));
                 }

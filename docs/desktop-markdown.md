@@ -6,6 +6,20 @@ A [session page](../crates/desktop/app/src/model/page.rs) is an ordered list of 
 
 The model borrows blocks from history and live output. It can join a response across the two buffers and reconstruct the same pages on replay. Copy, export and branch use original message indices and source blocks. For example, a prompt followed by a long table and a code sample occupies two logical pages even when the table spans many [render slices](../crates/desktop/app/src/desktop/session/activity/slices.rs). A repeated table heading only appears once in an export.
 
+## Quoting answers and asking on the side
+
+Select text in a saved answer. The yellow selection offers **Quote**, **Ask on
+the side** and **Copy**. Quote inserts a chip at the caret. Sending it preserves
+a blue mark on the source and the quoted passage in the submitted message.
+
+Ask on the side opens a separate conversation in the same workspace. The
+first submission includes the selected excerpt. The parent draft and transcript
+stay unchanged. Use **Back to parent chat** to return to the passage. Narrow
+windows place the excerpt above the chat. After sending, the workspace tree
+keeps the child under its parent. A child can quote its own answers and cannot
+start another side chat. See [chat link storage](chat-links.md) for recovery
+and deletion behavior.
+
 ## Editing and rendering
 
 The editable document is a Markdown string plus indexed attachments. The

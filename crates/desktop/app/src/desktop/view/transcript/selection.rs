@@ -2,6 +2,7 @@ use super::markdown::RichText;
 use super::{
     Activity, BlockId, BlockKind, Reading, Styles, Theme, TranscriptContext, passage::Passage,
 };
+use crate::desktop::session::links::{locate, message_key};
 use crate::ui::input::inline::{Item, Quote, QuotePart};
 use crate::{
     desktop::{Desktop, Panel, menu::Subject},
@@ -11,7 +12,8 @@ use gpui::{
     AnyElement, Context, Div, HighlightStyle, MouseButton, Pixels, Point, SharedString, StyledText,
     TextLayout, WeakEntity, Window, combine_highlights, div, prelude::*, px, rgb,
 };
-use std::ops::Range;
+use oven_store::chat::Anchor;
+use std::{ops::Range, sync::Arc};
 use unicode_segmentation::GraphemeCursor;
 
 pub(super) fn selection_styles(styles: Styles, selected: Range<usize>, t: Theme) -> Styles {
@@ -242,14 +244,36 @@ impl Reading {
         }
         Quote {
             owner: Some(owner),
+            anchor: None,
             text: sel.text[range].into(),
             parts: parts.into(),
         }
     }
 
     pub(in crate::desktop) fn markers(&self, id: BlockId, body: &str) -> Vec<Range<usize>> {
-        self.quotes
-            .iter()
+        if let Some(ranges) = self.received.get(&id.0) {
+            return ranges
+                .iter()
+                .filter_map(|r| {
+                    let start = r.start.saturating_sub(id.1);
+                    let end = r.end.saturating_sub(id.1).min(body.len());
+                    (start < end && body.get(start..end).is_some()).then_some(start..end)
+                })
+                .collect();
+        }
+        Self::quote_ranges(self.quotes.iter().chain(&self.saved_quotes), id, body)
+    }
+
+    pub(in crate::desktop) fn side_markers(&self, id: BlockId, body: &str) -> Vec<Range<usize>> {
+        Self::quote_ranges(self.side_quotes.iter(), id, body)
+    }
+
+    fn quote_ranges<'a>(
+        quotes: impl Iterator<Item = &'a Quote>,
+        id: BlockId,
+        body: &str,
+    ) -> Vec<Range<usize>> {
+        quotes
             .filter_map(|q| {
                 let i = q.parts.binary_search_by_key(&id, |p| p.block).ok()?;
                 let part = &q.parts[i];
@@ -261,7 +285,136 @@ impl Reading {
 }
 
 impl super::Session {
-    pub(in crate::desktop) fn sync_quotes(&mut self, cx: &gpui::App) {
+    fn passage(&self, raw: usize, theme: Theme) -> Option<Passage> {
+        let row = self.frame.history.blocks.get(raw)?;
+        let mut passage = Passage::default();
+        for slice in self.activity.render_slices(raw, row) {
+            passage.append(raw, slice, &row.body, theme);
+        }
+        Some(passage)
+    }
+
+    pub(in crate::desktop) fn selection_quote(&self, theme: Theme) -> Quote {
+        let mut quote = self.reading.quote(self.composer.draft.entity_id());
+        quote.anchor = self.anchor(&quote, theme).map(Arc::new);
+        quote
+    }
+
+    fn anchor(&self, quote: &Quote, theme: Theme) -> Option<Anchor> {
+        let session = self.saved_id()?.to_owned();
+        let first = quote.parts.first()?;
+        let raw = first.block.0;
+        let message = message_key(&self.frame.history.blocks, raw)?;
+        let passage = self.passage(raw, theme)?;
+        let (_, span) = passage
+            .parts
+            .iter()
+            .find(|(block, _)| *block == first.block)?;
+        let start = (span.start + first.start).checked_sub(first.excerpt.start)?;
+        passage
+            .text
+            .get(start..)?
+            .starts_with(quote.text.as_ref())
+            .then(|| Anchor {
+                session,
+                message,
+                start,
+                text: quote.text.clone(),
+            })
+    }
+
+    pub(in crate::desktop) fn side_context(
+        &self,
+        anchor: &Anchor,
+        theme: Theme,
+    ) -> Option<(SharedString, Range<usize>)> {
+        let raw = locate(&self.frame.history.blocks, &anchor.message)?;
+        let passage = self.passage(raw, theme)?;
+        let text = passage.text;
+        if !text.get(anchor.start..)?.starts_with(anchor.text.as_ref()) {
+            return None;
+        }
+        let start = text.ceil_char_boundary(anchor.start.saturating_sub(240));
+        let end =
+            text.floor_char_boundary((anchor.start + anchor.text.len() + 2400).min(text.len()));
+        let from = anchor.start - start;
+        Some((
+            text[start..end].to_owned().into(),
+            from..from + anchor.text.len(),
+        ))
+    }
+
+    fn resolve_anchor(&self, anchor: &Arc<Anchor>, theme: Theme) -> Option<Quote> {
+        let raw = locate(&self.frame.history.blocks, &anchor.message)?;
+        let passage = self.passage(raw, theme)?;
+        if !passage
+            .text
+            .get(anchor.start..)?
+            .starts_with(anchor.text.as_ref())
+        {
+            return None;
+        }
+        let end = anchor.start + anchor.text.len();
+        let parts: Vec<_> = passage
+            .parts
+            .into_iter()
+            .filter_map(|(block, span)| {
+                let a = span.start.max(anchor.start);
+                let b = span.end.min(end);
+                (a < b).then(|| QuotePart {
+                    block,
+                    start: a - span.start,
+                    excerpt: a - anchor.start..b - anchor.start,
+                })
+            })
+            .collect();
+        Some(Quote {
+            text: anchor.text.clone(),
+            parts: parts.into(),
+            owner: Some(self.composer.draft.entity_id()),
+            anchor: Some(anchor.clone()),
+        })
+    }
+
+    fn project_links(&mut self, theme: Theme) {
+        self.chat.projected = Arc::downgrade(&self.frame.history);
+        let mut saved = Vec::new();
+        let mut side = Vec::new();
+        let mut received = std::collections::HashMap::<usize, Vec<Range<usize>>>::new();
+        for link in &self.chat.links {
+            if self.saved_id() == Some(&link.target) {
+                if let Some(raw) = locate(&self.frame.history.blocks, &link.message) {
+                    received.entry(raw).or_default().push(link.span.clone());
+                } else if self.frame.levels.session.archive.is_none() {
+                    continue;
+                }
+            }
+            if self.saved_id() != Some(&link.anchor.session) {
+                continue;
+            }
+            if let Some(quote) = self.resolve_anchor(&link.anchor, theme) {
+                if link.side() {
+                    side.push(quote)
+                } else {
+                    saved.push(quote)
+                }
+            }
+        }
+        if self.reading.saved_quotes != saved
+            || self.reading.side_quotes != side
+            || self.reading.received != received
+        {
+            self.reading.received = received;
+            self.reading.saved_quotes = saved;
+            self.reading.side_quotes = side;
+            self.reading.revision += 1;
+        }
+    }
+
+    pub(in crate::desktop) fn sync_quotes(&mut self, theme: Theme, cx: &gpui::App) {
+        if self.chat.projected.as_ptr() != Arc::as_ptr(&self.frame.history) {
+            self.project_links(theme);
+        }
         let draft = &self.composer.draft;
         let quotes = draft.read(cx).items.iter().filter_map(|i| match &i.item {
             Item::Quote(q) if q.owner == Some(draft.entity_id()) => Some(q),
@@ -275,6 +428,15 @@ impl super::Session {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn reveal_anchor(&mut self, anchor: &Arc<Anchor>) {
+        if let Some(c) = self.active_session()
+            && c.saved_id() == Some(&anchor.session)
+            && let Some(quote) = c.resolve_anchor(anchor, self.theme)
+        {
+            self.reveal_quote(&quote);
+        }
+    }
+
     pub(in crate::desktop::view) fn reveal_quote(&mut self, quote: &Quote) -> bool {
         let theme = self.theme;
         let Some(session) = self.active_session_mut() else {
@@ -575,6 +737,36 @@ impl Reading {
             .into_any_element()
     }
 
+    fn mark_text(
+        &self,
+        mut styles: Styles,
+        index: BlockId,
+        body: &str,
+        style: TranscriptContext,
+    ) -> Styles {
+        let t = style.theme;
+        if style.panel == Panel::Session {
+            for range in self.side_markers(index, body) {
+                styles = background(styles, range, t.selection_marker());
+            }
+            for range in self.markers(index, body) {
+                styles = background(styles, range, t.quote_marker());
+            }
+        }
+        if let Some(range) = self
+            .selection
+            .as_ref()
+            .and_then(|s| s.highlight(index, body))
+        {
+            styles = if style.panel == Panel::Session {
+                background(styles, range, t.selection_marker())
+            } else {
+                selection_styles(styles, range, t)
+            };
+        }
+        styles
+    }
+
     pub(super) fn selectable(
         &self,
         index: BlockId,
@@ -610,18 +802,7 @@ impl Reading {
         }
         let (style, tool) = presentation;
         let t = style.theme;
-        if style.panel == Panel::Session {
-            for range in self.markers(index, &body) {
-                styles = background(styles, range, t.quote_marker());
-            }
-        }
-        if let Some(range) = self
-            .selection
-            .as_ref()
-            .and_then(|s| s.highlight(index, &body))
-        {
-            styles = selection_styles(styles, range, t);
-        }
+        let styles = self.mark_text(styles, index, &body, style);
         let styled = StyledText::new(body.clone());
         let layout = styled.layout().clone();
         let block = file_links(block, files, index, body.len(), style, &layout, &view);
@@ -731,6 +912,16 @@ impl Reading {
 }
 
 impl super::Session {
+    pub(in crate::desktop) fn can_ask_side(&self, index: usize) -> bool {
+        self.chat.origin.is_none()
+            && !self.chat.loading
+            && self.saved_id().is_some()
+            && self.quotable(index)
+            && self.frame.history.blocks.get(index).is_some_and(|b| {
+                b.timestamp_ms.is_some() && (b.message_index.is_some() || b.archive_index.is_some())
+            })
+    }
+
     pub(in crate::desktop) fn quotable(&self, index: usize) -> bool {
         self.panel() == Panel::Session
             && self.showing_draft()
@@ -777,9 +968,13 @@ impl Desktop {
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (name, key, icon) in [
+            ("side-chat", Key::SideChat, Icon::Chat),
             ("quote", Key::Quote, Icon::Quote),
             ("copy", Key::Copy, Icon::Copy),
         ] {
+            if key == Key::SideChat && !session.can_ask_side(index) {
+                continue;
+            }
             row = row.child(
                 t.control(name)
                     .debug_selector(move || format!("selection-{name}"))

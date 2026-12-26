@@ -107,6 +107,7 @@ struct Unread {
 
 pub(in crate::desktop) struct Sidebar {
     pub revision: u64,
+    pub parents: HashMap<String, String>,
     remote: Vec<Summary>,
     unread: HashMap<String, Unread>,
     saved: runtime::WorkspaceHistory,
@@ -146,6 +147,7 @@ impl Sidebar {
         .detach();
         Self {
             revision: 0,
+            parents: HashMap::new(),
             search,
             open: cx.global::<runtime::preferences::Layout>().sidebar_open,
             filtering: false,
@@ -305,7 +307,8 @@ impl Sidebar {
     }
 
     pub(super) fn workspace_draft(&self, session: &Session) -> bool {
-        session.unsent_draft()
+        session.chat.origin.is_none()
+            && session.unsent_draft()
             && session.submission().is_none()
             && !session.frame.awaiting_turn
             && session.frame.queued_inputs.is_empty()
@@ -478,6 +481,7 @@ impl Sidebar {
         self.session_limits.remove(root);
         Arc::make_mut(&mut self.recent).retain(|p| p != root);
         for id in ids {
+            self.parents.remove(&id);
             self.pins.saved.remove(&id);
             self.removed.insert(id);
         }
@@ -508,6 +512,24 @@ impl Sidebar {
                 Some(saved.modified)
             }),
         }
+    }
+
+    pub fn parent<'a>(
+        &'a self,
+        target: &Target,
+        live: &'a BTreeMap<LocalSessionId, Session>,
+    ) -> Option<&'a str> {
+        let key = match target {
+            Target::Live(id) => {
+                let session = live.get(id)?;
+                if let Some(origin) = &session.chat.origin {
+                    return Some(&origin.session);
+                }
+                session.saved_id()?
+            }
+            Target::Saved(_, id) => id,
+        };
+        self.parents.get(key).map(String::as_str)
     }
 
     pub fn pinned(&self, id: LocalSessionId, c: &Session) -> bool {
@@ -625,6 +647,40 @@ impl Sidebar {
         saved.max(latest)
     }
 
+    fn include_parents(
+        &self,
+        sessions: &mut Vec<Rc<Item>>,
+        live: &BTreeMap<LocalSessionId, Session>,
+        root: &Path,
+        history: &runtime::SessionHistory,
+    ) {
+        let mut included = sessions
+            .iter()
+            .filter_map(|item| item.target.saved_id(|id| live[&id].saved_id()))
+            .collect::<HashSet<_>>();
+        let mut extra = Vec::new();
+        for item in sessions.iter() {
+            if let Some(parent) = self.parent(&item.target, live)
+                && !self.removed(parent)
+                && included.insert(parent)
+                && let Some(saved) = history.get(parent)
+            {
+                extra.push(Rc::new(Item {
+                    target: Target::Saved(root.to_owned(), parent.to_owned()),
+                    pinned: self.pins.saved.contains(parent),
+                    title: saved
+                        .custom_title
+                        .as_ref()
+                        .unwrap_or(&saved.title)
+                        .clone()
+                        .into(),
+                    modified: Some(saved.modified),
+                }));
+            }
+        }
+        sessions.extend(extra);
+    }
+
     fn build_groups(
         &self,
         live: &BTreeMap<LocalSessionId, Session>,
@@ -702,6 +758,12 @@ impl Sidebar {
                         item.custom_title.as_ref().unwrap_or(&item.title),
                         item.modified,
                     );
+                }
+                // A recent child may have a parent far outside the current page.
+                if search.is_none()
+                    && let Some(history) = self.saved.get(root)
+                {
+                    self.include_parents(sessions, live, root, history);
                 }
                 sort_sessions(sessions, |id| live[&id].saved_id());
                 if sessions.is_empty()

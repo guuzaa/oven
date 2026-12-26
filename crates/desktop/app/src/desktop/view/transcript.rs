@@ -144,6 +144,9 @@ pub struct Reading {
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<selection::Selection>,
     quotes: Vec<Quote>,
+    saved_quotes: Vec<Quote>,
+    received: HashMap<usize, Vec<std::ops::Range<usize>>>,
+    side_quotes: Vec<Quote>,
     reveal: Option<(BlockId, usize)>,
 }
 impl Reading {

@@ -411,3 +411,156 @@ scenario!(
         ui.expect_reply("Checklist complete")
     }
 );
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
+    const ANSWER: &str = "same **same**\n\n中文";
+    isolated(
+        cx,
+        module_path!(),
+        async |test| {
+            let home = common::test_home(".first-chat-test")?;
+            let project = home.path().join("project");
+            fs::create_dir(&project)?;
+            let _model = Model::start(
+                home.path(),
+                &[
+                    Chat("main", ANSWER),
+                    Chat("why?\n> same", "detail"),
+                    Chat("> same\nmore", "ok"),
+                ],
+            )
+            .await?;
+            let mut cmd = common::window(test, home.path(), &project)?;
+            common::launch(&mut cmd, home.path(), false).await?;
+            let db = home.path().join(".oven");
+            let parents = oven_store::chat::parents(&db)?;
+            ensure!(parents.len() == 1, "missing parent {parents:?}");
+            let (child, parent) = parents.iter().next().unwrap();
+            let links = oven_store::chat::links(&db, parent)?;
+            ensure!(links.len() == 2, "missing quote {links:?}");
+            ensure!(
+                links
+                    .iter()
+                    .any(|l| l.target == *child && l.anchor.start == 5)
+            );
+            ensure!(
+                links
+                    .iter()
+                    .any(|l| l.target == *parent && l.anchor.start == 0)
+            );
+            common::launch(&mut cmd, home.path(), true).await
+        },
+        |run| {
+            drive(run, |ui| {
+                if super::restarted() {
+                    ui.run.step("load saved tree", |d, _, cx| {
+                        let key = d.sidebar.parents.values().next()?.clone();
+                        let root = d.active_session()?.root.clone();
+                        d.open(root, Some(key), cx);
+                        Some(())
+                    })?;
+                    ui.run.step("restore both marks", |d, _, _| {
+                        let c = d.active_session()?;
+                        if c.chat.loading || c.chat.links.len() != 2 {
+                            return None;
+                        }
+                        assert_eq!(c.reading.markers((1, 0, 0), "same same"), vec![0..4]);
+                        assert_eq!(c.reading.side_markers((1, 0, 0), "same same"), vec![5..9]);
+                        assert_eq!(c.reading.markers((2, 0, 0), "> same\nmore"), vec![0..6]);
+                        Some(())
+                    })?;
+                    let row = ["side-chat-row-0", "side-chat-row-1"]
+                        .into_iter()
+                        .find_map(|id| ui.run.app.debug_bounds(id))
+                        .ok_or_else(|| anyhow::anyhow!("missing child row"))?;
+                    ui.run.app.simulate_click(row.center(), Default::default());
+                    ui.run.step("open saved child", |d, _, _| {
+                        let c = d.active_session()?;
+                        assert_eq!(c.chat.origin.as_ref()?.start, 5);
+                        assert_eq!(c.frame.history.blocks.len(), 2);
+                        Some(())
+                    })?;
+                    ui.select_word(4.)?;
+                    ensure!(ui.run.app.debug_bounds("selection-side-chat").is_none());
+                    ui.bounds("selection-quote")?;
+                    return Ok(());
+                }
+                ui.input("main")?;
+                ui.send()?;
+                ui.expect_reply(ANSWER)?;
+                ui.select_word(48.)?;
+                ui.click("selection-side-chat")?;
+                ui.run.step("open independent draft", |d, _, _| {
+                    let c = d.active_session()?;
+                    assert_eq!(c.chat.origin.as_ref()?.start, 5);
+                    assert!(c.frame.history.blocks.is_empty());
+                    Some(())
+                })?;
+                use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
+                for appearance in [Appearance::Light, Appearance::Dark] {
+                    ui.run.app.dispatch_action(ThemeChoice(appearance));
+                    for wide in [false, true] {
+                        let size = if wide {
+                            gpui::size(px(1080.), px(760.))
+                        } else {
+                            crate::minimum_size()
+                        };
+                        ui.run.app.simulate_resize(size);
+                        let field = ui.run.step("layout side chat", |d, _, cx| {
+                            Some(d.active_session()?.composer.draft.read(cx).bounds())
+                        })?;
+                        let source = ui.bounds("side-chat-source")?;
+                        ensure!(source.contains(&ui.bounds("parent-chat")?.center()));
+                        ensure!(
+                            if wide {
+                                source.right() <= field.left()
+                            } else {
+                                source.bottom() <= field.top()
+                            },
+                            "overlapping side panes: {source:?} {field:?}"
+                        );
+                    }
+                }
+                ui.input("why?")?;
+                ui.send()?;
+                ui.replies = 0;
+                ui.expect_reply("detail")?;
+                ui.run
+                    .step("only the selected excerpt is sent", |d, _, _| {
+                        let c = d.active_session()?;
+                        assert_eq!(c.frame.history.blocks[0].body.trim(), "why?\n> same");
+                        Some(())
+                    })?;
+                ui.click("parent-chat")?;
+                ui.run.step("return to source", |d, _, _| {
+                    let c = d.active_session()?;
+                    (c.chat.origin.is_none() && c.idle() && !c.read_only()).then_some(())
+                })?;
+                ui.select_word(4.)?;
+                ui.click("selection-quote")?;
+                ui.input("more")?;
+                ui.send()?;
+                ui.expect_reply("ok")
+            })
+        },
+    )
+}
+
+#[cfg(debug_assertions)]
+impl Composer<'_> {
+    fn select_word(&mut self, x: f32) -> Result<()> {
+        let position = self.bounds("text-1-0-0")?.origin + gpui::point(px(x), px(9.));
+        self.run.app.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+            ..Default::default()
+        });
+        self.run
+            .app
+            .simulate_mouse_up(position, gpui::MouseButton::Left, Default::default());
+        Ok(())
+    }
+}

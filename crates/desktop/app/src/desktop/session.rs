@@ -2,6 +2,7 @@ pub(super) mod activity;
 pub(super) mod archive;
 pub(super) mod attachments;
 pub(super) mod images;
+pub(super) mod links;
 mod mentions;
 pub(super) mod panels;
 mod patch;
@@ -22,6 +23,7 @@ use crate::{
 };
 use activity::Activity;
 use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
+use links::{Chat, Citation, Citations};
 use oven_app::{
     AgentId, AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, NodeInfo, UserResponse,
 };
@@ -85,6 +87,7 @@ struct Submission {
     command: Option<u64>,
     before: usize,
     draft: Fragment,
+    citations: Option<Citations>,
 }
 
 pub(super) struct Composer {
@@ -100,6 +103,7 @@ pub(super) struct Composer {
     submission: Option<u64>,
 }
 pub(super) struct Session {
+    pub(super) chat: Chat,
     pub(super) child: Option<AgentId>,
     pub(super) children_folded: bool,
     pub(super) child_drafts: BTreeMap<AgentId, Entity<Field>>,
@@ -187,6 +191,7 @@ impl Session {
         })
         .detach();
         Self {
+            chat: Chat::default(),
             child: None,
             children_folded: false,
             child_drafts: BTreeMap::new(),
@@ -281,7 +286,12 @@ impl Session {
             .filter(|t: &String| !t.is_empty())
             .unwrap_or_else(|| {
                 if self.composer.last.is_empty() {
-                    lang.get(Key::New).into()
+                    lang.get(if self.chat.origin.is_some() {
+                        Key::SideChat
+                    } else {
+                        Key::New
+                    })
+                    .into()
                 } else {
                     crate::model::session_title(&self.composer.last)
                 }
@@ -911,7 +921,15 @@ impl Session {
         let field = self.composer.draft.read(cx);
         let attachments = field.fragment(0..field.text.len());
         self.mode_cursor = None;
-        let input = attachments.input(&self.root);
+        let origin = self
+            .chat
+            .origin
+            .as_ref()
+            .filter(|_| self.frame.history.message_count == 0 && self.composer.sent.is_empty());
+        let owner = self
+            .saved_id()
+            .map(|key| (self.composer.draft.entity_id(), key));
+        let (input, citations) = attachments.quoted_input(&self.root, owner, origin);
         let text = match &input {
             Input::Chat(text) | Input::Images { text, .. } => text.clone(),
             _ => unreachable!(),
@@ -933,19 +951,29 @@ impl Session {
         if !self.command(command) {
             return;
         }
-        self.track_submission(text, attachments);
+        self.track_submission(text, attachments, citations);
         self.composer
             .draft
             .update(cx, |s, cx| s.set(String::new(), cx));
     }
 
-    pub(super) fn track_submission(&mut self, text: String, attachments: Fragment) {
+    pub(super) fn track_submission(
+        &mut self,
+        text: String,
+        attachments: Fragment,
+        items: Vec<Citation>,
+    ) {
         self.composer.expanded = false;
+        let citations = (!items.is_empty()).then(|| Citations {
+            items,
+            text: text.clone(),
+        });
         self.composer.last = text;
         self.composer.sent.push_back(Submission {
             command: Some(self.commands_sent),
             before: self.frame.history.message_count,
             draft: attachments,
+            citations,
         });
         self.composer.submission = Some(self.commands_sent);
         self.list.set_follow_mode(FollowMode::Tail);

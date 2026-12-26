@@ -136,12 +136,27 @@ impl Desktop {
         if c.panel() != Panel::Session {
             return;
         }
+        if action == Key::SideChat {
+            if c.can_ask_side(index)
+                && !c.composer.draft.read(cx).composing()
+                && let Some(anchor) = c.selection_quote(self.theme).anchor
+            {
+                let root = c.root.clone();
+                self.sessions
+                    .get_mut(&id)
+                    .unwrap()
+                    .reading
+                    .clear_selection();
+                self.open_side_chat(root, anchor, cx);
+            }
+            return;
+        }
         if action == Key::Quote && c.quotable(index) {
             let draft = c.composer.draft.clone();
             if draft.read(cx).composing() {
                 return;
             }
-            let quote = Item::Quote(c.reading.quote(draft.entity_id()));
+            let quote = Item::Quote(c.selection_quote(self.theme));
             draft.update(cx, |f, cx| {
                 if !f.items.iter().any(|item| item.item == quote) {
                     f.insert_item(quote, cx);
@@ -245,7 +260,7 @@ impl Desktop {
         }
         let c = self.active_session_mut().unwrap();
         if c.command(Command::Submit { input }) {
-            c.track_submission(text, attachments);
+            c.track_submission(text, attachments, Vec::new());
             self.cancel_message_edit(cx);
         }
     }

@@ -1,9 +1,12 @@
+use super::links::Citation;
 use crate::desktop::{Caption, Desktop, Key, LocalSessionId, Panel};
 use crate::i18n::error::{caption, describe};
 use crate::ui::input::inline::{Fragment, Item};
 use gpui::{Context, PathPromptOptions};
 use oven_app::{Input, images};
 use oven_errors::Report;
+use oven_store::chat::Anchor;
+use std::sync::Arc;
 use std::{
     fs,
     io::Read,
@@ -52,7 +55,18 @@ impl Fragment {
         Ok(batch)
     }
 
+    #[cfg(test)]
     pub fn input(&self, root: &Path) -> Input {
+        self.quoted_input(root, None, None).0
+    }
+
+    pub(super) fn quoted_input(
+        &self,
+        root: &Path,
+        owner: Option<(gpui::EntityId, &str)>,
+        origin: Option<&Arc<Anchor>>,
+    ) -> (Input, Vec<Citation>) {
+        let mut citations = Vec::new();
         let images: Vec<_> = self.images().cloned().collect();
         let mut image = 0;
         let mut text = String::new();
@@ -85,27 +99,55 @@ impl Fragment {
                 }
                 Item::Paste { text: body, .. } => text.push_str(body),
                 Item::Quote(q) => {
-                    if !text.is_empty() && !text.ends_with('\n') {
-                        text.push('\n');
-                    }
-                    for line in q.text.split('\n') {
-                        text.push_str("> ");
-                        text.push_str(line);
-                        text.push('\n');
+                    let span = append_quote(&mut text, &q.text);
+                    if let Some(anchor) = &q.anchor
+                        && owner.is_some_and(|(id, session)| {
+                            q.owner == Some(id) && anchor.session == session
+                        })
+                    {
+                        citations.push(Citation {
+                            anchor: anchor.clone(),
+                            span,
+                        });
                     }
                 }
             }
         }
         text.push_str(&self.text[last..]);
-        if images.is_empty() {
-            if !self.items.is_empty() && text.trim_start().starts_with('/') {
+        if let Some(anchor) = origin {
+            let span = append_quote(&mut text, &anchor.text);
+            citations.push(Citation {
+                anchor: anchor.clone(),
+                span,
+            });
+        }
+        let input = if images.is_empty() {
+            if (!self.items.is_empty() || origin.is_some()) && text.trim_start().starts_with('/') {
                 text.insert_str(0, "> ");
+                for citation in &mut citations {
+                    citation.span.start += 2;
+                    citation.span.end += 2;
+                }
             }
             Input::Chat(text)
         } else {
             Input::Images { text, images }
-        }
+        };
+        (input, citations)
     }
+}
+
+fn append_quote(text: &mut String, excerpt: &str) -> std::ops::Range<usize> {
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let start = text.len();
+    for line in excerpt.split('\n') {
+        text.push_str("> ");
+        text.push_str(line);
+        text.push('\n');
+    }
+    start..text.len() - 1
 }
 
 impl Desktop {

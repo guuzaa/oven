@@ -3,6 +3,7 @@ use crate::i18n::error::describe;
 use crate::model::Frame;
 use gpui::Context;
 use oven_client::TurnEnd;
+use oven_store::chat::Anchor;
 use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use tokio::sync::oneshot;
 
@@ -10,6 +11,7 @@ pub(in crate::desktop) struct OpenRequest {
     root: PathBuf,
     id: Option<String>,
     modified: Option<SystemTime>,
+    origin: Option<Arc<Anchor>>,
 }
 
 impl Desktop {
@@ -24,9 +26,44 @@ impl Desktop {
                 root,
                 id,
                 modified: None,
+                origin: None,
             },
             cx,
         )
+    }
+
+    pub(in crate::desktop) fn open_parent(
+        &mut self,
+        root: PathBuf,
+        anchor: Arc<Anchor>,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_open(
+            OpenRequest {
+                root,
+                id: Some(anchor.session.clone()),
+                modified: None,
+                origin: Some(anchor),
+            },
+            cx,
+        );
+    }
+
+    pub(in crate::desktop) fn open_side_chat(
+        &mut self,
+        root: PathBuf,
+        anchor: Arc<Anchor>,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_open(
+            OpenRequest {
+                root,
+                id: None,
+                modified: None,
+                origin: Some(anchor),
+            },
+            cx,
+        );
     }
 
     pub(in crate::desktop) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
@@ -35,6 +72,7 @@ impl Desktop {
             return;
         }
         if id.is_none()
+            && request.origin.is_none()
             && let Some(i) = self.navigation.most_recent(|i| {
                 let session = &self.sessions[&i];
                 &session.root == root && self.sidebar.workspace_draft(session)
@@ -50,6 +88,9 @@ impl Desktop {
         if let Some(id) = id {
             if let Some(i) = self.live_session_id(id) {
                 self.activate(i, cx);
+                if let Some(anchor) = request.origin {
+                    self.reveal_anchor(&anchor);
+                }
                 return;
             }
             if self.sidebar.removed(id) {
@@ -84,7 +125,18 @@ impl Desktop {
         if let Some(key) = &id {
             self.navigation.opening.entry(key.clone()).or_insert(i);
         }
-        self.wait_for_open(i, OpenRequest { root, id, modified }, ready, done, cx);
+        self.wait_for_open(
+            i,
+            OpenRequest {
+                root,
+                id,
+                modified,
+                origin: None,
+            },
+            ready,
+            done,
+            cx,
+        );
     }
 
     fn wait_for_open(
@@ -131,7 +183,12 @@ impl Desktop {
         done: oneshot::Receiver<()>,
         cx: &mut Context<Self>,
     ) {
-        let OpenRequest { root, id, modified } = request;
+        let OpenRequest {
+            root,
+            id,
+            modified,
+            origin,
+        } = request;
         // Opening a session is not activity. A pending scan can supply its timestamp later.
         let modified = id
             .as_ref()
@@ -140,6 +197,17 @@ impl Desktop {
             .or(modified);
         let frame = conn.frames.borrow_and_update().clone();
         let mut session = Session::new(root, modified, frame, conn.send, conn.memory, done, cx);
+        let mut reveal = origin.filter(|a| !self.sidebar.removed(&a.session));
+        if id.is_none()
+            && let Some(anchor) = reveal.take()
+        {
+            session.chat.context = self
+                .sessions
+                .values()
+                .find(|c| c.saved_id() == Some(&anchor.session))
+                .and_then(|c| c.side_context(&anchor, self.theme));
+            session.chat.origin = Some(anchor);
+        }
         session.visible = Some(conn.visible);
         session.viewport = Some(conn.viewport);
         session.retry_writer = Some(conn.retry_writer);
@@ -156,7 +224,12 @@ impl Desktop {
             self.listen_browser(i, browser, cx);
         }
         self.observe_composer(i, cx);
+        self.load_links(i, cx);
+        self.sidebar.invalidate();
         self.show_session(i, cx);
+        if let Some(anchor) = reveal {
+            self.reveal_anchor(&anchor);
+        }
         Self::watch(conn.frames, cx, move |s, frame, cx| {
             s.apply_frame(i, frame, cx)
         });
@@ -288,6 +361,12 @@ impl Desktop {
         {
             session.dock.browser.revoke();
         }
+        let changed = session.saved_id().is_some()
+            && session.frame.levels.session.id != frame.levels.session.id;
+        if changed {
+            session.chat = Default::default();
+        }
+        let links = session.confirmed_links(&frame);
         session.update(frame, cx);
         if self.active == Some(i) && settings_dialog && !session.in_settings() {
             self.preferences.expanded_provider = session.current_model_group();
@@ -310,6 +389,10 @@ impl Desktop {
         }
         if self.sidebar.promote(i, session) {
             self.save_pins(cx);
+        }
+        self.save_links(links, cx);
+        if changed {
+            self.load_links(i, cx);
         }
         if let Some(failed) = outcome {
             let session = &self.sessions[&i];

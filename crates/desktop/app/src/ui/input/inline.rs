@@ -26,6 +26,7 @@ pub(crate) struct QuotePart {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Quote {
+    pub anchor: Option<Arc<oven_store::chat::Anchor>>,
     pub text: Arc<str>,
     pub owner: Option<gpui::EntityId>,
     pub parts: Arc<[QuotePart]>,

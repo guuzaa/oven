@@ -118,6 +118,10 @@ impl Theme {
         }
     }
 
+    pub fn selection_marker(self) -> u32 {
+        if self.dark { 0x65531b } else { 0xffeb86 }
+    }
+
     pub fn quote_marker(self) -> u32 {
         if self.dark { 0x244b76 } else { 0xbadfff }
     }
@@ -412,7 +416,13 @@ mod tests {
             check(t.page, t.pressed);
             check(t.bad, t.removed);
             check(t.good, t.added);
-            for bg in [t.highlight, t.quote_marker(), t.added, t.removed] {
+            for bg in [
+                t.highlight,
+                t.selection_marker(),
+                t.quote_marker(),
+                t.added,
+                t.removed,
+            ] {
                 check(t.ink, bg);
             }
             check(t.accent, t.highlight);

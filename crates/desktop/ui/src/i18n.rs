@@ -696,6 +696,9 @@ catalog! {
     CopyError:"复制完整错误信息","Copy full error","エラー全文をコピー","전체 오류 복사";
     PasteLine:"1 行","1 line","1 行","1줄";
     PasteLines:"{n} 行","{n} lines","{n} 行","{n}줄";
+    SideChat:"侧边问答","Ask on the side","サイドで質問","옆에서 질문";
+    ParentChat:"返回主会话","Back to parent chat","元の会話に戻る","상위 대화로 돌아가기";
+    SaveLinkFailed:"保存引用关系失败","Could not save the reference","引用の保存に失敗しました","인용을 저장하지 못했습니다";
     Quote:"引用","Quote","引用","인용";
     ExportAnswer:"导出 Markdown","Export Markdown","Markdown を書き出す","Markdown 내보내기";
     LoadImage:"加载图片","Load image","画像を読み込む","이미지 불러오기";
