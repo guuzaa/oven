@@ -1214,6 +1214,8 @@ fn compacted_history_keeps_earlier_turns_read_only_and_folds_the_summary(cx: &mu
         );
         assert_eq!(s.frame.history.blocks[3].message_index, Some(1));
         assert!(s.archive.expanded.is_none());
+        // The first page follows the tail, which can leave navigation above the viewport.
+        s.list.scroll_to(gpui::ListOffset::default());
     });
     for (selector, first) in [
         ("archive-earlier", "oldest question"),

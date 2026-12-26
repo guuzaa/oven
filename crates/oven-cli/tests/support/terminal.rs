@@ -118,7 +118,14 @@ fn read_terminal(mut reader: impl Read, size: PtySize, tx: mpsc::Sender<Output>)
             }
         }
         parser.process(&bytes[..n]);
-        if tx.send(Output::Screen(parser.screen().contents())).is_err() {
+        // ConPTY can mark full-width borders as wrapped. Keep physical rows
+        // separate so the composer can be read independently of its borders.
+        let screen = parser
+            .screen()
+            .rows(0, size.cols)
+            .collect::<Vec<_>>()
+            .join("\n");
+        if tx.send(Output::Screen(screen)).is_err() {
             break;
         }
     }

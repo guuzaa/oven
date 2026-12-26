@@ -363,6 +363,8 @@ async fn legacy_read_only_client(root: &std::path::Path, id: &str) {
     use oven_client::wire::{connect, read, send};
     use oven_proto::local::{Action, VERSION};
     use tokio::io::AsyncReadExt;
+    // Match oven_client::open's workspace path, including the Windows verbatim prefix.
+    let root = root.canonicalize().unwrap();
     let mut socket = connect().await.unwrap();
     assert_eq!(read::<_, u32>(&mut socket).await.unwrap(), VERSION);
     send(

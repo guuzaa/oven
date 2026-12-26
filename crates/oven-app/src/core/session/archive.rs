@@ -169,9 +169,9 @@ fn check_file(path: &Path) -> io::Result<()> {
 }
 
 fn ensure_dir(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
+    let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
     match builder.create(path) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => check_dir(path),
         result => result,

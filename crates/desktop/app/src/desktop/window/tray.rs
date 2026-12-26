@@ -254,28 +254,35 @@ pub(super) fn install(w: &mut Window, cx: &mut Context<Desktop>) {
                     action
                 }
             };
-            let _ = view.update_in(cx, |desktop, w, cx| {
-                let kind = action.as_any();
-                if kind.is::<Quit>() {
-                    if !desktop.unsaved_paths(cx).is_empty() {
-                        desktop.reopen(None, w, cx);
-                    }
-                    if desktop.confirm_quit(w, cx) {
-                        cx.quit();
-                    }
-                    return;
-                }
-                if !kind.is::<Close>() && !kind.is::<ThemeChoice>() {
-                    desktop.reopen(None, w, cx);
-                }
-                if !kind.is::<Front>() && w.is_action_available(action.as_ref(), cx) {
-                    desktop.app_menu = None;
-                    w.dispatch_action(action, cx);
-                }
-            });
+            let _ = view.update_in(cx, |desktop, w, cx| dispatch(desktop, action, w, cx));
         }
     })
     .detach();
+}
+
+fn dispatch(
+    desktop: &mut Desktop,
+    action: Box<dyn Action>,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) {
+    let kind = action.as_any();
+    if kind.is::<Quit>() {
+        if !desktop.unsaved_paths(cx).is_empty() {
+            desktop.reopen(None, w, cx);
+        }
+        if desktop.confirm_quit(w, cx) {
+            cx.quit();
+        }
+        return;
+    }
+    if !kind.is::<Close>() && !kind.is::<ThemeChoice>() {
+        desktop.reopen(None, w, cx);
+    }
+    if !kind.is::<Front>() && w.is_action_available(action.as_ref(), cx) {
+        desktop.app_menu = None;
+        w.dispatch_action(action, cx);
+    }
 }
 
 #[cfg(test)]
