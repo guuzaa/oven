@@ -5,6 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const WHEEL_LINE: f32 = 20.;
 const EASE_SECONDS: f32 = 0.055;
+const WAITING_TITLE: &str = "let's get cooked";
 
 struct Wheel {
     remaining: Pixels,
@@ -467,12 +468,11 @@ fn loading_history(c: &Session, index: usize, style: TranscriptContext) -> AnyEl
 
 fn status(index: usize, style: TranscriptContext, waiting: bool) -> AnyElement {
     let t = style.theme;
-    let (id, key) = if waiting {
-        ("waiting-for-reply", Key::Activity)
+    let (id, label) = if waiting {
+        ("waiting-for-reply", WAITING_TITLE)
     } else {
-        ("compacting", Key::Compacting)
+        ("compacting", style.lang.get(Key::Compacting))
     };
-    let label = style.lang.get(key);
     transcript::activity_preview()
         .when_else(
             waiting,
