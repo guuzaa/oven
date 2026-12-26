@@ -466,6 +466,7 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                         if !c.chat.ready() || c.chat.links.len() != 2 {
                             return None;
                         }
+                        assert_eq!(d.sidebar.parents.len(), 1);
                         assert_eq!(c.reading.markers((1, 0, 0), "same same"), vec![0..4]);
                         assert_eq!(c.reading.side_markers((1, 0, 0), "same same"), vec![5..9]);
                         assert_eq!(c.reading.markers((2, 0, 0), "> same\nmore"), vec![0..6]);

@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(in crate::desktop) mod chat;
 mod search;
 
 #[derive(Default, Clone, Copy, Debug)]
@@ -34,6 +35,7 @@ pub(crate) struct RenderCheck {
     stage: Option<&'static str>,
     ticks: usize,
     redraw_pending: bool,
+    awaiting_chat: Option<&'static str>,
     mode_change: Option<(AgentMode, Instant)>,
     notes_open: Option<Instant>,
     startup: Option<Instant>,
@@ -42,6 +44,7 @@ pub(crate) struct RenderCheck {
 
 impl RenderCheck {
     pub fn new(start: Instant) -> Self {
+        chat::init(start);
         Self {
             startup: Some(start),
             workspace: Some(start),
@@ -65,6 +68,14 @@ impl RenderCheck {
         session: Option<&super::Session>,
     ) -> Option<impl gpui::IntoElement + use<>> {
         use gpui::Styled;
+        let chat = chat::snapshot(session);
+        if let Some(expected) = self.awaiting_chat
+            && session.is_some_and(|s| {
+                s.saved_id() == Some(expected) && (s.chat.ready() || s.chat.unavailable())
+            })
+        {
+            self.awaiting_chat = None;
+        }
         let startup = self.startup.take();
         let workspace = session.and_then(|_| self.workspace.take());
         let notes_ready = session
@@ -83,7 +94,8 @@ impl RenderCheck {
         }
         let stage = self.stage;
         let update = self.update.take();
-        if stage.is_none()
+        if chat.is_none()
+            && stage.is_none()
             && startup.is_none()
             && workspace.is_none()
             && mode_changed.is_none()
@@ -103,6 +115,10 @@ impl RenderCheck {
                         return;
                     }
                     let end = Instant::now();
+                    if let Some(snapshot) = chat {
+                        snapshot.paint(start, laid_out, end);
+                        return;
+                    }
                     let elapsed = end - start;
                     for (label, instant) in [
                         ("startup", startup),
@@ -197,9 +213,24 @@ pub(crate) fn advance(
     w: &mut Window,
     cx: &mut Context<Desktop>,
 ) -> Option<bool> {
+    if chat::enabled()
+        && (desktop.refocus || desktop.render_check.as_ref()?.awaiting_chat.is_some())
+    {
+        // A delayed native frame must not let the next jump overwrite this one.
+        w.refresh();
+        return None;
+    }
     if !desktop.workspace_ready()? {
         return Some(false);
     }
+    if chat::enabled() {
+        chat::advance(desktop, cx)
+    } else {
+        advance_scene(desktop, w, cx)
+    }
+}
+
+fn advance_scene(desktop: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>) -> Option<bool> {
     let check = desktop.render_check.as_mut()?;
     if check.redraw_pending {
         return None;

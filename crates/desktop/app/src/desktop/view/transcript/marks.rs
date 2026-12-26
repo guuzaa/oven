@@ -23,9 +23,12 @@ impl Passage {
             return None;
         }
         let end = anchor.start + anchor.text.len();
-        let parts: Vec<_> = self
+        let first = self
             .parts
+            .partition_point(|(_, span)| span.end <= anchor.start);
+        let parts: Vec<_> = self.parts[first..]
             .iter()
+            .take_while(|(_, span)| span.start < end)
             .filter_map(|&(block, ref span)| {
                 let a = span.start.max(anchor.start);
                 let b = span.end.min(end);
@@ -56,12 +59,20 @@ impl Marks {
     ) -> Option<Self> {
         let mut marks = Self::default();
         let mut answers = HashMap::<usize, Vec<&Link>>::new();
+        // Reuse both hits and misses for this immutable history only. The full
+        // key includes the digest, so a stale citation cannot borrow a match.
+        let mut locations = HashMap::new();
+        let mut find = |key| {
+            *locations
+                .entry(key)
+                .or_insert_with(|| locate(&history.blocks, key))
+        };
         for link in links {
             if Instant::now() >= deadline {
                 return None;
             }
             if session == link.target {
-                if let Some(raw) = locate(&history.blocks, &link.message) {
+                if let Some(raw) = find(&link.message) {
                     marks
                         .received
                         .entry(raw)
@@ -72,13 +83,20 @@ impl Marks {
                 }
             }
             if session == link.anchor.session
-                && let Some(raw) = locate(&history.blocks, &link.anchor.message)
+                && let Some(raw) = find(&link.anchor.message)
             {
                 answers.entry(raw).or_default().push(link);
             }
         }
         // Multiple selections in one answer share its Markdown parse.
         for (raw, refs) in answers {
+            if Instant::now() >= deadline {
+                return None;
+            }
+            let end = refs
+                .iter()
+                .map(|link| link.anchor.start.saturating_add(link.anchor.text.len()))
+                .max()?;
             let row = &history.blocks[raw];
             let mut passage = Passage::default();
             for slice in Activity::saved_slices(raw, row) {
@@ -86,6 +104,9 @@ impl Marks {
                     return None;
                 }
                 passage.append(raw, slice, &row.body, theme);
+                if passage.text.len() >= end {
+                    break;
+                }
             }
             for link in refs {
                 if Instant::now() >= deadline {
@@ -106,10 +127,76 @@ impl Marks {
 }
 
 impl Reading {
+    #[cfg(test)]
+    pub(in crate::desktop) fn mark_counts(&self) -> [usize; 3] {
+        [
+            self.marks.saved.len(),
+            self.marks.side.len(),
+            self.marks.received.values().map(Vec::len).sum(),
+        ]
+    }
+
     pub(in crate::desktop) fn set_marks(&mut self, marks: Marks) {
         if self.marks != marks {
             self.marks = marks;
             self.revision += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Anchor, Arc, History, Instant, Link, Marks, Theme};
+    use crate::desktop::session::links::message_key;
+    use crate::model::{Block, BlockKind};
+    use gpui::WindowAppearance;
+    use std::time::Duration;
+
+    #[test]
+    fn repeated_keys_validate_digests_and_resolve_through_last_slice() {
+        let line = "a".repeat(150);
+        let mut answer = Block::new(
+            BlockKind::Assistant,
+            format!("{}尾段", format!("{line}\n\n").repeat(20)),
+        );
+        answer.message_index = Some(0);
+        answer.timestamp_ms = Some(1);
+        let mut history = History::default();
+        history.blocks.push(Arc::new(answer));
+        let key = message_key(&history.blocks, 0).unwrap();
+        let side = |start, text: &str| Link {
+            anchor: Arc::new(Anchor {
+                session: "main".into(),
+                message: key.clone(),
+                start,
+                text: text.into(),
+            }),
+            target: format!("child-{start}"),
+            message: key.clone(),
+            span: 0..text.len(),
+        };
+        let first = side(0, "aa");
+        let last = side((line.len() + 1) * 20, "尾段");
+        let mut stale = side(1, "aa");
+        Arc::make_mut(&mut stale.anchor).message.digest[0] ^= 1;
+        let links = [last, stale, first];
+        let project = |h: &History| {
+            Marks::project(
+                "main",
+                &links,
+                h,
+                false,
+                Theme::new(WindowAppearance::Light),
+                Instant::now() + Duration::from_secs(5),
+            )
+            .unwrap()
+        };
+        let marks = project(&history);
+        assert_eq!(marks.side.len(), 2);
+        assert_eq!(&*marks.side[0].text, "尾段");
+        assert!(marks.side[0].parts[0].block.1 > 0);
+        assert_eq!(marks.side[1].parts[0].start, 0);
+        Arc::make_mut(&mut history.blocks[0]).body.push('!');
+        assert!(project(&history).side.is_empty());
     }
 }

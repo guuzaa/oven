@@ -4,9 +4,15 @@ use crate::{
     database::{imported, state_snapshot},
     import,
 };
-use rusqlite::{Transaction, params};
+use rusqlite::{ErrorCode, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, io, path::Path, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    io,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 const MARKER: &str = "chat-links-v1";
 const SCHEMA: &str = "
@@ -24,7 +30,7 @@ WHEN NEW.source <> NEW.target AND EXISTS (
 )
 BEGIN SELECT RAISE(ABORT, 'nested side chat'); END;";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MessageKey {
     pub index: usize,
     pub timestamp: u64,
@@ -78,21 +84,48 @@ fn check(deadline: Option<Instant>) -> Result<()> {
     Ok(())
 }
 
+// A concurrent WAL open can briefly return SQLITE_BUSY even for readers.
+// Drop the failed connection before backing off. Never renew the UI's deadline.
+fn read_snapshot<T>(deadline: Option<Instant>, mut read: impl FnMut() -> Result<T>) -> Result<T> {
+    const BACKOFF_MS: [u64; 3] = [1, 2, 4];
+    check(deadline)?;
+    let Some(end) = deadline else { return read() };
+    for delay in BACKOFF_MS {
+        match read() {
+            Err(crate::Error::Sql(e))
+                if matches!(
+                    e.sqlite_error_code(),
+                    Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+                ) =>
+            {
+                std::thread::sleep(
+                    Duration::from_millis(delay).min(end.saturating_duration_since(Instant::now())),
+                );
+                check(deadline)?;
+            }
+            result => return result,
+        }
+    }
+    read()
+}
+
 pub fn parents(home: &Path) -> Result<HashMap<String, String>> {
     parents_until(home, None)
 }
 
 pub fn parents_until(home: &Path, deadline: Option<Instant>) -> Result<HashMap<String, String>> {
-    check(deadline)?;
-    state_snapshot(home, MARKER, |tx| {
-        let mut query = tx.prepare("SELECT target,source FROM chat_links WHERE source<>target")?;
-        let mut rows = query.query([])?;
-        let mut parents = HashMap::new();
-        while let Some(row) = rows.next()? {
-            check(deadline)?;
-            parents.insert(row.get(0)?, row.get(1)?);
-        }
-        Ok(parents)
+    read_snapshot(deadline, || {
+        state_snapshot(home, MARKER, |tx| {
+            let mut query =
+                tx.prepare("SELECT target,source FROM chat_links WHERE source<>target")?;
+            let mut rows = query.query([])?;
+            let mut parents = HashMap::new();
+            while let Some(row) = rows.next()? {
+                check(deadline)?;
+                parents.insert(row.get(0)?, row.get(1)?);
+            }
+            Ok(parents)
+        })
     })
 }
 
@@ -101,19 +134,20 @@ pub fn links(home: &Path, session: &str) -> Result<Vec<Link>> {
 }
 
 pub fn links_until(home: &Path, session: &str, deadline: Option<Instant>) -> Result<Vec<Link>> {
-    check(deadline)?;
-    state_snapshot(home, MARKER, |tx| {
-        let mut query =
-            tx.prepare("SELECT payload FROM chat_links WHERE source=?1 OR target=?1")?;
-        let mut rows = query.query([session])?;
-        let mut links = Vec::new();
-        while let Some(row) = rows.next()? {
-            check(deadline)?;
-            links.push(serde_json::from_str(
-                row.get_ref(0)?.as_str().map_err(io::Error::other)?,
-            )?);
-        }
-        Ok(links)
+    read_snapshot(deadline, || {
+        state_snapshot(home, MARKER, |tx| {
+            let mut query =
+                tx.prepare("SELECT payload FROM chat_links WHERE source=?1 OR target=?1")?;
+            let mut rows = query.query([session])?;
+            let mut links = Vec::new();
+            while let Some(row) = rows.next()? {
+                check(deadline)?;
+                links.push(serde_json::from_str(
+                    row.get_ref(0)?.as_str().map_err(io::Error::other)?,
+                )?);
+            }
+            Ok(links)
+        })
     })
 }
 
@@ -140,8 +174,35 @@ pub fn save(home: &Path, links: &[Link]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Anchor, Link, MessageKey, links, parents, save};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
     use tempdir::TempDir;
+
+    #[test]
+    fn only_transient_snapshot_errors_retry_within_the_original_deadline() {
+        let deadline = Some(Instant::now() + Duration::from_secs(5));
+        let mut attempts = 0;
+        let result = super::read_snapshot(deadline, || {
+            attempts += 1;
+            match attempts {
+                1 | 2 => Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                )
+                .into()),
+                _ => Ok(42),
+            }
+        });
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(attempts, 3);
+
+        let bad = super::read_snapshot::<()>(deadline, || {
+            attempts += 1;
+            Err(crate::Error::Version(9))
+        });
+        assert!(matches!(bad, Err(crate::Error::Version(9))));
+        assert_eq!(attempts, 4);
+        assert!(super::read_snapshot::<()>(Some(Instant::now()), || panic!("expired")).is_err());
+    }
 
     #[test]
     fn reads_are_optional_and_never_install_the_schema() {

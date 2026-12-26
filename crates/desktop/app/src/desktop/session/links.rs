@@ -194,13 +194,29 @@ fn best_effort<T: Send + 'static>(
 impl Desktop {
     pub(in crate::desktop) fn load_parents(&self, cx: &mut Context<Self>) {
         let task = self.workers.read(best_effort(|deadline| {
-            chat::parents_until(&oven_app::dirs::config_home()?, Some(deadline)).ok()
+            #[cfg(test)]
+            crate::desktop::render_bench::chat::event("parents_worker");
+            let result = chat::parents_until(&oven_app::dirs::config_home()?, Some(deadline));
+            #[cfg(test)]
+            crate::desktop::render_bench::chat::event(match &result {
+                Ok(_) => "parents_loaded",
+                Err(oven_store::Error::Sql(_)) => "parents_sql_error",
+                Err(oven_store::Error::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut => {
+                    "parents_timeout"
+                }
+                Err(_) => "parents_error",
+            });
+            result.ok()
         }));
         Self::on_task(task, cx, |s, result, _| {
-            let Ok(Some(parents)) = result else { return };
+            let Ok(Some(parents)) = result else {
+                #[cfg(test)]
+                crate::desktop::render_bench::chat::event("parents_skipped");
+                return;
+            };
             for (child, parent) in parents {
                 if !s.sidebar.removed(&child) && !s.sidebar.removed(&parent) {
-                    s.sidebar.parents.insert(child, parent);
+                    s.sidebar.parents.entry(child).or_insert(parent);
                 }
             }
             s.sidebar.invalidate();
@@ -212,6 +228,8 @@ impl Desktop {
         let Some(key) = session.saved_id().map(str::to_owned) else {
             return;
         };
+        #[cfg(test)]
+        crate::desktop::render_bench::chat::event("submit");
         session.chat.state = LinkState::Loading;
         let saved = key.clone();
         let history = session.frame.history.clone();
@@ -219,12 +237,20 @@ impl Desktop {
         let archived = session.frame.levels.session.archive.is_some();
         let theme = self.theme;
         let task = self.workers.read(best_effort(move |deadline| {
+            #[cfg(test)]
+            crate::desktop::render_bench::chat::event("worker");
             let home = oven_app::dirs::config_home()?;
             let links = chat::links_until(&home, &saved, Some(deadline)).ok()?;
+            #[cfg(test)]
+            crate::desktop::render_bench::chat::event("sql");
             let marks = Marks::project(&saved, &links, &history, archived, theme, deadline)?;
+            #[cfg(test)]
+            crate::desktop::render_bench::chat::event("project");
             Some((links, marks))
         }));
         Self::on_task(task, cx, move |s, result, _| {
+            #[cfg(test)]
+            crate::desktop::render_bench::chat::event("dispatch");
             s.finish_links(id, &key, snapshot, result.ok().flatten());
         });
     }
@@ -252,6 +278,15 @@ impl Desktop {
         links.retain(|link| {
             !self.sidebar.removed(&link.target) && !self.sidebar.removed(&link.anchor.session)
         });
+        // A successful session read can repair a missed startup snapshot.
+        for link in links.iter().filter(|link| link.side()) {
+            if !self.sidebar.parents.contains_key(&link.target) {
+                self.sidebar
+                    .parents
+                    .insert(link.target.clone(), link.anchor.session.clone());
+                self.sidebar.invalidate();
+            }
+        }
         let current = session.chat.links.is_empty()
             && count == links.len()
             && snapshot.as_ptr() == Arc::as_ptr(&session.frame.history);
@@ -348,7 +383,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, LinkState, best_effort};
+    use super::{Anchor, Arc, Link, LinkState, Marks, best_effort, message_key};
     use crate::desktop::gpui_tests::fixture::Ui;
     use crate::model::{Block, BlockKind};
     use gpui::TestAppContext;
@@ -363,6 +398,46 @@ mod tests {
         .await;
         assert_eq!(result, None);
         drop(release);
+    }
+
+    #[gpui::test]
+    fn session_snapshot_repairs_missing_tree_without_reviving_deleted_children(
+        cx: &mut TestAppContext,
+    ) {
+        Ui::new(cx).step(|desktop, _, _| {
+            let id = desktop.active.unwrap();
+            let session = desktop.sessions.get_mut(&id).unwrap();
+            session.frame.levels.session.id = Some("parent".into());
+            session.frame.levels.session.persisted = true;
+            let mut answer = Block::new(BlockKind::Assistant, "text");
+            answer.message_index = Some(1);
+            answer.timestamp_ms = Some(123);
+            let key = message_key(&[Arc::new(answer)], 0).unwrap();
+            let link = |target: &str| Link {
+                anchor: Arc::new(Anchor {
+                    session: "parent".into(),
+                    message: key.clone(),
+                    start: 0,
+                    text: "text".into(),
+                }),
+                target: target.into(),
+                message: key.clone(),
+                span: 0..4,
+            };
+            let snapshot = Arc::downgrade(&session.frame.history);
+            desktop.sidebar.begin_delete("deleted".into());
+            desktop.finish_links(
+                id,
+                "parent",
+                snapshot,
+                Some((
+                    vec![link("child"), link("deleted"), link("parent")],
+                    Marks::default(),
+                )),
+            );
+            assert_eq!(desktop.sidebar.parents.len(), 1);
+            assert_eq!(desktop.sidebar.parents["child"], "parent");
+        });
     }
 
     #[gpui::test]
