@@ -208,6 +208,27 @@ impl App {
         )
     }
 
+    pub async fn follow_up_subagent(
+        &self,
+        id: AgentId,
+        prompt: String,
+        interrupt: bool,
+    ) -> Result<(), AppError> {
+        self.apply(Command::FollowUpSubagent {
+            id,
+            prompt,
+            interrupt,
+        })
+        .await
+        .map(drop)
+    }
+
+    /// A hidden desktop session can follow child activity without holding control.
+    pub async fn set_observing(&self, observing: bool) -> Result<(), AppError> {
+        let remote = self.remote.as_ref().ok_or(AppError::ChannelClosed)?;
+        remote.request(Action::Observe(observing)).await.map(drop)
+    }
+
     pub fn stop_subagent(&self, id: AgentId) {
         self.post(Command::StopSubagent { id });
     }

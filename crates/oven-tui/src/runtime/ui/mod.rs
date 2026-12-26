@@ -425,6 +425,14 @@ impl Ui {
                     self.report(oven_app::errors::report(&error, Code::RequestFailed));
                     match command {
                         Command::Rewind => self.rewinding = false,
+                        Command::FollowUpSubagent { id, prompt, .. }
+                            if self.views.focused_id() == Some(id)
+                                && self.views.follow_up.is_none() =>
+                        {
+                            let mut field = crate::widgets::input::AnswerInput::new();
+                            field.paste(&prompt);
+                            self.views.follow_up = Some(field);
+                        }
                         Command::Submit { input } | Command::Schedule { input, .. }
                             if self.input.is_blank() =>
                         {

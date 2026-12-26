@@ -713,7 +713,8 @@ impl Field {
                         | Key::NoteBody
                         | Key::McpArgsExample
                         | Key::McpToml
-                ) || (self.hint == Key::AnswerHint && !self.text.is_empty()) =>
+                ) || (matches!(self.hint, Key::AnswerHint | Key::SubagentHint)
+                    && !self.text.is_empty()) =>
             {
                 if let Some(layout) = &self.layout
                     && let Some(mut point) = layout.position_for_index(self.visual(self.cursor))
@@ -762,7 +763,7 @@ impl Field {
                         | Key::NoteBody
                         | Key::McpArgsExample
                         | Key::McpToml
-                ) || shift && self.hint == Key::AnswerHint =>
+                ) || shift && matches!(self.hint, Key::AnswerHint | Key::SubagentHint) =>
             {
                 self.replace_text_in_range(None, "\n", w, cx)
             }

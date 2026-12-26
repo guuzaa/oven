@@ -5400,6 +5400,8 @@ async fn a_failed_turn_wakes_no_turn_for_its_notices() {
     app.shutdown().await;
 }
 
+type ChildRequest = (Vec<String>, ModelId, Option<ReasoningEffort>);
+
 /// Answers the driver and the subagent from their own queues. A gated
 /// subagent answers only once the test lets it, so the test decides when it
 /// finishes relative to the driver.
@@ -5407,6 +5409,7 @@ struct SplitProvider {
     driver: Mutex<std::collections::VecDeque<Response>>,
     child: Mutex<std::collections::VecDeque<Response>>,
     child_gate: Option<Arc<Notify>>,
+    captured: Option<mpsc::UnboundedSender<ChildRequest>>,
 }
 
 impl SplitProvider {
@@ -5415,6 +5418,7 @@ impl SplitProvider {
             driver: Mutex::new(driver.into()),
             child: Mutex::new(child.into()),
             child_gate,
+            captured: None,
         }
     }
 }
@@ -5424,9 +5428,19 @@ impl Provider for SplitProvider {
     async fn complete(
         &self,
         req: &Request,
-        _options: &CallOptions,
+        options: &CallOptions,
     ) -> Result<Response, ProviderError> {
         let queue = if is_subagent(req) {
+            if let Some(tx) = &self.captured {
+                let messages = req
+                    .messages
+                    .iter()
+                    .map(|m| m.text())
+                    .filter(|text| !text.starts_with("<env>"))
+                    .collect();
+                tx.send((messages, options.model.clone(), options.reasoning_effort))
+                    .unwrap();
+            }
             if let Some(gate) = &self.child_gate {
                 gate.notified().await;
             }
@@ -5497,6 +5511,192 @@ fn has_text(handle: &App, wanted: impl Fn(&str) -> bool) -> bool {
             _ => false,
         })
     })
+}
+
+#[tokio::test]
+async fn subagent_follow_ups_keep_context_and_use_the_requested_model_and_effort() {
+    let tmp = tempdir::TempDir::new("oven-follow-up").unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut provider = SplitProvider::new(
+        vec![
+            tool_response(
+                "first",
+                "task",
+                serde_json::json!({
+                    "description":"read note", "role":"explore", "prompt":"read it",
+                    "model":"split/small", "reasoning_effort":"low"
+                }),
+            ),
+            tool_response(
+                "second",
+                "task",
+                serde_json::json!({
+                    "name":"explore#1","prompt":"why?", "model":"split/large","reasoning_effort":"high"
+                }),
+            ),
+            text_response("driver done"),
+        ],
+        vec![
+            text_response("first report"),
+            text_response("second report"),
+            text_response("direct reply"),
+        ],
+        None,
+    );
+    provider.captured = Some(tx);
+    let app = spawn_split(tmp.path(), provider, AppConfig::default()).await;
+    assert_eq!(app.prompt("ask twice").await.unwrap(), "driver done");
+    assert!(has_text(&app, |s| s.contains("second report")));
+    let (messages, model, effort) = rx.try_recv().unwrap();
+    assert_eq!(messages, ["read it"]);
+    assert_eq!(model.as_str(), "split/small");
+    assert_eq!(effort, Some(ReasoningEffort::Low));
+    let (messages, model, effort) = rx.try_recv().unwrap();
+    assert_eq!(messages, ["read it", "first report", "why?"]);
+    assert_eq!(model.as_str(), "split/large");
+    assert_eq!(effort, Some(ReasoningEffort::High));
+    let id = app.subagents()[0].id;
+    let before = history(&app);
+    app.follow_up_subagent(id, "direct question".into(), false)
+        .await
+        .unwrap();
+    wait_state(&app, |s| {
+        s.levels.subagents[0].dialog.exchanges.len() == 3
+            && !s.levels.subagents[0].status.is_active()
+    })
+    .await;
+    let (messages, model, effort) = rx.try_recv().unwrap();
+    assert_eq!(
+        messages,
+        [
+            "read it",
+            "first report",
+            "why?",
+            "second report",
+            "direct question"
+        ]
+    );
+    assert_eq!(model.as_str(), "split/large");
+    assert_eq!(effort, Some(ReasoningEffort::High));
+    let agents = app.subagents();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].id, id);
+    assert_eq!(agents[0].steps, 1);
+    let last = agents[0].dialog.exchanges.last().unwrap();
+    assert!(last.from_user);
+    assert_eq!(&*last.answer, "direct reply");
+    let after = history(&app);
+    assert_eq!(after.len(), before.len());
+    assert!(after.iter().zip(&before).all(|(a, b)| Arc::ptr_eq(a, b)));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn subagent_driver_can_redirect_and_stop_a_background_turn() {
+    let tmp = tempdir::TempDir::new("oven-interrupt").unwrap();
+    let gate = Arc::new(Notify::new());
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut provider = SplitProvider::new(
+        vec![
+            delegate(true),
+            text_response("started"),
+            tool_response(
+                "redirect",
+                "task",
+                serde_json::json!({"name":"explore#1","interrupt":true,"prompt":"new task","background":true}),
+            ),
+            text_response("redirected"),
+            tool_response(
+                "stop",
+                "task",
+                serde_json::json!({"name":"explore#1","interrupt":true}),
+            ),
+            text_response("stopped"),
+        ],
+        vec![],
+        Some(gate),
+    );
+    provider.captured = Some(tx);
+    let app = spawn_split(tmp.path(), provider, AppConfig::default()).await;
+    assert_eq!(app.prompt("start").await.unwrap(), "started");
+    let first = tokio::time::timeout(settle_timeout(), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.0, ["read note.txt"]);
+    let id = app.subagents()[0].id;
+    app.apply(Command::FollowUpSubagent {
+        id,
+        prompt: "obsolete".into(),
+        interrupt: false,
+    })
+    .await
+    .unwrap();
+    assert_eq!(app.subagents()[0].dialog.queued, 1);
+    assert_eq!(app.prompt("redirect").await.unwrap(), "redirected");
+    let second = tokio::time::timeout(settle_timeout(), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.0, ["read note.txt", "new task"]);
+    assert_eq!(app.prompt("stop").await.unwrap(), "stopped");
+    wait_state(&app, |s| {
+        s.levels.subagents[0].status == NodeStatus::Cancelled
+    })
+    .await;
+    let nodes = app.subagents();
+    assert_eq!(nodes[0].id, id);
+    assert_eq!(nodes[0].dialog.queued, 0);
+    assert_eq!(nodes[0].dialog.exchanges.len(), 2);
+    assert!(has_text(&app, |s| s.contains("Stopping explore#1")));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn subagent_user_question_queues_behind_foreground_work_and_obeys_mode() {
+    let tmp = tempdir::TempDir::new("oven-queued-follow-up").unwrap();
+    let gate = Arc::new(Notify::new());
+    let provider = SplitProvider::new(
+        vec![
+            tool_response(
+                "go",
+                "task",
+                serde_json::json!({"description":"review","prompt":"go","role":"general"}),
+            ),
+            text_response("driver done"),
+        ],
+        vec![text_response("initial"), text_response("next")],
+        Some(gate.clone()),
+    );
+    let app = spawn_split(tmp.path(), provider, AppConfig::default()).await;
+    let driver = {
+        let app = app.clone();
+        tokio::spawn(async move { app.prompt("go").await })
+    };
+    wait_for_active_subagent(&app).await;
+    let id = app.subagents()[0].id;
+    let command = Command::FollowUpSubagent {
+        id,
+        prompt: "more".into(),
+        interrupt: false,
+    };
+    app.set_mode(AgentMode::Plan).await.unwrap();
+    assert!(app.apply(command.clone()).await.is_err());
+    app.set_mode(AgentMode::Agent).await.unwrap();
+    app.apply(command).await.unwrap();
+    assert_eq!(app.subagents()[0].dialog.queued, 1);
+    gate.notify_one();
+    assert_eq!(driver.await.unwrap().unwrap(), "driver done");
+    gate.notify_one();
+    wait_state(&app, |s| {
+        s.levels.subagents[0].status == NodeStatus::Completed
+    })
+    .await;
+    let nodes = app.subagents();
+    assert_eq!(&*nodes[0].dialog.exchanges[1].answer, "next");
+    assert!(has_text(&app, |s| s.contains("initial")));
+    assert!(!has_text(&app, |s| s.contains("next")));
+    app.shutdown().await;
 }
 
 /// Waits for the driver to finish a turn that opened with a notice.

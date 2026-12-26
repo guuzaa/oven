@@ -3,11 +3,13 @@ use std::collections::BTreeMap;
 use oven_app::{AgentId, NodeInfo};
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::text::Line;
 use unicode_width::UnicodeWidthStr;
 
 use crate::core::esc::EscAction;
 use crate::core::hint;
 use crate::widgets::agents;
+use crate::widgets::input::AnswerInput;
 use crate::widgets::transcript::Transcript;
 
 /// The viewer replaces the composer with a single hint row.
@@ -24,6 +26,7 @@ pub(super) struct Views {
     registry: Vec<NodeInfo>,
     transcripts: BTreeMap<AgentId, Transcript>,
     focus: Option<AgentId>,
+    pub(super) follow_up: Option<AnswerInput>,
     /// The strip row ↑↓ last landed on. The driver until a subagent is
     /// chosen; Enter opens a subagent. Cleared when the strip goes away.
     picked: Option<AgentId>,
@@ -39,6 +42,7 @@ impl Views {
             registry: Vec::new(),
             transcripts: BTreeMap::new(),
             focus: None,
+            follow_up: None,
             picked: None,
             hold: false,
         }
@@ -72,6 +76,7 @@ impl Views {
             .is_some_and(|id| !self.transcripts.contains_key(&id))
         {
             self.focus = None;
+            self.follow_up = None;
         }
         if self
             .picked
@@ -199,6 +204,9 @@ impl Views {
             return;
         }
         self.transcripts.entry(id).or_insert_with(Transcript::new);
+        if self.focus != Some(id) {
+            self.follow_up = None;
+        }
         self.focus = Some(id);
         self.hold = true;
         if self.registry.iter().any(|agent| agent.id == id) {
@@ -216,6 +224,7 @@ impl Views {
     }
 
     pub(super) fn close(&mut self) {
+        self.follow_up = None;
         self.focus = None;
         if self.height() > 0 {
             self.picked = Some(self.main);
@@ -252,9 +261,11 @@ impl Views {
         );
     }
 
-    /// While a subagent's transcript owns the screen the composer has no
-    /// work to do, so its row states what the viewer answers to instead.
     pub(super) fn draw_hint(&self, f: &mut Frame<'_>, area: Rect, action: EscAction, armed: bool) {
+        if let Some(field) = &self.follow_up {
+            field.draw(f, area, Some(Line::from("Follow up")));
+            return;
+        }
         let Some(agent) = self
             .focus
             .and_then(|id| self.registry.iter().find(|agent| agent.id == id))
@@ -276,9 +287,12 @@ impl Views {
         agents::draw_hint(f, area, &text);
     }
 
-    /// Rows the viewer takes from the composer, leaving one row for the hint.
-    pub(super) fn viewer_rows(&self) -> Option<u16> {
-        self.focus.map(|_| VIEWER_ROWS)
+    pub(super) fn viewer_rows(&mut self, width: u16) -> Option<u16> {
+        self.focus.map(|_| {
+            self.follow_up
+                .as_mut()
+                .map_or(VIEWER_ROWS, |field| field.height(width))
+        })
     }
 }
 

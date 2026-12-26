@@ -839,3 +839,89 @@ fn page_replacement_anchors_markdown_and_preserves_live_prompt(cx: &mut TestAppC
             .same_generation(&original.history)
     );
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn subagent_tree_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut TestAppContext) {
+    use oven_app::{AgentId, NodeInfo, NodeStatus};
+    let mut ui = Ui::new(cx);
+    let (sender, mut commands) = mpsc::unbounded_channel();
+    let id = AgentId(42);
+    ui.step(|d, _, cx| {
+        let c = d.active_session_mut().unwrap();
+        c.tx = sender;
+        c.frame.levels.session.id = Some("parent".into());
+        c.frame.levels.session.persisted = true;
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set("driver draft".into(), cx));
+        c.frame.levels.subagents = Arc::new(vec![NodeInfo {
+            id,
+            dialog: Default::default(),
+            name: "explore#1".into(),
+            role: "explore".into(),
+            label: "long label ".repeat(16),
+            background: true,
+            parent: c.frame.levels.agent_id,
+            status: NodeStatus::Completed,
+            usage: Default::default(),
+            tool_calls: 1,
+            steps: 2,
+            started_at: 0,
+            finished_at: Some(1),
+        }]);
+        let root = c.root.clone();
+        d.sidebar.activate(&root);
+    });
+    let click = |ui: &mut Ui, selector| {
+        ui.step(|_, _, _| {});
+        let bounds = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(bounds.center(), Default::default());
+    };
+    click(&mut ui, "toggle-subagents-0");
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("subagent-row-42").is_none());
+    click(&mut ui, "toggle-subagents-0");
+    click(&mut ui, "subagent-row-42");
+    ui.session(|c, w, cx| {
+        assert_eq!(c.child, Some(id));
+        assert!(c.composer_field().read(cx).focus.is_focused(w));
+        c.composer_field()
+            .update(cx, |f, cx| f.set("one more".into(), cx));
+    });
+    use crate::runtime::preferences::{Appearance, General};
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+            let messages = ui.cx.debug_bounds("child-conversation").unwrap();
+            let send = ui.cx.debug_bounds("child-send").unwrap();
+            assert!(
+                messages.size.height > px(0.)
+                    && messages.bottom() <= send.top()
+                    && send.bottom() <= size.height
+            );
+        }
+    }
+    ui.cx.simulate_keystrokes("enter");
+    assert_eq!(
+        commands.try_recv().unwrap(),
+        Command::FollowUpSubagent {
+            id,
+            prompt: "one more".into(),
+            interrupt: false
+        }
+    );
+    ui.cx.simulate_keystrokes("escape");
+    ui.session(|c, _, cx| {
+        assert_eq!(c.child, None);
+        assert_eq!(c.composer_field().read(cx).text, "driver draft");
+    });
+    assert!(commands.try_recv().is_err());
+}

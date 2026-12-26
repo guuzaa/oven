@@ -99,7 +99,7 @@ impl Desktop {
             Panel::Session => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),
                 Some(_) => None,
-                None => Some(c.composer.input()),
+                None => Some(c.composer_field()),
             },
         };
         input

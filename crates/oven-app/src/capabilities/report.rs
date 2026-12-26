@@ -89,6 +89,7 @@ mod tests {
 
     fn info(status: NodeStatus) -> NodeInfo {
         NodeInfo {
+            dialog: Default::default(),
             id: AgentId::next(),
             name: "explore#1".into(),
             role: "explore".into(),

@@ -250,6 +250,10 @@ impl Desktop {
         let mut frame = frame;
         session.archive.attach(&mut frame, &session.frame);
         let sidebar_revision = self.sidebar.revision;
+        let selected_child = session.child;
+        if frame.levels.subagents != session.frame.levels.subagents {
+            self.sidebar.revision += 1;
+        }
         if self.active == Some(i)
             && (session.frame.levels.session.id != frame.levels.session.id
                 || frame.history.blocks.len() < session.frame.history.blocks.len())
@@ -298,6 +302,7 @@ impl Desktop {
             && self.editor.is_none()
             && !self.sidebar.filtering
             && (old != session.panel()
+                || selected_child != session.child
                 || pending_changed
                 || configuring && session.setup.invalid.is_some())
         {

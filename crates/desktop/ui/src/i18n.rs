@@ -627,6 +627,11 @@ catalog! {
     MentionKeys:"↑ ↓ 选择   ·   Tab / Enter 插入   ·   Esc 关闭","↑ ↓ select   ·   Tab / Enter insert   ·   Esc dismiss","↑ ↓ 選択   ·   Tab / Enter 挿入   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab / Enter 삽입   ·   Esc 닫기";
     FindingFiles:"正在查找文件...","Finding files…","ファイルを検索中…","파일 찾는 중…";
     NoFiles:"没有匹配的文件","No matching files","該当するファイルなし","일치하는 파일 없음";
+    SubagentHint:"追问这个子智能体…","Ask this subagent…","このサブエージェントに質問…","이 하위 에이전트에 질문…";
+    MainAgent:"主智能体","Main agent","メインエージェント","주 에이전트";
+    SubagentUser:"你","You","あなた","나";
+    SubagentQueue:"排队发送","Queue","順番に送信","대기열에 추가";
+    SubagentRedirect:"打断并发送","Interrupt and send","中断して送信","중단하고 보내기";
     AnswerHint:"输入其他回答","Type a different answer…","別の回答を入力…","다른 답변 입력…";
     Latest:"回到最新消息","Jump to latest","最新のメッセージへ","최신 메시지로";
     More:"加载更多","More","さらに表示","더 보기";

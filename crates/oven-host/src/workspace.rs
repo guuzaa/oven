@@ -35,7 +35,8 @@ operations! {
     Glob:"search.glob"=>Read,Grep:"search.grep"=>Read,Run:"process.run"=>Execute,
     Get:"http.get"=>Read,
     Skill:"skills.read"=>Read, Ask:"ui.ask"=>Read, Todos:"todo.replace"=>Write,
-    Spawn:"agent.spawn"=>External, Reports:"agent.reports"=>Read, Models:"models.list"=>Read,
+    Spawn:"agent.spawn"=>External, Control:"agent.control"=>External,
+    Reports:"agent.reports"=>Read, Models:"models.list"=>Read,
     Browse:"memory.list"=>Read, Recall:"memory.read"=>Read, Find:"memory.search"=>Read,
     Put:"memory.put"=>Write, Forget:"memory.forget"=>Write,
 }

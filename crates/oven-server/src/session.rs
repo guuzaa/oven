@@ -7,7 +7,11 @@ use oven_proto::{
     local::{Action, TurnEnd, Update},
     schedule::Outcome,
 };
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -22,14 +26,32 @@ const GRACE: Duration = Duration::from_secs(60);
 #[derive(Default)]
 struct Members {
     peers: VecDeque<(u64, Output)>,
+    observing: HashSet<u64>,
     deadline: Option<Instant>,
     background: bool,
 }
 impl Members {
     fn controller(&self) -> Option<u64> {
-        self.peers.front().map(|p| p.0)
+        self.controller_peer().map(|p| p.0)
+    }
+    fn controller_peer(&self) -> Option<&(u64, Output)> {
+        self.peers
+            .iter()
+            .find(|(id, _)| !self.observing.contains(id))
+    }
+    fn observe(&mut self, id: u64, observing: bool) {
+        if observing {
+            self.observing.insert(id);
+        } else if self.observing.remove(&id)
+            && let Some(index) = self.peers.iter().position(|p| p.0 == id)
+            && let Some(peer) = self.peers.remove(index)
+        {
+            // Returning to the session joins the back of the controller queue.
+            self.peers.push_back(peer);
+        }
     }
     fn remove(&mut self, id: u64) {
+        self.observing.remove(&id);
         self.peers.retain(|p| p.0 != id);
     }
     fn close_at(&mut self, busy: bool) -> Option<Instant> {
@@ -52,12 +74,13 @@ impl Members {
     }
     fn state(&mut self, state: &AppState, same_history: bool) {
         let mut assigned = false;
-        self.peers.retain(|(_, out)| {
+        self.peers.retain(|(id, out)| {
+            let observer = self.observing.contains(id);
             let mut next = state.clone();
             if same_history {
                 next.history = Arc::from([]);
             }
-            next.levels.session.read_only |= assigned;
+            next.levels.session.read_only |= assigned || observer;
             // The first successful send is the controller, including when
             // a previous controller was evicted for falling behind.
             let sent = out
@@ -66,7 +89,7 @@ impl Members {
                     same_history,
                 }))
                 .is_ok();
-            assigned |= sent;
+            assigned |= sent && !observer;
             sent
         });
     }
@@ -89,7 +112,10 @@ async fn execute(app: &App, action: Action) -> Result<CommandResult, Report> {
             .await
             .map(|_| CommandResult::Applied)
             .map_err(|e| oven_app::errors::report(&e, Code::RenameFailed)),
-        Action::DesktopBrowser(_) | Action::BrowserReply(..) | Action::HistoryPage(_) => {
+        Action::Observe(_)
+        | Action::DesktopBrowser(_)
+        | Action::BrowserReply(..)
+        | Action::HistoryPage(_) => {
             Err(Report::new(Code::RequestFailed, "unexpected browser frame"))
         }
         Action::Detach => Ok(CommandResult::Applied),
@@ -107,7 +133,7 @@ impl Members {
         let ready = Update::Ready {
             supports_browser: true,
             live,
-            state: Box::new(snapshot(app, !self.peers.is_empty())),
+            state: Box::new(snapshot(app, self.controller().is_some())),
             seq: stream.seq,
             notice: app.startup_notice().map(str::to_owned),
             slash: app.slash_commands(),
@@ -121,16 +147,23 @@ impl Members {
         let Some(out) = self.peers.iter().find(|p| p.0 == id).map(|p| p.1.clone()) else {
             return;
         };
-        let result = if self.controller() != Some(id) || app.is_read_only() {
+        let child_turn = matches!(
+            action,
+            Action::Apply(oven_app::Command::FollowUpSubagent { .. })
+        );
+        let result = if let Action::Observe(observing) = action {
+            self.observe(id, observing);
+            Ok(CommandResult::Applied)
+        } else if self.controller() != Some(id) || app.is_read_only() {
             Err(Report::new(Code::SessionLocked, "read-only session"))
         } else {
             execute(app, action).await
         };
         if desktop
-            && matches!(
+            && (matches!(
                 result,
                 Ok(CommandResult::Submitted(_) | CommandResult::Accepted(_))
-            )
+            ) || child_turn && matches!(result, Ok(CommandResult::Applied)))
         {
             self.background = true;
         }
@@ -262,14 +295,14 @@ pub async fn run(
                 changed = true;
             }
             _ = async { if let Some(call) = &mut pending { call.reply.closed().await } }, if pending.is_some() => {
-                if let Some((_, out)) = members.peers.front() {
+                if let Some((_, out)) = members.controller_peer() {
                     let _ = out.try_send(Arc::new(Update::CancelBrowser(serial)));
                 }
                 pending = None;
             }
             Some(call) = browser.calls.recv(), if pending.is_none() => {
                 if *browser.controller.borrow() == Some(call.owner)
-                    && let Some((_, out)) = members.peers.front()
+                    && let Some((_, out)) = members.controller_peer()
                     && !call.reply.is_closed() {
                     serial += 1;
                     if out.try_send(Arc::new(Update::Browser(serial, call.action.clone()))).is_ok() {
@@ -354,6 +387,23 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn observing_preserves_subagents_without_claiming_control() {
+        let mut members = Members::default();
+        members.peers.push_back((1, mpsc::channel(1).0));
+        members.observe(1, true);
+        assert_eq!(members.controller(), None);
+        assert_eq!(members.close_at(false), None);
+        members.peers.push_back((2, mpsc::channel(1).0));
+        assert_eq!(members.controller(), Some(2));
+        members.observe(1, false);
+        assert_eq!(members.controller(), Some(2));
+        members.remove(2);
+        assert_eq!(members.controller(), Some(1));
+        members.remove(1);
+        assert!(members.close_at(false).is_some());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn background_ownership_ends_with_the_work() {
         let mut members = Members {
@@ -402,6 +452,7 @@ mod tests {
         state.levels.phase = AppPhase::Idle;
         state.levels.session.id = Some("background".into());
         state.levels.subagents = Arc::new(vec![NodeInfo {
+            dialog: Default::default(),
             id: AgentId(2),
             name: "task#2".into(),
             role: "task".into(),

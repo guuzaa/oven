@@ -42,7 +42,7 @@ impl Desktop {
     fn session_composing(&self, w: &Window, cx: &App) -> bool {
         self.active_session().is_some_and(|c| {
             [
-                c.composer.input(),
+                c.composer_field(),
                 &c.prompt.answer,
                 &c.notes.search,
                 &c.notes.description,
@@ -507,7 +507,28 @@ impl Desktop {
     ) {
         let Some(i) = self.active else { return };
         let c = self.sessions.get_mut(&i).unwrap();
-        if c.pending().is_none() && c.panel() == Panel::Session && !c.picker_open() {
+        if c.child.is_some()
+            && c.panel() == Panel::Session
+            && (!cmd || pressed(cx, k, S::CompactSend))
+        {
+            if k.key == "escape" {
+                c.child = None;
+                self.sidebar.revision += 1;
+                self.refocus = true;
+            } else if pressed(cx, k, S::CompactSend) && !held {
+                c.send_child(false, cx);
+            } else {
+                return;
+            }
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if c.child.is_none()
+            && c.pending().is_none()
+            && c.panel() == Panel::Session
+            && !c.picker_open()
+        {
             let (submit, newline) = if c.composer.expanded {
                 (S::ExpandedSend, S::ExpandedBreak)
             } else {

@@ -464,10 +464,12 @@ impl Desktop {
             })
             .peekable();
             while let Some((j, item)) = sessions.next() {
-                let row = SessionRow::Tree {
-                    last: sessions.peek().is_none(),
-                };
+                let last = sessions.peek().is_none();
+                let row = SessionRow::Tree { last };
                 folder = folder.child(self.session_row(j, item.clone(), row, cx));
+                if let Target::Live(id) = item.target {
+                    folder = folder.children(self.child_rows(id, last, cx));
+                }
                 shown += 1;
             }
             if shown < group.sessions.len() {
@@ -506,7 +508,7 @@ impl Desktop {
             self.sidebar_theme()
         };
         let selected = !search_result
-            && matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
+            && matches!(item.target, Target::Live(id) if self.active == Some(id) && self.sessions[&id].child.is_none() && !self.in_settings());
         let status = self
             .sidebar
             .status(&item.target, &self.sessions)
@@ -529,6 +531,14 @@ impl Desktop {
                 .is_some_and(|target| target.matches(&item.target));
         let remote_draft =
             matches!(&item.target, Target::Saved(root, id) if self.sidebar.remote_draft(root, id));
+        let children = match item.target {
+            Target::Live(id)
+                if !search_result && !self.sessions[&id].frame.levels.subagents.is_empty() =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
         let right = item.clone();
         let more = item.clone();
         let hover = hover::HoverGroup::default();
@@ -559,6 +569,26 @@ impl Desktop {
             .children(match row {
                 SessionRow::Tree { last } => Some(session_branch(t, selected, last)),
                 SessionRow::Search => None,
+            })
+            .when_some(children, |row, id| {
+                let expanded = !self.sessions[&id].children_folded;
+                row.child(
+                    t.icon_button(
+                        "toggle-children",
+                        self.t(if expanded { Key::Collapse } else { Key::Expand }),
+                        branch_arrow(t.muted, 14., expanded),
+                    )
+                    .size(px(18.))
+                    .debug_selector(move || format!("toggle-subagents-{index}"))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(session) = s.sessions.get_mut(&id) {
+                            session.children_folded = expanded;
+                            s.sidebar.revision += 1;
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+                )
             })
             .child(
                 div()

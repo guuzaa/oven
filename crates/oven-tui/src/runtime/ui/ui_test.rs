@@ -495,6 +495,27 @@ async fn up_wraps_around_the_strip() {
 }
 
 #[tokio::test]
+async fn viewer_follow_up_is_addressed_to_the_child_only() {
+    let root = tempdir::TempDir::new("oven-ui-follow-up").unwrap();
+    let mut ui = test_ui(&root).await;
+    let child = running("explore#1");
+    let id = child.id;
+    ui.views.mirror(&[child]);
+    ui.input.set_text("untouched");
+    ui.views.focus(id);
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.views.follow_up.as_mut().unwrap().paste("details?");
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(
+        matches!(ui.outbox.as_slice(), [Outbox::Command(Command::FollowUpSubagent { id: target, prompt, interrupt: false })] if *target == id && prompt == "details?")
+    );
+    assert!(ui.views.follow_up.is_none());
+    assert_eq!(ui.views.focused_id(), Some(id));
+    assert!(!ui.input.is_blank());
+    ui.app.shutdown().await;
+}
+
+#[tokio::test]
 async fn arrows_switch_the_open_subagent() {
     let root = tempdir::TempDir::new("oven-ui-agent-viewer-arrows").unwrap();
     let mut ui = test_ui(&root).await;

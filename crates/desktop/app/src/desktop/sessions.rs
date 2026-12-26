@@ -308,7 +308,12 @@ impl Desktop {
 
     pub(super) fn select_session(&mut self, target: Target, cx: &mut Context<Self>) {
         match target {
-            Target::Live(i) => self.activate(i, cx),
+            Target::Live(i) => {
+                if let Some(session) = self.sessions.get_mut(&i) {
+                    session.child = None;
+                }
+                self.activate(i, cx);
+            }
             Target::Saved(path, id) => self.open(path, Some(id), cx),
         }
     }

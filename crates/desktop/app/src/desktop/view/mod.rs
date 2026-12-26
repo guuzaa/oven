@@ -18,6 +18,7 @@ pub(super) mod session_view;
 pub(super) use regions::Regions;
 mod schedules;
 mod sidebar;
+mod subagents;
 pub(in crate::desktop) mod transcript;
 mod usage;
 mod workbench;
@@ -322,8 +323,9 @@ impl Desktop {
     fn main_panel(&self, w: &Window, active: Option<&Session>, cx: &Context<Self>) -> Div {
         let mut main = self.panel_surface();
         if let Some(session) = active {
-            let overlay =
-                session.background_panel() == Panel::Session && !session.show_empty_session();
+            let overlay = session.background_panel() == Panel::Session
+                && session.child.is_none()
+                && !session.show_empty_session();
             let header = self.header_layer(
                 self.regions.header.element(self, w, cx, div().size_full()),
                 overlay.then(|| session.reading.glass.clone()),
@@ -367,6 +369,10 @@ impl Desktop {
                 )
                 .child(self.messages(session, cx)),
             Panel::Session => {
+                if let Some(node) = session.selected_child() {
+                    let content = self.child_conversation(session, node, w, cx);
+                    return self.session_body(w, session, content, cx);
+                }
                 let composer = self.composer(w, session, cx);
                 let body = if session.show_empty_session() {
                     self.empty_session(session, cx).into_any_element()

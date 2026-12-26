@@ -2,11 +2,11 @@
 //! Only the driver holds the response senders and cancellation tokens.
 use super::model::OverlayWriter;
 use crate::core::state::context_window_of;
-use oven_agent::Selection;
+use oven_agent::{Selection, TurnContext};
 use oven_errors::{Code, Report};
 use oven_proto::{
     AgentId, AgentMode, AppEventKind, AppLevels, Command, CommandResult, Delivery, Input,
-    QueuedInput,
+    QueuedInput, ToolPermission, TurnId,
 };
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
@@ -147,6 +147,22 @@ impl Control {
             }
             Command::SetMode { mode } => self.set_mode(mode)?,
             Command::Cancel { turn_id } => self.cancel(turn_id),
+            Command::FollowUpSubagent {
+                id,
+                prompt,
+                interrupt,
+            } => {
+                let mut cx = TurnContext::new(
+                    TurnId::next(),
+                    self.shared.shutdown.child_token(),
+                    self.selection(),
+                );
+                cx.session_id = self.shared.state.borrow().levels.session.id.clone();
+                cx.check_operation("task", ToolPermission::External)
+                    .map_err(AppError::Runtime)?;
+                self.shared.subagents.ask(id, prompt, interrupt, &cx)?;
+                self.sync_subagents();
+            }
             Command::StopSubagent { id } => self.stop_subagent(id),
             Command::StopSubagents => self.stop_subagents(),
             Command::CancelCompaction { id } => self.cancel_compaction(id),

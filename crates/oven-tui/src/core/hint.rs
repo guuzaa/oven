@@ -7,7 +7,7 @@ use super::esc::EscAction;
 
 pub const IDLE: &str = "enter send · alt-enter newline · shift-tab mode";
 pub const REWIND: &str = "enter send · alt-enter newline · shift-tab mode · esc ×2 rewind turn";
-pub const VIEWER: &str = "esc back · ↑↓ switch · pgup/pgdn scroll · x stop";
+pub const VIEWER: &str = "enter ask · esc back · ↑↓ switch · pgup/pgdn scroll · x stop";
 /// Arrows move a highlight. Enter is not live until one lands.
 pub const STRIP_SELECT: &str = "↑↓ select";
 pub const STRIP_SELECT_BUSY: &str = "↑↓ select · esc ×2 cancel";

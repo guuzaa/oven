@@ -277,11 +277,11 @@ impl Style {
                         "file_read" => Icon::Book,
                         "file_edit" | "file_write" => Icon::NotebookPen,
                         "grep" | "glob" => Icon::Search,
-                        "task" => Icon::Agent,
+                        "task" => Icon::Bot,
                         _ => Icon::Check,
                     },
                     Kind::Retry(_) => Icon::Refresh,
-                    Kind::ChildTurn => Icon::Agent,
+                    Kind::ChildTurn => Icon::Bot,
                     Kind::Turn => Icon::Layers,
                 };
                 let title = label(s, self.lang);

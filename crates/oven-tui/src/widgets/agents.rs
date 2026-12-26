@@ -218,6 +218,7 @@ fn elapsed(agent: &NodeInfo) -> String {
 pub fn running(name: &str) -> NodeInfo {
     use oven_app::TurnId;
     NodeInfo {
+        dialog: Default::default(),
         id: AgentId::next(),
         name: name.into(),
         role: "explore".into(),

@@ -36,7 +36,7 @@ impl Ui {
                 .answer_mut()
                 .map_or(1, |answer| answer.height(area.width));
             (height, prompt.height(area.width))
-        } else if let Some(rows) = self.views.viewer_rows() {
+        } else if let Some(rows) = self.views.viewer_rows(area.width) {
             (rows, 0)
         } else {
             (self.input.height(area.width), self.input.overlay_height())

@@ -6,9 +6,11 @@ use super::{
 };
 use crate::core::session::SessionStore;
 use async_trait::async_trait;
-use oven_agent::{ModelCatalog, RoleSpec, SpawnRequest, SubagentSpawner, TurnContext};
+use oven_agent::{
+    FollowUp, ModelCatalog, NodeHandle, RoleSpec, SpawnRequest, SubagentSpawner, TurnContext,
+};
 use oven_host::{Operation, Services, Workspace};
-use oven_llm::ModelId;
+use oven_llm::{ModelId, ReasoningEffort};
 use oven_mem::MemoryStore;
 use oven_proto::{AgentError, AgentMode, TodoList, ToolAccess, ToolView};
 use serde_json::{Value, json};
@@ -142,6 +144,7 @@ impl Services for Invocation<'_> {
                 }).collect()))
             }
             Spawn => spawn(r, &cx, args).await,
+            Control => control(r, &cx, args).await,
             Reports => {
                 let reports = r
                     .spawner
@@ -165,6 +168,12 @@ impl Services for Invocation<'_> {
     }
 }
 
+fn effort(args: &Value) -> Result<Option<ReasoningEffort>, String> {
+    args.get("reasoning_effort")
+        .map(|value| serde_json::from_value(value.clone()).map_err(|e| e.to_string()))
+        .transpose()
+}
+
 async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, String> {
     let spawner = r.spawner.as_ref().ok_or("missing spawner")?;
     let role = r
@@ -182,14 +191,46 @@ async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, S
         session_id: cx.session_id.clone(),
         cancellation: cx.cancellation.clone(),
         model: args["model"].as_str().map(ModelId::from).unwrap_or(model),
-        reasoning_effort,
+        reasoning_effort: effort(args)?.or(reasoning_effort),
         background,
         role: args["role"].as_str().ok_or("missing role")?.into(),
         label: args["label"].as_str().ok_or("missing label")?.into(),
         prompt: args["prompt"].as_str().ok_or("missing prompt")?.into(),
     };
     let handle = spawner.spawn(request).await.map_err(|e| e.message)?;
-    let (id, name) = (handle.id, handle.name.clone());
+    deliver(spawner.as_ref(), cx, handle, background).await
+}
+
+async fn control(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, String> {
+    let spawner = r.spawner.as_deref().ok_or("missing spawner")?;
+    let name = args["name"].as_str().ok_or("missing name")?;
+    let interrupt = args["interrupt"] == true;
+    if interrupt && args["prompt"].is_null() {
+        let name = spawner.interrupt(name).map_err(|e| e.message)?;
+        return Ok(json!({"name":name, "stopping":true}));
+    }
+    let prompt = args["prompt"].as_str().ok_or("missing prompt")?;
+    let background = args["background"] == true;
+    let request = FollowUp {
+        prompt: prompt.into(),
+        interrupt,
+        background,
+        model: args["model"].as_str().map(ModelId::from),
+        reasoning_effort: effort(args)?,
+    };
+    let handle = spawner
+        .follow_up(name, request, cx)
+        .map_err(|e| e.message)?;
+    deliver(spawner, cx, handle, background).await
+}
+
+async fn deliver(
+    spawner: &dyn SubagentSpawner,
+    cx: &TurnContext,
+    handle: NodeHandle,
+    background: bool,
+) -> Result<Value, String> {
+    let (id, turn, name) = (handle.id, handle.turn_id, handle.name.clone());
     if background {
         return Ok(json!({"name":name,"background":true}));
     }
@@ -199,7 +240,7 @@ async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, S
         biased;
         outcome=&mut join=>outcome,
         ()=cx.user_waiting()=>{
-            if spawner.detach(id){return Ok(json!({"name":name,"background":true,"detached":true}))}
+            if spawner.detach_turn(id, turn){return Ok(json!({"name":name,"background":true,"detached":true}))}
             join.await
         }
     }

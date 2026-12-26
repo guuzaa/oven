@@ -175,6 +175,7 @@ impl Snapshot for ControlsKey {
 
 #[derive(PartialEq)]
 pub(super) struct SidebarKey {
+    child: Option<oven_app::AgentId>,
     active: Option<LocalSessionId>,
     theme: Theme,
     lang: Locale,
@@ -202,6 +203,7 @@ impl Snapshot for SidebarKey {
     fn capture(s: &Desktop, w: &Window, cx: &App) -> Self {
         Self {
             active: s.active,
+            child: s.active.and_then(|id| s.sessions.get(&id)?.child),
             theme: s.sidebar_theme(),
             lang: s.lang,
             content: if s.in_settings() {

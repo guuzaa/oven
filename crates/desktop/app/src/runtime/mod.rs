@@ -89,6 +89,45 @@ fn validate_workspace(root: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+type InitialSession = (
+    App,
+    Option<std::sync::Arc<oven_mem::MemoryStore>>,
+    Option<(AppBuilder, String)>,
+);
+
+async fn open_initial(
+    root: &std::path::Path,
+    id: Option<&str>,
+    shared: bool,
+    remote: impl Future<Output = anyhow::Result<App>>,
+) -> anyhow::Result<InitialSession> {
+    validate_workspace(root)?;
+    if shared {
+        return Ok((remote.await?, None, None));
+    }
+    let mut builder = AppBuilder::new(root.to_owned());
+    builder.load_config().await?;
+    builder.load_memory().await;
+    let app = builder.open_session(id).await?;
+    let memory = builder.memory_store();
+    let reader = id
+        .filter(|_| app.is_read_only())
+        .map(|id| (builder, id.to_owned()));
+    Ok((app, memory, reader))
+}
+
+async fn wait_visible(
+    quit: &mut watch::Receiver<bool>,
+    tx: &watch::Sender<Frame>,
+    visibility: &mut watch::Receiver<bool>,
+) -> bool {
+    tokio::select! {
+        _ = quit.changed() => false,
+        _ = tx.closed() => false,
+        result = visibility.wait_for(|v| *v) => result.is_ok(),
+    }
+}
+
 async fn connect_with(
     root: PathBuf,
     id: Option<String>,
@@ -106,20 +145,7 @@ async fn connect_with(
     let open_session = async |id: Option<&str>| {
         oven_client::open_paged(&root, id, requests.clone(), position.clone()).await
     };
-    let result = async {
-        validate_workspace(&root)?;
-        if shared {
-            return Ok((open_session(id.as_deref()).await?, None, None));
-        }
-        let mut builder = AppBuilder::new(root.clone());
-        builder.load_config().await?;
-        builder.load_memory().await;
-        let app = builder.open_session(id.as_deref()).await?;
-        let memory = builder.memory_store();
-        let reader = id.filter(|_| app.is_read_only()).map(|id| (builder, id));
-        Ok((app, memory, reader))
-    }
-    .await;
+    let result = open_initial(&root, id.as_deref(), shared, open_session(id.as_deref())).await;
     let (mut app, memory, mut reader) = match result {
         Ok(app) => app,
         Err(e) => {
@@ -152,26 +178,39 @@ async fn connect_with(
     // Commands and shutdown must stay responsive even with a frame pending.
     let mut next_frame = tokio::time::Instant::now();
     let mut pending = false;
+    let mut observing = false;
     loop {
         tokio::select! {
             _ = quit.changed() => break,
             _ = tx.closed() => break,
             result = visibility.changed(), if app.is_connected() => {
                 if result.is_err() { break }
-                if *visibility.borrow_and_update() { continue }
+                let visible = *visibility.borrow_and_update();
+                if visible {
+                    if std::mem::take(&mut observing) && let Err(e) = app.set_observing(false).await {
+                        projection.open_failed(e);
+                        tx.send_replace(projection.snapshot());
+                        break;
+                    }
+                    continue;
+                }
                 // UI commands and visibility use different channels. A hide
                 // must not overtake submissions accepted by the composer.
                 flush_requests(&app, &mut projection, &mut commands, &mut renames).await;
                 drain_events(&mut events, &mut projection);
                 projection.reconcile(&state.borrow_and_update());
                 tx.send_replace(projection.snapshot());
+                // An idle session with no viewers is released by the server.
+                // Keep its in-memory child conversations until this tab is evicted.
+                if !state.borrow().levels.subagents.is_empty()
+                    && app.set_observing(true).await.is_ok()
+                {
+                    observing = true;
+                    continue;
+                }
                 let saved = app.session_id();
                 app.shutdown().await;
-                tokio::select! {
-                    _ = quit.changed() => break,
-                    _ = tx.closed() => break,
-                    result = visibility.wait_for(|v| *v) => if result.is_err() { break },
-                }
+                if !wait_visible(&mut quit, &tx, &mut visibility).await { break }
                 match open_session(saved.as_deref()).await {
                     Ok(next) => {
                         app = next;

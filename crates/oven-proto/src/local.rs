@@ -36,6 +36,8 @@ pub enum Action {
         id: String,
         title: Option<String>,
     },
+    /// Keep receiving snapshots while yielding the controller position.
+    Observe(bool),
     DesktopBrowser(bool),
     BrowserReply(u64, crate::browser::BrowserResult),
     /// Read-only viewport hint, handled by the connection writer.

@@ -12,7 +12,7 @@ use crate::core::component::{Action, KeyResult};
 use crate::core::esc::{ESC_CONFIRM_WINDOW, EscAction};
 use crate::core::keys::action;
 use crate::core::paste::{self, Burst};
-use crate::widgets::input::Overlay;
+use crate::widgets::input::{AnswerInput, Overlay};
 use oven_app::keybindings::Shortcut;
 
 use super::prompt::{OverlayPrompt, PromptFlow};
@@ -69,6 +69,10 @@ impl Ui {
         self.esc_confirm = None;
         if let Some(answer) = self.prompt.as_mut().and_then(OverlayPrompt::answer_mut) {
             answer.paste(text);
+        } else if self.prompt.is_none()
+            && let Some(field) = &mut self.views.follow_up
+        {
+            field.paste(text);
         } else if self.prompt.is_none() && self.views.focused_id().is_none() {
             self.input.paste(text);
         }
@@ -328,7 +332,30 @@ impl Ui {
     /// including the driver; an arrow with a modifier scrolls that
     /// transcript one line. `PgUp`/`PgDn` and the wheel scroll it too.
     fn handle_viewer_key(&mut self, key: KeyEvent, pending: Option<EscAction>) -> KeyResult {
+        if let Some(field) = &mut self.views.follow_up {
+            if key.code == KeyCode::Esc {
+                self.views.follow_up = None;
+            } else if key.code == KeyCode::Char('c')
+                && key.modifiers.contains(KeyModifiers::CONTROL)
+            {
+                return KeyResult::Action(Action::Quit);
+            } else if let Some(prompt) = field.handle_key(key)
+                && let Some(id) = self.views.focused_id()
+            {
+                self.views.follow_up = None;
+                self.outbox.push(Outbox::Command(Command::FollowUpSubagent {
+                    id,
+                    prompt,
+                    interrupt: false,
+                }));
+            }
+            return KeyResult::Handled;
+        }
         match key.code {
+            KeyCode::Enter if key.modifiers.is_empty() => {
+                self.views.follow_up = Some(AnswerInput::new());
+                return KeyResult::Handled;
+            }
             KeyCode::Esc => return self.handle_esc(pending),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 return KeyResult::Action(Action::Quit);

@@ -1,6 +1,6 @@
 ({
   description:
-    "Delegate a self-contained task to a subagent with its own context window. The subagent cannot see this conversation, so `prompt` must stand alone, and only its final answer comes back, so ask for a concise result. Subagents run concurrently with you, cannot ask the user anything, and cannot spawn their own subagents. Roles:",
+    "Delegate with description and a self-contained prompt. A subagent has its own conversation and returns its final answer. It cannot ask the user questions or delegate further. Use name and prompt to continue the same conversation after current work finishes. Add interrupt=true to cancel current and queued work first, or use only name and interrupt=true to stop. Look up names with task_output. Roles:",
   parameters: {
     properties: {
       background: {
@@ -11,10 +11,24 @@
         description: "Short label for this subagent, shown to the user. Not a prompt.",
         type: "string",
       },
+      name: {
+        description: "Existing subagent, e.g. explore#1. Omit for a new task.",
+        type: "string",
+      },
+      interrupt: {
+        description: "Stop this agent's work immediately. Include a prompt to redirect it.",
+        type: "boolean",
+      },
       model: {
         description:
-          "Model for the subagent, e.g. `deepseek/deepseek-v4-flash`. Defaults to your model; see `list_models` for what is available.",
+          "Choose a model from list_models. Defaults to your model on spawn and the current subagent model on follow-up.",
         type: "string",
+      },
+      reasoning_effort: {
+        description:
+          "Inherits your effort on spawn and the subagent's effort on follow-up. Use default for the provider default.",
+        type: "string",
+        enum: ["default", "on", "none", "minimal", "low", "medium", "high", "xhigh", "max"],
       },
       prompt: {
         description:
@@ -27,10 +41,10 @@
         type: "string",
       },
     },
-    required: ["description", "prompt"],
     type: "object",
   },
-  operations: ["agent.spawn"],
+  operations: ["agent.spawn", "agent.control"],
+  gates: ["agent.spawn", "agent.control"],
   service: "agents",
   driver_only: true,
   configure(roles) {
@@ -50,6 +64,8 @@
     };
   },
   preview(a) {
+    if (trim(a.name))
+      return label(a.interrupt ? (trim(a.prompt) ? "Redirect" : "Stop") : "Follow up", a.name);
     return {
       summary:
         typeof a.description === "string"
@@ -58,34 +74,63 @@
     };
   },
   execute(a, ctx, { request, required }) {
-    const label = required("description"),
-      prompt = required("prompt");
-    const role = typeof a.role === "string" ? a.role : ctx.roles[0]?.name;
-    check(role, "task: no roles are available");
-    const selected = ctx.roles.find((r) => r.name === role);
-    const names = (roles) => roles.map((r) => r.name).join(", ");
-    check(selected, "task: unknown role '" + role + "'; available: " + names(ctx.roles));
-    check(
-      ctx.mode !== "plan" || selected.read_only,
-      "task: role '" +
-        role +
-        "' writes; plan mode allows only " +
-        (names(ctx.roles.filter((r) => r.read_only)) || "no roles; use your own tools"),
-    );
-    const r = request("agent.spawn", {
-      label,
-      prompt,
-      role,
-      model: trim(a.model),
-      background: a.background === true,
-    });
+    let r;
+    const model = trim(a.model);
+    const reasoning_effort = a.reasoning_effort;
+    if (reasoning_effort !== undefined)
+      check(trim(reasoning_effort), "task: invalid reasoning_effort");
+    if (a.name !== undefined) {
+      const name = trim(required("name"));
+      check(name, "task: expected a subagent name");
+      check(a.role === undefined, "task: a follow-up keeps the original role");
+      const interrupt = a.interrupt === true;
+      const prompt = interrupt && a.prompt === undefined ? undefined : trim(required("prompt"));
+      check(prompt || (interrupt && a.prompt === undefined), "task: expected a non-empty prompt");
+      check(prompt || (!model && !reasoning_effort), "task: model options require a prompt");
+      r = request("agent.control", {
+        name,
+        prompt,
+        interrupt,
+        model,
+        reasoning_effort,
+        background: a.background === true,
+      });
+      if (r.stopping) return ["[Stopping " + r.name + "]"];
+    } else {
+      check(!a.interrupt, "task: interrupt requires a name");
+      const label = trim(required("description"));
+      const prompt = trim(required("prompt"));
+      check(label && prompt, "task: expected a non-empty description and prompt");
+      const role = typeof a.role === "string" ? a.role : ctx.roles[0]?.name;
+      check(role, "task: no roles are available");
+      const selected = ctx.roles.find((r) => r.name === role);
+      const names = (roles) => roles.map((r) => r.name).join(", ");
+      check(selected, "task: unknown role '" + role + "'; available: " + names(ctx.roles));
+      check(
+        ctx.mode !== "plan" || selected.read_only,
+        "task: role '" +
+          role +
+          "' writes; plan mode allows only " +
+          (names(ctx.roles.filter((r) => r.read_only)) || "no roles; use your own tools"),
+      );
+      r = request("agent.spawn", {
+        label,
+        prompt,
+        role,
+        model,
+        reasoning_effort,
+        background: a.background === true,
+      });
+    }
     if (r.background)
       return [
         "[" +
           r.name +
           (r.detached
             ? " is still running: the user wrote to you, so it moved to the background."
-            : " started in the background.") +
+            : a.name
+              ? " follow-up accepted in the background."
+              : " started in the background.") +
           " You will be told when it finishes, with its report.]",
       ];
     return [

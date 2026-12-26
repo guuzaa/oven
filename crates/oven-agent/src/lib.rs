@@ -28,7 +28,8 @@ pub use core::prompt_template::{
 };
 pub use core::selection::{ModeSpec, ModelSelection, Selection};
 pub use core::subagent::{
-    NOTICE_MARK, NodeHandle, NodeOutcome, NodeReport, RoleSpec, SpawnRequest, SubagentSpawner,
+    FollowUp, NOTICE_MARK, NodeHandle, NodeOutcome, NodeReport, RoleSpec, SpawnRequest,
+    SubagentSpawner,
 };
 pub use core::tool::Tool;
 pub use core::turn::{

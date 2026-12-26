@@ -6,31 +6,31 @@
 //! are doing — published state mirrors it, `/agents` reads it, and
 //! `task_output` reads it — so the three can never disagree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Instant;
 
 use async_trait::async_trait;
 use oven_agent::{
-    Agent, CancellationToken, NodeHandle, NodeOutcome, NodeReport, RoleSpec, RouterHandle,
-    RunPolicy, SpawnRequest, SubagentSpawner, Tool, TurnContext,
+    Agent, CancellationToken, FollowUp, NodeHandle, NodeOutcome, NodeReport, RoleSpec,
+    RouterHandle, RunPolicy, SpawnRequest, SubagentSpawner, Tool, TurnContext,
 };
 use oven_host::{as_ms, now_ms};
 use oven_llm::{ModelId, Usage};
 use oven_proto::{
-    AGENT_TARGET, AgentError, AgentEvent, AgentId, EventSink, NodeInfo, NodeStatus, ToolEvent,
-    TurnEvent, TurnId,
+    AGENT_TARGET, AgentError, AgentEvent, AgentId, AgentMode, EventSink, NodeExchange, NodeInfo,
+    NodeStatus, ToolCallId, ToolEvent, TurnEvent, TurnId,
 };
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
-use crate::capabilities::report::render_notice;
+use crate::capabilities::report::{MAX_REPORT_BYTES, clamp, render_notice};
 use crate::core::event::{BusSink, EventBus};
 use crate::runtime::scheduler::Scheduler;
-use tokio::task::JoinHandle;
 
 /// Finished subagents kept for `/agents` and `task_output` before the oldest
 /// are dropped. Running ones are never pruned.
 const MAX_FINISHED: usize = 8;
+const MAX_EXCHANGES: usize = 8;
 
 /// A role a subagent can run as: the tools it may use and what it is told.
 pub(crate) struct Role {
@@ -138,24 +138,21 @@ impl Subagents {
     /// Cancels one subagent, reporting whether there was one to cancel so a
     /// command can say so instead of silently doing nothing.
     pub(crate) fn cancel(&self, id: AgentId) -> bool {
-        let cancel = self
-            .lock()
+        let mut registry = self.lock();
+        let Some(entry) = registry
             .entries
-            .iter()
-            .find(|entry| entry.info.id == id)
-            .map(|entry| entry.cancel.clone());
-        match cancel {
-            Some(cancel) => {
-                cancel.cancel();
-                true
-            }
-            None => false,
-        }
+            .iter_mut()
+            .find(|e| e.info.id == id && e.info.status.is_active())
+        else {
+            return false;
+        };
+        entry.stop();
+        true
     }
 
     pub(crate) fn cancel_all(&self) {
-        for token in self.cancel_tokens() {
-            token.cancel();
+        for entry in &mut self.lock().entries {
+            entry.stop();
         }
     }
 
@@ -172,8 +169,8 @@ impl Subagents {
     pub(crate) fn clear(&self) {
         {
             let mut registry = self.lock();
-            for entry in &registry.entries {
-                entry.cancel.cancel();
+            for entry in &mut registry.entries {
+                entry.stop();
             }
             registry.entries.clear();
             registry.revision += 1;
@@ -211,14 +208,6 @@ impl Subagents {
         })
     }
 
-    fn cancel_tokens(&self) -> Vec<CancellationToken> {
-        self.lock()
-            .entries
-            .iter()
-            .map(|entry| entry.cancel.clone())
-            .collect()
-    }
-
     fn update(&self, id: AgentId, f: impl FnOnce(&mut Entry)) {
         let mut registry = self.lock();
         if let Some(entry) = registry.entries.iter_mut().find(|e| e.info.id == id) {
@@ -229,37 +218,44 @@ impl Subagents {
         }
     }
 
-    /// Records the terminal state and prunes the oldest finished subagents.
-    fn finish(&self, id: AgentId, status: NodeStatus, report: String, usage: Usage) {
-        let cancelled = status == NodeStatus::Cancelled;
-        let notice = {
-            let mut registry = self.lock();
-            let Some(entry) = registry.entries.iter_mut().find(|e| e.info.id == id) else {
-                return;
-            };
-            entry.info.status = status;
-            entry.info.usage = usage;
-            entry.info.finished_at = Some(now_ms());
-            // A foreground subagent is being awaited by the `task` call that
-            // spawned it, whose result says all of this already. The notice is
-            // rendered once the lock is released: the state mirror reads the
-            // registry too.
-            let notice = entry
-                .info
-                .background
-                .then(|| (entry.info.clone(), report.clone()));
-            entry.report = Some(report);
-            registry.revision += 1;
-            registry.prune();
-            notice
-        };
-        if let Some((info, report)) = notice {
-            // A subagent that was stopped, by the user or with the turn
-            // that spawned it, has nothing the agent should get up for.
-            self.inbox
-                .push_notice(render_notice(&info, &report, now_ms()), !cancelled);
+    // Publish the result and transfer ownership of the conversation under the
+    // same lock. A follow-up racing completion either queues or takes the idle agent.
+    fn settle(
+        &self,
+        id: AgentId,
+        status: NodeStatus,
+        report: String,
+        usage: Usage,
+        agent: Option<Box<Agent>>,
+    ) -> Option<(Box<Agent>, ChildTurn)> {
+        let mut registry = self.lock();
+        let entry = registry.entries.iter_mut().find(|e| e.info.id == id)?;
+        entry.info.status = status.clone();
+        entry.info.usage = usage;
+        entry.info.finished_at = Some(now_ms());
+        if let Some(exchange) = Arc::make_mut(&mut entry.info.dialog).exchanges.last_mut() {
+            exchange.status = status.clone();
+            exchange.answer = clamp(&report, MAX_REPORT_BYTES).into();
         }
+        if entry.info.background && !(status == NodeStatus::Cancelled && !entry.queue.is_empty()) {
+            self.inbox.push_notice(
+                render_notice(&entry.info, &report, now_ms()),
+                status != NodeStatus::Cancelled,
+            );
+        }
+        entry.report = Some(report);
+        entry.idle = agent;
+        let next = entry.queue.pop_front().map(|turn| entry.begin(turn));
+        registry.revision += 1;
+        registry.prune();
+        drop(registry);
         self.notify();
+        next
+    }
+
+    #[cfg(test)]
+    fn finish(&self, id: AgentId, status: NodeStatus, report: String, usage: Usage) {
+        self.settle(id, status, report, usage, None);
     }
 
     /// The model a subagent runs on, qualified and checked against the same
@@ -287,23 +283,95 @@ impl Subagents {
         self.registry.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A token for one subagent: cancelled when it is stopped by name, when
-    /// the turn that spawned it is cancelled, or when the app shuts down.
-    fn scoped_token(&self, parent: &CancellationToken) -> (CancellationToken, JoinHandle<()>) {
-        let token = CancellationToken::new();
-        let linked = token.clone();
-        let root = self.root.clone();
-        let parent = parent.clone();
-        let link = tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                () = root.cancelled() => {}
-                () = parent.cancelled() => {}
-            }
-            linked.cancel();
-        });
-        (token, link)
+    fn owner(&self) -> Result<Arc<Self>, AgentError> {
+        self.me
+            .upgrade()
+            .ok_or_else(|| AgentError::from("subagents are shutting down"))
     }
+
+    pub(crate) fn ask(
+        &self,
+        id: AgentId,
+        prompt: String,
+        interrupt: bool,
+        cx: &TurnContext,
+    ) -> Result<(), AgentError> {
+        let request = FollowUp {
+            prompt,
+            interrupt,
+            ..Default::default()
+        };
+        self.enqueue(Target::User(id), request, cx).map(drop)
+    }
+
+    fn enqueue(
+        &self,
+        target: Target<'_>,
+        mut request: FollowUp,
+        cx: &TurnContext,
+    ) -> Result<NodeHandle, AgentError> {
+        if request.prompt.trim().is_empty() {
+            return Err(AgentError::from("empty subagent follow-up"));
+        }
+        let owner = self.owner()?;
+        if let Some(model) = &request.model {
+            request.model = Some(self.resolve_model(model)?);
+        }
+        let mut registry = self.lock();
+        if self.root.is_cancelled() || cx.cancellation.is_cancelled() {
+            return Err(AgentError::cancelled());
+        }
+        let index = match target {
+            Target::Driver(name) => registry.resolve(name).map_err(AgentError::from)?,
+            Target::User(id) => registry
+                .entries
+                .iter()
+                .position(|e| e.info.id == id)
+                .ok_or_else(|| AgentError::from("subagent no longer available"))?,
+        };
+        let entry = &mut registry.entries[index];
+        let read_only = self
+            .roles
+            .iter()
+            .any(|role| role.name() == entry.info.role && role.spec.read_only);
+        if cx.mode() == AgentMode::Plan && !read_only {
+            return Err(AgentError::from("role not allowed in plan mode"));
+        }
+        let id = entry.info.id;
+        let (done, outcome) = oneshot::channel();
+        let handle = NodeHandle::new(id, entry.info.name.clone(), outcome);
+        if request.interrupt {
+            entry.stop();
+        }
+        let turn = ChildTurn {
+            id: handle.turn_id,
+            request,
+            from_user: matches!(target, Target::User(_)),
+            session_id: cx.session_id.clone(),
+            call_id: cx.call_id,
+            cancel: cx.cancellation.child_token(),
+            done,
+        };
+        let start = if entry.info.status.is_active() {
+            entry.queue.push_back(turn);
+            Arc::make_mut(&mut entry.info.dialog).queued = entry.queue.len();
+            None
+        } else {
+            Some(entry.begin(turn))
+        };
+        registry.revision += 1;
+        drop(registry);
+        if let Some((agent, turn)) = start {
+            tokio::spawn(run_subagent(owner, agent, turn));
+        }
+        self.notify();
+        Ok(handle)
+    }
+}
+
+enum Target<'a> {
+    Driver(&'a str),
+    User(AgentId),
 }
 
 #[async_trait]
@@ -314,108 +382,118 @@ impl SubagentSpawner for Subagents {
             .iter()
             .find(|role| role.name() == request.role)
             .ok_or_else(|| AgentError::from(format!("unknown role '{}'", request.role)))?;
-        // Nothing is registered or started until the task that will own the
-        // subagent exists, so a spawn during shutdown leaves no orphan behind.
-        let owner = self
-            .me
-            .upgrade()
-            .ok_or_else(|| AgentError::from("subagents are shutting down"))?;
-        let (cancel, link) = self.scoped_token(&request.cancellation);
+        let owner = self.owner()?;
         let model = self.resolve_model(&request.model)?;
-        let id = AgentId::next();
-        let turn_id = TurnId::next();
-        let name = {
-            let mut registry = self.lock();
-            let name = registry.next_name(&request.role);
-            registry.entries.push(Entry {
-                info: NodeInfo {
-                    id,
-                    name: name.clone(),
-                    role: request.role.clone(),
-                    label: request.label.clone(),
-                    background: request.background,
-                    parent: self.parent,
-                    status: NodeStatus::Pending,
-                    usage: Usage::default(),
-                    tool_calls: 0,
-                    steps: 0,
-                    started_at: now_ms(),
-                    finished_at: None,
-                },
-                cancel: cancel.clone(),
-                report: None,
-            });
-            name
-        };
-        self.notify();
-        self.events.emit_agent(
-            id,
-            turn_id,
-            AgentEvent::Turn(TurnEvent::Context {
-                session_id: request.session_id.clone(),
-                model: model.to_string(),
-                parent: request.call_id.map(|call| (self.parent, call)),
-            }),
-        );
-        // The task is the subagent's first user message, and the only one the
-        // frontend cannot read from the agent: the loop is handed the prompt,
-        // it never reports it. Raising it here puts it ahead of everything
-        // the subagent says, so its transcript opens with the question.
-        self.events.emit_agent(
-            id,
-            turn_id,
-            AgentEvent::Turn(TurnEvent::Prompt {
-                text: request.prompt.clone(),
-            }),
-        );
-
         let mut agent = Agent::with_router(self.router.clone(), role.tools.clone())
-            .with_id(id)
             .with_discovery(role.discovery)
             .with_group_scope(role.group_scope.clone())
             .with_workspace(role.workspace.clone())
             .with_system(role.system.clone())
             .with_model(model);
         agent.set_reasoning_effort(request.reasoning_effort);
-        let ctx = TurnContext::new(turn_id, cancel, agent.selection())
-            .with_policy(RunPolicy::default().with_max_iters(self.max_iters));
-
+        let id = agent.id();
+        let mut registry = self.lock();
+        if self.root.is_cancelled() || request.cancellation.is_cancelled() {
+            return Err(AgentError::cancelled());
+        }
+        let name = registry.next_name(&request.role);
         let (done, outcome) = oneshot::channel();
-        tokio::spawn(run_subagent(
-            owner,
-            Child {
-                id,
-                name: name.clone(),
-                agent,
-                ctx,
+        let handle = NodeHandle::new(id, name.clone(), outcome);
+        let turn = ChildTurn {
+            id: handle.turn_id,
+            request: FollowUp {
                 prompt: request.prompt,
-                link,
+                background: request.background,
+                ..Default::default()
             },
+            from_user: false,
+            session_id: request.session_id,
+            call_id: request.call_id,
+            cancel: request.cancellation.child_token(),
             done,
-        ));
-        Ok(NodeHandle::new(id, name, outcome))
+        };
+        let mut entry = Entry {
+            info: NodeInfo {
+                dialog: Default::default(),
+                id,
+                name,
+                role: request.role,
+                label: request.label,
+                background: request.background,
+                parent: self.parent,
+                status: NodeStatus::Pending,
+                usage: Usage::default(),
+                tool_calls: 0,
+                steps: 0,
+                started_at: now_ms(),
+                finished_at: None,
+            },
+            turn_id: turn.id,
+            cancel: turn.cancel.clone(),
+            report: None,
+            idle: Some(Box::new(agent)),
+            queue: VecDeque::new(),
+        };
+        let (agent, turn) = entry.begin(turn);
+        registry.entries.push(entry);
+        drop(registry);
+        self.notify();
+        tokio::spawn(run_subagent(owner, agent, turn));
+        Ok(handle)
+    }
+
+    fn interrupt(&self, name: &str) -> Result<String, AgentError> {
+        let mut registry = self.lock();
+        let index = registry.resolve(name).map_err(AgentError::from)?;
+        let entry = &mut registry.entries[index];
+        if !entry.info.status.is_active() {
+            return Err(AgentError::from(format!(
+                "{} is already {}",
+                entry.info.name,
+                entry.info.status.label()
+            )));
+        }
+        entry.stop();
+        Ok(entry.info.name.clone())
+    }
+
+    fn follow_up(
+        &self,
+        name: &str,
+        request: FollowUp,
+        cx: &TurnContext,
+    ) -> Result<NodeHandle, AgentError> {
+        self.enqueue(Target::Driver(name), request, cx)
     }
 
     fn detach(&self, id: AgentId) -> bool {
-        // `finish` reads `background` under the same lock, so a subagent
-        // either reports to its caller or through the inbox, never both.
-        let detached = {
-            let mut registry = self.lock();
-            let entry = registry
-                .entries
-                .iter_mut()
-                .find(|entry| entry.info.id == id && entry.info.status.is_active());
-            let name = entry.map(|entry| {
-                entry.info.background = true;
-                entry.info.name.clone()
-            });
-            registry.revision += u64::from(name.is_some());
-            name
-        };
-        let Some(name) = detached else {
+        let turn = self
+            .lock()
+            .entries
+            .iter()
+            .find(|e| e.info.id == id)
+            .map(|e| e.turn_id);
+        turn.is_some_and(|turn| self.detach_turn(id, turn))
+    }
+
+    fn detach_turn(&self, id: AgentId, turn: TurnId) -> bool {
+        let mut registry = self.lock();
+        let Some(entry) = registry
+            .entries
+            .iter_mut()
+            .find(|e| e.info.id == id && e.info.status.is_active())
+        else {
             return false;
         };
-        tracing::info!(target: AGENT_TARGET, subagent = %name, "subagent moved to the background");
+        if entry.turn_id == turn {
+            entry.info.background = true;
+        } else if let Some(next) = entry.queue.iter_mut().find(|t| t.id == turn) {
+            next.request.background = true;
+        } else {
+            return false;
+        }
+        registry.revision += 1;
+        drop(registry);
         self.notify();
         true
     }
@@ -480,7 +558,14 @@ impl Registry {
 
     fn remove(&mut self, id: AgentId) -> bool {
         let before = self.entries.len();
-        self.entries.retain(|entry| entry.info.id != id);
+        self.entries.retain_mut(|entry| {
+            if entry.info.id == id {
+                entry.stop();
+                false
+            } else {
+                true
+            }
+        });
         let removed = self.entries.len() != before;
         self.revision += u64::from(removed);
         removed
@@ -497,7 +582,10 @@ impl Registry {
             let Some(index) = self
                 .entries
                 .iter()
-                .position(|entry| !entry.info.status.is_active())
+                .enumerate()
+                .filter(|(_, entry)| !entry.info.status.is_active())
+                .min_by_key(|(_, entry)| entry.info.finished_at)
+                .map(|(index, _)| index)
             else {
                 break;
             };
@@ -509,79 +597,155 @@ impl Registry {
 struct Entry {
     info: NodeInfo,
     cancel: CancellationToken,
+    turn_id: TurnId,
     report: Option<String>,
+    idle: Option<Box<Agent>>,
+    queue: VecDeque<ChildTurn>,
 }
 
-struct Child {
-    id: AgentId,
-    name: String,
-    agent: Agent,
-    ctx: TurnContext,
-    prompt: String,
-    link: JoinHandle<()>,
+struct ChildTurn {
+    id: TurnId,
+    request: FollowUp,
+    from_user: bool,
+    session_id: Option<String>,
+    call_id: Option<ToolCallId>,
+    cancel: CancellationToken,
+    done: oneshot::Sender<NodeOutcome>,
 }
 
-async fn run_subagent(owner: Arc<Subagents>, mut child: Child, done: oneshot::Sender<NodeOutcome>) {
-    let turn_id = child.ctx.turn_id;
-    // Waiting for a slot is cancellable too: a subagent stopped while it is
-    // still queued must stop rather than hold its place in line forever.
-    let permit = tokio::select! {
-        biased;
-        () = child.ctx.cancellation.cancelled() => None,
-        permit = owner.slots.acquire() => permit.ok(),
-    };
-    let (result, duration_ms) = match permit {
-        None => (Err(AgentError::cancelled()), 0),
-        Some(_permit) => {
-            owner.update(child.id, |entry| {
-                entry.info.status = NodeStatus::Running { turn_id };
+impl Entry {
+    fn stop(&mut self) {
+        self.cancel.cancel();
+        for turn in self.queue.drain(..) {
+            let _ = turn.done.send(NodeOutcome {
+                status: NodeStatus::Cancelled,
+                report: String::new(),
+                tool_calls: 0,
+                steps: 0,
+                usage: Usage::default(),
+                duration_ms: 0,
             });
-            let mut sink = CountingSink::new(
-                BusSink::new(owner.events.clone(), child.id, turn_id),
-                Arc::clone(&owner),
-                child.id,
-            );
-            let started = Instant::now();
-            let result = child.agent.run(child.prompt, &child.ctx, &mut sink).await;
-            (result, as_ms(started.elapsed()))
         }
-    };
-    let usage = child.agent.last_turn_usage();
-    let (status, report) = match result {
-        Ok(output) => (NodeStatus::Completed, output.text()),
-        Err(error) if error.is_cancelled() => (NodeStatus::Cancelled, String::new()),
-        Err(error) => (
-            NodeStatus::Failed {
-                error: error.message.clone(),
-            },
-            String::new(),
-        ),
-    };
-    let (tool_calls, steps) = owner
-        .lock()
-        .entries
-        .iter()
-        .find(|entry| entry.info.id == child.id)
-        .map_or((0, 0), |entry| (entry.info.tool_calls, entry.info.steps));
-    tracing::info!(
-        target: AGENT_TARGET,
-        subagent = %child.name,
-        status = status.label(),
-        duration_ms,
-        tool_calls,
-        steps,
-        "subagent finished"
-    );
-    owner.finish(child.id, status.clone(), report.clone(), usage);
-    child.link.abort();
-    let _ = done.send(NodeOutcome {
-        status,
-        report,
-        tool_calls,
-        steps,
-        usage,
-        duration_ms,
-    });
+        Arc::make_mut(&mut self.info.dialog).queued = 0;
+    }
+
+    fn begin(&mut self, mut turn: ChildTurn) -> (Box<Agent>, ChildTurn) {
+        let mut agent = self
+            .idle
+            .take()
+            .expect("only an idle agent can start a turn");
+        if let Some(model) = turn.request.model.take() {
+            agent.set_model(model);
+        }
+        if let Some(effort) = turn.request.reasoning_effort {
+            agent.set_reasoning_effort(Some(effort));
+        }
+        self.turn_id = turn.id;
+        self.cancel = turn.cancel.clone();
+        self.report = None;
+        let info = &mut self.info;
+        info.background = turn.request.background;
+        info.status = NodeStatus::Pending;
+        info.started_at = now_ms();
+        info.finished_at = None;
+        info.usage = Usage::default();
+        info.tool_calls = 0;
+        info.steps = 0;
+        let dialog = Arc::make_mut(&mut info.dialog);
+        dialog.queued = self.queue.len();
+        dialog.model = agent.model().to_string();
+        dialog.reasoning_effort = agent.selection().model().1;
+        if dialog.exchanges.len() >= MAX_EXCHANGES {
+            dialog.exchanges.remove(0);
+        }
+        dialog.exchanges.push(NodeExchange {
+            prompt: clamp(&turn.request.prompt, MAX_REPORT_BYTES).into(),
+            from_user: turn.from_user,
+            answer: Arc::default(),
+            status: NodeStatus::Pending,
+        });
+        (agent, turn)
+    }
+}
+
+async fn run_subagent(owner: Arc<Subagents>, mut agent: Box<Agent>, mut turn: ChildTurn) {
+    let id = agent.id();
+    loop {
+        let turn_id = turn.id;
+        owner.events.emit_agent(
+            id,
+            turn_id,
+            AgentEvent::Turn(TurnEvent::Context {
+                session_id: turn.session_id,
+                model: agent.model().to_string(),
+                parent: turn.call_id.map(|call| (owner.parent, call)),
+            }),
+        );
+        let prompt = turn.request.prompt;
+        owner.events.emit_agent(
+            id,
+            turn_id,
+            AgentEvent::Turn(TurnEvent::Prompt {
+                text: prompt.clone(),
+            }),
+        );
+        let ctx = TurnContext::new(turn_id, turn.cancel, agent.selection())
+            .with_policy(RunPolicy::default().with_max_iters(owner.max_iters));
+        let permit = tokio::select! {
+            biased;
+            () = ctx.cancellation.cancelled() => None,
+            permit = owner.slots.acquire() => permit.ok(),
+        };
+        let mut sink = CountingSink::new(
+            BusSink::new(owner.events.clone(), id, turn_id),
+            Arc::clone(&owner),
+            id,
+        );
+        let started = Instant::now();
+        let (result, usage) = if let Some(_permit) = permit {
+            owner.update(id, |entry| {
+                entry.info.status = NodeStatus::Running { turn_id };
+                if let Some(exchange) = Arc::make_mut(&mut entry.info.dialog).exchanges.last_mut() {
+                    exchange.status = entry.info.status.clone();
+                }
+            });
+            let result = agent.run(prompt, &ctx, &mut sink).await;
+            (result, agent.last_turn_usage())
+        } else {
+            sink.emit(AgentEvent::Turn(TurnEvent::Started));
+            sink.emit(AgentEvent::Turn(TurnEvent::Cancelled { duration_ms: 0 }));
+            (Err(AgentError::cancelled()), Usage::default())
+        };
+        let duration_ms = as_ms(started.elapsed());
+        let (status, report) = match result {
+            Ok(output) => (NodeStatus::Completed, output.text()),
+            Err(error) if error.is_cancelled() => (NodeStatus::Cancelled, String::new()),
+            Err(error) => (
+                NodeStatus::Failed {
+                    error: error.message,
+                },
+                String::new(),
+            ),
+        };
+        let (tool_calls, steps) = owner
+            .lock()
+            .entries
+            .iter()
+            .find(|entry| entry.info.id == id)
+            .map_or((0, 0), |entry| (entry.info.tool_calls, entry.info.steps));
+        tracing::info!(target: AGENT_TARGET, subagent = ?id, ?turn_id, status = status.label(), duration_ms, tool_calls, steps, "subagent finished");
+        let next = owner.settle(id, status.clone(), report.clone(), usage, Some(agent));
+        let _ = turn.done.send(NodeOutcome {
+            status,
+            report,
+            tool_calls,
+            steps,
+            usage,
+            duration_ms,
+        });
+        let Some(next) = next else { break };
+        (agent, turn) = next;
+    }
 }
 
 /// Counts what a subagent is doing as its events stream past, so the registry
@@ -715,6 +879,7 @@ mod tests {
         let id = AgentId::next();
         subagents.lock().entries.push(Entry {
             info: NodeInfo {
+                dialog: Default::default(),
                 id,
                 name: "explore#1".into(),
                 role: "explore".into(),
@@ -729,6 +894,9 @@ mod tests {
                 finished_at: Some(1_000),
             },
             cancel: CancellationToken::new(),
+            turn_id: TurnId::next(),
+            idle: None,
+            queue: VecDeque::new(),
             report: None,
         });
         id
@@ -908,6 +1076,7 @@ mod tests {
         let id = AgentId::next();
         subagents.lock().entries.push(Entry {
             info: NodeInfo {
+                dialog: Default::default(),
                 id,
                 name: "explore#1".into(),
                 role: "explore".into(),
@@ -922,6 +1091,9 @@ mod tests {
                 finished_at: None,
             },
             cancel: CancellationToken::new(),
+            turn_id: TurnId::next(),
+            idle: None,
+            queue: VecDeque::new(),
             report: None,
         });
         let mut sink = CountingSink::new(

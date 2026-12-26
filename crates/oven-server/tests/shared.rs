@@ -190,6 +190,24 @@ fn start_provider() -> (std::thread::JoinHandle<()>, mpsc::UnboundedReceiver<Gat
     (std::thread::spawn(move || provider(listener, tx)), rx)
 }
 
+async fn observer_handoff(root: &std::path::Path, id: &str, a: &oven_app::App) {
+    // A hidden desktop tab keeps live conversations without blocking a writer.
+    a.set_observing(true).await.unwrap();
+    a.watch_state()
+        .wait_for(|s| s.levels.session.read_only)
+        .await
+        .unwrap();
+    let writer = oven_client::open(root, Some(id), false).await.unwrap();
+    assert!(!writer.is_read_only());
+    a.set_observing(false).await.unwrap();
+    assert!(a.apply(Command::Rewind).await.is_err());
+    writer.shutdown().await;
+    a.watch_state()
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+}
+
 async fn run() {
     let root = std::env::current_dir().unwrap();
     let (fixture, mut gates) = start_provider();
@@ -222,6 +240,7 @@ async fn run() {
     let id = a.session_id().unwrap();
     legacy_read_only_client(&root, &id).await;
     let mut events = a.subscribe();
+    observer_handoff(&root, &id, &a).await;
     a.submit(Input::Chat("ask".into())).await.unwrap();
     let request = loop {
         let ev = events.recv().await.unwrap();

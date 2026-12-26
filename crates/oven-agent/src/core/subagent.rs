@@ -12,7 +12,8 @@ use oven_llm::{ContentBlock, Message, ModelId, ReasoningEffort, Role, Usage};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use oven_proto::{AgentError, AgentId, NodeInfo, NodeStatus, progress};
+use crate::TurnContext;
+use oven_proto::{AgentError, AgentId, NodeInfo, NodeStatus, TurnId, progress};
 
 /// Marks a completion notice in the history, so a frontend can tell it from
 /// something the user typed once a session is reloaded. It is the only
@@ -99,13 +100,19 @@ impl NodeOutcome {
 /// from it through the inbox.
 pub struct NodeHandle {
     pub id: AgentId,
+    pub turn_id: TurnId,
     pub name: String,
     outcome: oneshot::Receiver<NodeOutcome>,
 }
 
 impl NodeHandle {
     pub fn new(id: AgentId, name: String, outcome: oneshot::Receiver<NodeOutcome>) -> Self {
-        Self { id, name, outcome }
+        Self {
+            id,
+            turn_id: TurnId::next(),
+            name,
+            outcome,
+        }
     }
 
     /// Waits for the subagent's turn to end. Returns `cancelled` when the
@@ -116,10 +123,39 @@ impl NodeHandle {
     }
 }
 
+#[derive(Default)]
+pub struct FollowUp {
+    pub prompt: String,
+    pub interrupt: bool,
+    pub background: bool,
+    pub model: Option<ModelId>,
+    pub reasoning_effort: Option<ReasoningEffort>,
+}
+
 /// Runs subagents and reports on the ones it has run.
 #[async_trait]
 pub trait SubagentSpawner: Send + Sync {
     async fn spawn(&self, request: SpawnRequest) -> Result<NodeHandle, AgentError>;
+
+    /// Stop the current work and any queued follow-ups, preserving the conversation.
+    fn interrupt(&self, _name: &str) -> Result<String, AgentError> {
+        Err(AgentError::from("subagent interruption is unavailable"))
+    }
+
+    /// Reuse the existing role, model and conversation for another turn.
+    fn follow_up(
+        &self,
+        _name: &str,
+        _request: FollowUp,
+        _cx: &TurnContext,
+    ) -> Result<NodeHandle, AgentError> {
+        Err(AgentError::from("subagent follow-up is unavailable"))
+    }
+
+    /// A late detach must never change the delivery of a subsequent turn.
+    fn detach_turn(&self, id: AgentId, _turn: TurnId) -> bool {
+        self.detach(id)
+    }
 
     /// Moves a subagent someone is waiting on to the background: when it
     /// finishes, it reports through the inbox instead of to its caller.

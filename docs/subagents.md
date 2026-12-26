@@ -1,10 +1,21 @@
 # Subagents and the Loop/Graph Engineering Seams
 
-An app used to maintain a single agent. It now maintains **one main agent (the driver) and any number of subagents**: the driver delegates a self-contained task through the `task` tool, the subagent runs its own turn in its own context, and only its final answer comes back.
+Each session has one driver. It can delegate independent work to subagents and continue a conversation with any retained subagent. Each subagent has a separate history and a fixed role.
 
-This change also serves a second purpose: it places the seams that **Loop engineering** (a replaceable, observable, budgeted loop) and **Graph engineering** (nodes/edges/joins/interrupts) will need next, in the right spots now. The two are sides of one coin — a subagent is the simplest form of "a node" — so they share one vocabulary.
+## Using subagents
 
-Terminology follows common usage: *loop engineering* treats the loop as a first-class engineering object (strategy, stop conditions, budget, per-iteration observability); *graph engineering* is the orchestration of nodes and edges (shared state, conditional routing, fan-out/fan-in, interrupts, checkpoints).
+| Action | Arguments for `task` |
+| --- | --- |
+| Start work and get a name immediately | `{"description":"Check tests","role":"explore","prompt":"Find the tests for session handoff.","background":true,"model":"ollama/qwen3.5:9b","reasoning_effort":"none"}` |
+| Ask another question in the same context | `{"name":"explore#1","prompt":"Which case covers two windows?"}` |
+| Interrupt and redirect | `{"name":"explore#1","interrupt":true,"prompt":"Focus on reconnects.","reasoning_effort":"high"}` |
+| Stop without sending a new prompt | `{"name":"explore#1","interrupt":true}` |
+
+Use the name returned by `task`. Call `task_output` to list names or give it a name to check the latest turn. By default the driver waits for the answer. A new subagent inherits the driver's model and reasoning effort. A follow-up inherits the subagent's settings. Pass either option to override it, or use `reasoning_effort: "default"` for the provider default. Available levels depend on the model.
+
+A busy subagent processes follow-ups in order. Interrupting cancels its current turn and discards all waiting prompts for that subagent, including user questions. The replacement starts when the previous turn exits.
+
+In the desktop workspace tree, expand a session and select a subagent to see recent exchanges, its model, effort, progress and queue length. Enter sends a question or queues it while busy. The redirect button interrupts and sends. Select the parent or press Esc to return to its draft. In the terminal, open the subagent with `/agents explore#1` and press Enter to write a question. Direct questions continue the subagent's history without submitting a driver turn or automatically sending the answer to the driver.
 
 ---
 
@@ -12,7 +23,7 @@ Terminology follows common usage: *loop engineering* treats the loop as a first-
 
 | Tradeoff | Choice | Why |
 |----------|--------|-----|
-| Persistence | **None** | The session keeps only the `task` call and its result. A subagent's internal conversation dies with the app, as in Claude Code. This skips the whole "tag `Record` with an agent + stable id + rebuild on resume" apparatus. |
+| Persistence | **Live session only** | The registry retains active subagents and the eight most recently finished conversations. A session loaded from disk starts with an empty registry. |
 | Result delivery | **Foreground waits until the user speaks + background is pushed** | `task` waits by default and returns the subagent's final answer as the tool result. If the user writes to the turn while it waits, the subagent moves to the background and `task` returns at once, so the turn can answer them. `background=true` returns the name immediately. When a background subagent ends, the driver is *told*, report included: the notice rides along with the tool results of whatever step is running, and if the driver is idle it starts a turn of its own for it (`subagents.wake_on_finish`). `task_output` remains the way to fetch a report on demand. |
 | TUI | **Bar + separate viewer** | Reuse the existing `Transcript` component (scrolling, selection, collapsing, streaming all come free) instead of indenting subagent blocks into the main transcript, which would disturb the row/burst model. |
 | Approval | **Restrict tools by role, no prompts** | A subagent's `TurnContext` carries none of the approval, loop-limit, or question channels, so it **cannot structurally** stop and wait for a human. What it may do is decided by its role. |
@@ -74,7 +85,7 @@ It became `replace_router`: swap the whole snapshot. A reader holding the old ro
 ### 4.1 Responsibility split
 
 ```text
-oven-agent: vocabulary       SpawnRequest / NodeHandle / NodeOutcome / NodeInfo /
+oven-agent: vocabulary       SpawnRequest / FollowUp / NodeHandle / NodeOutcome / NodeInfo /
                              NodeStatus / NodeReport / RoleSpec / SubagentSpawner
 oven-app:   machinery        Subagents (registry + semaphore + one tokio task per subagent)
 ```
@@ -103,14 +114,14 @@ sequenceDiagram
         C-->>T: NodeOutcome{status, report, usage}
         T-->>M: tool result "[explore#1 done · 3 steps, 6 tool calls · 8400 tokens · 12.3s]" + report
     else the user steers a chat into the turn first
-        T->>S: detach(id) → background = true
+        T->>S: detach_turn(id, turn_id) → background = true
         T-->>M: tool result "[explore#1 is still running: … moved to the background. …]"
         C-->>S: finish → TurnInbox notice (tally + report)
     end
     S->>RT: wake (registry changed)
 ```
 
-`detach` and `finish` both decide under the registry lock, so a subagent reports either to its `task` call or through the inbox, never both and never neither. When `detach` finds it already finished, `task` reads the outcome that is on its way.
+`detach_turn` and `settle` both decide under the registry lock, so a subagent reports either to its `task` call or through the inbox, never both and never neither. When `detach_turn` finds it already finished, `task` reads the outcome that is on its way.
 
 ### 4.3 Lifecycle
 
@@ -122,14 +133,14 @@ stateDiagram-v2
     Running --> Completed: turn ended normally
     Running --> Failed: provider / loop error
     Running --> Cancelled: token cancelled
-    Completed --> [*]
-    Failed --> [*]
-    Cancelled --> [*]
+    Completed --> Pending: follow-up
+    Failed --> Pending: retry
+    Cancelled --> Pending: redirect or follow-up
 ```
 
-After a terminal state only **metadata** survives (status, usage, tool-call count, report); the child `Agent` is dropped. The terminal state also stamps `finished_at`, so elapsed time freezes there (`NodeInfo::elapsed_ms`) instead of climbing forever on screen. The registry keeps the last `MAX_FINISHED = 8` finished records; older ones are evicted.
+When a turn ends, the registry records its result and `finished_at`. It either stores the idle agent or transfers it to the next queued turn under the same lock. Each turn gets a fresh `TurnId` and its own result channel. The `AgentId`, name, role and model history stay with the subagent. The concurrency permit is released between turns.
 
-This yields a free benefit: **"node revisit" happens naturally in a graph** — every visit is a fresh `AgentId` + `TurnId`, so no visit concept has to be invented.
+`NodeInfo.dialog` exposes the last eight exchanges with each prompt and answer capped at 16 KiB. Internal tool results stay in the agent's context. A hidden desktop tab with subagents observes the shared session in read-only mode until the tab is reactivated or evicted. A returning tab joins the back of the controller queue.
 
 ### 4.4 Roles and tool sets
 
@@ -169,15 +180,7 @@ The user-intent park points (approval / loop-limit / question) are no longer inl
 
 ### 4.6 Cancellation scope
 
-Each subagent gets one token, linked to two sources (a parked select task in `scoped_token`):
-
-```text
-child token ◄── app root token           (app exit = stop everything)
-            ◄── the token of its spawn turn (cancel the turn = stop its subagents)
-            ◄── /agents stop, or x in the viewer (stop by name)
-```
-
-So the only difference between a "foreground" and a "background" subagent is **whether the parent waits for it**, never whether it can outlive the parent. When a subagent ends, its link task is aborted, so links don't pile up with session length. A queued subagent also waits for its permit inside a `select!`, so a cancel releases it instantly instead of leaving it stuck in `queued`.
+Each turn gets a child token of its caller's cancellation token. Cancelling the caller also cancels work delegated by that turn, including work waiting on the semaphore. A direct user question is scoped to session shutdown. The supervisor stops all work on shutdown. Stopping an individual subagent cancels its active turn and resolves its queued calls as cancelled.
 
 ### 4.7 Addressing and results
 
@@ -222,11 +225,11 @@ This is a deliberate cost: no agent dimension on `Record`, no cross-process stab
 |------|---------|-------|
 | Subagent bar | The driver first (`◇ main`, or `◆ main` while its turn runs), then one row each `◆ explore#1 · running 12.0s · 3 tools · label`; active first, done newest-first, subagents capped at 3 rows, overflow as `+N`. The reversed row is the keyboard highlight and starts on the driver. It is the only accented row: a running row is otherwise unstyled, and ◆/◇ marks running or settled. A finished row is dim, a failed one red | While any subagent is still working. After one has been opened or highlighted, the bar stays so Esc can return to the driver, until an Esc that has nothing else to do, or the next message |
 | Main transcript | A `task` call is an ordinary tool row; its report is the collapsed body | Always |
-| Viewer | That subagent's full transcript, replacing the driver's; the composer line becomes a hint bar | `/agents <n>` / `/agents explore#2`, a click on a bar row, or ↑↓ then Enter while the composer is empty |
+| Viewer | That subagent's full transcript, replacing the driver's; the composer line shows shortcuts or a follow-up field | `/agents <n>` / `/agents explore#2`, a click on a bar row, or ↑↓ then Enter while the composer is empty |
 
 The viewer is **created on demand**, and it opens with the question: the runtime raises the task as the subagent's first user message (`TurnEvent::Prompt`) the moment it is spawned, so a subagent that is still queued, or that has not said anything yet, still opens with what it was asked, and its events stream in under it. So "open it the moment it's dispatched" works, without waiting for its first event.
 
-The viewer takes the keyboard when open: `↑↓` switches to the previous or next agent in the bar, including the driver. An arrow with a modifier (`Shift+↑`) scrolls the transcript one line. `PgUp` / `PgDn` and the mouse scroll the transcript, `x` stops that subagent, `Ctrl-C` exits as usual, and `Esc` jumps straight back to the driver. This `Esc` is the project's **only single-press one** (`EscAction::acts_immediately`): it loses nothing (the transcript is still there and reopens anytime), whereas an interface that ignored the first `Esc` would read as "stuck"; every other `Esc` still needs the second press to confirm. The hint bar states the exits: `↑↓ switch · esc back · pgup/pgdn scroll · x stop`.
+In the viewer, `Enter` opens a follow-up field. Press `Enter` again to send or `Esc` to discard the edit. Outside the field, `↑↓` switches agents, `Shift+↑↓`, `PgUp`, `PgDn` and the mouse scroll the transcript, `x` stops the subagent and `Esc` returns to the driver.
 
 TUI-side state keeps the frames ticking while work continues: `state.agents` is the count of still-working subagents, so subagent timers keep animating, while `state.busy` (the driver's own turn, i.e. `phase.is_active()`) stays false and the composer remains usable.
 
@@ -315,7 +318,7 @@ wake_on_finish = true  # a background subagent finishing starts a turn on an idl
 2. The driver's events carry the same `turn_id` as `phase.turn_id()`; subagent events carry their own `agent_id` / `turn_id`.
 3. Every turn, whoever's it is, emits exactly one `Started` and one `Completed | Cancelled | Failed`.
 4. Only the driver's events change app state (`Usage`, `TodosChanged`).
-5. While `Running` / `Cancelling`, the only immediately-effective commands are `Cancel`, `SetMode`, `/model`, `StopSubagent`, `StopSubagents`, the three reply commands, and `Shutdown`; the rest defer to `pending`.
+5. While `Running` / `Cancelling`, the only immediately-effective commands are `Cancel`, `SetMode`, `/model`, `FollowUpSubagent`, `StopSubagent`, `StopSubagents`, the three reply commands, and `Shutdown`; the rest defer to `pending`.
 6. A subagent's events must reach the frontend even while the runtime is idle.
 7. The calls of one step run in parallel unless `exclusive`; all `Started` fire first, `Finished` in true completion order, but each call's `tool_result` in history must be in the response's `tool_use` order.
 

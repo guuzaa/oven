@@ -41,6 +41,7 @@ fn usage(input: u32, output: u32) -> Usage {
 
 fn info(name: &str, status: NodeStatus) -> NodeInfo {
     NodeInfo {
+        dialog: Default::default(),
         id: AgentId::next(),
         name: name.to_string(),
         role: "explore".into(),
@@ -310,6 +311,25 @@ async fn a_blank_model_argument_falls_back_to_the_callers_model() {
         .await
         .unwrap();
     assert_eq!(spawner.seen.lock().unwrap()[0].model.as_str(), "default");
+}
+
+#[tokio::test]
+async fn invalid_subagent_commands_never_spawn() {
+    let spawner = MockSpawner::new(completed());
+    for args in [
+        json!({"description":"x","prompt":"go","reasoning_effort":"invalid"}),
+        json!({"description":"x","prompt":"go","interrupt":true}),
+        json!({"description":"x","prompt":"  "}),
+        json!({"name":"  ","prompt":"go"}),
+        json!({"name":"explore#1","interrupt":true,"prompt":"  "}),
+        json!({"name":"explore#1","interrupt":true,"model":"another"}),
+    ] {
+        tool(spawner.clone())
+            .run(&args, &test_context())
+            .await
+            .unwrap_err();
+    }
+    assert!(spawner.seen.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

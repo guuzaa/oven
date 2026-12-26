@@ -1,11 +1,11 @@
 //! A subagent as the frontend tracks it.
 //!
-//! The report a subagent produced stays with whoever spawned it until
-//! someone asks for it; what the frontend needs is the status metadata, cheap
-//! enough to mirror into published state on every change.
+//! Published snapshots share a bounded dialogue preview. The model history
+//! and any internal tool results remain with the running session.
 
-use oven_llm::Usage;
+use oven_llm::{ReasoningEffort, Usage};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::{AgentId, TurnId};
 
@@ -43,10 +43,30 @@ impl NodeStatus {
     }
 }
 
+/// Recent questions and final answers for clients that reconnect mid-session.
+/// Tool results and the full model history stay in the supervisor.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodeDialog {
+    pub model: String,
+    pub reasoning_effort: Option<ReasoningEffort>,
+    pub exchanges: Vec<NodeExchange>,
+    pub queued: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeExchange {
+    pub from_user: bool,
+    pub prompt: Arc<str>,
+    pub answer: Arc<str>,
+    pub status: NodeStatus,
+}
+
 /// A subagent as the frontend tracks it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeInfo {
     pub id: AgentId,
+    #[serde(default)]
+    pub dialog: Arc<NodeDialog>,
     /// Stable address of this subagent, e.g. `explore#2`. Unique per app run.
     pub name: String,
     pub role: String,
@@ -121,6 +141,7 @@ mod tests {
 
     fn info(status: NodeStatus, started_at: u64, finished_at: Option<u64>) -> NodeInfo {
         NodeInfo {
+            dialog: Default::default(),
             id: AgentId::next(),
             name: "explore#1".into(),
             role: "explore".into(),

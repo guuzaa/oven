@@ -112,6 +112,7 @@ mod tests {
         let started_at = oven_host::now_ms();
         let finished_at = (!status.is_active()).then_some(started_at + 32_400);
         NodeInfo {
+            dialog: Default::default(),
             id: AgentId::next(),
             name: "explore#1".into(),
             role: "explore".into(),

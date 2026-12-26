@@ -52,7 +52,7 @@ pub use state::{
     AppLevels, AppPhase, AppState, HistoryChangeReason, HistoryEntry, ModelChoice, ModelSettings,
     PluginInfo, PluginReview, ProviderSettings, ProviderView, SessionState, workflow_label,
 };
-pub use subagent::{NodeInfo, NodeStatus, progress};
+pub use subagent::{NodeDialog, NodeExchange, NodeInfo, NodeStatus, progress};
 pub use todo::{TodoItem, TodoList, TodoStatus};
 pub use view::ToolView;
 

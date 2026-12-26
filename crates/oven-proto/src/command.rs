@@ -39,6 +39,13 @@ pub enum Command {
         request_id: UserRequestId,
         response: UserResponse,
     },
+    /// Ask a child directly. Its reply stays in the child conversation.
+    FollowUpSubagent {
+        id: AgentId,
+        prompt: String,
+        #[serde(default)]
+        interrupt: bool,
+    },
     /// Stop one subagent.
     StopSubagent { id: AgentId },
     /// Stop every subagent.
