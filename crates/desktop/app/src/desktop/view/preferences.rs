@@ -251,7 +251,7 @@ impl Desktop {
                 });
             }
             let icon = match section {
-                Section::Storage => Icon::PieChart,
+                Section::Storage => Icon::HardDrive,
                 Section::About => Icon::About,
                 Section::General => Icon::Gear,
                 Section::Keybindings => Icon::Input,

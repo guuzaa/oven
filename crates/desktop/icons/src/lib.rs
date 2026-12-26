@@ -97,6 +97,7 @@ icons! {
     External => "icons/ui/external.svg",
     Navigate => "icons/ui/navigate.svg",
     PieChart => "icons/ui/pie-chart.svg",
+    HardDrive => "icons/ui/hard-drive.svg",
     Pin => "icons/ui/pin.svg",
     Plan => "icons/ui/plan.svg",
     Plug => "icons/ui/plug.svg",
