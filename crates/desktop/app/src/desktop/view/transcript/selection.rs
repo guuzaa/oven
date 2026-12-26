@@ -5,7 +5,7 @@ use super::{
 use crate::desktop::session::links::{locate, message_key};
 use crate::ui::input::inline::{Item, Quote, QuotePart};
 use crate::{
-    desktop::{Desktop, Panel, menu::Subject},
+    desktop::{Desktop, LocalSessionId, Panel, menu::Subject},
     ui::{Icon, input::clicked_range},
 };
 use gpui::{
@@ -113,6 +113,83 @@ impl Selection {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn sync_side_drafts(&mut self) {
+        let Some(main) = self.active_session() else {
+            return;
+        };
+        if main.reading.side_drafts.is_empty() {
+            return;
+        }
+        let keep = |(id, q): &(LocalSessionId, Quote)| {
+            self.sessions
+                .get(id)
+                .is_some_and(|c| c.chat.origin == q.anchor)
+        };
+        if main.reading.side_drafts.iter().all(keep) {
+            return;
+        }
+        let drafts = main
+            .reading
+            .side_drafts
+            .iter()
+            .filter(|entry| keep(entry))
+            .cloned()
+            .collect();
+        let main = self.active_session_mut().unwrap();
+        main.reading.side_drafts = drafts;
+        main.reading.revision += 1;
+    }
+
+    fn open_marker(&mut self, block: BlockId, offset: usize, cx: &mut Context<Self>) {
+        let Some(c) = self.active_session() else {
+            return;
+        };
+        let Some(sel) = &c.reading.selection else {
+            return;
+        };
+        if sel.origin != block || !sel.range().is_empty() {
+            return;
+        }
+        let matches = |q: &Quote| {
+            q.parts
+                .iter()
+                .any(|p| p.block == block && (p.start..p.start + p.excerpt.len()).contains(&offset))
+        };
+        if c.reading
+            .marks
+            .saved
+            .iter()
+            .chain(&c.reading.quotes)
+            .any(matches)
+        {
+            return;
+        }
+        let Some(at) = sel.popup else { return };
+        if let Some((child, _)) = c.reading.side_drafts.iter().find(|(_, q)| matches(q)) {
+            self.show_side(*child, at, cx);
+            return;
+        }
+        let Some(anchor) = c
+            .reading
+            .marks
+            .side
+            .iter()
+            .find(|q| matches(q))
+            .and_then(|q| q.anchor.as_ref())
+        else {
+            return;
+        };
+        let Some(link) = c
+            .chat
+            .links
+            .iter()
+            .find(|l| l.side() && l.anchor == *anchor)
+        else {
+            return;
+        };
+        self.open_side_chat(Some(link.target.clone()), anchor.clone(), at, cx);
+    }
+
     pub(in crate::desktop) fn reading_focused(&self, w: &Window) -> bool {
         !self.in_settings()
             && self
@@ -126,7 +203,7 @@ impl Desktop {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session) = self.active_session_mut() else {
+        let Some(session) = self.reading_id().and_then(|id| self.sessions.get_mut(&id)) else {
             return false;
         };
         let reading = if index.is_some() {
@@ -164,8 +241,8 @@ impl Desktop {
         clicks: usize,
     ) {
         let passage = self
-            .active_session()
-            .and_then(|c| c.diff_passage(panel, index));
+            .reading_id()
+            .and_then(|id| self.sessions[&id].diff_passage(panel, index));
         let reading = self.reading_mut();
         reading.begin(index, body, range, clicks);
         if let Some(passage) = passage
@@ -201,7 +278,7 @@ impl Desktop {
 
     fn expand_selection(&mut self, through: Option<usize>) {
         let theme = self.theme;
-        let Some(session) = self.active_session_mut() else {
+        let Some(session) = self.reading_id().and_then(|id| self.sessions.get_mut(&id)) else {
             return;
         };
         let Some(sel) = &mut session.reading.selection else {
@@ -228,10 +305,10 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn select_reading(&mut self, cx: &mut Context<Self>) {
-        if self
-            .active_session()
-            .is_some_and(|c| c.panel() == Panel::Session && c.dock.selection == Panel::Session)
-        {
+        if self.reading_id().is_some_and(|id| {
+            let c = &self.sessions[&id];
+            c.panel() == Panel::Session && c.dock.selection == Panel::Session
+        }) {
             self.expand_selection(None);
         }
         let reading = self.reading_mut();
@@ -293,8 +370,35 @@ impl Reading {
         Self::quote_ranges(self.quotes.iter().chain(&self.marks.saved), id, body)
     }
 
+    pub(in crate::desktop) fn selection_point(&self) -> Option<Point<Pixels>> {
+        self.selection.as_ref()?.popup
+    }
+
+    pub(in crate::desktop) fn keep_side_draft(
+        &mut self,
+        child: LocalSessionId,
+        anchor: Arc<Anchor>,
+        owner: gpui::EntityId,
+    ) {
+        if self.has_selection() && !self.side_drafts.iter().any(|(id, _)| *id == child) {
+            let mut quote = self.quote(owner);
+            if quote.text == anchor.text {
+                quote.anchor = Some(anchor);
+                self.side_drafts.push((child, quote));
+                self.revision += 1;
+            }
+        }
+    }
+
     pub(in crate::desktop) fn side_markers(&self, id: BlockId, body: &str) -> Vec<Range<usize>> {
-        Self::quote_ranges(self.marks.side.iter(), id, body)
+        Self::quote_ranges(
+            self.marks
+                .side
+                .iter()
+                .chain(self.side_drafts.iter().map(|(_, q)| q)),
+            id,
+            body,
+        )
     }
 
     fn quote_ranges<'a>(
@@ -352,30 +456,28 @@ impl super::Session {
             })
     }
 
-    pub(in crate::desktop) fn side_context(
-        &self,
-        anchor: &Anchor,
-        theme: Theme,
-    ) -> Option<(SharedString, Range<usize>)> {
-        let raw = locate(&self.frame.history.blocks, &anchor.message)?;
-        let passage = self.passage(raw, theme)?;
-        let text = passage.text;
-        if !text.get(anchor.start..)?.starts_with(anchor.text.as_ref()) {
-            return None;
-        }
-        let start = text.ceil_char_boundary(anchor.start.saturating_sub(240));
-        let end =
-            text.floor_char_boundary((anchor.start + anchor.text.len() + 2400).min(text.len()));
-        let from = anchor.start - start;
-        Some((
-            text[start..end].to_owned().into(),
-            from..from + anchor.text.len(),
-        ))
-    }
-
     fn resolve_anchor(&self, anchor: &Arc<Anchor>, theme: Theme) -> Option<Quote> {
+        if let Some(quote) = self
+            .reading
+            .marks
+            .side
+            .iter()
+            .find(|q| q.anchor.as_ref() == Some(anchor))
+        {
+            let mut quote = quote.clone();
+            quote.owner = Some(self.composer.draft.entity_id());
+            return Some(quote);
+        }
         let raw = locate(&self.frame.history.blocks, &anchor.message)?;
-        let mut quote = self.passage(raw, theme)?.resolve(anchor)?;
+        let row = &self.frame.history.blocks[raw];
+        let mut passage = Passage::default();
+        for slice in self.activity.render_slices(raw, row) {
+            passage.append(raw, slice, &row.body, theme);
+            if passage.text.len() >= anchor.start.saturating_add(anchor.text.len()) {
+                break;
+            }
+        }
+        let mut quote = passage.resolve(anchor)?;
         quote.owner = Some(self.composer.draft.entity_id());
         Some(quote)
     }
@@ -405,15 +507,18 @@ impl Desktop {
 
     pub(in crate::desktop::view) fn reveal_quote(&mut self, quote: &Quote) -> bool {
         let theme = self.theme;
-        let Some(session) = self.active_session_mut() else {
+        let Some(id) = self
+            .active
+            .into_iter()
+            .chain(self.side_id())
+            .find(|id| quote.owner == Some(self.sessions[id].composer.draft.entity_id()))
+        else {
             return false;
         };
+        let session = self.sessions.get_mut(&id).unwrap();
         let Some(first) = quote.parts.first() else {
             return false;
         };
-        if quote.owner != Some(session.composer.draft.entity_id()) {
-            return false;
-        }
         let (raw, offset, _) = first.block;
         let Some(row) = Activity::block(&session.frame, raw) else {
             return false;
@@ -492,6 +597,20 @@ fn reveal_after_layout(
             });
         });
     })
+}
+
+fn file_styles(styles: Styles, files: &[(Range<usize>, std::path::PathBuf)]) -> Styles {
+    if files.is_empty() {
+        return styles;
+    }
+    let style = HighlightStyle {
+        underline: Some(gpui::UnderlineStyle {
+            thickness: px(1.),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    combine_highlights(styles, files.iter().map(|(r, _)| (r.clone(), style))).collect()
 }
 
 fn file_links(
@@ -740,29 +859,12 @@ impl Reading {
     ) -> Div {
         let RichText {
             text,
-            mut styles,
+            styles,
             files,
             streaming,
         } = text;
         let body = SharedString::from(text);
-        if !files.is_empty() {
-            styles = combine_highlights(
-                styles,
-                files.iter().map(|(r, _)| {
-                    (
-                        r.clone(),
-                        HighlightStyle {
-                            underline: Some(gpui::UnderlineStyle {
-                                thickness: px(1.),
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                    )
-                }),
-            )
-            .collect();
-        }
+        let styles = file_styles(styles, &files);
         let (style, tool) = presentation;
         let t = style.theme;
         let plain = !streaming && styles.is_empty();
@@ -798,6 +900,8 @@ impl Reading {
             super::glass::Text(styled.with_highlights(styles), self.glass.clone())
                 .into_any_element()
         };
+        let click_layout = layout.clone();
+        let click_view = view.clone();
         let context_layout = layout.clone();
         let context_view = view.clone();
         let drag = layout.clone();
@@ -843,8 +947,9 @@ impl Reading {
                         return;
                     };
                     session.dock.selection = style.panel;
-                    if session.panel() != style.panel {
-                        session.dock.focus.focus(w, cx);
+                    let dock = session.panel() != style.panel;
+                    if dock {
+                        app.active_session().unwrap().dock.focus.focus(w, cx);
                     } else {
                         app.focus.focus(w, cx);
                     }
@@ -857,6 +962,19 @@ impl Reading {
                     cx.notify();
                 });
             })
+            .on_mouse_up(MouseButton::Left, move |e, _, cx| {
+                if e.click_count != 1 || e.modifiers.shift || style.panel != Panel::Session {
+                    return;
+                }
+                let Ok(offset) = click_layout.index_for_position(e.position) else {
+                    return;
+                };
+                let _ = click_view.update(cx, |app, cx| {
+                    if app.active == Some(style.session) && app.reading_id() == app.active {
+                        app.open_marker(index, offset, cx);
+                    }
+                });
+            })
             .on_mouse_move(move |e, _, cx| {
                 if !e.dragging() {
                     return;
@@ -865,7 +983,9 @@ impl Reading {
                     let Some(session) = style.current(app) else {
                         return;
                     };
-                    if session.dock.selection != style.panel {
+                    if session.dock.selection != style.panel
+                        || app.reading_id() != Some(style.session)
+                    {
                         return;
                     }
                     let Some(sel) = &app.reading_mut().selection else {
@@ -915,20 +1035,29 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         use super::Key;
-        let session = self.active_session()?;
+        let id = self.reading_id()?;
+        let session = &self.sessions[&id];
+        let focus = &self.focus;
         let sel = session.reading.selection.as_ref()?;
         let index = sel.origin.0;
         let mut pos = sel.popup?;
         if self.menu.is_some()
             || self.text_preview.is_some()
             || self.preview.is_some()
-            || !self.focus.is_focused(w)
+            || !focus.is_focused(w)
             || !session.quotable(index)
             || session.composer.draft.read(cx).composing()
         {
             return None;
         }
         pos.y -= px(44.);
+        let mut toolbar = gpui::anchored().position(pos);
+        if let Some(popup) = &self.navigation.popup {
+            use crate::desktop::view::side_chat;
+            if pos.x > side_chat::left(w, popup.at.x) + side_chat::width(w) * 0.5 {
+                toolbar = toolbar.anchor(gpui::Anchor::TopRight);
+            }
+        }
         let t = self.theme;
         let mut row = crate::ui::bar()
             .gap_1()
@@ -945,7 +1074,7 @@ impl Desktop {
             ("quote", Key::Quote, Icon::Quote),
             ("copy", Key::Copy, Icon::Copy),
         ] {
-            if key == Key::SideChat && !session.can_ask_side(index) {
+            if key == Key::SideChat && (self.active != Some(id) || !session.can_ask_side(index)) {
                 continue;
             }
             row = row.child(
@@ -963,13 +1092,8 @@ impl Desktop {
             );
         }
         Some(
-            gpui::deferred(
-                gpui::anchored()
-                    .position(pos)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(row),
-            )
-            .into_any_element(),
+            gpui::deferred(toolbar.snap_to_window_with_margin(px(8.)).child(row))
+                .into_any_element(),
         )
     }
 }

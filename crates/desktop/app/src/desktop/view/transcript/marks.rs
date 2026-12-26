@@ -138,6 +138,8 @@ impl Reading {
 
     pub(in crate::desktop) fn set_marks(&mut self, marks: Marks) {
         if self.marks != marks {
+            self.side_drafts
+                .retain(|(_, q)| !marks.side.iter().any(|m| m.anchor == q.anchor));
             self.marks = marks;
             self.revision += 1;
         }

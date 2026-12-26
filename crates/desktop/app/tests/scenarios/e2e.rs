@@ -472,6 +472,21 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                         assert_eq!(c.reading.markers((2, 0, 0), "> same\nmore"), vec![0..6]);
                         Some(())
                     })?;
+                    ui.open_yellow()?;
+                    ui.run.step("reopen saved side chat", |d, _, _| {
+                        let c = &d.sessions[&d.side_id().expect("saved popup")];
+                        assert_eq!(c.chat.origin.as_ref()?.start, 5);
+                        assert_eq!(c.frame.history.blocks.len(), 2);
+                        assert!(d.active_session()?.chat.origin.is_none());
+                        Some(())
+                    })?;
+                    ui.run
+                        .app
+                        .simulate_click(gpui::point(px(12.), px(450.)), Default::default());
+                    ui.run.step("outside click dismisses popup", |d, _, _| {
+                        assert!(d.side_id().is_none());
+                        Some(())
+                    })?;
                     let row = ["side-chat-row-0", "side-chat-row-1"]
                         .into_iter()
                         .find_map(|id| ui.run.app.debug_bounds(id))
@@ -491,41 +506,7 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                 ui.input("main")?;
                 ui.send()?;
                 ui.expect_reply(ANSWER)?;
-                ui.select_word(48.)?;
-                ui.click("selection-side-chat")?;
-                ui.run.step("open independent draft", |d, _, _| {
-                    let c = d.active_session()?;
-                    assert_eq!(c.chat.origin.as_ref()?.start, 5);
-                    assert!(c.frame.history.blocks.is_empty());
-                    Some(())
-                })?;
-                use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
-                for appearance in [Appearance::Light, Appearance::Dark] {
-                    ui.run.app.dispatch_action(ThemeChoice(appearance));
-                    for wide in [false, true] {
-                        let size = if wide {
-                            gpui::size(px(1080.), px(760.))
-                        } else {
-                            crate::minimum_size()
-                        };
-                        ui.run.app.simulate_resize(size);
-                        let field = ui.run.step("layout side chat", |d, _, cx| {
-                            Some(d.active_session()?.composer.draft.read(cx).bounds())
-                        })?;
-                        let source = ui.bounds("side-chat-source")?;
-                        ensure!(source.contains(&ui.bounds("parent-chat")?.center()));
-                        ensure!(
-                            if wide {
-                                source.right() <= field.left()
-                            } else {
-                                source.bottom() <= field.top()
-                            },
-                            "overlapping side panes: {source:?} {field:?}"
-                        );
-                    }
-                }
-                ui.input("why?")?;
-                ui.send()?;
+                ui.ask_in_popup()?;
                 ui.replies = 0;
                 ui.expect_reply("detail")?;
                 ui.run
@@ -551,6 +532,116 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 impl Composer<'_> {
+    fn open_yellow(&mut self) -> Result<()> {
+        let pos = self.bounds("text-1-0-0")?.origin + gpui::point(px(48.), px(9.));
+        self.run.app.simulate_click(pos, Default::default());
+        Ok(())
+    }
+
+    fn ask_in_popup(&mut self) -> Result<()> {
+        use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
+        let before = self.bounds("text-1-0-0")?;
+        self.select_word(48.)?;
+        self.click("selection-side-chat")?;
+        let child = self.run.step("open independent draft", |d, _, _| {
+            let id = d.side_id().expect("side popup");
+            let c = &d.sessions[&id];
+            assert_eq!(c.chat.origin.as_ref()?.start, 5);
+            assert!(c.frame.history.blocks.is_empty());
+            let parent = d.active_session()?;
+            assert!(parent.chat.origin.is_none());
+            assert_eq!(
+                parent.reading.side_markers((1, 0, 0), "same same"),
+                vec![5..9]
+            );
+            Some(id)
+        })?;
+        ensure!(self.bounds("text-1-0-0")? == before);
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            self.run.app.dispatch_action(ThemeChoice(appearance));
+            for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+                self.run.app.simulate_resize(size);
+                let field = self.run.step("layout side chat", |d, _, cx| {
+                    Some(d.sessions[&child].composer.draft.read(cx).bounds())
+                })?;
+                let popup = self.bounds("side-popup")?;
+                ensure!(
+                    popup.left() >= px(0.)
+                        && popup.right() <= size.width
+                        && popup.top() >= px(0.)
+                        && popup.bottom() <= size.height,
+                    "popup outside {size:?} {popup:?}"
+                );
+                ensure!(
+                    popup.size.width == px(420.) && popup.contains(&field.center()),
+                    "misplaced field {field:?} {popup:?}"
+                );
+                for id in ["side-composer", "side-expand", "side-close", "side-send"] {
+                    ensure!(
+                        popup.contains(&self.bounds(id)?.center()),
+                        "misplaced {id} in {popup:?}"
+                    );
+                }
+            }
+        }
+        self.run.app.simulate_input("why?");
+        self.press("escape");
+        self.run.step("dismiss draft", |d, _, cx| {
+            assert!(d.side_id().is_none());
+            assert_eq!(d.sessions[&child].composer.draft.read(cx).text, "why?");
+            Some(())
+        })?;
+        self.open_yellow()?;
+        self.run.step("restore draft", |d, w, cx| {
+            assert_eq!(d.side_id(), Some(child));
+            let draft = d.sessions[&child].composer.draft.read(cx);
+            assert_eq!(draft.text, "why?");
+            assert!(draft.focus.is_focused(w));
+            Some(())
+        })?;
+        self.press("enter");
+        self.press("escape");
+        self.run.step("finish while hidden", |d, _, _| {
+            assert!(d.side_id().is_none());
+            let c = &d.sessions[&child];
+            assert!(c.error().is_none(), "{:?}", c.error());
+            if !c.idle() || c.frame.history.blocks.len() < 2 {
+                return None;
+            }
+            assert_eq!(c.frame.history.blocks[1].body, "detail");
+            assert_eq!(d.active_session()?.frame.history.blocks.len(), 2);
+            Some(())
+        })?;
+        self.open_yellow()?;
+        self.run.step("reopen reply", |d, _, _| {
+            assert_eq!(d.side_id(), Some(child));
+            let c = &d.sessions[&child];
+            c.list.bounds_for_item(1)?;
+            Some(())
+        })?;
+        self.select_word(4.)?;
+        ensure!(self.run.app.debug_bounds("selection-side-chat").is_none());
+        self.click("selection-quote")?;
+        self.run.step("quote only in child", |d, _, cx| {
+            assert_eq!(d.side_id(), Some(child));
+            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
+            assert!(d.active_session()?.composer.draft.read(cx).items.is_empty());
+            Some(())
+        })?;
+        self.click("side-expand")?;
+        self.run.step("expand same session", |d, _, cx| {
+            assert_eq!(d.active, Some(child));
+            assert!(d.side_id().is_none());
+            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
+            Some(())
+        })?;
+        ensure!(
+            self.bounds("side-chat-source")?
+                .contains(&self.bounds("parent-chat")?.center())
+        );
+        Ok(())
+    }
+
     fn select_word(&mut self, x: f32) -> Result<()> {
         let position = self.bounds("text-1-0-0")?.origin + gpui::point(px(x), px(9.));
         self.run.app.simulate_event(gpui::MouseDownEvent {

@@ -697,6 +697,7 @@ catalog! {
     PasteLine:"1 行","1 line","1 行","1줄";
     PasteLines:"{n} 行","{n} lines","{n} 行","{n}줄";
     SideChat:"侧边问答","Ask on the side","サイドで質問","옆에서 질문";
+    OpenSidePage:"在完整页面中打开","Open as full page","ページで開く","전체 페이지로 열기";
     ParentChat:"返回主会话","Back to parent chat","元の会話に戻る","상위 대화로 돌아가기";
     SaveLinkFailed:"保存引用关系失败","Could not save the reference","引用の保存に失敗しました","인용을 저장하지 못했습니다";
     Quote:"引用","Quote","引用","인용";

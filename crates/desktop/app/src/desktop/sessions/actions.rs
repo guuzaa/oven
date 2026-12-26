@@ -112,6 +112,9 @@ impl Desktop {
         }
         self.error = None;
         if let Some(i) = live {
+            if self.side_id() == Some(i) {
+                self.close_side(cx);
+            }
             let session = self.sessions.remove(&i).unwrap();
             if let Some(id) = session.frame.levels.session.id.as_deref() {
                 self.sidebar.mark_read(id, cx);

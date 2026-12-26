@@ -48,10 +48,10 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn mark_active_read(&mut self, cx: &App) {
-        if let Some(i) = self.active
-            && let Some(id) = self.sessions[&i].frame.levels.session.id.as_deref()
-        {
-            self.sidebar.mark_read(id, cx);
+        for i in self.active.into_iter().chain(self.side_id()) {
+            if let Some(id) = self.sessions[&i].frame.levels.session.id.as_deref() {
+                self.sidebar.mark_read(id, cx);
+            }
         }
     }
 
@@ -60,6 +60,7 @@ impl Desktop {
         next: Option<LocalSessionId>,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_side(next);
         let previous = std::mem::replace(&mut self.active, next);
         self.mark_active_read(cx);
         if previous != next {

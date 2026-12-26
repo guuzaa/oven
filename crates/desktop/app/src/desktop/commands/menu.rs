@@ -59,20 +59,21 @@ impl Desktop {
         let mut items = vec![];
         match subject {
             Subject::Message(index) => {
-                let Some(session) = self.active_session() else {
+                let Some(session) = self.reading_id().and_then(|id| self.sessions.get(&id)) else {
                     return items;
                 };
                 let row = Activity::block(&session.frame, *index);
                 if row.is_some() || session.pending().is_some() {
                     items.push((Key::Copy, Icon::Copy));
                 }
-                if session.can_ask_side(*index) {
+                if self.active == self.reading_id() && session.can_ask_side(*index) {
                     items.push((Key::SideChat, Icon::Chat));
                 }
                 if session.quotable(*index) {
                     items.push((Key::Quote, Icon::Quote));
                 }
-                if self.can_branch(session)
+                if self.active == self.reading_id()
+                    && self.can_branch(session)
                     && let Some(action) = row.and_then(|r| r.branch_action())
                     && (action != Key::Edit || session.idle())
                 {

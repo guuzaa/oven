@@ -13,7 +13,7 @@ use super::preferences::{
     provider::{ProviderForm, SetupMode},
 };
 use super::{
-    Desktop, Dock, Field, FileList, NOTICE_DURATION, Reading, Tool, runtime,
+    Desktop, Dock, Field, FileList, LocalSessionId, NOTICE_DURATION, Reading, Tool, runtime,
     view::session_view::Transcript,
 };
 use crate::ui::input::inline::Fragment;
@@ -150,12 +150,15 @@ pub(super) struct Session {
 }
 impl Session {
     pub(super) fn new(
+        id: LocalSessionId,
         root: PathBuf,
         modified: Option<std::time::SystemTime>,
         frame: Frame,
-        tx: mpsc::UnboundedSender<Command>,
+        (tx, done): (
+            mpsc::UnboundedSender<Command>,
+            tokio::sync::oneshot::Receiver<()>,
+        ),
         memory: Option<Arc<oven_mem::MemoryStore>>,
-        done: tokio::sync::oneshot::Receiver<()>,
         cx: &mut gpui::Context<Desktop>,
     ) -> Self {
         let activity = Activity::new(&frame, cx.global());
@@ -212,7 +215,7 @@ impl Session {
             files: FileList::new(&frame.history.files),
             frame,
             list,
-            transcript: Transcript::new(cx),
+            transcript: Transcript::new(id, cx),
             activity,
             archive: Default::default(),
             panels: PanelNavigation::new(Panel::Session),

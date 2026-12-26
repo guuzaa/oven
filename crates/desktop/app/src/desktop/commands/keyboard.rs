@@ -39,6 +39,52 @@ pub(in crate::desktop) fn cycle_focus(
 }
 
 impl Desktop {
+    fn overlay_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.guide.is_some() {
+            self.guide_key(k, w, cx);
+            return true;
+        }
+        if self.schedules.is_some() {
+            self.schedule_key(k, w, cx);
+            return true;
+        }
+        if self.usage.is_some() {
+            self.usage_key(k, cx);
+            cx.stop_propagation();
+            return true;
+        }
+        if self.navigation.popup.is_some() {
+            self.side_key(k, w, cx);
+            return true;
+        }
+        false
+    }
+
+    fn side_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        let field = self
+            .side_id()
+            .map(|id| self.sessions[&id].composer_field().clone());
+        if field.as_ref().is_some_and(|f| f.read(cx).composing()) {
+            return;
+        }
+        if k.key == "escape" {
+            self.close_side(cx);
+            cx.stop_propagation();
+            return;
+        }
+        let Some(id) = self.side_id() else { return };
+        let Some(field) = field.filter(|f| f.read(cx).focus.is_focused(w)) else {
+            return;
+        };
+        if pressed(cx, k, S::CompactSend) {
+            self.submit_side(id, false, cx);
+            cx.stop_propagation();
+        } else if pressed(cx, k, S::CompactBreak) {
+            field.update(cx, |f, cx| f.draft_newline(true, w, cx));
+            cx.stop_propagation();
+        }
+    }
+
     fn session_composing(&self, w: &Window, cx: &App) -> bool {
         self.active_session().is_some_and(|c| {
             [
@@ -71,17 +117,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.guide.is_some() {
-            self.guide_key(k, w, cx);
-            return;
-        }
-        if self.schedules.is_some() {
-            self.schedule_key(k, w, cx);
-            return;
-        }
-        if self.usage.is_some() {
-            self.usage_key(k, cx);
-            cx.stop_propagation();
+        if self.overlay_key(k, w, cx) {
             return;
         }
         if self.session_composing(w, cx) {

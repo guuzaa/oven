@@ -24,7 +24,6 @@ enum LinkState {
 #[derive(Default)]
 pub(in crate::desktop) struct Chat {
     pub origin: Option<Arc<Anchor>>,
-    pub context: Option<(gpui::SharedString, std::ops::Range<usize>)>,
     pub links: Arc<Vec<Link>>,
     projected: Weak<History>,
     state: LinkState,
@@ -300,8 +299,7 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn refresh_marks(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
+    pub(in crate::desktop) fn refresh_marks(&mut self, id: LocalSessionId, cx: &mut Context<Self>) {
         let session = self.sessions.get_mut(&id).unwrap();
         if session.chat.projected.as_ptr() == Arc::as_ptr(&session.frame.history) {
             return;
@@ -372,7 +370,6 @@ impl Desktop {
             let chat = &mut session.chat;
             if chat.origin.as_ref().is_some_and(|a| a.session == key) {
                 chat.origin = None;
-                chat.context = None;
             }
             Arc::make_mut(&mut chat.links)
                 .retain(|link| link.target != key && link.anchor.session != key);

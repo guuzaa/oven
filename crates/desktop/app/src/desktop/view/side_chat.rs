@@ -1,37 +1,39 @@
-use super::{Desktop, Icon, Key, Panel, Session, bar, column, ui};
-use gpui::{Context, Div, HighlightStyle, Pixels, StyledText, Window, div, prelude::*, px, rgb};
+use super::{Desktop, Field, Icon, Key, LocalSessionId, Session, bar, column, ui};
+use gpui::{AnyElement, Context, Div, Pixels, Window, div, prelude::*, px, rgb};
 
-const MIN_SPLIT: f32 = 740.;
-const MAX_SOURCE: f32 = 440.;
+const MARGIN: f32 = 12.;
+
+pub(super) fn width(w: &Window) -> Pixels {
+    px(420.).min(w.viewport_size().width - px(2. * MARGIN))
+}
+
+pub(super) fn left(w: &Window, x: Pixels) -> Pixels {
+    let gap = px(MARGIN);
+    (x - px(32.)).clamp(gap, w.viewport_size().width - width(w) - gap)
+}
 
 impl Desktop {
-    pub(super) fn source_width(&self, w: &Window) -> Pixels {
-        let available = w.viewport_size().width - self.visible_sidebar(w) - self.dock_reserved(w);
-        if available < px(MIN_SPLIT)
-            || !self.active_session().is_some_and(|c| {
-                c.chat.origin.is_some()
-                    && c.background_panel() == Panel::Session
-                    && c.child.is_none()
-            })
-        {
-            return px(0.);
-        }
-        (available * 0.36).min(px(MAX_SOURCE))
+    fn excerpt(&self, text: &str) -> Div {
+        let t = self.theme;
+        let snippet = text
+            .chars()
+            .take(160)
+            .collect::<String>()
+            .replace(['\n', '\r'], " ");
+        bar()
+            .min_w_0()
+            .flex_1()
+            .gap_2()
+            .text_color(rgb(t.muted))
+            .child(Icon::Quote.draw(14.).flex_shrink_0())
+            .child(div().min_w_0().truncate().child(snippet))
     }
 
-    pub(super) fn side_by_side(
-        &self,
-        w: &Window,
-        c: &Session,
-        content: Div,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn side_page(&self, c: &Session, content: Div, cx: &Context<Self>) -> Div {
         let Some(anchor) = c.chat.origin.clone() else {
             return content;
         };
         let t = self.theme;
-        let width = self.source_width(w);
-        let narrow = width == px(0.);
         let root = c.root.clone();
         let return_to = anchor.clone();
         let back = t
@@ -46,49 +48,188 @@ impl Desktop {
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.open_parent(root.clone(), return_to.clone(), cx);
             }));
-        let (text, range) = if !narrow && let Some((text, range)) = &c.chat.context {
-            (text.clone(), range.clone())
-        } else {
-            (anchor.text.to_string().into(), 0..anchor.text.len())
-        };
-        let excerpt = StyledText::new(text).with_highlights([(
-            range,
-            HighlightStyle {
-                background_color: Some(rgb(t.selection_marker()).into()),
-                ..Default::default()
-            },
-        )]);
-        let source = column()
+
+        let source = bar()
             .debug_selector(|| "side-chat-source".into())
             .border_color(rgb(t.line))
+            .border_b_1()
             .flex_shrink_0()
             .gap_2()
             .px_3()
             .pb_2()
             .when(!c.show_empty_session(), |b| b.pt(px(ui::HEADER)))
-            .when(narrow, |b| {
-                b.w_full().border_b_1().flex_row().items_center()
+            .child(back.flex_shrink_0())
+            .child(self.excerpt(&anchor.text));
+        column().flex_1().min_w_0().child(source).child(content)
+    }
+
+    pub(super) fn side_popup(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let popup = self.navigation.popup.as_ref()?;
+        let id = popup.child;
+        let t = self.theme;
+        let session = self.sessions.get(&id);
+        let size = w.viewport_size();
+        let gap = px(MARGIN);
+        let left = left(w, popup.at.x);
+        let y = popup.at.y.clamp(gap, size.height - gap);
+        let above = y > size.height * 0.5;
+        let height = (if above { y } else { size.height - y } - gap * 2.).min(px(440.));
+        let title = bar()
+            .flex_shrink_0()
+            .px_3()
+            .py_1()
+            .gap_1()
+            .child(Icon::Chat.draw(16.).text_color(rgb(t.muted)))
+            .child(self.t(Key::SideChat))
+            .child(div().flex_1())
+            .when(session.is_some(), |row| {
+                row.child(
+                    t.icon_button(
+                        "side-expand",
+                        self.t(Key::OpenSidePage),
+                        Icon::External.draw(16.),
+                    )
+                    .debug_selector(|| "side-expand".into())
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.side_id() == Some(id) {
+                            s.activate(id, cx);
+                        }
+                    })),
+                )
             })
-            .when(!narrow, |b| b.w(width).h_full().border_r_1())
-            .child(bar().child(back))
             .child(
-                div()
-                    .id("side-excerpt")
-                    .min_w_0()
-                    .min_h_0()
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px_2()
-                    .py_1()
-                    .when(narrow, |b| b.max_h(px(54.)))
-                    .text_size(px(t.session_size))
-                    .line_height(px(t.session_size + 9.))
-                    .child(excerpt),
+                t.icon_button("side-close", self.t(Key::Dismiss), Icon::Close.draw(16.))
+                    .debug_selector(|| "side-close".into())
+                    .on_click(cx.listener(|s, _, _, cx| s.close_side(cx))),
             );
+        let card = column()
+            .id("side-popup")
+            .debug_selector(|| "side-popup".into())
+            .absolute()
+            .left(left)
+            .w(width(w))
+            .max_h(height)
+            .when(above, |b| b.bottom(size.height - y + gap))
+            .when(!above, |b| b.top(y + gap))
+            .occlude()
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded(px(16.))
+            .shadow_lg()
+            .overflow_hidden()
+            .capture_any_mouse_up(cx.listener(Self::end_selection))
+            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                if s.menu.is_none() && s.preview.is_none() && s.text_preview.is_none() {
+                    s.dismiss_side(None);
+                    s.trim_sessions(cx);
+                    cx.notify();
+                }
+            }))
+            .child(title);
+        let Some(c) = session else {
+            return Some(
+                card.child(div().p_3().child(self.t(Key::LoadingSession)))
+                    .into_any_element(),
+            );
+        };
+        let card = card
+            .when_some(c.chat.origin.as_ref(), |b, a| {
+                b.child(
+                    bar()
+                        .flex_shrink_0()
+                        .px_3()
+                        .pb_2()
+                        .child(self.excerpt(&a.text)),
+                )
+            })
+            .when(!c.show_empty_session(), |b| {
+                b.h(height).child(
+                    column()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(self.messages(c, cx)),
+                )
+            })
+            .child(self.side_composer(id, c, w, cx));
+        Some(card.into_any_element())
+    }
+
+    fn side_composer(
+        &self,
+        id: LocalSessionId,
+        c: &Session,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let input = c.composer_field();
+        let pending = c.pending();
+        let stop =
+            c.frame.levels.phase.is_active() && pending.is_none() && !c.can_submit_message(cx);
+        let setup = pending.is_none() && c.draft_needs_setup(cx);
+        let enabled =
+            !c.read_only() && (stop || c.can_submit_message(cx) || pending.is_some_and(|p| p.free));
+        let (icon, label) = if stop {
+            (Icon::Stop, Key::Stop)
+        } else if setup {
+            (Icon::Settings, Key::Providers)
+        } else {
+            (Icon::Send, Key::Send)
+        };
+        let send = t
+            .base_control("side-send", t.send_hover)
+            .debug_selector(|| "side-send".into())
+            .rounded_full()
+            .size(px(32.))
+            .flex_shrink_0()
+            .aria_label(self.t(label))
+            .tooltip(ui::hint(t, self.t(label)))
+            .bg(rgb(if !enabled {
+                t.selected
+            } else if stop {
+                t.primary
+            } else {
+                t.send
+            }))
+            .child(
+                icon.draw(18.)
+                    .text_color(rgb(if enabled { t.page } else { t.muted })),
+            )
+            .when(enabled, |b| {
+                b.on_click(cx.listener(move |s, _, _, cx| {
+                    s.submit_side(id, stop, cx);
+                }))
+            });
+        let card = t
+            .composer_card(input.read(cx).focus.is_focused(w))
+            .relative()
+            .occlude()
+            .debug_selector(|| "side-composer".into())
+            .when_some(pending, |b, p| b.child(self.request(c, p, w, cx)))
+            .when(pending.is_none_or(|p| p.free), |b| {
+                b.child(
+                    bar()
+                        .items_end()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Field::composer_input(input, None, false, 0., w, cx)),
+                        )
+                        .child(send),
+                )
+            });
         column()
-            .flex_1()
-            .when(!narrow, |b| b.flex_row())
-            .child(source)
-            .child(content)
+            .flex_shrink_0()
+            .p_2()
+            .gap_1()
+            .when(c.read_only(), |b| {
+                b.child(t.muted(self.t(Key::ReadOnlySession)))
+            })
+            .when_some(c.error(), |b, error| b.child(self.inline_error(error, cx)))
+            .child(card)
     }
 }

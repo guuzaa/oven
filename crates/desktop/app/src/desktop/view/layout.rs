@@ -181,10 +181,7 @@ impl Desktop {
     }
 
     fn available_width(&self, w: &Window) -> Pixels {
-        w.viewport_size().width
-            - self.visible_sidebar(w)
-            - self.dock_reserved(w)
-            - self.source_width(w)
+        w.viewport_size().width - self.visible_sidebar(w) - self.dock_reserved(w)
     }
 
     pub(super) fn session_width(&self, w: &Window) -> Pixels {
