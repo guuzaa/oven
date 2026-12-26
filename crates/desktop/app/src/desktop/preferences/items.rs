@@ -138,7 +138,7 @@ impl Section {
             Self::General | Self::Config | Self::Keybindings => Some(Key::SettingsApp),
             Self::Models | Self::Skills | Self::Memory => Some(Key::SettingsAgent),
             Self::Plugins | Self::Browser | Self::Mcp => Some(Key::Integrations),
-            Self::About => None,
+            Self::Storage | Self::About => None,
         }
     }
 
@@ -170,6 +170,13 @@ impl Section {
                 Key::AddProvider,
                 Key::ProviderSettings,
                 Key::ApiCredential,
+            ],
+            Self::Storage => &[
+                Key::StorageCleanup,
+                Key::StorageCache,
+                Key::StorageLogs,
+                Key::StorageRuns,
+                Key::StorageDatabase,
             ],
             Self::About => &[Key::Version, Key::MenuUpdates, Key::Website],
             Self::Mcp => &[Key::McpAdd, Key::EditMcp],

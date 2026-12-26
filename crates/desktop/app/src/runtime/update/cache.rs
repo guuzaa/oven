@@ -1,4 +1,5 @@
 use super::{Asset, Package, Ready, VERSION, asset_name};
+use crate::runtime::files::plain;
 use anyhow::{Context, Result, ensure};
 use semver::Version;
 use sha2::{Digest, Sha256};
@@ -30,18 +31,6 @@ impl Drop for Cache {
         // A forked child can still hold a duplicate descriptor until exec.
         let _ = self.lock.unlock();
     }
-}
-
-fn plain(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        // FILE_ATTRIBUTE_REPARSE_POINT also covers directory junctions.
-        if meta.file_attributes() & 0x400 != 0 {
-            return false;
-        }
-    }
-    !meta.is_symlink()
 }
 
 fn directory(path: &Path) -> Result<()> {

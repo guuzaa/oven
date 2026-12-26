@@ -398,6 +398,9 @@ impl Desktop {
         let has_workspace = self.active.is_some();
         let choices = match p.section {
             None => Section::available(has_workspace).count(),
+            Some(Section::Storage) if p.storage.pending.is_none() => {
+                runtime::storage::Cleanup::ALL.len() + 1
+            }
             Some(Section::About) => preferences::ABOUT_LINKS.len() + 1,
             Some(Section::Browser) if cx.global::<runtime::preferences::General>().browser_use => {
                 preferences::BROWSER_OPTIONS.len()
@@ -429,6 +432,11 @@ impl Desktop {
                         next = next_index(choices, next, reverse);
                     }
                 }
+                if p.section == Some(Section::Storage) {
+                    while next.is_some_and(|i| !p.storage.enabled(i)) {
+                        next = next_index(choices, next, reverse);
+                    }
+                }
                 if p.dropdown == Some(Dropdown::Font)
                     && let Some(i) = next
                 {
@@ -452,6 +460,7 @@ impl Desktop {
                             self.show_section(section, cx)
                         }
                     }
+                    Some(Section::Storage) => self.activate_storage(i, w, cx),
                     Some(Section::About) => match preferences::ABOUT_LINKS.get(i) {
                         Some(url) => cx.open_url(url),
                         None => self.activate_update(w, cx),

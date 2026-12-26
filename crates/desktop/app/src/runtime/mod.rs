@@ -4,6 +4,7 @@ pub mod memory;
 pub mod patch;
 pub mod preferences;
 pub mod settings;
+pub mod storage;
 pub mod update;
 mod workers;
 mod workspaces;

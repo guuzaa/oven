@@ -562,3 +562,79 @@ fn editing_tui_shortcuts_preserves_desktop_overrides(cx: &mut TestAppContext) {
         Ok(())
     });
 }
+
+#[gpui::test]
+fn storage_cleanup_confirms_then_refreshes_the_report(cx: &mut TestAppContext) {
+    use std::fs;
+    isolated(cx, module_path!(), common::project, |run| {
+        run.app.simulate_accessibility_activation();
+        let home = fixture_home(".settings-test")?.join(".oven");
+        let logs = home.join("logs");
+        fs::create_dir_all(&logs)?;
+        let backup = logs.join("oven.log.1");
+        let lang = run.step("Open disk usage", |d, _, cx| {
+            d.show_settings(cx);
+            d.show_section(Section::Storage, cx);
+            Some(d.lang)
+        })?;
+        run.step("Check the initial scan", |d, w, _| {
+            let state = &d.preferences.storage;
+            state.report.as_ref()?;
+            assert!(w.is_a11y_active());
+            assert!(!state.enabled(1));
+            Some(())
+        })?;
+        fs::write(&backup, b"old")?;
+        run.step("Refresh the chart", |d, w, cx| {
+            d.activate_storage(0, w, cx);
+            Some(())
+        })?;
+        run.step("Preview cleanup", |d, w, cx| {
+            let state = &d.preferences.storage;
+            if state.pending.is_some() {
+                return None;
+            }
+            assert!(state.enabled(1));
+            d.key(&key("tab"), w, cx);
+            d.key(&key("tab"), w, cx);
+            d.key(&key("enter"), w, cx);
+            Some(())
+        })?;
+        run.app.simulate_prompt_answer(lang.get(Key::CancelDelete));
+        run.step("Cancel keeps the backup", |d, w, cx| {
+            assert!(backup.exists());
+            assert!(d.preferences.storage.enabled(1));
+            d.key(&key("enter"), w, cx);
+            Some(())
+        })?;
+        run.app
+            .simulate_prompt_answer(lang.get(Key::StorageCleanup));
+        run.step("Recount after removing the backup", |d, _, cx| {
+            let state = &d.preferences.storage;
+            let removed = state.report.as_ref()?.removed?;
+            assert_eq!(removed, 3);
+            assert!(!backup.exists());
+            assert!(!state.enabled(1));
+            assert_eq!(d.preferences.cursor, Some(0));
+            d.close_settings(cx);
+            Some(())
+        })?;
+        run.step("Reopen with reduced motion", |d, _, cx| {
+            cx.set_reduce_motion(true);
+            d.show_settings(cx);
+            d.show_section(Section::Storage, cx);
+            Some(())
+        })?;
+        run.step("Check the refreshed report", |d, w, _| {
+            let state = &d.preferences.storage;
+            if state.pending.is_some() {
+                return None;
+            }
+            assert!(w.is_a11y_active());
+            assert_eq!(state.report.as_ref()?.removed, None);
+            assert!(!state.enabled(1));
+            Some(())
+        })?;
+        Ok(())
+    });
+}

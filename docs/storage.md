@@ -99,3 +99,23 @@ medians of 11 runs with the OS cache left intact.
 The timings exclude Desktop rendering. The first build can be slower than
 a scan. Subsequent queries benefit from reusing previews, especially for
 large directories. Results vary with filesystem and workload.
+
+## Desktop disk usage
+
+Open **Settings → Disk usage** to see the total file size under `~/.oven`
+and each category's share. Refresh to include recent changes. Sizes are
+logical file lengths, so compression, hard links and filesystem allocation
+can make free-space changes differ. Linked directories and files are skipped.
+Workspace files outside this directory are excluded.
+
+Choose **Clean up** beside the model catalog cache and rotated logs, or
+separately beside completed temporary runs. Review the size and confirm.
+Deleting temporary runs also removes their contributions to future usage
+reports. Sessions, attachments, session traces, databases, settings, notes,
+extensions, active logs and update packages are preserved.
+
+A background scan on entry avoids a startup walk and a persistent inventory.
+It keeps category totals and metadata for cleanup candidates. This trades
+a short wait on opening the page for fresh results without a file watcher.
+Native GPUI bars reuse the theme and controls without adding a chart library
+to the desktop binary.

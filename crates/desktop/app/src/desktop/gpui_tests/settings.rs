@@ -299,3 +299,119 @@ fn general_keyboard_order_follows_visible_settings() {
     items.dedup();
     assert!(items.into_iter().eq(Setting::general_items()));
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn storage_chart_and_cleanup_fit_in_all_languages(cx: &mut TestAppContext) {
+    use crate::runtime::{preferences::Appearance, storage::Report};
+    let (view, mut window) = desktop(cx);
+    window.simulate_accessibility_activation();
+    window.simulate_keystrokes("secondary-, secondary-f");
+    window.simulate_input("disk usage");
+    window.simulate_keystrokes("enter");
+    view.update(&mut window, |d, cx| {
+        assert_eq!(d.preferences.section, Some(Section::Storage));
+        let state = &mut d.preferences.storage;
+        state.pending = None;
+        state.report = Some(Box::new(Report {
+            sizes: [600, 300, 20, 20, 20, 20, 20],
+            ..Report::default()
+        }));
+        cx.notify();
+    });
+    for viewport in [crate::minimum_size(), size(px(1080.), px(760.))] {
+        window.simulate_resize(viewport);
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            for lang in Locale::ALL {
+                view.update(&mut window, |d, cx| {
+                    d.lang = lang;
+                    cx.set_global(lang);
+                    cx.set_global(General {
+                        appearance,
+                        ..General::default()
+                    });
+                    cx.notify();
+                });
+                window.update(|w, cx| {
+                    w.simulate_next_frame(cx);
+                    assert!(w.is_a11y_active());
+                });
+                let body = window.debug_bounds("settings-body").unwrap();
+                for selector in [
+                    "storage-chart",
+                    "storage-reload",
+                    "storage-clean-CacheAndLogs",
+                    "storage-clean-Runs",
+                ] {
+                    let control = window.debug_bounds(selector).expect(selector);
+                    assert!(
+                        control.is_contained_within(&body),
+                        "{lang:?} {selector} {control:?} {body:?}"
+                    );
+                }
+                let mut width = |id| window.debug_bounds(id).unwrap().size.width;
+                let sessions = width("storage-bar-Sessions");
+                assert!(sessions > px(0.));
+                assert!((sessions - width("storage-bar-Traces") * 2.).abs() <= px(2.));
+            }
+        }
+    }
+    window.simulate_keystrokes("tab tab");
+    view.read_with(&window, |d, _| assert_eq!(d.preferences.cursor, Some(0)));
+}
+
+#[gpui::test]
+fn storage_accessibility_tracks_categories_across_reordering(cx: &mut TestAppContext) {
+    use super::Key;
+    use crate::runtime::storage::{Category, Report};
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-,");
+    view.update(&mut window, |d, cx| d.show_section(Section::Storage, cx));
+    window.simulate_accessibility_activation();
+    let mut previous = None;
+    for (sizes, expected) in [
+        ([0; 7], "0 B · 0%"),
+        ([600, 400, 0, 0, 0, 0, 0], "600 B · 60.0%"),
+        ([400, 600, 0, 0, 0, 0, 0], "400 B · 40.0%"),
+    ] {
+        view.update(&mut window, |d, cx| {
+            let state = &mut d.preferences.storage;
+            state.pending = None;
+            state.report = Some(Box::new(Report {
+                sizes,
+                ..Report::default()
+            }));
+            cx.notify();
+        });
+        let tree: Value = window.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
+        });
+        let meters = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|node| node["aria"]["role"] == "Meter")
+            .map(|node| {
+                (
+                    node["aria"]["label"].as_str().unwrap().to_owned(),
+                    node["accesskit_id"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(meters.len(), Category::ALL.len());
+        let label = super::Locale::En.get(Key::StorageSessions);
+        assert!(
+            tree["nodes"].as_object().unwrap().values().any(|node| {
+                node["aria"]["label"] == label && node["aria"]["value"] == expected
+            })
+        );
+        if let Some(before) = previous {
+            assert_eq!(meters, before);
+        }
+        previous = Some(meters);
+    }
+}

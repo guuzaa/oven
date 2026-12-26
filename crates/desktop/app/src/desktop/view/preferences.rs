@@ -2,6 +2,7 @@ mod mcp;
 mod memory;
 mod providers;
 mod shortcuts;
+mod storage;
 
 pub(super) use providers::provider_choices;
 
@@ -192,7 +193,7 @@ impl Desktop {
         let t = self.sidebar_theme();
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
-        let compact = w.viewport_size().height < px(640.);
+        let compact = w.viewport_size().height < px(680.);
         let mut menu = column()
             .id("settings-navigation")
             .flex_1()
@@ -250,6 +251,7 @@ impl Desktop {
                 });
             }
             let icon = match section {
+                Section::Storage => Icon::PieChart,
                 Section::About => Icon::About,
                 Section::General => Icon::Gear,
                 Section::Keybindings => Icon::Input,
@@ -267,6 +269,7 @@ impl Desktop {
             menu = menu.child(
                 entry.child(
                     t.nav(("settings-section", i), icon, self.t(label))
+                        .when(compact, |b| b.h(px(30.)))
                         .when(result.item.is_some(), |b| {
                             b.tooltip(ui::hint(
                                 t,
@@ -343,6 +346,7 @@ impl Desktop {
             }
             Some(Section::Plugins) => self.plugin_preferences(cx),
             Some(Section::Browser) => self.browser_preferences(cx),
+            Some(Section::Storage) => self.storage_preferences(cx),
             Some(Section::About) => self.about_preferences(cx),
         };
         let compact = w.viewport_size().height < px(680.);

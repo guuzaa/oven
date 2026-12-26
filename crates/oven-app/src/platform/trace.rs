@@ -17,7 +17,7 @@ pub use usage::{ModelUsage, UsageInterval, UsageSummary, usage_report, usage_sum
 pub use history::{catalog, history_run, migrate_session, read_session, remove_history_run};
 pub use projection::project;
 pub use reader::{Trace, TraceSummary, list_traces, read_trace, session_matches};
-pub use retention::{prune_traces, remove_trace};
+pub use retention::{prune_traces, remove_trace, try_lock_temporary};
 pub use skeleton::skeleton;
 pub use stats::TraceStats;
 pub use writer::TraceWriter;

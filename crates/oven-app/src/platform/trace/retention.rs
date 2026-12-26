@@ -84,11 +84,7 @@ async fn lock_closed(path: &Path) -> Result<Option<std::fs::File>, TraceError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(io(path, e)),
     };
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(e)) => Err(io(path, e)),
-    }
+    try_lock_data(file).map_err(|e| io(path, e))
 }
 
 /// Serialize automatic cleanup before releasing the writer lock. Two writers
@@ -116,6 +112,40 @@ pub(super) async fn cleanup_guard(root: &Path) -> std::io::Result<std::fs::File>
     Err(std::io::ErrorKind::TimedOut.into())
 }
 
+fn generated_id(id: &str) -> bool {
+    id.len() == super::RUN_ID_LEN && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// For a plain file in traces/runs, reserve a completed run without reclaiming
+/// stale markers during a read-only storage scan. Hold the guard through unlink.
+pub fn try_lock_temporary(path: &Path) -> std::io::Result<Option<std::fs::File>> {
+    use std::fs;
+    if path.extension().is_none_or(|ext| ext != "jsonl")
+        || !path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(generated_id)
+    {
+        return Ok(None);
+    }
+    match fs::symlink_metadata(path.with_extension("lock")) {
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let file = fs::File::options().read(true).write(true).open(path)?;
+    try_lock_data(file)
+}
+
+fn try_lock_data(file: std::fs::File) -> std::io::Result<Option<std::fs::File>> {
+    use std::fs;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 // A process can die before publishing its JSONL. Only reclaim files named
 // after generated run IDs, never the directory's .prune.lock or session locks.
 const ORPHAN_GRACE: Duration = Duration::from_secs(3600);
@@ -136,7 +166,7 @@ fn reclaim_orphans(root: &Path) -> std::io::Result<()> {
         let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        if id.len() != super::RUN_ID_LEN || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !generated_id(id) {
             continue;
         }
         if let Err(error) = reclaim_run(&path)

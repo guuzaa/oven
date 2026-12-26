@@ -6,6 +6,7 @@ pub(super) mod memory;
 pub(super) mod provider;
 pub(super) mod reasoning;
 pub(super) mod shortcuts;
+pub(super) mod storage;
 
 use super::{Desktop, Field, Key, LocalSessionId, Locale, Panel, runtime};
 use gpui::{Context, Entity, Window};
@@ -24,6 +25,7 @@ pub(crate) enum Section {
     Mcp,
     Skills,
     Memory,
+    Storage,
     About,
 }
 
@@ -37,7 +39,7 @@ pub(super) const BROWSER_OPTIONS: [(Key, Key); 4] = [
 pub(super) const ABOUT_LINKS: [&str; 2] = [runtime::update::SITE, "https://github.com/guuzaa/oven"];
 
 impl Section {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::General,
         Self::Keybindings,
         Self::Config,
@@ -47,6 +49,7 @@ impl Section {
         Self::Plugins,
         Self::Browser,
         Self::Mcp,
+        Self::Storage,
         Self::About,
     ];
 
@@ -59,6 +62,7 @@ impl Section {
 
     pub fn title(self) -> Key {
         match self {
+            Self::Storage => Key::DiskUsage,
             Self::About => Key::About,
             Self::General => Key::General,
             Self::Keybindings => Key::Shortcuts,
@@ -181,6 +185,7 @@ pub(super) struct Preferences {
     pub default_language: Option<Locale>,
     pub shortcuts: Option<shortcuts::Editor>,
     pub update: Update,
+    pub storage: storage::Storage,
     pub extension: Option<extensions::Extensions>,
     pub section: Option<Section>,
     pub cursor: Option<usize>,
@@ -504,6 +509,7 @@ impl Desktop {
             Section::Keybindings => self.open_shortcuts(oven_app::keybindings::Client::Desktop, cx),
             Section::Mcp | Section::Skills => self.load_extensions(section, cx),
             Section::Memory => self.reload_notes(cx),
+            Section::Storage => self.load_storage(None, cx),
             Section::Config if self.preferences.config.is_none() => self.config_task(false, cx),
             _ => {}
         }
