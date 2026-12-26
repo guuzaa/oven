@@ -17,9 +17,6 @@ impl Desktop {
         if self.active != Some(i) && session.chat.unavailable() {
             self.load_links(i, cx);
         }
-        if self.active == Some(i) && self.side_id().is_some() {
-            self.sessions.get_mut(&i).unwrap().dock.set_open(false);
-        }
         // Async opens already clear errors at start. A concurrent deletion can fail before attach.
         self.error = None;
         self.failed_open = None;
@@ -27,13 +24,6 @@ impl Desktop {
     }
 
     pub(super) fn show_session(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
-        if self.route_side(i, cx) {
-            return;
-        }
-        self.show_main(i, cx);
-    }
-
-    pub(super) fn show_main(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
         let Some(session) = self.sessions.get_mut(&i) else {
             return;
         };
@@ -58,10 +48,10 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn mark_active_read(&mut self, cx: &App) {
-        for i in self.active.into_iter().chain(self.side_id()) {
-            if let Some(id) = self.sessions[&i].frame.levels.session.id.as_deref() {
-                self.sidebar.mark_read(id, cx);
-            }
+        if let Some(i) = self.active
+            && let Some(id) = self.sessions[&i].frame.levels.session.id.as_deref()
+        {
+            self.sidebar.mark_read(id, cx);
         }
     }
 
@@ -82,7 +72,7 @@ impl Desktop {
                     .and_then(|i| self.sessions.get(&i))
                     .and_then(|c| c.visible.as_ref())
                 {
-                    sender.send_replace(visible || self.side_id() == id);
+                    sender.send_replace(visible);
                 }
             }
         }

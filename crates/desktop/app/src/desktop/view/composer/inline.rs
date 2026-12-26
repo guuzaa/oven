@@ -60,7 +60,7 @@ impl Desktop {
         paste_at: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        if self.active == Some(id) || self.side_id() == Some(id) {
+        if self.active == Some(id) {
             self.text_preview = Some(TextPreview::new(q, paste_at));
             cx.notify();
         }
@@ -99,7 +99,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active != Some(id) && self.side_id() != Some(id) {
+        if self.active != Some(id) {
             return;
         }
         if let Some(p) = relative
@@ -189,19 +189,14 @@ impl Desktop {
             .child(div().min_w_0().flex_1().truncate().child(t.marquee(label)))
             .on_click(move |_, _, cx| {
                 let _ = owner.update(cx, |s, cx| {
-                    if (s.active == Some(id) || s.side_id() == Some(id))
+                    if s.active == Some(id)
                         && let Some(quote) = &quote
                         && s.reveal_quote(quote)
                     {
                         cx.notify();
                         return;
                     }
-                    s.show_text_preview(
-                        id,
-                        q.clone(),
-                        paste_at.filter(|_| s.active == Some(id)),
-                        cx,
-                    );
+                    s.show_text_preview(id, q.clone(), paste_at, cx);
                 });
             });
         (remove, tile)
@@ -216,10 +211,7 @@ impl Desktop {
         field: Entity<Field>,
         owner: WeakEntity<Self>,
     ) -> Option<AnyElement> {
-        let id = self
-            .side_id()
-            .filter(|id| self.sessions[id].composer.draft == field)
-            .or(self.active)?;
+        let id = self.active?;
         let t = self.theme;
         let at = entry.at;
         let end = entry.end();

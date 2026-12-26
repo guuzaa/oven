@@ -41,17 +41,17 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn new(desktop: &Desktop, c: &Session, session: LocalSessionId) -> Self {
+    fn new(desktop: &Desktop, c: &Session) -> Self {
         Self {
             style: TranscriptContext {
-                session,
+                session: desktop.active.unwrap(),
                 panel: c.panel(),
                 theme: desktop.theme,
                 lang: desktop.lang,
             },
             activity: c.activity.revision,
             reading: c.reading.revision,
-            can_branch: desktop.active == Some(session) && desktop.can_branch(c),
+            can_branch: desktop.can_branch(c),
             latest: c.reading.glass.latest.get().is_some(),
             offset: (!c.list.is_following_tail()).then(|| c.list.logical_scroll_top()),
         }
@@ -59,20 +59,15 @@ impl Snapshot {
 }
 
 pub(in crate::desktop) struct Transcript {
-    pub(super) session: LocalSessionId,
     owner: WeakEntity<Desktop>,
     last: Option<Snapshot>,
     wheel: Option<Wheel>,
 }
 
 impl Transcript {
-    pub(in crate::desktop) fn new(
-        session: LocalSessionId,
-        cx: &mut Context<Desktop>,
-    ) -> Entity<Self> {
+    pub(in crate::desktop) fn new(cx: &mut Context<Desktop>) -> Entity<Self> {
         let owner = cx.weak_entity();
         cx.new(|_| Self {
-            session,
             owner,
             last: None,
             wheel: None,
@@ -81,7 +76,7 @@ impl Transcript {
 
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let _ = self.owner.update(cx, |s, cx| {
-            if let Some(session) = s.sessions.get_mut(&self.session)
+            if let Some(session) = s.active_session_mut()
                 && session.reading.hide_popup()
             {
                 cx.notify();
@@ -145,8 +140,7 @@ impl Render for Transcript {
         let view = self.owner.clone();
         let owner = view.upgrade().unwrap();
         let desktop = owner.read(cx);
-        let c = &desktop.sessions[&self.session];
-        let side = desktop.active != Some(self.session);
+        let c = &desktop.sessions[&desktop.active.unwrap()];
         if let Some(wheel) = &mut self.wheel {
             if cx.reduce_motion() || (wheel.remaining > px(0.) && c.list.is_following_tail()) {
                 self.wheel = None;
@@ -159,15 +153,11 @@ impl Render for Transcript {
                 }
             }
         }
-        let snapshot = Snapshot::new(desktop, c, self.session);
+        let snapshot = Snapshot::new(desktop, c);
         let style = snapshot.style;
         let can_branch = snapshot.can_branch;
         self.last = Some(snapshot);
-        let width = if side {
-            desktop.dock_width(w)
-        } else {
-            desktop.session_width(w)
-        };
+        let width = desktop.session_width(w);
         let messages = list(c.list.clone(), move |index, w, cx| {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
@@ -181,7 +171,7 @@ impl Render for Transcript {
             let load = archived && !c.archive.attempted;
             let item = div()
                 .w_full()
-                .when(index == 0 && !side, |b| b.pt(px(ui::HEADER)))
+                .when(index == 0, |b| b.pt(px(ui::HEADER)))
                 .when(archived, |b| b.child(archive::navigation(c, &view, style)))
                 .on_scroll(move |event, w, cx| {
                     let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
@@ -342,7 +332,7 @@ impl Desktop {
                 .read(cx)
                 .last
                 .as_ref()
-                .is_none_or(|last| *last == Snapshot::new(self, c, transcript.read(cx).session))
+                .is_none_or(|last| *last == Snapshot::new(self, c))
             {
                 return transcript
                     .cached(StyleRefinement {
@@ -567,7 +557,6 @@ fn transcript_item(
                             return;
                         };
                         session.reading.clear_selection();
-                        s.select_reading_owner(style.session);
                         s.show_menu(ev.position, menu::Subject::Message(raw));
                         cx.notify();
                     });

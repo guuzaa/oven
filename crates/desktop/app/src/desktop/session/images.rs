@@ -205,7 +205,7 @@ pub(in crate::desktop) fn image_thumbnail(
         )
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |s, cx| {
-                if s.active == Some(session) || s.side_id() == Some(session) {
+                if s.active == Some(session) {
                     s.preview = Some(image.clone());
                     cx.notify();
                 }

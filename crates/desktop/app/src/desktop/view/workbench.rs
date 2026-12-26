@@ -68,10 +68,6 @@ impl Desktop {
         )
     }
 
-    pub(super) fn dock_width(&self, w: &Window) -> Pixels {
-        self.dock_geometry(w, self.active_session().unwrap()).0
-    }
-
     pub(super) fn dock_reserved(&self, w: &Window) -> Pixels {
         let Some(c) = self.active_session() else {
             return px(0.);
@@ -259,12 +255,6 @@ impl Desktop {
             Some(Tool::Trace) => self.trace_panel(c, width, w, cx).into_any_element(),
             Some(Tool::Patch) => self.patch_panel(c, cx).into_any_element(),
             Some(Tool::Terminal) => dock.terminal.as_ref().unwrap().clone().into_any_element(),
-            Some(Tool::SideChat(raw)) if dock.open => self
-                .side_chat(LocalSessionId(*raw), w, cx)
-                .into_any_element(),
-            Some(Tool::SideChat(_) | Tool::SavedChat(_)) => {
-                self.dock_empty(Key::LoadingSession).into_any_element()
-            }
             Some(Tool::Files) => self.explorer(c, cx).into_any_element(),
             Some(Tool::Document(path)) => self.document(c, path, cx).into_any_element(),
             Some(Tool::Browser) => self.browser(c, preview, cx).into_any_element(),
@@ -346,39 +336,6 @@ impl Desktop {
         let header = header.when(!dock.tabs.is_empty(), |h| h.child(tabs));
         header
     }
-    fn tab_label(&self, c: &Session, tool: &Tool, entries: &[Entry]) -> Option<(Icon, String)> {
-        Some(match tool {
-            Tool::SideChat(raw) => (
-                Icon::Chat,
-                self.sessions
-                    .get(&LocalSessionId(*raw))
-                    .map(|c| c.title(self.lang))
-                    .unwrap_or_else(|| self.t(Key::SideChat).into()),
-            ),
-            Tool::SavedChat(key) => (
-                Icon::Chat,
-                self.sidebar
-                    .history(&c.root)
-                    .and_then(|h| h.get(key))
-                    .map(|s| s.title.clone())
-                    .unwrap_or_else(|| self.t(Key::SideChat).into()),
-            ),
-            Tool::Document(path) => (
-                Icon::Files,
-                path.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
-            Tool::Patch => (Icon::Diff, self.t(Key::GitDiff).into()),
-            Tool::Output => (Icon::Terminal, self.t(Key::ToolOutput).into()),
-            _ => {
-                let entry = entries.iter().find(|e| &e.tool == tool)?;
-                (entry.icon, entry.title.clone())
-            }
-        })
-    }
-
     fn dock_header(
         &self,
         w: &Window,
@@ -408,8 +365,22 @@ impl Desktop {
             .overflow_x_scroll()
             .track_scroll(&dock.scroll);
         for (i, tool) in dock.tabs.iter().enumerate() {
-            let Some((icon, title)) = self.tab_label(c, tool, entries) else {
-                continue;
+            let (icon, title) = match tool {
+                Tool::Document(path) => (
+                    Icon::Files,
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                Tool::Patch => (Icon::Diff, self.t(Key::GitDiff).into()),
+                Tool::Output => (Icon::Terminal, self.t(Key::ToolOutput).into()),
+                _ => {
+                    let Some(entry) = entries.iter().find(|e| &e.tool == tool) else {
+                        continue;
+                    };
+                    (entry.icon, entry.title.clone())
+                }
             };
             let dirty = matches!(tool, Tool::Document(path) if dock.docs[path].dirty(cx));
             let label = match tool {
@@ -512,7 +483,7 @@ impl Desktop {
                 .on_click(cx.listener(move |s, _, w, cx| {
                     let dock = &mut s.sessions.get_mut(&id).unwrap().dock;
                     dock.maximized = !dock.maximized;
-                    s.dock_target(cx).focus(w, cx);
+                    dock.target(cx).focus(w, cx);
                     cx.notify()
                 })),
             )

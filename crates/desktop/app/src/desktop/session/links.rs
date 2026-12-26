@@ -1,5 +1,5 @@
 use super::Session;
-use crate::desktop::{Desktop, Key, LocalSessionId, Tool, view::transcript::Marks};
+use crate::desktop::{Desktop, Key, LocalSessionId, view::transcript::Marks};
 use crate::i18n::error::describe;
 use crate::model::{Block, BlockKind, Frame, History};
 use gpui::Context;
@@ -24,6 +24,7 @@ enum LinkState {
 #[derive(Default)]
 pub(in crate::desktop) struct Chat {
     pub origin: Option<Arc<Anchor>>,
+    pub context: Option<(gpui::SharedString, std::ops::Range<usize>)>,
     pub links: Arc<Vec<Link>>,
     projected: Weak<History>,
     state: LinkState,
@@ -247,15 +248,10 @@ impl Desktop {
             crate::desktop::render_bench::chat::event("project");
             Some((links, marks))
         }));
-        Self::on_task(task, cx, move |s, result, cx| {
+        Self::on_task(task, cx, move |s, result, _| {
             #[cfg(test)]
             crate::desktop::render_bench::chat::event("dispatch");
             s.finish_links(id, &key, snapshot, result.ok().flatten());
-            if !s.navigation.loading() && s.active == Some(id) {
-                s.route_side(id, cx);
-            } else if s.side_id() == Some(id) {
-                s.reveal_side(id);
-            }
         });
     }
 
@@ -304,7 +300,8 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn refresh_marks(&mut self, id: LocalSessionId, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn refresh_marks(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
         if session.chat.projected.as_ptr() == Arc::as_ptr(&session.frame.history) {
             return;
@@ -372,13 +369,10 @@ impl Desktop {
             .parents
             .retain(|child, parent| child != key && parent != key);
         for session in self.sessions.values_mut() {
-            session
-                .dock
-                .tabs
-                .retain(|t| !matches!(t, Tool::SavedChat(id) if id == key));
             let chat = &mut session.chat;
             if chat.origin.as_ref().is_some_and(|a| a.session == key) {
                 chat.origin = None;
+                chat.context = None;
             }
             Arc::make_mut(&mut chat.links)
                 .retain(|link| link.target != key && link.anchor.session != key);

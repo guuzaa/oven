@@ -47,7 +47,7 @@ pub(in crate::desktop) fn add_session(
     d.sidebar.merge_recent(vec![root.clone()]);
     let frame = Projection::new(state(), None).snapshot();
     let (tx, _) = tokio::sync::mpsc::unbounded_channel();
-    let session = Session::new(id, root, None, frame, (tx, ready(())), None, cx);
+    let session = Session::new(root, None, frame, tx, None, ready(()), cx);
     d.sessions.insert(id, session);
     d.active = Some(id);
     d.navigation.touch(id);

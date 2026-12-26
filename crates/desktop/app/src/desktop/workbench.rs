@@ -54,7 +54,6 @@ pub(super) struct Dock {
     pub scroll: ScrollHandle,
     pub choices: ScrollHandle,
     pub selection: Panel,
-    pub side_selection: bool,
     pub explorer: files::Explorer,
     pub docs: BTreeMap<PathBuf, files::Document>,
     pub browser: browser::Browser,
@@ -77,7 +76,6 @@ impl Dock {
             scroll: ScrollHandle::new(),
             choices: ScrollHandle::new(),
             selection: Panel::Session,
-            side_selection: false,
             explorer: Default::default(),
             docs: Default::default(),
             browser: browser::Browser::new(cx),
@@ -106,7 +104,6 @@ impl Dock {
         self.open = open;
         self.drag_offset = None;
         self.selection = Panel::Session;
-        self.side_selection = false;
     }
 
     pub fn select(&mut self, tool: Option<Tool>) {
@@ -188,14 +185,8 @@ impl Desktop {
         false
     }
 
-    pub(super) fn inspect_tool(
-        &mut self,
-        id: LocalSessionId,
-        index: usize,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let c = self.sessions.get_mut(&id).unwrap();
+    pub(super) fn inspect_tool(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let c = self.sessions.get_mut(&self.active.unwrap()).unwrap();
         let Some(row) = Activity::block(&c.frame, index) else {
             return;
         };
@@ -203,10 +194,7 @@ impl Desktop {
             return;
         };
         let tool = match &row.file {
-            Some((path, true))
-                if self.active == Some(id)
-                    && c.frame.history.files.iter().any(|f| f.path == *path) =>
-            {
+            Some((path, true)) if c.frame.history.files.iter().any(|f| f.path == *path) => {
                 c.changes.clear_selection();
                 c.files.reveal(path, &c.frame.history.files);
                 Tool::Changes
@@ -220,8 +208,7 @@ impl Desktop {
                 )
             }
             _ => {
-                let output = (label.clone(), row.body.clone().into());
-                self.active_session_mut().unwrap().dock.output = Some(output);
+                c.dock.output = Some((label.clone(), row.body.clone().into()));
                 Tool::Output
             }
         };
@@ -248,7 +235,7 @@ impl Desktop {
         c.dock.set_open(open);
         self.refocus = !open;
         if open {
-            self.dock_target(cx).focus(w, cx);
+            c.dock.target(cx).focus(w, cx);
         }
         self.remember_layout(cx, |layout| layout.workbench_open = open);
         cx.notify()
@@ -263,11 +250,6 @@ impl Desktop {
         let Some(id) = self.active else { return };
         let c = self.sessions.get_mut(&id).unwrap();
         c.close_pickers();
-        if let Some(Tool::SavedChat(key)) = &tool {
-            let root = c.root.clone();
-            self.open(root, Some(key.clone()), cx);
-            return;
-        }
         let fresh = tool.as_ref().is_some_and(|t| !c.dock.tabs.contains(t));
         let opening = !c.dock.open;
         c.dock.select(tool.clone());
@@ -287,11 +269,7 @@ impl Desktop {
         if opening {
             self.remember_layout(cx, |layout| layout.workbench_open = true);
         }
-        if let Some(side) = self.side_id() {
-            self.navigation.touch(side);
-            self.navigation.touch(id);
-        }
-        self.dock_target(cx).focus(w, cx);
+        self.sessions[&id].dock.target(cx).focus(w, cx);
         cx.notify();
     }
 
@@ -336,37 +314,9 @@ impl Desktop {
         }
         dock.tabs.remove(index);
         if dock.active.as_ref() == Some(&tool) {
-            let next = dock.tabs.get(index).or_else(|| dock.tabs.last()).cloned();
-            dock.active = None;
-            self.select_tool(next, w, cx);
-        } else if matches!(dock.active, Some(Tool::SideChat(_))) {
-            self.dock_target(cx).focus(w, cx);
+            dock.select(dock.tabs.get(index).or_else(|| dock.tabs.last()).cloned());
+            dock.target(cx).focus(w, cx);
         }
-        self.trim_sessions(cx);
-        cx.notify();
-    }
-
-    pub(in crate::desktop) fn submit_side(
-        &mut self,
-        id: LocalSessionId,
-        stop: bool,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.side_id() != Some(id) {
-            return;
-        }
-        let c = &self.sessions[&id];
-        if c.read_only() || c.composer_field().read(cx).composing() {
-            return;
-        }
-        if !stop && c.pending().is_none() && c.draft_needs_setup(cx) {
-            self.open_panel(Panel::Providers, cx);
-            return;
-        }
-        self.session_action(id, cx, |s, cx| if stop { s.cancel() } else { s.send(cx) });
-        self.refocus = false;
-        self.dock_target(cx).focus(w, cx);
         cx.notify();
     }
 
@@ -397,9 +347,6 @@ impl Desktop {
         if match &dock.active {
             Some(Tool::Document(path)) => dock.docs[path].field.read(cx).composing(),
             Some(Tool::Browser) => dock.browser.address.read(cx).composing(),
-            Some(Tool::SideChat(_)) => self
-                .side_id()
-                .is_some_and(|id| self.sessions[&id].composer_field().read(cx).composing()),
             _ => false,
         } {
             return true;
@@ -455,21 +402,6 @@ impl Desktop {
                     };
                     if let Some(entry) = choice {
                         self.select_tool(Some(entry.tool.clone()), w, cx);
-                    }
-                }
-            }
-            Some(Tool::SideChat(_)) => {
-                let Some(id) = self.side_id() else {
-                    return true;
-                };
-                let field = self.sessions[&id].composer_field().clone();
-                if field.read(cx).focus.is_focused(w) {
-                    if pressed(cx, k, S::CompactSend) {
-                        self.submit_side(id, false, w, cx);
-                        cx.stop_propagation();
-                    } else if pressed(cx, k, S::CompactBreak) {
-                        field.update(cx, |f, cx| f.draft_newline(true, w, cx));
-                        cx.stop_propagation();
                     }
                 }
             }

@@ -129,7 +129,7 @@ impl Desktop {
 
 impl TranscriptContext {
     fn current(self, desktop: &mut Desktop) -> Option<&mut Session> {
-        if desktop.active != Some(self.session) && desktop.side_id() != Some(self.session) {
+        if desktop.active != Some(self.session) {
             return None;
         }
         desktop
@@ -391,6 +391,9 @@ impl Desktop {
                 && session.pending().is_none(),
             |b| b.child(self.composer(w, session, cx)),
         );
+        if session.background_panel() == Panel::Session && session.chat.origin.is_some() {
+            return self.side_by_side(w, session, self.session_body(w, session, content, cx), cx);
+        }
         if review || session.background_panel() == Panel::Session {
             return self.session_body(w, session, content, cx);
         }
@@ -404,12 +407,10 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
-        let observed = self.side_id().or(self.active);
-        #[cfg(test)]
         let probe = self
             .render_check
             .as_mut()
-            .and_then(|check| check.paint_probe(observed.map(|id| &self.sessions[&id])));
+            .and_then(|check| check.paint_probe(self.active.map(|id| &self.sessions[&id])));
         if w.is_window_active()
             && !self.in_settings()
             && self
@@ -421,7 +422,10 @@ impl Render for Desktop {
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
-        self.sync_visible_chats(cx);
+        self.refresh_marks(cx);
+        if let Some(session) = self.active_session_mut() {
+            session.sync_quotes(cx);
+        }
         self.advance_panels(w, cx);
         self.sync_workbench_focus(w, cx);
         self.sync_trace(cx);

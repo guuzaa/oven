@@ -88,7 +88,7 @@ impl Desktop {
         if use_selection && self.copy_reading(Some(index), cx) {
             return;
         }
-        let Some(c) = self.reading_id().and_then(|id| self.sessions.get(&id)) else {
+        let Some(c) = self.active_session() else {
             return;
         };
         if c.frame.history.deferred_message(index).is_some() {
@@ -131,11 +131,8 @@ impl Desktop {
     ) {
         self.menu = None;
         cx.notify();
-        let Some(id) = self.reading_id() else { return };
+        let Some(id) = self.active else { return };
         let c = &self.sessions[&id];
-        if self.active != Some(id) && !matches!(action, Key::Quote | Key::Copy) {
-            return;
-        }
         if c.panel() != Panel::Session {
             return;
         }
@@ -145,7 +142,11 @@ impl Desktop {
                 && let Some(anchor) = c.selection_quote(self.theme).anchor
             {
                 let root = c.root.clone();
-                self.sessions.get_mut(&id).unwrap().reading.hide_popup();
+                self.sessions
+                    .get_mut(&id)
+                    .unwrap()
+                    .reading
+                    .clear_selection();
                 self.open_side_chat(root, anchor, cx);
             }
             return;
