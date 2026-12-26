@@ -9,7 +9,7 @@ CREATE TABLE session_plugins(session TEXT, plugin TEXT, digest TEXT NOT NULL,
     PRIMARY KEY(session,plugin)) WITHOUT ROWID;
 CREATE TABLE schedules(id TEXT PRIMARY KEY, position INTEGER NOT NULL, task TEXT NOT NULL, next INTEGER);
 CREATE TABLE schedule_runs(id INTEGER PRIMARY KEY, schedule TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
-    started INTEGER NOT NULL, session TEXT, outcome TEXT NOT NULL);
+    started INTEGER NOT NULL, session TEXT, outcome TEXT NOT NULL, finished INTEGER);
 CREATE INDEX schedule_history ON schedule_runs(schedule,id DESC);
 CREATE TABLE plugin_kv(namespace TEXT, key TEXT, value TEXT NOT NULL,
     PRIMARY KEY(namespace,key)) WITHOUT ROWID;

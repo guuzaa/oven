@@ -190,6 +190,24 @@ pub(in crate::desktop) enum Gallery {
     Single,
 }
 
+impl Gallery {
+    fn preview(&self, image: &ImageRef, desktop: &Desktop, cx: &App) -> Option<Preview> {
+        let (images, index) = match self {
+            Self::Message(group, index) => (group.clone(), *index),
+            Self::Draft(index) => {
+                let field = desktop.active_session()?.composer.input().read(cx);
+                let group: Arc<[_]> = field.images().cloned().collect();
+                if group.get(*index) != Some(image) {
+                    return None;
+                }
+                (group, *index)
+            }
+            Self::Single => (Arc::from([image.clone()]), 0),
+        };
+        Some(Preview::new(images, index))
+    }
+}
+
 pub(in crate::desktop) fn image_label(
     tile: Stateful<Div>,
     t: ui::Theme,
@@ -291,28 +309,10 @@ pub(in crate::desktop) fn image_thumbnail(
         )
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |s, cx| {
-                if s.active == Some(session) {
-                    let (images, index) = match &gallery {
-                        Gallery::Message(group, index) => (group.clone(), *index),
-                        Gallery::Draft(index) => {
-                            let Some(session) = s.active_session() else {
-                                return;
-                            };
-                            let group: Arc<[_]> = session
-                                .composer
-                                .input()
-                                .read(cx)
-                                .images()
-                                .cloned()
-                                .collect();
-                            if group.get(*index) != Some(&image) {
-                                return;
-                            }
-                            (group, *index)
-                        }
-                        Gallery::Single => (Arc::from([image.clone()]), 0),
-                    };
-                    s.preview = Some(Preview::new(images, index));
+                if s.active == Some(session)
+                    && let Some(preview) = gallery.preview(&image, s, cx)
+                {
+                    s.preview = Some(preview);
                     cx.notify();
                 }
             });
@@ -349,69 +349,6 @@ impl Desktop {
         let width = fit.width * preview.zoom;
         let height = fit.height * preview.zoom;
         let pan = preview.limit(viewport);
-        let button = |id: &'static str, key: Key, label: String, action: &'static str| {
-            t.icon_button(
-                id,
-                self.lang.get(key),
-                div().text_size(px(16.)).child(label),
-            )
-            .debug_selector(move || id.into())
-            .h(px(30.))
-            .min_w(px(32.))
-            .px_1()
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.preview_action(action, viewport);
-                cx.stop_propagation();
-                cx.notify();
-            }))
-        };
-        let count = preview.images.len();
-        let tools = div()
-            .absolute()
-            .bottom(px(20.))
-            .w_full()
-            .flex()
-            .justify_center()
-            .child(
-                ui::bar()
-                    .id("image-controls")
-                    .occlude()
-                    .rounded_full()
-                    .p_1()
-                    .bg(rgb(t.page))
-                    .text_color(rgb(t.ink))
-                    .text_size(px(13.))
-                    .border_1()
-                    .border_color(rgb(t.line))
-                    .shadow_md()
-                    .gap_1()
-                    .when(count > 1, |b| {
-                        b.child(button(
-                            "previous-image",
-                            Key::PreviousImage,
-                            "←".into(),
-                            "left",
-                        ))
-                        .child(format!("{} / {}", preview.index + 1, count))
-                        .child(button(
-                            "next-image",
-                            Key::NextImage,
-                            "→".into(),
-                            "right",
-                        ))
-                    })
-                    .child(button("zoom-out", Key::ShrinkImage, "−".into(), "-"))
-                    .child(
-                        button(
-                            "reset-image",
-                            Key::ResetImage,
-                            format!("{:.0}%", preview.zoom * 100.),
-                            "0",
-                        )
-                        .w(px(68.)),
-                    )
-                    .child(button("zoom-in", Key::EnlargeImage, "+".into(), "+")),
-            );
         ui::backdrop(0x000000bb)
             .id("full-image")
             .occlude()
@@ -486,8 +423,75 @@ impl Desktop {
                             .size_full(),
                     ),
             )
-            .child(tools)
+            .child(self.image_controls(&preview, viewport, cx))
             .child(close)
+    }
+
+    fn image_controls(&self, preview: &Preview, viewport: Size<Pixels>, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let button = |id: &'static str, key: Key, label: String, action: &'static str| {
+            t.icon_button(
+                id,
+                self.lang.get(key),
+                div().text_size(px(16.)).child(label),
+            )
+            .debug_selector(move || id.into())
+            .h(px(30.))
+            .min_w(px(32.))
+            .px_1()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.preview_action(action, viewport);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+        };
+        let count = preview.images.len();
+        div()
+            .absolute()
+            .bottom(px(20.))
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(
+                ui::bar()
+                    .id("image-controls")
+                    .occlude()
+                    .rounded_full()
+                    .p_1()
+                    .bg(rgb(t.page))
+                    .text_color(rgb(t.ink))
+                    .text_size(px(13.))
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .shadow_md()
+                    .gap_1()
+                    .when(count > 1, |b| {
+                        b.child(button(
+                            "previous-image",
+                            Key::PreviousImage,
+                            "←".into(),
+                            "left",
+                        ))
+                        .child(format!("{} / {}", preview.index + 1, count))
+                        .child(button(
+                            "next-image",
+                            Key::NextImage,
+                            "→".into(),
+                            "right",
+                        ))
+                    })
+                    .child(button("zoom-out", Key::ShrinkImage, "−".into(), "-"))
+                    .child(
+                        button(
+                            "reset-image",
+                            Key::ResetImage,
+                            format!("{:.0}%", preview.zoom * 100.),
+                            "0",
+                        )
+                        .w(px(68.)),
+                    )
+                    .child(button("zoom-in", Key::EnlargeImage, "+".into(), "+")),
+            )
     }
 
     fn preview_action(&mut self, key: &str, viewport: Size<Pixels>) {

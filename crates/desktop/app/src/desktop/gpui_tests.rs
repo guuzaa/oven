@@ -66,13 +66,23 @@ fn window_options_use_the_saved_size_before_opening(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         let initial = |check, restored| {
-            window_options(check, restored, None, cx)
+            window_options(check, restored, None, false, cx)
                 .window_bounds
                 .unwrap()
                 .get_bounds()
                 .size
         };
         assert_eq!(initial(false, None), size(px(1080.), px(760.)));
+        for check in [false, true] {
+            let options = window_options(check, Some(minimum_size()), None, true, cx);
+            assert_eq!(
+                matches!(
+                    options.window_bounds,
+                    Some(gpui::WindowBounds::Maximized(_))
+                ),
+                cfg!(windows) && !check
+            );
+        }
         for saved in [size(px(900.), px(620.)), size(px(1400.), px(920.))] {
             assert_eq!(initial(false, Some(saved)), saved);
             assert_eq!(initial(true, Some(saved)), minimum_size());
@@ -96,19 +106,22 @@ fn window_restore_tracks_connected_display_and_falls_back_after_disconnect(
     let saved = cx.update(|cx| {
         let display = cx.find_display(secondary).unwrap();
         let id = display.uuid().unwrap();
-        let options = window_options(false, None, Some(id), cx);
+        let options = window_options(false, None, Some(id), false, cx);
         assert_eq!(options.display_id, Some(secondary));
         assert_eq!(
             options.window_bounds.unwrap().get_bounds().center(),
             display.visible_bounds().center()
         );
-        assert_eq!(window_options(true, None, Some(id), cx).display_id, None);
+        assert_eq!(
+            window_options(true, None, Some(id), false, cx).display_id,
+            None
+        );
         id
     });
     cx.simulate_display_removed(secondary);
     cx.update(|cx| {
         let work = cx.primary_display().unwrap().visible_bounds();
-        let options = window_options(false, Some(work.size + work.size), Some(saved), cx);
+        let options = window_options(false, Some(work.size + work.size), Some(saved), false, cx);
         assert_eq!(options.display_id, None);
         assert_eq!(options.window_bounds.unwrap().get_bounds(), work);
     });

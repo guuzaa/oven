@@ -596,46 +596,42 @@ impl Desktop {
         let selected = c.dock.explorer.cursor == Some(index);
         let name = path.file_name()?.to_string_lossy().to_string();
 
-        Some(
-            t.control(("entry", index))
-                .aria_label(name.clone())
-                .justify_start()
-                .px_2()
-                .gap_3()
-                .child(
-                    if *folder { Icon::Folder } else { Icon::Files }
-                        .draw(16.)
-                        .text_color(rgb(t.ink)),
+        let row = t
+            .control(("entry", index))
+            .aria_label(name.clone())
+            .justify_start()
+            .px_2()
+            .gap_3()
+            .child(
+                if *folder { Icon::Folder } else { Icon::Files }
+                    .draw(16.)
+                    .text_color(rgb(t.ink)),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(t.marquee(name)));
+        #[cfg(any(windows, target_os = "macos"))]
+        let row = if *folder {
+            row
+        } else {
+            let target = weak.clone();
+            let path = path.clone();
+            row.child(
+                t.icon_button(
+                    ("open-with-entry", index),
+                    self.t(Key::OpenWith),
+                    Icon::External.draw(14.),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(t.marquee(name)))
-                .map(|row| {
-                    #[cfg(any(windows, target_os = "macos"))]
-                    if !*folder {
-                        let target = weak.clone();
-                        let path = path.clone();
-                        return row.child(
-                            t.icon_button(
-                                ("open-with-entry", index),
-                                self.t(Key::OpenWith),
-                                Icon::External.draw(14.),
-                            )
-                            .debug_selector(move || format!("open-with-entry-{index}"))
-                            .occlude()
-                            .size(px(24.))
-                            .flex_shrink_0()
-                            .on_click(move |_, w, cx| {
-                                cx.stop_propagation();
-                                let _ = target.update(cx, |s, cx| {
-                                    if s.active == Some(id) {
-                                        s.open_with(path.clone(), w, cx)
-                                    }
-                                });
-                            }),
-                        );
-                    }
-                    row
-                })
-                .debug_selector(move || format!("workbench-entry-{index}"))
+                .debug_selector(move || format!("open-with-entry-{index}"))
+                .occlude()
+                .size(px(24.))
+                .flex_shrink_0()
+                .on_click(move |_, w, cx| {
+                    cx.stop_propagation();
+                    let _ = target.update(cx, |s, cx| s.open_with(id, path.clone(), w, cx));
+                }),
+            )
+        };
+        Some(
+            row.debug_selector(move || format!("workbench-entry-{index}"))
                 .aria_selected(selected)
                 .when(selected, |b| b.bg(rgb(t.selected)))
                 .h(px(30.))
@@ -654,6 +650,31 @@ impl Desktop {
         let save = path.clone();
         let close = Tool::Document(path.clone());
         let location = display_path(path);
+        #[cfg(any(windows, target_os = "macos"))]
+        let open_with = self.active.map(|id| {
+            let path = path.clone();
+            let blocked = doc.saving || doc.dirty(cx) || doc.field.read(cx).composing();
+            let button = t
+                .icon_button(
+                    "open-with-document",
+                    self.t(if blocked {
+                        Key::SaveBeforeOpen
+                    } else {
+                        Key::OpenWith
+                    }),
+                    Icon::External.draw(16.),
+                )
+                .debug_selector(|| "open-with-document".into())
+                .size(px(28.));
+            if blocked {
+                button.opacity(0.5).cursor_default()
+            } else {
+                button
+                    .on_click(cx.listener(move |s, _, w, cx| s.open_with(id, path.clone(), w, cx)))
+            }
+        });
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let open_with: Option<Stateful<Div>> = None;
         column()
             .flex_1()
             .p_3()
@@ -672,37 +693,7 @@ impl Desktop {
                             .child(t.marquee(location)),
                     )
                     .when(doc.saving, |b| b.child(t.muted(self.t(Key::SavingFile))))
-                    .map(|bar| {
-                        #[cfg(any(windows, target_os = "macos"))]
-                        {
-                            let path = path.clone();
-                            let blocked =
-                                doc.saving || doc.dirty(cx) || doc.field.read(cx).composing();
-                            let button = t
-                                .icon_button(
-                                    "open-with-document",
-                                    self.t(if blocked {
-                                        Key::SaveBeforeOpen
-                                    } else {
-                                        Key::OpenWith
-                                    }),
-                                    Icon::External.draw(16.),
-                                )
-                                .debug_selector(|| "open-with-document".into())
-                                .size(px(28.));
-                            bar.child(if blocked {
-                                button.opacity(0.5).cursor_default()
-                            } else {
-                                button.on_click(
-                                    cx.listener(move |s, _, w, cx| {
-                                        s.open_with(path.clone(), w, cx)
-                                    }),
-                                )
-                            })
-                        }
-                        #[cfg(not(any(windows, target_os = "macos")))]
-                        bar
-                    })
+                    .children(open_with)
                     .when(doc.can_reload(cx), |b| {
                         let reload = path.clone();
                         b.child(

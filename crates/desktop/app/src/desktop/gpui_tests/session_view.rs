@@ -1129,7 +1129,7 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let a = oven_app::images::from_rgba(1, 1, vec![30; 4]).unwrap();
     let b = oven_app::images::from_rgba(1, 1, vec![60; 4]).unwrap();
-    let body = r#"对比 [Image 1] @"示例 文档.txt" [Image 2] 完成"#;
+    let body = r#"对比 [Image 1] @"示例 文档.txt" @"Dockerfile" [Image 2] 完成"#;
     ui.session(|session, _, cx| {
         session.tx = tx;
         let mut frame = session.frame.clone();
@@ -1147,7 +1147,7 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("secondary-v");
     ui.session(|s, _, cx| {
         let f = s.composer.draft.read(cx);
-        assert_eq!(f.items.len(), 3);
+        assert_eq!(f.items.len(), 4);
         assert_eq!(
             f.fragment(0..f.text.len()).input(&s.root),
             oven_app::Input::Images {
@@ -1181,14 +1181,18 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
         panic!()
     };
     assert_eq!(images, Some(vec![b]));
-    assert_eq!(text, r#"对比  @"示例 文档.txt" [Image 1] 完成"#);
-    ui.session(|s, _, cx| assert_eq!(s.composer.draft.read(cx).items.len(), 3));
+    assert_eq!(
+        text,
+        r#"对比  @"示例 文档.txt" @"Dockerfile" [Image 1] 完成"#
+    );
+    ui.session(|s, _, cx| assert_eq!(s.composer.draft.read(cx).items.len(), 4));
 }
 
-#[gpui::test]
-fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut TestAppContext) {
+fn editable_message(
+    cx: &mut TestAppContext,
+) -> (Ui, tokio::sync::mpsc::UnboundedReceiver<Command>) {
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     ui.session(|session, _, cx| {
         session.tx = tx;
         let mut frame = session.frame.clone();
@@ -1209,6 +1213,43 @@ fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut 
             .draft
             .update(cx, |f, cx| f.set("draft".into(), cx));
     });
+    (ui, rx)
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn edit_long_paste_in_history_preserves_the_original_draft(cx: &mut TestAppContext) {
+    let (mut ui, mut rx) = editable_message(cx);
+    ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    let text = "一
+二
+三
+四
+五
+六
+七
+八";
+    ui.cx
+        .write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+    ui.cx.simulate_keystrokes("secondary-a secondary-v");
+    for selector in ["paste-0", "edit-paste"] {
+        let button = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(button.center(), Default::default());
+    }
+    ui.advance_frame(320);
+    ui.session(|c, w, cx| {
+        let edit = c.composer.input().read(cx);
+        assert!(c.composer.expanded && edit.focus.is_focused(w));
+        assert!(edit.items.is_empty());
+        assert_eq!(edit.text, text);
+        assert_eq!(c.composer.draft.read(cx).text, "draft");
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
+fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut TestAppContext) {
+    let (mut ui, mut rx) = editable_message(cx);
     let retry = ui.cx.debug_bounds("retry-stopped").unwrap();
     ui.cx.simulate_click(retry.center(), Default::default());
     ui.session(|session, _, cx| {

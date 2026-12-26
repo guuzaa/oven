@@ -11,7 +11,14 @@ pub fn scheduled_results(home: &Path, since: i64) -> Result<Vec<(String, String)
         return Ok(Vec::new());
     }
     access(home, Some(("schedules", "")), |tx| {
-        Ok(tx.prepare("SELECT session,outcome FROM schedule_runs WHERE started>=?1 AND session IS NOT NULL")?
+        // Desktop may start before the scheduler has upgraded an older database.
+        let sql = if tx.column_exists(None, "schedule_runs", "finished")? {
+            "SELECT session,outcome FROM schedule_runs WHERE coalesce(finished,started)>=?1 AND session IS NOT NULL"
+        } else {
+            "SELECT session,outcome FROM schedule_runs WHERE started>=?1 AND session IS NOT NULL"
+        };
+        Ok(tx
+            .prepare(sql)?
             .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?)
     })

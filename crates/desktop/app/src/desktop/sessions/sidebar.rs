@@ -813,21 +813,18 @@ impl Sidebar {
                 let limit = search.is_none().then(|| self.session_limit(root));
                 // Unread sessions may be older than the first page, especially
                 // when pinned sessions occupy every visible slot.
-                if limit.is_some()
-                    && let Some(history) = self.saved.get(root)
-                {
-                    for (id, unread) in &self.unread {
-                        if &unread.root == root
-                            && !self.removed.contains(id)
-                            && let Some(item) = history.get(id)
-                            && live_ids.insert(id)
-                        {
-                            add_saved(
-                                id,
-                                item.custom_title.as_ref().unwrap_or(&item.title),
-                                item.modified,
-                            );
-                        }
+                for (id, unread) in &self.unread {
+                    if limit.is_some()
+                        && &unread.root == root
+                        && !self.removed.contains(id)
+                        && let Some(item) = self.saved.get(root).and_then(|history| history.get(id))
+                        && live_ids.insert(id)
+                    {
+                        add_saved(
+                            id,
+                            item.custom_title.as_ref().unwrap_or(&item.title),
+                            item.modified,
+                        );
                     }
                 }
                 let saved = self.saved.get(root).into_iter().flat_map(|history| {

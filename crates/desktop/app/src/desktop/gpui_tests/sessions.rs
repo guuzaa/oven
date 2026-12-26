@@ -929,7 +929,7 @@ fn waiting_notification_and_collapsed_workspace_track_background_session(cx: &mu
                 (
                     title.clone(),
                     runtime::SavedSession {
-                        title: title.into(),
+                        title,
                         custom_title: None,
                         modified: SystemTime::UNIX_EPOCH,
                     },

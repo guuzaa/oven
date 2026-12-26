@@ -307,23 +307,33 @@ impl Desktop {
                             .debug_selector(move || format!("unqueue-{i}"))
                             .px_2()
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                if s.active == Some(id)
-                                    && let Some(session) = s.sessions.get_mut(&id)
-                                    && session
-                                        .frame
-                                        .queued_inputs
-                                        .iter()
-                                        .any(|q| q.deferred && q.id == input_id)
-                                {
-                                    session.command(oven_app::Command::Withdraw { id: input_id });
-                                    cx.notify();
-                                }
+                                s.withdraw_queued(id, input_id, cx);
                             })),
                     )
                 }),
             );
         }
         queue
+    }
+
+    fn withdraw_queued(
+        &mut self,
+        id: LocalSessionId,
+        input_id: oven_app::InputId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active == Some(id)
+            && let Some(session) = self.sessions.get_mut(&id)
+            && !session.read_only()
+            && session
+                .frame
+                .queued_inputs
+                .iter()
+                .any(|q| q.deferred && q.id == input_id)
+        {
+            session.command(oven_app::Command::Withdraw { id: input_id });
+            cx.notify();
+        }
     }
 
     fn send_draft(session: &mut Session, cx: &mut App) {
@@ -681,7 +691,6 @@ impl Desktop {
         let footer = self.composer_footer(c, has_popup, cx);
         let progress = self.session_layout.editor.fraction();
         let expanded = progress > 0.;
-        let session = self.active.unwrap();
         let editing = c.composer.edit.is_some() && pending.is_none();
         let controls = if editing {
             self.edit_controls(c, cx).into_any_element()
@@ -796,40 +805,46 @@ impl Desktop {
                     })
                     .children(suggestions)
                     .when(c.picker_open(), |card| {
-                        let popup = div()
-                            .text_color(rgb(t.ink))
-                            .absolute()
-                            .bottom(Self::popup_bottom(c))
-                            .left_0()
-                            .right_0()
-                            .mb_2()
-                            .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
-                                if s.active == Some(session) {
-                                    s.sessions.get_mut(&session).unwrap().close_pickers();
-                                    s.refocus = true;
-                                    cx.notify();
-                                }
-                            }));
-                        if let Some(cursor) = c.effort_cursor {
-                            card.child(popup.left(self.effort_menu_left()).right_auto().child(
-                                ui::reveal(self.effort_menu(w, c, cursor, cx), "effort-enter"),
-                            ))
-                        } else if c.model_menu {
-                            card.child(
-                                popup
-                                    .max_w(px(400.))
-                                    .child(ui::reveal(self.model_menu(w, c, cx), "model-enter")),
-                            )
-                        } else {
-                            let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
-                            card.child(popup.child(menu).child(ui::fade_overlay(
-                                "mode-enter",
-                                t.page,
-                                ui::PANEL_RADIUS,
-                            )))
-                        }
+                        card.child(self.composer_picker(w, c, cx))
                     }),
             );
         self.composer_column(footer, c, input, w, cx)
+    }
+
+    fn composer_picker(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let session = self.active.unwrap();
+        let popup = div()
+            .text_color(rgb(t.ink))
+            .absolute()
+            .bottom(Self::popup_bottom(c))
+            .left_0()
+            .right_0()
+            .mb_2()
+            .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
+                if s.active == Some(session) {
+                    s.sessions.get_mut(&session).unwrap().close_pickers();
+                    s.refocus = true;
+                    cx.notify();
+                }
+            }));
+        if let Some(cursor) = c.effort_cursor {
+            popup
+                .left(self.effort_menu_left())
+                .right_auto()
+                .child(ui::reveal(
+                    self.effort_menu(w, c, cursor, cx),
+                    "effort-enter",
+                ))
+        } else if c.model_menu {
+            popup
+                .max_w(px(400.))
+                .child(ui::reveal(self.model_menu(w, c, cx), "model-enter"))
+        } else {
+            let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
+            popup
+                .child(menu)
+                .child(ui::fade_overlay("mode-enter", t.page, ui::PANEL_RADIUS))
+        }
     }
 }

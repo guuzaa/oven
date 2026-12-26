@@ -164,13 +164,16 @@ impl Desktop {
     #[cfg(any(windows, target_os = "macos"))]
     pub(in crate::desktop) fn open_with(
         &mut self,
+        id: LocalSessionId,
         relative: PathBuf,
         _w: &Window,
         cx: &mut Context<Self>,
     ) {
         #[cfg(windows)]
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Some(id) = self.active else { return };
+        if self.active != Some(id) {
+            return;
+        }
         let c = &self.sessions[&id];
         if c.dock
             .docs

@@ -107,11 +107,7 @@ fn attachments(body: &str, count: usize) -> Vec<(std::ops::Range<usize>, Part)> 
             let mut stream = serde_json::Deserializer::from_str(&rest[1..]).into_iter::<String>();
             if let Some(Ok(path)) = stream.next() {
                 let path = std::path::PathBuf::from(path);
-                if path.file_name().is_some()
-                    && (path.extension().is_some()
-                        || path.is_absolute()
-                        || path.components().count() > 1)
-                {
+                if path.file_name().is_some() {
                     end = start + 1 + stream.byte_offset();
                     parts.push((start..end, Part::File(path)));
                 }
@@ -119,25 +115,6 @@ fn attachments(body: &str, count: usize) -> Vec<(std::ops::Range<usize>, Part)> 
         }
     }
     parts
-}
-
-#[cfg(test)]
-mod attachment_tests {
-    use super::{Part, attachments};
-    #[test]
-    fn user_attachments_preserve_code_and_unmatched_references() {
-        let text = r#"`[Image 1] @"literal.txt"`
-```
-@"example.rs"
-```
-[Image 1] @"E:\\示例 项目\\03 文档.txt" [Image 2] @"unfinished"#;
-        let parts = attachments(text, 1);
-        assert_eq!(parts.len(), 2);
-        assert_eq!(parts[0].0.start, text.rfind("[Image 1]").unwrap());
-        assert!(
-            matches!(&parts[1].1, Part::File(path) if path.to_string_lossy() == r"E:\示例 项目\03 文档.txt")
-        );
-    }
 }
 
 fn file_chip(
@@ -225,6 +202,93 @@ impl Reading {
         slice
     }
 
+    fn user_content(
+        &self,
+        index: usize,
+        row: &Block,
+        slice: RenderSlice,
+        bubble: Div,
+        view: &WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+    ) -> AnyElement {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let offset = slice.start;
+        let body = &row.body[offset..slice.end];
+        let parts = attachments(body, row.images.len());
+        if parts.is_empty() && (row.images.is_empty() || offset != 0) {
+            self.text(
+                (index, offset, 0),
+                body.to_owned(),
+                syntax::user_message(body, t),
+                (style, false),
+                bubble,
+                view.clone(),
+            )
+        } else {
+            let gallery: std::sync::Arc<[_]> = row.images.clone().into();
+            let image_chip = |i: usize| {
+                let tile = images::image_thumbnail(
+                    ("history-image", index * 4 + i),
+                    images::Gallery::Message(gallery.clone(), i),
+                    gallery[i].clone(),
+                    size(px(16.), px(16.)),
+                    lang,
+                    style.session,
+                    view.clone(),
+                )
+                .debug_selector(move || format!("history-image-{index}-{i}"));
+                images::image_label(tile, t, lang, i)
+                    .flex_shrink_0()
+                    .rounded_md()
+                    .bg(rgb(t.selected))
+                    .h(px(20.))
+                    .w(px(86.))
+                    .px_1()
+                    .overflow_hidden()
+                    .hover(move |b| b.bg(rgb(t.highlight)))
+            };
+            let mut content = bubble.flex().flex_wrap().items_center().gap_1();
+            let mut last = 0;
+            let mut shown = 0;
+            let add_text = |mut el: Div, start: usize, end: usize| {
+                let value = &body[start..end];
+                if !value.trim().is_empty() {
+                    el = el.child(self.text(
+                        (index, offset + start, 0),
+                        value.to_owned(),
+                        syntax::user_message(value, t),
+                        (style, false),
+                        div().min_w_0().max_w_full(),
+                        view.clone(),
+                    ));
+                }
+                el
+            };
+            for (range, part) in parts {
+                content = add_text(content, last, range.start);
+                content = match part {
+                    Part::Image(i) => {
+                        shown += 1;
+                        content.child(image_chip(i))
+                    }
+                    Part::File(path) => content.child(file_chip(
+                        (index, offset + range.start),
+                        path,
+                        style,
+                        view.clone(),
+                    )),
+                };
+                last = range.end;
+            }
+            content = add_text(content, last, body.len());
+            // A single trailing attachment has no marker in the stored caption.
+            if offset == 0 {
+                content = content.children((shown..gallery.len()).map(image_chip));
+            }
+            content.into_any_element()
+        }
+    }
+
     pub(super) fn user_message(
         &self,
         (index, position): (usize, usize),
@@ -234,9 +298,8 @@ impl Reading {
         style: TranscriptContext,
         actions: impl IntoElement,
     ) -> Div {
-        let TranscriptContext { theme: t, lang, .. } = style;
+        let t = style.theme;
         let expanded = self.user_slices.get(&index).copied();
-        let body = &row.body[slice.start..slice.end];
         let bubble = t
             .user_bubble()
             .when(expanded.is_none() && slice.end < row.body.len(), |b| {
@@ -260,81 +323,7 @@ impl Reading {
                     .items_end()
                     .gap_2()
                     .when(!row.body.is_empty() || !row.images.is_empty(), |b| {
-                        let parts = attachments(body, row.images.len());
-                        let text = if parts.is_empty()
-                            && (row.images.is_empty() || slice.start != 0)
-                        {
-                            self.text(
-                                (index, slice.start, 0),
-                                body.to_owned(),
-                                syntax::user_message(body, t),
-                                (style, false),
-                                bubble,
-                                view.clone(),
-                            )
-                        } else {
-                            let gallery: std::sync::Arc<[_]> = row.images.clone().into();
-                            let image_chip = |i: usize| {
-                                let tile = images::image_thumbnail(
-                                    ("history-image", index * 4 + i),
-                                    images::Gallery::Message(gallery.clone(), i),
-                                    gallery[i].clone(),
-                                    size(px(16.), px(16.)),
-                                    lang,
-                                    style.session,
-                                    view.clone(),
-                                )
-                                .debug_selector(move || format!("history-image-{index}-{i}"));
-                                images::image_label(tile, t, lang, i)
-                                    .flex_shrink_0()
-                                    .rounded_md()
-                                    .bg(rgb(t.selected))
-                                    .h(px(20.))
-                                    .w(px(86.))
-                                    .px_1()
-                                    .overflow_hidden()
-                                    .hover(move |b| b.bg(rgb(t.highlight)))
-                            };
-                            let mut content = bubble.flex().flex_wrap().items_center().gap_1();
-                            let mut last = 0;
-                            let mut shown = 0;
-                            let add_text = |mut el: Div, start: usize, end: usize| {
-                                let value = &body[start..end];
-                                if !value.trim().is_empty() {
-                                    el = el.child(self.text(
-                                        (index, slice.start + start, 0),
-                                        value.to_owned(),
-                                        syntax::user_message(value, t),
-                                        (style, false),
-                                        div().min_w_0().max_w_full(),
-                                        view.clone(),
-                                    ));
-                                }
-                                el
-                            };
-                            for (range, part) in parts {
-                                content = add_text(content, last, range.start);
-                                content = match part {
-                                    Part::Image(i) => {
-                                        shown += 1;
-                                        content.child(image_chip(i))
-                                    }
-                                    Part::File(path) => content.child(file_chip(
-                                        (index, slice.start + range.start),
-                                        path,
-                                        style,
-                                        view.clone(),
-                                    )),
-                                };
-                                last = range.end;
-                            }
-                            content = add_text(content, last, body.len());
-                            // A single trailing attachment has no marker in the stored caption.
-                            if slice.start == 0 {
-                                content = content.children((shown..gallery.len()).map(image_chip));
-                            }
-                            content.into_any_element()
-                        };
+                        let text = self.user_content(index, row, slice, bubble, &view, style);
                         if expanded.is_some() && row.body.len() > PAGE_BYTES {
                             b.child(
                                 div()
@@ -436,4 +425,23 @@ fn user_controls(
                 .child(menu_arrow(t.muted, 13., expanded.is_some()))
                 .on_click(change(next)),
         )
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::{Part, attachments};
+    #[test]
+    fn user_attachments_preserve_code_and_unmatched_references() {
+        let text = r#"`[Image 1] @"literal.txt"`
+```
+@"example.rs"
+```
+[Image 1] @"E:\\示例 项目\\03 文档.txt" [Image 2] @"unfinished"#;
+        let parts = attachments(text, 1);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].0.start, text.rfind("[Image 1]").unwrap());
+        assert!(
+            matches!(&parts[1].1, Part::File(path) if path.to_string_lossy() == r"E:\示例 项目\03 文档.txt")
+        );
+    }
 }

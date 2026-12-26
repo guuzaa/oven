@@ -480,11 +480,9 @@ impl Render for Desktop {
             root.child(self.text_overlay(q, cx))
         });
         let root = root.when_some(self.preview.clone(), |root, image| {
-            let mut viewport = w.viewport_size();
+            let viewport = w.viewport_size();
             #[cfg(windows)]
-            {
-                viewport.height -= px(app_menu::TITLE_HEIGHT);
-            }
+            let viewport = size(viewport.width, viewport.height - px(app_menu::TITLE_HEIGHT));
             root.child(self.image_preview(image, viewport, cx))
         });
         let root = root.when(self.copy_feedback.is_some(), |root| {

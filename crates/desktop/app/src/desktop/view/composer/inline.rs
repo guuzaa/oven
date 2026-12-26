@@ -7,6 +7,27 @@ enum FileTarget {
     System,
 }
 
+fn file_target(root: &std::path::Path, source: &std::path::Path) -> anyhow::Result<FileTarget> {
+    use crate::i18n::error::Localized;
+    let relative = oven_host::project_relative(source, root).map(std::path::Path::to_owned);
+    let resolved = if let Some(rel) = &relative {
+        crate::desktop::workbench::resolve(root, rel)?
+    } else {
+        anyhow::ensure!(source.is_absolute(), Localized(Key::WorkspacePathOnly));
+        source.to_path_buf()
+    };
+    let meta = resolved.symlink_metadata()?;
+    anyhow::ensure!(meta.is_file(), Localized(Key::RegularFileOnly));
+    if system_document(&resolved) {
+        return Ok(FileTarget::System);
+    }
+    let text = crate::runtime::files::read(&resolved)?;
+    Ok(match relative {
+        Some(p) => FileTarget::Editor(p),
+        None => FileTarget::Preview(text),
+    })
+}
+
 fn system_document(path: &std::path::Path) -> bool {
     matches!(
         path.extension()
@@ -100,10 +121,13 @@ impl Desktop {
             return;
         };
         cx.notify();
-        let Some(c) = self.active_session_mut().filter(|c| c.showing_draft()) else {
+        let Some(c) = self
+            .active_session_mut()
+            .filter(|c| c.child.is_none() && c.pending().is_none())
+        else {
             return;
         };
-        let draft = &c.composer.draft;
+        let draft = c.composer.input();
         let field = draft.read(cx);
         // An async attachment may have shifted the draft while the preview was open.
         let Some(item) = field.items.iter().find(|i| i.at == at) else {
@@ -138,27 +162,7 @@ impl Desktop {
         self.text_preview = Some(pending);
         cx.notify();
         let source = path.clone();
-        let job = cx.background_spawn(async move {
-            use crate::i18n::error::Localized;
-            let relative =
-                oven_host::project_relative(&source, &root).map(std::path::Path::to_owned);
-            let resolved = if let Some(rel) = &relative {
-                crate::desktop::workbench::resolve(&root, rel)?
-            } else {
-                anyhow::ensure!(source.is_absolute(), Localized(Key::WorkspacePathOnly));
-                source.as_ref().clone()
-            };
-            let meta = resolved.symlink_metadata()?;
-            anyhow::ensure!(meta.is_file(), Localized(Key::RegularFileOnly));
-            if system_document(&resolved) {
-                return Ok(FileTarget::System);
-            }
-            let text = crate::runtime::files::read(&resolved)?;
-            Ok::<_, anyhow::Error>(match relative {
-                Some(p) => FileTarget::Editor(p),
-                None => FileTarget::Preview(text),
-            })
-        });
+        let job = cx.background_spawn(async move { file_target(&root, &source) });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |s, w, cx| {
@@ -171,33 +175,44 @@ impl Desktop {
                 {
                     return;
                 }
-                match result {
-                    Ok(FileTarget::Editor(relative)) => {
-                        s.text_preview = None;
-                        let already_open = s.sessions[&id].dock.docs.contains_key(&relative);
-                        s.select_tool(Some(Tool::Document(relative.clone())), w, cx);
-                        if already_open {
-                            s.read_document(relative, w, cx);
-                        }
-                    }
-                    Ok(FileTarget::System) => {
-                        s.text_preview = None;
-                        cx.open_with_system(&path);
-                    }
-                    Ok(FileTarget::Preview(content)) => {
-                        let mut preview = TextPreview::new(content.into(), None);
-                        preview.file = Some((path, None));
-                        s.text_preview = Some(preview);
-                    }
-                    Err(error) => {
-                        let message = crate::i18n::error::describe(Key::FileOpenFailed, error);
-                        s.text_preview.as_mut().unwrap().file = Some((path, Some(message)));
-                    }
-                }
+                s.finish_inline_file(id, path, result, w, cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn finish_inline_file(
+        &mut self,
+        id: LocalSessionId,
+        path: Arc<std::path::PathBuf>,
+        result: anyhow::Result<FileTarget>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(FileTarget::Editor(relative)) => {
+                self.text_preview = None;
+                let already_open = self.sessions[&id].dock.docs.contains_key(&relative);
+                self.select_tool(Some(Tool::Document(relative.clone())), w, cx);
+                if already_open {
+                    self.read_document(relative, w, cx);
+                }
+            }
+            Ok(FileTarget::System) => {
+                self.text_preview = None;
+                cx.open_with_system(&path);
+            }
+            Ok(FileTarget::Preview(content)) => {
+                let mut preview = TextPreview::new(content.into(), None);
+                preview.file = Some((path, None));
+                self.text_preview = Some(preview);
+            }
+            Err(error) => {
+                let message = crate::i18n::error::describe(Key::FileOpenFailed, error);
+                self.text_preview.as_mut().unwrap().file = Some((path, Some(message)));
+            }
+        }
     }
 
     fn text_chip(
@@ -384,7 +399,9 @@ impl Desktop {
                     .to_string_lossy()
                     .into_owned();
                 let reveal = path.clone();
-                let session = self.active;
+                let retry = self
+                    .active
+                    .filter(|_| status.is_some() && status != Some(Key::FileLoading.into()));
                 bar.child(Icon::Files.draw(16.))
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .when(status.is_none(), |bar| {
@@ -393,20 +410,15 @@ impl Desktop {
                                 .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                         )
                     })
-                    .when(
-                        status.is_some() && status != Some(Key::FileLoading.into()),
-                        |bar| {
-                            bar.child(
-                                t.button("retry-attachment", self.t(Key::Retry), false)
-                                    .debug_selector(|| "retry-attachment".into())
-                                    .on_click(cx.listener(move |s, _, w, cx| {
-                                        if let Some(id) = session {
-                                            s.open_inline_file(id, &path, w, cx)
-                                        }
-                                    })),
-                            )
-                        },
-                    )
+                    .when_some(retry, |bar, id| {
+                        bar.child(
+                            t.button("retry-attachment", self.t(Key::Retry), false)
+                                .debug_selector(|| "retry-attachment".into())
+                                .on_click(cx.listener(move |s, _, w, cx| {
+                                    s.open_inline_file(id, &path, w, cx)
+                                })),
+                        )
+                    })
             })
             .when_some(preview.paste_at, |bar, at| {
                 bar.child(

@@ -489,6 +489,35 @@ fn status(index: usize, style: TranscriptContext, waiting: bool) -> AnyElement {
         .into_any_element()
 }
 
+fn process_label(
+    first: Option<&Block>,
+    single_tool: bool,
+    failed: usize,
+    duration_ms: Option<u64>,
+    lang: Locale,
+    label: &str,
+) -> String {
+    match first {
+        Some(Block {
+            kind: BlockKind::Tool(name),
+            tool_status: Some(status),
+            ..
+        }) if single_tool => {
+            format!(
+                "{} · {}",
+                lang.get(*status),
+                Activity::tool_label(name, lang)
+            )
+        }
+        _ if duration_ms.is_some() => Activity::title(duration_ms, lang),
+        Some(Block {
+            kind: BlockKind::Tool(name),
+            ..
+        }) if single_tool && failed == 0 => Activity::tool_label(name, lang),
+        _ => label.to_owned(),
+    }
+}
+
 fn transcript_item(
     c: &Session,
     index: usize,
@@ -576,27 +605,14 @@ fn transcript_item(
         } => {
             let live = first >= c.frame.history.blocks.len();
             let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
-            let title = match Activity::block(&c.frame, first) {
-                Some(Block {
-                    kind: BlockKind::Tool(name),
-                    tool_status: Some(status),
-                    ..
-                }) if tools == 1 && messages == 0 => {
-                    format!(
-                        "{} · {}",
-                        style.lang.get(*status),
-                        Activity::tool_label(name, style.lang)
-                    )
-                }
-                _ if duration_ms.is_some() => Activity::title(duration_ms, style.lang),
-                Some(Block {
-                    kind: BlockKind::Tool(name),
-                    ..
-                }) if tools == 1 && messages == 0 && failed == 0 => {
-                    Activity::tool_label(name, style.lang)
-                }
-                _ => label.clone(),
-            };
+            let title = process_label(
+                Activity::block(&c.frame, first),
+                tools == 1 && messages == 0,
+                failed,
+                duration_ms,
+                style.lang,
+                &label,
+            );
             let active = live
                 && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
                 && c.frame.levels.phase.is_active()

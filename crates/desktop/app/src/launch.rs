@@ -163,12 +163,7 @@ pub(crate) fn run(
             async {}
         })
         .detach();
-        let mut options = window_options(is_check, size, display, cx);
-        if cfg!(windows) && !is_check && maximized {
-            options.window_bounds = options
-                .window_bounds
-                .map(|b| WindowBounds::Maximized(b.get_bounds()));
-        }
+        let options = window_options(is_check, size, display, maximized, cx);
         let window_start = started.elapsed();
         let window = cx.open_window(options, move |w, cx| {
             let window_ready = started.elapsed();
@@ -225,6 +220,7 @@ pub(crate) fn window_options(
     is_check: bool,
     restored: Option<Size<Pixels>>,
     saved_display: Option<uuid::Uuid>,
+    maximized: bool,
     cx: &App,
 ) -> WindowOptions {
     let minimum = minimum_size();
@@ -246,7 +242,11 @@ pub(crate) fn window_options(
     let bounds = Bounds::centered(display_id, initial, cx);
     WindowOptions {
         display_id,
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(if cfg!(windows) && !is_check && maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        }),
         #[cfg(target_os = "linux")]
         app_id: Some(APP_ID.into()),
         #[cfg(any(windows, target_os = "macos"))]

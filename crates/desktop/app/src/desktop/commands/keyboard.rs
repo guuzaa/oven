@@ -2,7 +2,8 @@ use super::bindings::pressed;
 use super::menu;
 use crate::desktop::preferences::GeneralControl;
 use crate::desktop::{
-    Desktop, Dropdown, Field, Locale, MODES, Panel, Section, Session, preferences, runtime, sidebar,
+    Desktop, Dropdown, Field, LocalSessionId, Locale, MODES, Panel, Section, Session, preferences,
+    runtime, sidebar,
 };
 use gpui::{App, Context, Entity, KeyDownEvent, Keystroke, ScrollStrategy, Window, px};
 use oven_app::keybindings::Shortcut as S;
@@ -142,46 +143,7 @@ impl Desktop {
             return;
         }
         if let Some(id) = self.memory_session() {
-            let notes = &mut self.sessions.get_mut(&id).unwrap().notes;
-            match k.key.as_str() {
-                "escape" if notes.selected.is_none() && !notes.search.read(cx).text.is_empty() => {
-                    notes
-                        .search
-                        .update(cx, |field, cx| field.set(String::new(), cx));
-                }
-                "escape" => self.navigate_back(cx),
-                "up" | "down" if !notes.busy && notes.selected.is_none() => {
-                    let results = &mut notes.results;
-                    results.cursor =
-                        next_index(results.len(notes.rows.len()), results.cursor, k.key == "up");
-                    if let Some(position) = results.cursor {
-                        notes
-                            .scroll
-                            .scroll_to_item(position, ScrollStrategy::Center);
-                    }
-                    cx.notify();
-                }
-                "enter" if !notes.busy && notes.selected.is_none() => {
-                    if notes.results.len(notes.rows.len()) > 0 {
-                        let index = notes.results.index(notes.results.cursor.unwrap_or(0));
-                        self.inspect_note(index, cx);
-                    }
-                }
-                "enter" if notes.selected.is_some() && !notes.editing => {
-                    notes.edit(cx);
-                    self.refocus = true;
-                    cx.notify();
-                }
-                "c" if cmd && notes.selected.is_some() && !notes.editing => {
-                    self.copy_note(id, cx);
-                }
-                _ if pressed(cx, k, S::Save) && notes.editing => self.save_note(false, cx),
-                "tab" if notes.editing => {
-                    cycle_focus(&[&notes.description, &notes.body], k.modifiers.shift, w, cx);
-                }
-                _ => return,
-            }
-            cx.stop_propagation();
+            self.memory_key(id, k, cmd, w, cx);
             return;
         }
         if self.preferences.open {
@@ -218,6 +180,57 @@ impl Desktop {
         }
         self.session_key(k, cmd, e.is_held, w, cx);
     }
+
+    fn memory_key(
+        &mut self,
+        id: LocalSessionId,
+        k: &Keystroke,
+        cmd: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notes = &mut self.sessions.get_mut(&id).unwrap().notes;
+        match k.key.as_str() {
+            "escape" if notes.selected.is_none() && !notes.search.read(cx).text.is_empty() => {
+                notes
+                    .search
+                    .update(cx, |field, cx| field.set(String::new(), cx));
+            }
+            "escape" => self.navigate_back(cx),
+            "up" | "down" if !notes.busy && notes.selected.is_none() => {
+                let results = &mut notes.results;
+                results.cursor =
+                    next_index(results.len(notes.rows.len()), results.cursor, k.key == "up");
+                if let Some(position) = results.cursor {
+                    notes
+                        .scroll
+                        .scroll_to_item(position, ScrollStrategy::Center);
+                }
+                cx.notify();
+            }
+            "enter" if !notes.busy && notes.selected.is_none() => {
+                if notes.results.len(notes.rows.len()) > 0 {
+                    let index = notes.results.index(notes.results.cursor.unwrap_or(0));
+                    self.inspect_note(index, cx);
+                }
+            }
+            "enter" if notes.selected.is_some() && !notes.editing => {
+                notes.edit(cx);
+                self.refocus = true;
+                cx.notify();
+            }
+            "c" if cmd && notes.selected.is_some() && !notes.editing => {
+                self.copy_note(id, cx);
+            }
+            _ if pressed(cx, k, S::Save) && notes.editing => self.save_note(false, cx),
+            "tab" if notes.editing => {
+                cycle_focus(&[&notes.description, &notes.body], k.modifiers.shift, w, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
     fn editor_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         if editor.field.read(cx).composing() {

@@ -31,6 +31,9 @@ pub(super) fn load(path: &Path) -> Result<Vec<Schedule>> {
         return Ok(vec![]);
     }
     state(home, |tx| {
+        if !tx.column_exists(None, "schedule_runs", "finished")? {
+            tx.execute("ALTER TABLE schedule_runs ADD COLUMN finished INTEGER", [])?;
+        }
         if import(tx, "schedules", "")? {
             for (pos, row) in legacy::<Vec<Schedule>>(path)?.iter().enumerate() {
                 write_task(tx, pos, row)?;
@@ -40,7 +43,7 @@ pub(super) fn load(path: &Path) -> Result<Vec<Schedule>> {
             }
         }
         tx.execute(
-            "UPDATE schedule_runs SET outcome=?1 WHERE outcome=?2",
+            "UPDATE schedule_runs SET outcome=?1,finished=unixepoch() WHERE outcome=?2",
             [
                 serde_json::to_string(&Outcome::Interrupted)?,
                 serde_json::to_string(&Outcome::Running)?,
@@ -91,7 +94,8 @@ pub(super) fn save(
             if launch == Some(row.id.as_str()) {
                 reserve(tx, &row.id, run)?;
             } else {
-                tx.execute("UPDATE schedule_runs SET session=?1,outcome=?2
+                tx.execute("UPDATE schedule_runs SET session=?1,outcome=?2,
+                    finished=CASE WHEN outcome<>?2 THEN unixepoch() ELSE finished END
                     WHERE id=(SELECT id FROM schedule_runs WHERE schedule=?3 ORDER BY id DESC LIMIT 1)
                     AND (session IS NOT ?1 OR outcome<>?2)",
                     (&run.session,serde_json::to_string(&run.outcome)?,&row.id))?;
@@ -104,6 +108,47 @@ pub(super) fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn results_include_runs_finishing_after_desktop_exit() {
+        use oven_store::desktop::scheduled_results;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let path = home.join("schedules.json");
+        // Simulate a database from before completion timestamps were recorded.
+        state(home, |tx| {
+            tx.execute("ALTER TABLE schedule_runs DROP COLUMN finished", [])?;
+            tx.execute("INSERT INTO schedules VALUES('job',0,?1,NULL)", [
+                serde_json::json!({"root":home,"name":"job","prompt":"hello","timing":{"Minutes":1}}).to_string()
+            ])?;
+            tx.execute("INSERT INTO schedule_runs(schedule,started,session,outcome) VALUES('job',1,'old',?1)",
+                [serde_json::to_string(&Outcome::Completed)?])?;
+            Ok(())
+        }).unwrap();
+        let since = 2;
+        assert!(scheduled_results(home, since).unwrap().is_empty());
+        let mut tasks = load(&path).unwrap();
+        assert_eq!(scheduled_results(home, 1).unwrap()[0].0, "old");
+        tasks[0].last = Some(Run {
+            started: 1,
+            session: None,
+            outcome: Outcome::Running,
+        });
+        save(&path, &tasks, Some("job"), None).unwrap();
+        tasks[0].last.as_mut().unwrap().session = Some("late".into());
+        save(&path, &tasks, None, None).unwrap();
+        assert!(scheduled_results(home, since).unwrap().is_empty());
+        tasks[0].last.as_mut().unwrap().outcome = Outcome::Completed;
+        save(&path, &tasks, None, None).unwrap();
+        assert_eq!(
+            scheduled_results(home, since).unwrap(),
+            vec![(
+                "late".to_owned(),
+                serde_json::to_string(&Outcome::Completed).unwrap()
+            )]
+        );
+    }
+
     #[test]
     fn same_second_occurrences_are_distinct_and_interruption_is_durable() {
         let tmp = tempfile::tempdir().unwrap();
@@ -136,6 +181,9 @@ mod tests {
             .unwrap()
         };
         assert_eq!(count(), 2);
+        let missed = oven_store::desktop::scheduled_results(tmp.path(), 2).unwrap();
+        assert_eq!(missed.len(), 1);
+        assert_eq!(missed[0].0, "new");
         save(&path, &[], None, Some("job")).unwrap();
         assert!(load(&path).unwrap().is_empty());
         assert_eq!(count(), 0);

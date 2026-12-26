@@ -130,6 +130,10 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
+    restore_note_draft(run)
+}
+
+fn restore_note_draft(run: &mut Scenario) -> anyhow::Result<()> {
     // A section change from the app menu can still interrupt a modal draft.
     run.step(
         "When switching sections programmatically",
