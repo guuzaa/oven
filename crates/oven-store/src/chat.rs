@@ -1,9 +1,14 @@
 //! Durable Desktop links. Session files remain the authority for message bodies.
-use crate::{Result, database::access, import};
+use crate::{
+    Result,
+    database::{imported, state_snapshot},
+    import,
+};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{collections::HashMap, io, path::Path, sync::Arc, time::Instant};
 
+const MARKER: &str = "chat-links-v1";
 const SCHEMA: &str = "
 CREATE TABLE chat_links(
     source TEXT NOT NULL, target TEXT NOT NULL, slot TEXT NOT NULL,
@@ -49,32 +54,64 @@ impl Link {
     }
 }
 
-pub(crate) fn setup(tx: &Transaction<'_>) -> Result<()> {
-    if import(tx, "chat-links-v1", "")? {
+fn setup(tx: &Transaction<'_>) -> Result<()> {
+    if import(tx, MARKER, "")? {
         tx.execute_batch(SCHEMA)?;
     }
     Ok(())
 }
 
+pub(crate) fn remove(tx: &Transaction<'_>, session: &str) -> Result<()> {
+    if imported(tx, MARKER, "")? {
+        tx.execute(
+            "DELETE FROM chat_links WHERE source=?1 OR target=?1",
+            [session],
+        )?;
+    }
+    Ok(())
+}
+
+fn check(deadline: Option<Instant>) -> Result<()> {
+    if deadline.is_some_and(|end| Instant::now() >= end) {
+        return Err(io::Error::from(io::ErrorKind::TimedOut).into());
+    }
+    Ok(())
+}
+
 pub fn parents(home: &Path) -> Result<HashMap<String, String>> {
-    access(home, Some(("chat-links-v1", "")), |tx| {
-        setup(tx)?;
-        Ok(tx
-            .prepare("SELECT target,source FROM chat_links WHERE source<>target")?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?)
+    parents_until(home, None)
+}
+
+pub fn parents_until(home: &Path, deadline: Option<Instant>) -> Result<HashMap<String, String>> {
+    check(deadline)?;
+    state_snapshot(home, MARKER, |tx| {
+        let mut query = tx.prepare("SELECT target,source FROM chat_links WHERE source<>target")?;
+        let mut rows = query.query([])?;
+        let mut parents = HashMap::new();
+        while let Some(row) = rows.next()? {
+            check(deadline)?;
+            parents.insert(row.get(0)?, row.get(1)?);
+        }
+        Ok(parents)
     })
 }
 
 pub fn links(home: &Path, session: &str) -> Result<Vec<Link>> {
-    access(home, Some(("chat-links-v1", "")), |tx| {
-        setup(tx)?;
+    links_until(home, session, None)
+}
+
+pub fn links_until(home: &Path, session: &str, deadline: Option<Instant>) -> Result<Vec<Link>> {
+    check(deadline)?;
+    state_snapshot(home, MARKER, |tx| {
         let mut query =
             tx.prepare("SELECT payload FROM chat_links WHERE source=?1 OR target=?1")?;
         let mut rows = query.query([session])?;
         let mut links = Vec::new();
         while let Some(row) = rows.next()? {
-            links.push(serde_json::from_str(&row.get::<_, String>(0)?)?);
+            check(deadline)?;
+            links.push(serde_json::from_str(
+                row.get_ref(0)?.as_str().map_err(io::Error::other)?,
+            )?);
         }
         Ok(links)
     })
@@ -103,7 +140,41 @@ pub fn save(home: &Path, links: &[Link]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Anchor, Link, MessageKey, links, parents, save};
+    use std::time::Instant;
     use tempdir::TempDir;
+
+    #[test]
+    fn reads_are_optional_and_never_install_the_schema() {
+        let dir = TempDir::new("chat-read").unwrap();
+        let home = dir.path();
+        assert!(parents(home).unwrap().is_empty());
+        assert!(links(home, "root").unwrap().is_empty());
+        assert!(!crate::state_path(home).exists());
+
+        crate::sessions::record(home, "project", "root").unwrap();
+        crate::state(home, |tx| {
+            assert!(parents(home)?.is_empty());
+            assert!(links(home, "root")?.is_empty());
+            assert!(!super::imported(tx, super::MARKER, "")?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn expired_read_skips_saved_links_without_losing_them() {
+        let dir = TempDir::new("chat-expired").unwrap();
+        let home = dir.path();
+        save(home, &[link("root", "child")]).unwrap();
+        let expired = Some(Instant::now());
+        assert!(
+            matches!(super::parents_until(home, expired), Err(crate::Error::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut)
+        );
+        assert!(
+            matches!(super::links_until(home, "root", expired), Err(crate::Error::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut)
+        );
+        assert_eq!(links(home, "root").unwrap().len(), 1);
+    }
 
     fn link(from: &str, to: &str) -> Link {
         let message = MessageKey {

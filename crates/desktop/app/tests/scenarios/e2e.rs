@@ -463,7 +463,7 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                     })?;
                     ui.run.step("restore both marks", |d, _, _| {
                         let c = d.active_session()?;
-                        if c.chat.loading || c.chat.links.len() != 2 {
+                        if !c.chat.ready() || c.chat.links.len() != 2 {
                             return None;
                         }
                         assert_eq!(c.reading.markers((1, 0, 0), "same same"), vec![0..4]);

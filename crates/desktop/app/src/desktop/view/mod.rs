@@ -422,8 +422,9 @@ impl Render for Desktop {
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
+        self.refresh_marks(cx);
         if let Some(session) = self.active_session_mut() {
-            session.sync_quotes(t, cx);
+            session.sync_quotes(cx);
         }
         self.advance_panels(w, cx);
         self.sync_workbench_focus(w, cx);

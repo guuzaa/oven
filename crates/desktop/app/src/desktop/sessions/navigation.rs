@@ -14,6 +14,9 @@ impl Desktop {
         {
             retry.notify_one();
         }
+        if self.active != Some(i) && session.chat.unavailable() {
+            self.load_links(i, cx);
+        }
         // Async opens already clear errors at start. A concurrent deletion can fail before attach.
         self.error = None;
         self.failed_open = None;

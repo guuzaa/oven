@@ -7,8 +7,10 @@ use crate::{desktop::session::activity::RenderSlice, ui};
 mod answers;
 mod comparison;
 mod files;
+mod marks;
 mod media;
 use super::glass;
+pub(in crate::desktop) use marks::Marks;
 mod passage;
 mod selection;
 mod stream;
@@ -144,9 +146,7 @@ pub struct Reading {
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<selection::Selection>,
     quotes: Vec<Quote>,
-    saved_quotes: Vec<Quote>,
-    received: HashMap<usize, Vec<std::ops::Range<usize>>>,
-    side_quotes: Vec<Quote>,
+    marks: Marks,
     reveal: Option<(BlockId, usize)>,
 }
 impl Reading {

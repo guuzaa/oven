@@ -17,8 +17,10 @@ first submission includes the selected excerpt. The parent draft and transcript
 stay unchanged. Use **Back to parent chat** to return to the passage. Narrow
 windows place the excerpt above the chat. After sending, the workspace tree
 keeps the child under its parent. A child can quote its own answers and cannot
-start another side chat. See [chat link storage](chat-links.md) for recovery
-and deletion behavior.
+start another side chat. If link loading times out, you can still read and
+send messages. The side chat action stays hidden until Oven can verify the
+parent relationship. Switch away and back to retry. See [chat link storage](chat-links.md)
+for timing, recovery and deletion behavior.
 
 ## Editing and rendering
 

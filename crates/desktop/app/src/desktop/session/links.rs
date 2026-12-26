@@ -1,5 +1,5 @@
 use super::Session;
-use crate::desktop::{Desktop, Key, LocalSessionId};
+use crate::desktop::{Desktop, Key, LocalSessionId, view::transcript::Marks};
 use crate::i18n::error::describe;
 use crate::model::{Block, BlockKind, Frame, History};
 use gpui::Context;
@@ -8,15 +8,26 @@ use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     sync::{Arc, Weak},
+    time::{Duration, Instant},
 };
+
+const READ_BUDGET: Duration = Duration::from_millis(100);
+
+#[derive(Default, PartialEq)]
+enum LinkState {
+    #[default]
+    Ready,
+    Loading,
+    Unavailable,
+}
 
 #[derive(Default)]
 pub(in crate::desktop) struct Chat {
     pub origin: Option<Arc<Anchor>>,
     pub context: Option<(gpui::SharedString, std::ops::Range<usize>)>,
-    pub links: Vec<Link>,
-    pub projected: Weak<History>,
-    pub loading: bool,
+    pub links: Arc<Vec<Link>>,
+    projected: Weak<History>,
+    state: LinkState,
 }
 
 pub(in crate::desktop) struct Citation {
@@ -30,13 +41,36 @@ pub(super) struct Citations {
 }
 
 impl Chat {
+    pub fn unavailable(&self) -> bool {
+        self.state == LinkState::Unavailable
+    }
+
+    pub fn ready(&self) -> bool {
+        self.state == LinkState::Ready
+    }
+
+    fn loaded(&mut self, key: &str, mut links: Vec<Link>) {
+        self.state = LinkState::Ready;
+        // Submissions may have been confirmed during the read.
+        for local in self.links.iter() {
+            if !links.contains(local) {
+                links.push(local.clone());
+            }
+        }
+        if let Some(parent) = links.iter().find(|link| link.side() && link.target == key) {
+            self.origin = Some(parent.anchor.clone());
+        }
+        self.links = Arc::new(links);
+        self.projected = Weak::new();
+    }
+
     fn add(&mut self, session: &str, link: &Link) {
         if link.side() && link.target == session {
             self.origin = Some(link.anchor.clone());
         }
         if (link.anchor.session == session || link.target == session) && !self.links.contains(link)
         {
-            self.links.push(link.clone());
+            Arc::make_mut(&mut self.links).push(link.clone());
             self.projected = Weak::new();
         }
     }
@@ -136,23 +170,41 @@ async fn database<T: Send + 'static>(
     Ok(oven_store::blocking(move || job(&home)).await?)
 }
 
+// Include worker queueing in the budget. A blocking operation can finish after
+// its receiver expires, so never publish a result past the deadline.
+fn best_effort<T: Send + 'static>(
+    job: impl FnOnce(Instant) -> Option<T> + Send + 'static,
+) -> impl Future<Output = Option<T>> + Send {
+    let deadline = Instant::now() + READ_BUDGET;
+    async move {
+        let work = tokio::task::spawn_blocking(move || {
+            if Instant::now() >= deadline {
+                return None;
+            }
+            job(deadline)
+        });
+        let result = tokio::time::timeout_at(deadline.into(), work)
+            .await
+            .ok()?
+            .ok()?;
+        result.filter(|_| Instant::now() < deadline)
+    }
+}
+
 impl Desktop {
     pub(in crate::desktop) fn load_parents(&self, cx: &mut Context<Self>) {
-        Self::on_result(
-            self.workers.read(database(chat::parents)),
-            cx,
-            |s, result, _| match result {
-                Ok(parents) => {
-                    for (child, parent) in parents {
-                        if !s.sidebar.removed(&child) && !s.sidebar.removed(&parent) {
-                            s.sidebar.parents.insert(child, parent);
-                        }
-                    }
-                    s.sidebar.invalidate();
+        let task = self.workers.read(best_effort(|deadline| {
+            chat::parents_until(&oven_app::dirs::config_home()?, Some(deadline)).ok()
+        }));
+        Self::on_task(task, cx, |s, result, _| {
+            let Ok(Some(parents)) = result else { return };
+            for (child, parent) in parents {
+                if !s.sidebar.removed(&child) && !s.sidebar.removed(&parent) {
+                    s.sidebar.parents.insert(child, parent);
                 }
-                Err(e) => s.error = Some(describe(Key::HistoryFailed, e)),
-            },
-        );
+            }
+            s.sidebar.invalidate();
+        });
     }
 
     pub(in crate::desktop) fn load_links(&mut self, id: LocalSessionId, cx: &mut Context<Self>) {
@@ -160,33 +212,90 @@ impl Desktop {
         let Some(key) = session.saved_id().map(str::to_owned) else {
             return;
         };
-        session.chat.loading = true;
+        session.chat.state = LinkState::Loading;
         let saved = key.clone();
-        let task = self
-            .workers
-            .read(database(move |home| chat::links(home, &saved)));
-        Self::on_result(task, cx, move |s, result, _| {
-            let Some(session) = s
-                .sessions
-                .get_mut(&id)
-                .filter(|c| c.saved_id() == Some(&key))
-            else {
-                return;
-            };
-            let links = match result {
-                Ok(links) => links,
-                Err(e) => {
-                    s.error = Some(describe(Key::HistoryFailed, e));
-                    return;
-                }
-            };
-            session.chat.loading = false;
-            for link in links {
-                if !s.sidebar.removed(&link.target) && !s.sidebar.removed(&link.anchor.session) {
-                    session.chat.add(&key, &link);
-                }
+        let history = session.frame.history.clone();
+        let snapshot = Arc::downgrade(&history);
+        let archived = session.frame.levels.session.archive.is_some();
+        let theme = self.theme;
+        let task = self.workers.read(best_effort(move |deadline| {
+            let home = oven_app::dirs::config_home()?;
+            let links = chat::links_until(&home, &saved, Some(deadline)).ok()?;
+            let marks = Marks::project(&saved, &links, &history, archived, theme, deadline)?;
+            Some((links, marks))
+        }));
+        Self::on_task(task, cx, move |s, result, _| {
+            s.finish_links(id, &key, snapshot, result.ok().flatten());
+        });
+    }
+
+    fn finish_links(
+        &mut self,
+        id: LocalSessionId,
+        key: &str,
+        snapshot: Weak<History>,
+        result: Option<(Vec<Link>, Marks)>,
+    ) {
+        let Some(session) = self
+            .sessions
+            .get_mut(&id)
+            .filter(|c| c.saved_id() == Some(key))
+        else {
+            return;
+        };
+        let Some((mut links, marks)) = result else {
+            // Without a known parent status the side-chat action stays hidden.
+            session.chat.state = LinkState::Unavailable;
+            return;
+        };
+        let count = links.len();
+        links.retain(|link| {
+            !self.sidebar.removed(&link.target) && !self.sidebar.removed(&link.anchor.session)
+        });
+        let current = session.chat.links.is_empty()
+            && count == links.len()
+            && snapshot.as_ptr() == Arc::as_ptr(&session.frame.history);
+        session.chat.loaded(key, links);
+        if current {
+            session.chat.projected = snapshot;
+            session.reading.set_marks(marks);
+        }
+        if session.chat.origin.is_some() {
+            self.sidebar.invalidate();
+        }
+    }
+
+    pub(in crate::desktop) fn refresh_marks(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let session = self.sessions.get_mut(&id).unwrap();
+        if session.chat.projected.as_ptr() == Arc::as_ptr(&session.frame.history) {
+            return;
+        }
+        let history = session.frame.history.clone();
+        session.chat.projected = Arc::downgrade(&history);
+        session.reading.set_marks(Marks::default());
+        if session.chat.links.is_empty() {
+            return;
+        }
+        let Some(key) = session.saved_id().map(str::to_owned) else {
+            return;
+        };
+        let links = session.chat.links.clone();
+        let snapshot = Arc::downgrade(&history);
+        let version = Arc::downgrade(&links);
+        let archived = session.frame.levels.session.archive.is_some();
+        let theme = self.theme;
+        let task = self.workers.read(best_effort(move |deadline| {
+            Marks::project(&key, &links, &history, archived, theme, deadline)
+        }));
+        Self::on_task(task, cx, move |s, result, _| {
+            if let Ok(Some(marks)) = result
+                && let Some(session) = s.sessions.get_mut(&id)
+                && snapshot.as_ptr() == Arc::as_ptr(&session.frame.history)
+                && version.as_ptr() == Arc::as_ptr(&session.chat.links)
+            {
+                session.reading.set_marks(marks);
             }
-            s.sidebar.invalidate();
         });
     }
 
@@ -230,9 +339,62 @@ impl Desktop {
                 chat.origin = None;
                 chat.context = None;
             }
-            chat.links
+            Arc::make_mut(&mut chat.links)
                 .retain(|link| link.target != key && link.anchor.session != key);
             chat.projected = Weak::new();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, LinkState, best_effort};
+    use crate::desktop::gpui_tests::fixture::Ui;
+    use crate::model::{Block, BlockKind};
+    use gpui::TestAppContext;
+
+    #[tokio::test]
+    async fn late_result_is_discarded_without_waiting_for_blocking_work() {
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let result = best_effort(move |_| {
+            wait.recv().ok()?;
+            Some(123)
+        })
+        .await;
+        assert_eq!(result, None);
+        drop(release);
+    }
+
+    #[gpui::test]
+    fn unavailable_links_leave_transcript_and_draft_usable(cx: &mut TestAppContext) {
+        let mut ui = Ui::new(cx);
+        ui.step(|desktop, _, cx| {
+            let id = desktop.active.unwrap();
+            let session = desktop.sessions.get_mut(&id).unwrap();
+            let mut frame = session.frame.clone();
+            frame.levels.session.id = Some("saved".into());
+            frame.levels.session.persisted = true;
+            let mut answer = Block::new(BlockKind::Assistant, "answer");
+            answer.message_index = Some(1);
+            answer.timestamp_ms = Some(123);
+            Arc::make_mut(&mut frame.history).blocks = vec![Arc::new(answer)];
+            session.update(frame, cx);
+            session
+                .composer
+                .draft
+                .update(cx, |field, cx| field.set("draft".into(), cx));
+            session.chat.state = LinkState::Loading;
+            let snapshot = Arc::downgrade(&session.frame.history);
+            desktop.finish_links(id, "stale", snapshot.clone(), None);
+            assert!(desktop.sessions[&id].chat.state == LinkState::Loading);
+            desktop.finish_links(id, "saved", snapshot, None);
+            assert!(desktop.error.is_none());
+            let session = &desktop.sessions[&id];
+            assert!(session.chat.unavailable());
+            assert!(!session.chat.ready());
+            assert_eq!(session.frame.history.blocks[0].body, "answer");
+            assert_eq!(session.composer.draft.read(cx).text, "draft");
+            assert!(session.chat.origin.is_none());
+        });
     }
 }

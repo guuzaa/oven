@@ -344,6 +344,23 @@ impl Activity {
             .is_some_and(|turn| turn.reply == Some(index))
     }
 
+    pub fn saved_slices(index: usize, row: &Block) -> impl Iterator<Item = RenderSlice> {
+        let items = if slices::candidate(row) {
+            slices::split(index, &row.body)
+        } else {
+            Vec::new()
+        };
+        let whole = RenderSlice::whole(row);
+        items
+            .is_empty()
+            .then_some(whole)
+            .into_iter()
+            .chain(items.into_iter().map(move |item| match item {
+                Item::Slice(_, slice) => slice,
+                _ => whole,
+            }))
+    }
+
     pub fn render_slices(&self, index: usize, row: &Block) -> impl Iterator<Item = RenderSlice> {
         let slices = self.slices.get(&index).map_or_else(
             || {
