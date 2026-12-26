@@ -209,6 +209,103 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn history_image_preview_blocks_draft_edits_and_restores_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let square = oven_app::images::from_rgba(320, 320, vec![230; 320 * 320 * 4]).unwrap();
+    let wide = oven_app::images::from_rgba(320, 120, vec![180; 320 * 120 * 4]).unwrap();
+    ui.session(|s, _, cx| {
+        let mut frame = s.frame.clone();
+        frame.live = vec![Arc::new(Block::with_images(
+            r#"对比 [Image 1] [Image 2] @"示例 文档.txt""#.into(),
+            vec![square.clone(), wide],
+        ))];
+        s.update(frame, cx);
+    });
+    ui.cx.simulate_input("草稿");
+    ui.cx.run_until_parked();
+    let first = ui.cx.debug_bounds("history-image-0-0").unwrap();
+    let second = ui.cx.debug_bounds("history-image-0-1").unwrap();
+    let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
+    assert_eq!(first.size, gpui::size(px(86.), px(20.)));
+    assert_eq!(first.size, second.size);
+    assert_eq!(first.top(), second.top());
+    assert!(first.right() < second.left());
+    let file = ui.cx.debug_bounds("user-file-0-27").unwrap();
+    assert!(bubble.contains(&first.center()) && bubble.contains(&second.center()));
+    assert!(bubble.contains(&file.center()));
+    assert!(second.right() < file.left() || second.bottom() < file.top());
+    click(&mut ui, "history-image-0-0");
+    let original = ui.cx.debug_bounds("image-preview-content").unwrap();
+    ui.cx.simulate_event(gpui::ScrollEvent {
+        position: original.center(),
+        delta: gpui::ScrollDelta::Lines(gpui::point(0., 3.)),
+        ..Default::default()
+    });
+    assert!(
+        ui.cx
+            .debug_bounds("image-preview-content")
+            .unwrap()
+            .size
+            .width
+            > original.size.width
+    );
+    click(&mut ui, "reset-image");
+    assert_eq!(
+        ui.cx.debug_bounds("image-preview-content").unwrap(),
+        original
+    );
+    click(&mut ui, "zoom-in");
+    let enlarged = ui.cx.debug_bounds("image-preview-content").unwrap();
+    assert!(enlarged.size.width > original.size.width);
+    let start = enlarged.center();
+    let end = start + gpui::point(px(48.), px(26.));
+    ui.cx.simulate_mouse_down(start, Left, Default::default());
+    ui.cx
+        .simulate_mouse_move(end, Some(Left), Default::default());
+    ui.cx.simulate_mouse_up(end, Left, Default::default());
+    assert_eq!(
+        ui.cx
+            .debug_bounds("image-preview-content")
+            .unwrap()
+            .center(),
+        end
+    );
+    ui.cx.simulate_keystrokes("right");
+    let next = ui.cx.debug_bounds("image-preview-content").unwrap();
+    assert_eq!(next.size, gpui::size(px(320.), px(120.)));
+    assert_eq!(next.center(), original.center());
+    click(&mut ui, "next-image");
+    assert_eq!(
+        ui.cx.debug_bounds("image-preview-content").unwrap(),
+        original
+    );
+    ui.cx
+        .write_to_clipboard(gpui::ClipboardItem::new_string("隐藏输入".into()));
+    ui.cx.simulate_keystrokes("secondary-v");
+    ui.step(|d, w, cx| {
+        assert_eq!(d.preview.as_ref().map(|p| p.current()), Some(&square));
+        let field = d.active_session().unwrap().composer.draft.read(cx);
+        assert!(!field.focus.is_focused(w));
+        assert_eq!(field.text, "草稿");
+    });
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, w, cx| {
+        assert!(d.preview.is_none());
+        assert!(
+            d.active_session()
+                .unwrap()
+                .composer
+                .draft
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+    ui.cx.simulate_input("继续");
+    ui.session(|s, _, cx| assert_eq!(s.composer.draft.read(cx).text, "草稿继续"));
+}
+
+#[gpui::test]
 fn inline_media_requires_explicit_remote_load(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let temp = tempfile::tempdir().unwrap();
@@ -314,6 +411,80 @@ fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) 
         "甲".repeat(4097)
     );
     ui.cx.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
+fn external_drop_inserts_mixed_files_once_and_focuses_draft(cx: &mut TestAppContext) {
+    use gpui::{ExternalPaths, FileDropEvent};
+    let mut ui = Ui::new(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("测试 图片.png");
+    let file = dir.path().join("文档 01.txt");
+    std::fs::write(
+        &image,
+        include_bytes!("../../../tests/scenarios/button.png"),
+    )
+    .unwrap();
+    std::fs::write(&file, "正文").unwrap();
+    ui.step(|d, w, cx| {
+        d.observe_composer(d.active.unwrap(), cx);
+        d.focus.focus(w, cx);
+    });
+    let position = ui.cx.debug_bounds("composer").unwrap().center();
+    let paths = ExternalPaths(vec![file.clone(), image].into());
+    ui.cx.simulate_event(FileDropEvent::Entered {
+        position,
+        paths: paths.clone(),
+    });
+    ui.cx.simulate_event(FileDropEvent::Exited);
+    ui.cx
+        .simulate_event(FileDropEvent::Entered { position, paths });
+    ui.cx.simulate_event(FileDropEvent::Pending { position });
+    ui.cx.simulate_event(FileDropEvent::Submit { position });
+    ui.cx.simulate_event(FileDropEvent::Ended);
+    ui.cx.run_until_parked();
+    ui.session(|s, w, cx| {
+        let f = s.composer.draft.read(cx);
+        assert!(f.focus.is_focused(w));
+        assert_eq!(f.items.len(), 2);
+        assert!(matches!(&f.items[0].item, InlineItem::File { path, .. } if path == &file));
+        assert!(matches!(&f.items[1].item, InlineItem::Image(_)));
+    });
+    ui.cx.simulate_keystrokes("secondary-z");
+    ui.session(|s, _, cx| assert!(s.composer.draft.read(cx).text.is_empty()));
+}
+
+#[gpui::test]
+fn external_image_paste_replaces_selection_only_on_success(cx: &mut TestAppContext) {
+    use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat};
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| d.observe_composer(d.active.unwrap(), cx));
+    ui.cx.simulate_input("原文");
+    ui.cx.simulate_keystrokes("secondary-a");
+    let png = include_bytes!("../../../tests/scenarios/button.png");
+    for bytes in [&b"invalid"[..], &png[..]] {
+        ui.cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::Image(Image::from_bytes(
+                ImageFormat::Png,
+                bytes.to_vec(),
+            ))],
+        });
+        ui.cx.simulate_keystrokes("secondary-v");
+        ui.cx.run_until_parked();
+        ui.session(|s, _, cx| {
+            let f = s.composer.draft.read(cx);
+            if bytes == png {
+                assert_eq!(f.text, OBJECT);
+                assert_eq!(f.images().count(), 1);
+                assert_eq!(f.caret(), Some(OBJECT.len()));
+            } else {
+                assert_eq!(f.text, "原文");
+                assert_eq!(f.selection(), 0..f.text.len());
+            }
+        });
+    }
+    ui.cx.simulate_keystrokes("secondary-z");
+    ui.session(|s, _, cx| assert_eq!(s.composer.draft.read(cx).text, "原文"));
 }
 
 #[gpui::test]
@@ -727,6 +898,86 @@ fn drag_from_composer_padding_selects_the_whole_line(cx: &mut TestAppContext) {
         let f = c.composer.draft.read(cx);
         assert_eq!(&f.text[f.selection()], "Hello🦀");
     });
+}
+
+#[gpui::test]
+fn attachment_preview_rechecks_moved_deleted_and_restored_files(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("workspace");
+    std::fs::create_dir(&project).unwrap();
+    let file = tmp.path().join("外部 资料.txt");
+    let moved = tmp.path().join("移动后.txt");
+    std::fs::write(&file, "第一版").unwrap();
+    ui.session(|c, _, cx| {
+        c.root = project;
+        let mut frame = c.frame.clone();
+        frame.live = vec![Arc::new(Block::new(
+            BlockKind::User,
+            format!("@{}", serde_json::json!(file)),
+        ))];
+        c.update(frame, cx);
+        c.composer.draft.update(cx, |f, cx| {
+            f.insert_item(
+                InlineItem::File {
+                    path: file.clone(),
+                    bytes: None,
+                },
+                cx,
+            )
+        });
+    });
+    click(&mut ui, "user-file-0-0");
+    ui.cx.run_until_parked();
+    ui.step(|d, _, _| assert_eq!(&*d.text_preview.as_ref().unwrap().text, "第一版"));
+    ui.cx.simulate_keystrokes("escape");
+    std::fs::rename(&file, &moved).unwrap();
+    click(&mut ui, "attachment-file-0");
+    ui.cx.run_until_parked();
+    assert!(ui.cx.debug_bounds("retry-attachment").is_some());
+    std::fs::rename(&moved, &file).unwrap();
+    std::fs::write(&file, "已恢复").unwrap();
+    click(&mut ui, "retry-attachment");
+    ui.cx.run_until_parked();
+    ui.step(|d, _, _| assert_eq!(&*d.text_preview.as_ref().unwrap().text, "已恢复"));
+    ui.cx.simulate_keystrokes("escape");
+    std::fs::remove_file(file).unwrap();
+    click(&mut ui, "user-file-0-0");
+    ui.cx.run_until_parked();
+    assert!(ui.cx.debug_bounds("retry-attachment").is_some());
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).items.len(), 1));
+}
+
+#[gpui::test]
+fn attachment_reopens_workspace_file_without_overwriting_edits(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = std::path::Path::new("文档.txt");
+    let file = tmp.path().join(path);
+    std::fs::write(&file, "original").unwrap();
+    ui.session(|c, _, cx| {
+        c.root = tmp.path().into();
+        let mut frame = c.frame.clone();
+        frame.live = vec![Arc::new(Block::new(BlockKind::User, r#"@"文档.txt""#))];
+        c.update(frame, cx);
+    });
+    click(&mut ui, "user-file-0-0");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        assert_eq!(c.dock.docs[path].original.as_deref(), Some("original"));
+        c.dock.docs[path]
+            .field
+            .update(cx, |f, cx| f.set("unsaved".into(), cx));
+    });
+    std::fs::write(&file, "changed").unwrap();
+    click(&mut ui, "user-file-0-0");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| assert_eq!(c.dock.docs[path].field.read(cx).text, "unsaved"));
+    std::fs::remove_file(file).unwrap();
+    click(&mut ui, "user-file-0-0");
+    ui.cx.run_until_parked();
+    assert!(ui.cx.debug_bounds("retry-attachment").is_some());
+    ui.session(|c, _, cx| assert_eq!(c.dock.docs[path].field.read(cx).text, "unsaved"));
 }
 
 #[gpui::test]

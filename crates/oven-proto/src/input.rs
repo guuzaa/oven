@@ -75,6 +75,9 @@ pub enum Input {
         timestamp: u64,
         history_len: usize,
         question: Option<String>,
+        /// Absent for legacy clients that reuse the original images. Empty removes them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        images: Option<Vec<ImageRef>>,
         text: String,
     },
     Rewind,

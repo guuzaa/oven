@@ -5,6 +5,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Session IDs and serialized outcomes, including earlier runs of recurring tasks.
+pub fn scheduled_results(home: &Path, since: i64) -> Result<Vec<(String, String)>> {
+    if !state_path(home).try_exists()? {
+        return Ok(Vec::new());
+    }
+    access(home, Some(("schedules", "")), |tx| {
+        Ok(tx.prepare("SELECT session,outcome FROM schedule_runs WHERE started>=?1 AND session IS NOT NULL")?
+            .query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    })
+}
+
 pub(crate) fn import_pins(tx: &Transaction<'_>, home: &Path) -> Result<()> {
     if import(tx, "pins", "")? {
         for id in legacy::<BTreeSet<String>>(&home.join("desktop-pins.json"))? {

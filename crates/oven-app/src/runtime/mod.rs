@@ -223,10 +223,11 @@ impl Runtime {
                 timestamp,
                 history_len,
                 question,
+                images,
                 text,
             } => {
                 if let Err(message) = self
-                    .edit_prompt(index, timestamp, history_len, question, text)
+                    .edit_prompt(index, timestamp, history_len, question, text, images)
                     .await
                 {
                     self.emit_error(message);

@@ -261,6 +261,7 @@ fn font_search_survives_menu_scrolling_and_selects_chinese_result(cx: &mut TestA
     window.simulate_keystrokes("up");
     assert_eq!(window.debug_bounds("font-search").unwrap(), search);
     window.simulate_input("思源");
+    assert_eq!(window.debug_bounds("font-search").unwrap(), search);
     let choice = window.debug_bounds("settings-choice-0").unwrap();
     window.simulate_click(choice.center(), Default::default());
     view.read_with(&window, |_, cx| {

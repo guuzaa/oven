@@ -179,6 +179,19 @@ fn mcp_section(doc: &DocumentMut) -> String {
     section.to_string()
 }
 
+pub(crate) fn valid_mcp_url(endpoint: &str) -> bool {
+    // URL parsing alone silently repairs missing slashes and backslashes.
+    let Some((scheme, rest)) = endpoint.split_once("://") else {
+        return false;
+    };
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && !rest.starts_with('/')
+        && !endpoint.contains(['\\', '#'])
+        && !endpoint.contains(char::is_whitespace)
+        && !endpoint.contains(char::is_control)
+        && url::Url::parse(endpoint).is_ok_and(|url| url.has_host())
+}
+
 pub fn mcp_config(path: &Path, edits: Option<(String, String)>) -> Result<String, Key> {
     let _guard = CONFIG_EDIT.lock().map_err(|_| Key::ConfigFailed)?;
     let path = resolve(path)?;
@@ -201,11 +214,10 @@ pub fn mcp_config(path: &Path, edits: Option<(String, String)>) -> Result<String
         if name.trim().is_empty() {
             return Err(Key::BadMcp);
         }
-        if let Some(endpoint) = server.url.as_deref().filter(|s| !s.trim().is_empty()) {
-            let url = url::Url::parse(endpoint).map_err(|_| Key::BadMcp)?;
-            if !matches!(url.scheme(), "http" | "https") {
-                return Err(Key::BadMcp);
-            }
+        if let Some(endpoint) = server.url.as_deref().filter(|s| !s.trim().is_empty())
+            && !valid_mcp_url(endpoint)
+        {
+            return Err(Key::BadMcp);
         }
         registry.register(name, server).map_err(|_| Key::BadMcp)?;
     }
@@ -262,6 +274,10 @@ mod tests {
             "max_iters = 2",
             "[mcps.bad]",
             "[mcps.bad]\nurl='bad'",
+            "[mcps.bad]\nurl='http:localhost:8080/mcp'",
+            "[mcps.bad]\nurl='https:///example.org'",
+            "[mcps.bad]\nurl='https://example.org/a b'",
+            "[mcps.bad]\nurl='https://example.org\\mcp'",
             "[mcps",
         ] {
             assert_eq!(

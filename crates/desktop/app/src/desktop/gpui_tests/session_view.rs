@@ -523,6 +523,33 @@ fn plugin_settings_show_summary_without_session_inspector(cx: &mut TestAppContex
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn plugin_settings_inspect_opens_session_without_approval(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.session(|session, _, cx| {
+        session.tx = tx;
+        let mut frame = session.frame.clone();
+        let mut plugin = forge_plugin();
+        plugin.generation = None;
+        frame.plugins = Arc::new(vec![plugin]);
+        session.update(frame, cx);
+    });
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Plugins, cx);
+    });
+    ui.step(|_, _, _| {});
+    let inspect = ui.cx.debug_bounds("inspect-plugin").unwrap();
+    ui.cx.simulate_click(inspect.center(), Default::default());
+    ui.step(|d, _, _| assert!(!d.preferences.open));
+    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+        input: oven_app::Input::Slash { name, args }
+    }) if name == "plugins" && args == "inspect forge"));
+    assert!(rx.try_recv().is_err());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn plugin_settings_only_confirm_disable(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -895,7 +922,7 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
     });
     let thumbnail = ui.cx.debug_bounds("preview-image-1").unwrap();
     ui.cx.simulate_click(thumbnail.center(), Default::default());
-    ui.step(|d, _, _| assert_eq!(d.preview.as_ref(), Some(&expected)));
+    ui.step(|d, _, _| assert_eq!(d.preview.as_ref().map(|p| p.current()), Some(&expected)));
     let content = ui.cx.debug_bounds("image-preview-content").unwrap();
     assert_eq!(
         content.size,
@@ -939,7 +966,12 @@ fn image_preview_fits_the_window_and_has_a_visible_close_button(cx: &mut TestApp
             gpui::size(px(1800.), px(1200.)),
         ] {
             ui.cx.simulate_resize(size);
-            ui.step(|d, _, _| d.preview = Some(large.clone()));
+            ui.step(|d, _, _| {
+                d.preview = Some(crate::desktop::images::Preview::new(
+                    std::sync::Arc::from([large.clone()]),
+                    0,
+                ))
+            });
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
             let image = ui.cx.debug_bounds("image-preview-content").unwrap();
             let close = ui.cx.debug_bounds("close-image-preview").unwrap();
@@ -1089,6 +1121,68 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
     assert!(ui.cx.debug_bounds("cache-hit").is_some());
     ui.session(|session, _, _| session.frame.response = None);
     assert!(ui.cx.debug_bounds("cache-hit").is_none());
+}
+
+#[gpui::test]
+fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let a = oven_app::images::from_rgba(1, 1, vec![30; 4]).unwrap();
+    let b = oven_app::images::from_rgba(1, 1, vec![60; 4]).unwrap();
+    let body = r#"对比 [Image 1] @"示例 文档.txt" [Image 2] 完成"#;
+    ui.session(|session, _, cx| {
+        session.tx = tx;
+        let mut frame = session.frame.clone();
+        frame.levels.session.id = Some("saved".into());
+        frame.levels.session.persisted = true;
+        let mut row = Block::with_images(body.into(), vec![a.clone(), b.clone()]);
+        row.message_index = Some(0);
+        row.timestamp_ms = Some(42);
+        let history = Arc::make_mut(&mut frame.history);
+        history.blocks = vec![Arc::new(row)];
+        history.message_count = 1;
+        session.update(frame, cx);
+    });
+    ui.step(|d, _, cx| d.copy_message(0, false, cx));
+    ui.cx.simulate_keystrokes("secondary-v");
+    ui.session(|s, _, cx| {
+        let f = s.composer.draft.read(cx);
+        assert_eq!(f.items.len(), 3);
+        assert_eq!(
+            f.fragment(0..f.text.len()).input(&s.root),
+            oven_app::Input::Images {
+                text: body.into(),
+                images: vec![a.clone(), b.clone()]
+            }
+        );
+    });
+    ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    ui.session(|s, _, _| {
+        let levels = &mut s.frame.levels;
+        levels.models.push(oven_app::ModelChoice {
+            id: levels.model.clone(),
+            provider: "openai".into(),
+            supports_vision: Some(false),
+            effort_support: Default::default(),
+        });
+    });
+    ui.cx.simulate_keystrokes("enter");
+    assert!(rx.try_recv().is_err());
+    ui.session(|s, _, _| {
+        s.frame.levels.models.pop();
+    });
+    let remove = ui.cx.debug_bounds("remove-image-0").unwrap();
+    ui.cx.simulate_click(remove.center(), Default::default());
+    ui.cx.simulate_keystrokes("enter");
+    let Command::Submit {
+        input: oven_app::Input::Edit { text, images, .. },
+    } = rx.try_recv().unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(images, Some(vec![b]));
+    assert_eq!(text, r#"对比  @"示例 文档.txt" [Image 1] 完成"#);
+    ui.session(|s, _, cx| assert_eq!(s.composer.draft.read(cx).items.len(), 3));
 }
 
 #[gpui::test]

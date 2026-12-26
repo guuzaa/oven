@@ -319,7 +319,9 @@ impl Desktop {
             "n" if form.is_none() => self.edit_schedule(None, cx),
             "r" if form.is_none() => self.schedule_request(Operation::List, cx),
             "tab" if let Some(f) = form => {
-                keyboard::cycle_focus(&f.fields(), k.modifiers.shift, w, cx);
+                if keyboard::cycle_focus(&f.fields(), k.modifiers.shift, w, cx) == Some(2) {
+                    f.time.update(cx, |field, cx| field.select_all(w, cx));
+                }
                 cx.notify();
             }
             "enter" if form.is_some() && (k.modifiers.platform || k.modifiers.control) => {

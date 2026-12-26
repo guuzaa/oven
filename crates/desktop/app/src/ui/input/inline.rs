@@ -76,6 +76,16 @@ pub(crate) struct Fragment {
 }
 
 impl Fragment {
+    pub(crate) fn message_clipboard(self, text: String, cx: &mut App) -> ClipboardItem {
+        if self.items.is_empty() {
+            return ClipboardItem::new_string(text);
+        }
+        let token = uuid::Uuid::new_v4().to_string();
+        let clip = ClipboardItem::new_string_with_metadata(text, token.clone());
+        cx.set_global(Copied { token, data: self });
+        clip
+    }
+
     pub fn push(&mut self, item: Item) {
         self.items.push(Inline {
             at: self.text.len(),
@@ -119,6 +129,7 @@ impl Global for Copied {}
 pub(super) struct Pending {
     id: uuid::Uuid,
     at: usize,
+    replace_from: Option<usize>,
     result: Option<Result<Fragment, Caption>>,
 }
 
@@ -129,9 +140,13 @@ impl Field {
 
     pub fn begin_import(&mut self, at: Option<usize>) -> uuid::Uuid {
         let id = uuid::Uuid::new_v4();
+        // Clipboard pastes replace a selection. Drops and the picker insert
+        // at an explicit position, even when text happens to be selected.
+        let selection = self.selection();
         self.imports.push_back(Pending {
             id,
-            at: at.unwrap_or(self.selection().end),
+            at: at.unwrap_or(selection.end),
+            replace_from: (at.is_none() && !selection.is_empty()).then_some(selection.start),
             result: None,
         });
         id
@@ -153,11 +168,17 @@ impl Field {
         while !self.composing() && self.imports.front().is_some_and(|job| job.result.is_some()) {
             let job = self.imports.pop_front().unwrap();
             let at = job.at;
+            let range = job
+                .replace_from
+                .map(|start| start..at)
+                .filter(|range| *range == self.selection())
+                .unwrap_or(at..at);
             let batch = job.result.unwrap().and_then(|batch| {
-                self.validate_insert(&(at..at), &batch)?;
+                self.validate_insert(&range, &batch)?;
                 Ok(batch)
             });
             match batch {
+                Ok(batch) if !range.is_empty() => self.insert_fragment(range, batch, cx),
                 Ok(batch) => self.insert_batch(at, batch, cx),
                 Err(e) => cx.emit(InvalidInsert(e)),
             }
@@ -278,6 +299,8 @@ impl Field {
 
     pub(super) fn rebase(&mut self, r: Range<usize>, len: usize) {
         for job in &mut self.imports {
+            // Never overwrite edits made while the clipboard was decoding.
+            job.replace_from = None;
             let at = &mut job.at;
             if *at > r.end || (*at == r.end && !r.is_empty()) {
                 *at = *at - r.len() + len;

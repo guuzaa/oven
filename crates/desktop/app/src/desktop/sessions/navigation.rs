@@ -36,7 +36,6 @@ impl Desktop {
         self.preferences.dropdown = None;
         self.preferences.open = false;
         self.clear_search(cx);
-        self.editor = None;
         self.menu = None;
         self.set_active(Some(i), cx);
         self.finish_onboarding(cx);
@@ -45,7 +44,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn mark_active_read(&mut self, cx: &App) {
-        if let Some(i) = self.active
+        if let Some(i) = self.visible_session_id()
             && let Some(id) = self.sessions[&i].frame.levels.session.id.as_deref()
         {
             self.sidebar.mark_read(id, cx);

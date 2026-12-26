@@ -750,15 +750,161 @@ fn reply_notifications_follow_window_focus_and_open_the_finished_session(cx: &mu
     let notifications = cx.shown_system_notifications();
     assert_eq!(notifications.len(), 1);
     assert_eq!(notifications[0].title, Locale::En.get(Key::ReplyFinished));
+    ui.step(|d, _, cx| d.show_schedules(cx));
     cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
         tag: notifications[0].tag.clone(),
         action_id: None,
     });
     ui.step(|d, _, _| {
         assert_eq!(d.active, Some(id));
+        assert!(d.schedules.is_none(), "task list still covers the reply");
         assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
     });
     assert!(cx.delivered_system_notifications().is_empty());
+}
+
+#[gpui::test]
+fn missed_scheduled_runs_restore_only_saved_background_badges(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, _| {
+        let root = std::path::PathBuf::from("tasks");
+        let rows = ["done", "error", "active"]
+            .into_iter()
+            .map(|id| {
+                (
+                    id.to_owned(),
+                    runtime::SavedSession {
+                        title: id.to_owned(),
+                        custom_title: None,
+                        modified: SystemTime::UNIX_EPOCH,
+                    },
+                )
+            })
+            .collect();
+        d.sidebar
+            .finish_startup_history(Ok([(root.clone(), rows)].into()))
+            .unwrap();
+        d.sidebar.restore_scheduled_results(
+            vec![
+                ("done".into(), false),
+                ("error".into(), true),
+                ("active".into(), false),
+                ("missing".into(), true),
+            ],
+            Some("active"),
+        );
+        let badge = |id: &str| {
+            d.sidebar
+                .unread(&Target::Saved(root.clone(), id.into()), &d.sessions)
+        };
+        assert_eq!(badge("done"), Some(Key::Unread));
+        assert_eq!(badge("error"), Some(Key::Failed));
+        assert_eq!(badge("active"), None);
+        assert_eq!(badge("missing"), None);
+    });
+    assert!(cx.shown_system_notifications().is_empty());
+}
+
+#[gpui::test]
+fn usage_keeps_covered_reply_unread_until_notification_opens_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let id = ui.step(|d, w, cx| {
+        w.activate_window();
+        let id = d.active.unwrap();
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.frame.levels.session.id = Some("behind-usage".into());
+        session.frame.levels.session.persisted = true;
+        let mut frame = session.frame.clone();
+        d.show_usage(cx);
+        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
+        d.apply_frame(id, frame, cx);
+        id
+    });
+    assert_eq!(cx.delivered_system_notifications().len(), 1);
+    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+        tag: "behind-usage".into(),
+        action_id: None,
+    });
+    ui.step(|d, _, _| {
+        assert_eq!(d.active, Some(id));
+        assert!(d.usage.is_none());
+        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
+    });
+    assert!(cx.delivered_system_notifications().is_empty());
+}
+
+#[gpui::test]
+fn notification_preserves_rename_draft_and_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let id = ui.step(|d, w, cx| {
+        w.activate_window();
+        let id = d.active.unwrap();
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.frame.levels.session.id = Some("reply".into());
+        session.frame.levels.session.persisted = true;
+        let mut frame = session.frame.clone();
+        fixture::add_session(d, cx);
+        d.open_editor("other".into(), "Draft title".into(), w, cx);
+        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
+        d.apply_frame(id, frame, cx);
+        id
+    });
+    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+        tag: "reply".into(),
+        action_id: None,
+    });
+    ui.step(|d, w, cx| {
+        assert_eq!(d.active, Some(id));
+        let editor = d.editor.as_ref().unwrap();
+        assert_eq!(editor.id, "other");
+        assert_eq!(editor.field.read(cx).text, "Draft title");
+        assert!(editor.field.read(cx).focus.is_focused(w));
+        assert_eq!(
+            d.sidebar.unread(&Target::Live(id), &d.sessions),
+            Some(Key::Unread)
+        );
+    });
+    ui.cx.simulate_keystrokes("escape");
+    assert!(cx.delivered_system_notifications().is_empty());
+}
+
+#[gpui::test]
+fn schedule_editor_keeps_covered_reply_unread_and_preserves_draft(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let id = ui.step(|d, w, cx| {
+        w.activate_window();
+        let id = d.active.unwrap();
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.frame.levels.session.id = Some("covered".into());
+        session.frame.levels.session.persisted = true;
+        let mut frame = session.frame.clone();
+        d.show_schedules(cx);
+        d.edit_schedule(None, cx);
+        let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
+        form.prompt.update(cx, |f, cx| f.set("Draft".into(), cx));
+        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
+        d.apply_frame(id, frame, cx);
+        id
+    });
+    ui.step(|d, _, _| {
+        assert_eq!(
+            d.sidebar.unread(&Target::Live(id), &d.sessions),
+            Some(Key::Unread)
+        );
+    });
+    let notifications = cx.shown_system_notifications();
+    assert_eq!(notifications.len(), 1);
+    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+        tag: notifications[0].tag.clone(),
+        action_id: None,
+    });
+    ui.step(|d, _, cx| {
+        let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
+        assert_eq!(form.prompt.read(cx).text, "Draft");
+        assert_eq!(
+            d.sidebar.unread(&Target::Live(id), &d.sessions),
+            Some(Key::Unread)
+        );
+    });
 }
 
 #[gpui::test]

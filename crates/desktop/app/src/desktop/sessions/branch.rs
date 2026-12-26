@@ -2,7 +2,7 @@ use crate::desktop::session::MessageEdit;
 use crate::desktop::{Activity, Desktop, Field, Key, Panel, Session, images};
 use crate::i18n::error::{Localized, describe, diagnostic};
 use crate::model::{Block, BlockKind, Page};
-use crate::ui::input::inline::{Fragment, Item};
+use crate::ui::input::inline::Item;
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use oven_app::{Command, Input};
 use std::sync::Arc;
@@ -103,6 +103,14 @@ impl Desktop {
         if c.activity.is_final_reply(index) {
             let answer = Page::answer_source(&c.frame.history.blocks, index);
             self.copy_text(answer, cx);
+        } else if row.kind == BlockKind::User
+            && !row.body.is_empty()
+            && (!row.images.is_empty() || row.body.contains("@\""))
+        {
+            let clip = row
+                .message_fragment(&c.root)
+                .message_clipboard(row.body.clone(), cx);
+            self.copy_item(clip, cx);
         } else if !row.body.is_empty() {
             self.copy_text(row.body.clone(), cx);
         } else if !row.images.is_empty() {
@@ -174,11 +182,14 @@ impl Desktop {
                 return;
             }
             // Keep the original draft, its undo history and attachments untouched.
-            let field = Field::new(Key::Draft, false, cx);
+            let field = Field::draft(cx);
+            let data = row.message_fragment(&c.root);
             field.update(cx, |f, cx| {
-                f.set(row.body.clone(), cx);
+                f.set(data.text, cx);
+                f.items = data.items;
                 f.focus.clone().focus(w, cx);
             });
+            self.observe_attachments(id, &field, cx);
             cx.observe(&field, |_, _, cx| cx.notify()).detach();
             let c = self.sessions.get_mut(&id).unwrap();
             c.close_pickers();
@@ -205,9 +216,10 @@ impl Desktop {
     pub(in crate::desktop) fn can_confirm_edit(&self, c: &Session, cx: &gpui::App) -> bool {
         c.idle()
             && self.can_change_history(c)
+            && !c.image_model_mismatch(cx)
             && c.composer.edit.as_ref().is_some_and(|edit| {
                 let field = edit.field.read(cx);
-                !field.composing() && !field.text.trim().is_empty()
+                !field.composing() && !field.importing() && !field.text.trim().is_empty()
             })
     }
 
@@ -225,7 +237,13 @@ impl Desktop {
             return;
         }
         let index = edit.index;
-        let text = edit.field.read(cx).text.clone();
+        let field = edit.field.read(cx);
+        let attachments = field.fragment(0..field.text.len());
+        let (text, images) = match attachments.input(&c.root) {
+            Input::Images { text, images } => (text, images),
+            Input::Chat(text) => (text, vec![]),
+            _ => unreachable!(),
+        };
         let Some(target) = Branch::at(&c.frame.history.blocks, index, true) else {
             return;
         };
@@ -234,15 +252,9 @@ impl Desktop {
             timestamp: target.timestamp,
             history_len: c.frame.history.message_count,
             question: target.answer,
+            images: Some(images),
             text: text.clone(),
         };
-        let mut attachments = Fragment {
-            text: text.clone(),
-            ..Default::default()
-        };
-        for image in &c.frame.history.blocks[index].images {
-            attachments.push(Item::Image(image.clone()));
-        }
         let c = self.active_session_mut().unwrap();
         if c.command(Command::Submit { input }) {
             c.track_submission(text, attachments);

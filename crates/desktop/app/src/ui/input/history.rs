@@ -55,6 +55,11 @@ impl History {
         }
     }
 
+    pub fn cancel_composition(&mut self) -> Option<(String, usize, usize, Vec<Inline>)> {
+        let before = self.composition.take()?;
+        Some((before.text, before.anchor, before.cursor, before.items))
+    }
+
     pub fn record(
         &mut self,
         text: &str,

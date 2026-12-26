@@ -60,7 +60,7 @@ fn isolated(
     let ((lang, general, layout), onboarding, state) = crate::runtime::preferences::load_desktop();
     let pins = crate::runtime::preferences::pins();
     let size = state.size.map_or_else(crate::minimum_size, |size| {
-        cx.update(|cx| crate::launch::window_options(false, Some(size), cx))
+        cx.update(|cx| crate::launch::window_options(false, Some(size), state.display, cx))
             .window_bounds
             .unwrap()
             .get_bounds()

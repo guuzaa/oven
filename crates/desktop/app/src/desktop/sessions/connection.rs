@@ -162,16 +162,21 @@ impl Desktop {
         });
     }
 
-    pub(in crate::desktop) fn observe_composer(&self, i: LocalSessionId, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn observe_attachments(
+        &self,
+        i: LocalSessionId,
+        field: &gpui::Entity<crate::desktop::Field>,
+        cx: &mut Context<Self>,
+    ) {
         cx.subscribe(
-            &self.sessions[&i].composer.draft,
+            field,
             move |s, _, event: &oven_app::images::ClipboardImages, cx| {
                 s.paste_images(i, event.clone(), cx);
             },
         )
         .detach();
         cx.subscribe(
-            &self.sessions[&i].composer.draft,
+            field,
             move |s, _, event: &crate::ui::input::inline::InvalidInsert, cx| {
                 if let Some(session) = s.sessions.get_mut(&i) {
                     session.local_error(event.0.clone());
@@ -180,6 +185,10 @@ impl Desktop {
             },
         )
         .detach();
+    }
+
+    pub(in crate::desktop) fn observe_composer(&self, i: LocalSessionId, cx: &mut Context<Self>) {
+        self.observe_attachments(i, &self.sessions[&i].composer.draft, cx);
         cx.observe(&self.sessions[&i].composer.draft, move |s, _, cx| {
             s.refresh_mentions(i, cx);
             cx.notify();

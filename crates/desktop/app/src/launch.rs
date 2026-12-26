@@ -97,7 +97,7 @@ pub(crate) fn run(
             runtime::preferences::pins(),
             onboarding,
             shortcuts,
-            (state.size, state.maximized),
+            (state.size, state.maximized, state.display),
             startup,
         )
     });
@@ -124,11 +124,17 @@ pub(crate) fn run(
     application.run(move |cx| {
         cx.set_app_identity(APP_ID, "Oven");
         let app_ready = started.elapsed();
-        let ((lang, general, layout), pins, onboarding, shortcuts, (size, maximized), startup) =
-            owner
-                .rt
-                .block_on(preferences)
-                .expect("load desktop preferences");
+        let (
+            (lang, general, layout),
+            pins,
+            onboarding,
+            shortcuts,
+            (size, maximized, display),
+            startup,
+        ) = owner
+            .rt
+            .block_on(preferences)
+            .expect("load desktop preferences");
         let text = cx.text_system().clone();
         owner.rt.spawn_blocking(move || {
             ui::prewarm_text(&text, lang);
@@ -157,7 +163,7 @@ pub(crate) fn run(
             async {}
         })
         .detach();
-        let mut options = window_options(is_check, size, cx);
+        let mut options = window_options(is_check, size, display, cx);
         if cfg!(windows) && !is_check && maximized {
             options.window_bounds = options
                 .window_bounds
@@ -218,6 +224,7 @@ pub(crate) fn minimum_size() -> Size<Pixels> {
 pub(crate) fn window_options(
     is_check: bool,
     restored: Option<Size<Pixels>>,
+    saved_display: Option<uuid::Uuid>,
     cx: &App,
 ) -> WindowOptions {
     let minimum = minimum_size();
@@ -228,8 +235,17 @@ pub(crate) fn window_options(
     } else {
         size(px(1080.), px(760.))
     };
-    let bounds = Bounds::centered(None, initial, cx);
+    let display_id = saved_display.filter(|_| !is_check).and_then(|id| {
+        cx.displays()
+            .into_iter()
+            .find(|d| d.uuid().ok() == Some(id))
+            .map(|d| d.id())
+    });
+    // The origin and size are logical pixels on the target monitor. Pass the
+    // same display to the platform so it converts them using that monitor's DPI.
+    let bounds = Bounds::centered(display_id, initial, cx);
     WindowOptions {
+        display_id,
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         #[cfg(target_os = "linux")]
         app_id: Some(APP_ID.into()),
@@ -240,7 +256,7 @@ pub(crate) fn window_options(
             traffic_light_position: Some(point(px(16.), px(21.))),
             ..Default::default()
         }),
-        window_min_size: Some(minimum),
+        window_min_size: Some(minimum.min(&bounds.size)),
         ..Default::default()
     }
 }

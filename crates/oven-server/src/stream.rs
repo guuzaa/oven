@@ -52,7 +52,13 @@ impl Stream {
 
 fn payload_size(event: &AppEventKind) -> usize {
     if let AppEventKind::InputStarted(oven_app::QueuedInput {
-        input: oven_app::Input::Images { images, text },
+        input:
+            oven_app::Input::Images { images, text }
+            | oven_app::Input::Edit {
+                images: Some(images),
+                text,
+                ..
+            },
         ..
     })
     | AppEventKind::ImagesRejected { images, text, .. } = event

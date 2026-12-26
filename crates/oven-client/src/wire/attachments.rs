@@ -16,6 +16,10 @@ type Data = Vec<Arc<[u8]>>;
 fn input(value: &mut Input) -> Option<&mut [ImageRef]> {
     match value {
         Input::Images { images, .. } => Some(images),
+        Input::Edit {
+            images: Some(images),
+            ..
+        } if !images.is_empty() => Some(images),
         _ => None,
     }
 }

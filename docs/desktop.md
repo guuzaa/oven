@@ -44,9 +44,12 @@ the same pages and source messages.
 ## Background operation and scheduled tasks
 
 Desktop runs once per user profile. Closing its window or using **⌘ W**
-(**Ctrl W** on Windows and Linux) hides Oven on macOS or minimizes it on
-Windows and Linux. The window keeps its drafts, unsaved files and terminals.
-Restore it from the Dock or taskbar, or run `oven desktop -C DIR` to
+(**Ctrl W** on Windows and Linux) hides Oven on macOS, sends it to the
+system tray on Windows or minimizes it on Linux. On Windows, click the tray
+icon to restore Oven or right-click it for commands. Minimize keeps Oven
+on the taskbar, as does closing when the tray is unavailable.
+The window keeps its drafts, unsaved files and terminals.
+Restore it from the Dock, tray or taskbar, or run `oven desktop -C DIR` to
 bring the same window forward and switch workspaces. You can open multiple
 TUIs alongside Desktop. If a TUI started the server, Desktop registers with
 that same server before opening its window. Quitting the last TUI leaves it
@@ -147,6 +150,21 @@ styling and input sequences.
 In **Files**, use ↑/↓ to select an entry or Home/End to jump to the first
 or last entry. Enter or → opens it. Use ← or Backspace to return to the
 parent folder. Hover over a file tab to see its workspace-relative path.
+
+On Windows and macOS, select **Open with…** beside a file in the list or
+in the editor toolbar to choose an application for that file type. Save
+pending edits first. The external application opens the copy on disk.
+
+File attachments in a message or draft refer to paths. Select a text file
+to edit it in the workspace or preview it read-only outside the workspace.
+If the file moved, restore it to the displayed path and select **Retry**,
+or replace the attachment when editing the message.
+
+Select an image label to preview it. Use the wheel to zoom, drag to pan,
+and press ← or → to switch images. Press 0 to reset the view or Esc to close.
+Copying a mixed message and pasting it back into the same running Oven
+instance preserves the image and file labels. When resending an edited
+message, only the attachments left in the editor are submitted.
 
 Oven opens regular UTF-8 text files up to 256 KiB and skips symbolic links.
 The editor uses the file name or extension to highlight code as you type.
@@ -440,8 +458,11 @@ sidebar. `workspace_open` and `workspace_width` control the right workbench,
 and `chat_width` sets the width of the session. The recent workspace list
 and pinned chats live in `~/.oven/state.db`.
 
-On exit, Desktop saves `window_width` and `window_height` in the same file.
-Oven always restores these dimensions. The existing `restore_window` key
+On exit, Desktop saves `window_width` and `window_height` in logical pixels
+and records the display identifier in `window_display` when available.
+Oven centers the window on that display, fitting it within the available
+work area at the current scale. If the display is disconnected, Oven uses
+the primary display. The existing `restore_window` key
 controls session restoration. When enabled, Oven records `last_project` and
 `last_session` for a saved session. Turning it off clears both session keys on exit.
 

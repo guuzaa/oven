@@ -332,8 +332,12 @@ impl Reading {
                     .truncate(),
             )
             .child(copy);
+        // Keep code slightly smaller than prose, as at the default 15 px.
+        let code_size = (t.session_size - 2.).max(12.);
         let body = self
             .selectable(id, code, (style, true), div(), view)
+            .text_size(px(code_size))
+            .line_height(px(code_size + 8.))
             .pt_1()
             .pb_2();
         markdown::code_block(column().w_full(), t)
@@ -657,7 +661,9 @@ impl Reading {
         let mut grid = column()
             .debug_selector(move || format!("table-grid-{index}-{header}-{first}"))
             .w_full()
-            .min_w(px(120. * columns as f32));
+            .text_size(px(t.session_size))
+            .line_height(px(t.session_size + 10.))
+            .min_w(px((8. * t.session_size).max(120.) * columns as f32));
         for (r, cells) in table
             .rows
             .into_iter()

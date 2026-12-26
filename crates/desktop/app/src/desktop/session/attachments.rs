@@ -116,11 +116,16 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let Some(id) = self.active else { return };
-        let field = self.sessions[&id].composer.draft.read(cx);
+        let field = self.sessions[&id].composer.input().read(cx);
         let pos = w.mouse_position();
-        let at = field.bounds().contains(&pos).then(|| field.index(pos));
+        let at = if field.bounds().contains(&pos) {
+            field.index(pos)
+        } else {
+            field.selection().end
+        };
+        field.focus.clone().focus(w, cx);
         let paths = paths.paths().to_vec();
-        self.import_attachments(id, at, move || Fragment::load(paths), cx);
+        self.import_attachments(id, Some(at), move || Fragment::load(paths), cx);
     }
 
     pub(in crate::desktop) fn choose_attachments(&mut self, cx: &mut Context<Self>) {
@@ -152,7 +157,8 @@ impl Desktop {
 
     pub(in crate::desktop) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        self.import_attachments(id, None, move || Fragment::load(paths), cx);
+        let at = self.sessions[&id].composer.input().read(cx).selection().end;
+        self.import_attachments(id, Some(at), move || Fragment::load(paths), cx);
     }
 
     pub(in crate::desktop) fn paste_images(
@@ -192,17 +198,13 @@ impl Desktop {
         load: impl FnOnce() -> Result<Fragment, Caption> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let field = &self.sessions[&id].composer.draft;
-        let token = field.update(cx, |f, _| f.begin_import(at));
+        let target = self.sessions[&id].composer.input();
+        let field = target.downgrade();
+        let token = target.update(cx, |f, _| f.begin_import(at));
         cx.notify();
         let task = cx.background_executor().spawn(async move { load() });
-        Self::on_task(task, cx, move |s, result, cx| {
-            if let Some(session) = s.sessions.get(&id) {
-                session
-                    .composer
-                    .draft
-                    .update(cx, |f, cx| f.finish_import(token, result, cx));
-            }
+        Self::on_task(task, cx, move |_, result, cx| {
+            let _ = field.update(cx, |f, cx| f.finish_import(token, result, cx));
         });
     }
 }

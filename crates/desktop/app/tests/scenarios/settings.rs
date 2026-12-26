@@ -447,6 +447,63 @@ fn shortcut_editor_saves_and_reloads_without_triggering_recorded_actions(cx: &mu
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn shortcut_search_restores_focus_after_recording(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, |run| {
+        run.step("Open shortcuts", |d, _, cx| {
+            d.show_settings(cx);
+            d.show_section(Section::Keybindings, cx);
+            Some(())
+        })?;
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        run.app.simulate_input("work");
+        run.app.simulate_keystrokes("shift-tab");
+        let mut selected = None;
+        run.step("Reverse navigation selects the last match", |d, _, cx| {
+            let e = d.preferences.shortcuts.as_ref()?;
+            assert_eq!(e.search.read(cx).text, "work");
+            selected = e.selected;
+            assert!(selected.is_some());
+            assert_eq!(selected, e.rows(d.lang, cx).last().copied());
+            Some(())
+        })?;
+        for keys in ["enter", "enter f6"] {
+            run.app.simulate_keystrokes(keys);
+            run.step("Dialog owns keyboard input", |d, w, cx| {
+                let e = d.preferences.shortcuts.as_ref()?;
+                assert!(e.dialog_open());
+                assert!(!e.search.read(cx).focus.is_focused(w));
+                Some(())
+            })?;
+            run.app.simulate_keystrokes("escape");
+            run.app.update(|w, cx| w.simulate_next_frame(cx));
+            run.step("Return to the same result and search field", |d, w, cx| {
+                let e = d.preferences.shortcuts.as_ref()?;
+                assert!(!e.dialog_open());
+                assert!(e.search.read(cx).focus.is_focused(w));
+                assert_eq!(e.selected, selected);
+                Some(())
+            })?;
+        }
+        run.app.simulate_input("b");
+        run.step("Continue typing without clicking", |d, _, cx| {
+            assert_eq!(
+                d.preferences.shortcuts.as_ref()?.search.read(cx).text,
+                "workb"
+            );
+            Some(())
+        })?;
+        run.app.simulate_keystrokes("escape");
+        run.step("Clear filter before leaving shortcuts", |d, w, cx| {
+            let field = d.preferences.shortcuts.as_ref()?.search.read(cx);
+            assert_eq!(d.preferences.section, Some(Section::Keybindings));
+            assert!(field.focus.is_focused(w) && field.text.is_empty());
+            Some(())
+        })
+    })
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn add_shortcut_dialog_can_cancel_retry_and_save_an_alternate_key(cx: &mut TestAppContext) {
     use oven_app::keybindings::{self, Client, Keymap, Shortcut};
     isolated(cx, module_path!(), common::project, |run| {

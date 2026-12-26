@@ -101,6 +101,7 @@ pub(in crate::desktop) struct Editor {
     pub defaults: Keymap,
     pub undo: Option<Keymap>,
     pub search: Entity<Field>,
+    recorded_search: Option<Chord>,
     pub modified: bool,
     pub scroll: ScrollHandle,
     pub capture: Option<(Subscription, Subscription)>,
@@ -116,11 +117,21 @@ pub(in crate::desktop) struct Editor {
 impl Editor {
     fn new(client: Client, cx: &mut Context<Desktop>) -> Self {
         let search = Field::new(Key::ShortcutSearch, false, cx);
-        cx.observe(&search, |s, field, cx| {
+        let mut previous = String::new();
+        cx.observe(&search, move |s, field, cx| {
             if let Some(editor) = &mut s.preferences.shortcuts
                 && editor.search == field
+                && previous != field.read(cx).text
             {
+                previous.clone_from(&field.read(cx).text);
                 editor.selected = None;
+                if editor
+                    .recorded_search
+                    .as_ref()
+                    .is_some_and(|key| key.label() != field.read(cx).text)
+                {
+                    editor.recorded_search = None;
+                }
                 editor.scroll.scroll_to_item(0);
                 cx.notify();
             }
@@ -136,6 +147,7 @@ impl Editor {
             defaults,
             undo: None,
             search,
+            recorded_search: None,
             modified: false,
             scroll: ScrollHandle::new(),
             capture: None,
@@ -151,19 +163,31 @@ impl Editor {
 
     pub fn rows(&self, lang: Locale, cx: &App) -> Vec<S> {
         let query = self.search.read(cx).text.to_lowercase().replace(' ', "");
+        // A complete chord such as Ctrl+S must not match Ctrl+Shift+B.
+        let typed = Chord::parse(self.map.client, &query.replace('⌘', "cmd"))
+            .filter(|_| query.contains('+') || query.starts_with('f') && query.len() > 1);
+        let exact = self
+            .recorded_search
+            .as_ref()
+            .filter(|key| key.label() == self.search.read(cx).text)
+            .or(typed.as_ref());
         let mut rows: Vec<_> = S::for_client(self.map.client)
             .filter(|&id| {
-                (!self.modified || self.map.keys(id) != self.defaults.keys(id))
-                    && (query.is_empty()
-                        || label(id, lang)
-                            .to_lowercase()
-                            .replace(' ', "")
-                            .contains(&query)
-                        || id.id().contains(&query)
-                        || self.map.keys(id).iter().any(|k| {
-                            k.label().to_lowercase().contains(&query)
-                                || k.to_string().contains(&query)
-                        }))
+                if self.modified && self.map.keys(id) == self.defaults.keys(id) {
+                    return false;
+                }
+                if let Some(key) = exact {
+                    return self.map.keys(id).contains(key);
+                }
+                query.is_empty()
+                    || label(id, lang)
+                        .to_lowercase()
+                        .replace(' ', "")
+                        .contains(&query)
+                    || id.id().contains(&query)
+                    || self.map.keys(id).iter().any(|k| {
+                        k.label().to_lowercase().contains(&query) || k.to_string().contains(&query)
+                    })
             })
             .collect();
         rows.sort_by_key(|&id| match group(id) {
@@ -213,6 +237,7 @@ impl Editor {
             self.assign(id, slot, key);
         } else {
             self.search.update(cx, |f, cx| f.set(key.label(), cx));
+            self.recorded_search = Some(key);
             self.cancel();
         }
     }
@@ -357,7 +382,9 @@ impl Desktop {
         if let Some(editor) = &mut self.preferences.shortcuts
             && !editor.busy
         {
+            let was_open = editor.dialog_open();
             edit(editor);
+            self.refocus |= was_open != editor.dialog_open();
             cx.notify();
         }
     }
@@ -385,6 +412,7 @@ impl Desktop {
         }
         e.cancel();
         e.target = target;
+        self.refocus = false;
         self.focus.focus(w, cx);
         let window = w.window_handle();
         let view = cx.weak_entity();
@@ -411,14 +439,17 @@ impl Desktop {
                     return;
                 }
                 editor.capture_input(k, cx);
+                s.refocus |= !editor.dialog_open();
                 cx.notify();
             });
         });
         let active = cx.observe_window_activation(w, |s, w, cx| {
             if !w.is_window_active()
                 && let Some(editor) = &mut s.preferences.shortcuts
+                && editor.capture.is_some()
             {
                 editor.cancel();
+                s.refocus = true;
                 cx.notify();
             }
         });
@@ -439,7 +470,16 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
-            "escape" if e.dialog_open() || e.recovery => e.cancel(),
+            "escape" if e.dialog_open() || e.recovery => {
+                e.cancel();
+                self.refocus = true;
+            }
+            "escape"
+                if e.search.read(cx).focus.is_focused(w) && !e.search.read(cx).text.is_empty() =>
+            {
+                e.search
+                    .update(cx, |field, cx| field.set(String::new(), cx));
+            }
             "escape" => self.navigate_back(cx),
             "enter" if e.change.is_some() => self.save_shortcuts(false, cx),
             "up" | "down" | "tab" if e.change.is_none() => {
@@ -556,6 +596,9 @@ impl Desktop {
                     }
                     editor.undo = Some(undo);
                     editor.map = map;
+                    s.refocus |= s.preferences.open
+                        && s.preferences.section == Some(super::Section::Keybindings)
+                        && editor.dialog_open();
                     editor.cancel();
                     editor.status = Some(Key::ShortcutSaved);
                 }

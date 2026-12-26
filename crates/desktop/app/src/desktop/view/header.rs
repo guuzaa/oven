@@ -19,7 +19,7 @@ impl Desktop {
         let hover = self.theme.hover;
         let buttons = [
             ("window-minimize", Min, Key::MenuMinimize, "\u{e921}"),
-            ("window-zoom", Max, Key::MenuZoom, zoom),
+            ("window-zoom", Max, Self::zoom_label(w), zoom),
             ("window-close", Close, Key::MenuClose, "\u{e8bb}"),
         ];
         // GPUI dispatches native non-client clicks, including WM_CLOSE.

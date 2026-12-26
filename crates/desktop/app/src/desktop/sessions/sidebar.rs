@@ -249,6 +249,26 @@ impl Sidebar {
         (roots.into_iter().collect(), finished)
     }
 
+    // Restore badges only for sessions still in history. Do not replay native alerts.
+    pub(in crate::desktop) fn restore_scheduled_results(
+        &mut self,
+        runs: Vec<(String, bool)>,
+        active: Option<&str>,
+    ) {
+        for (id, failed) in runs {
+            if active == Some(&id) || self.removed(&id) || self.last_outcome.contains_key(&id) {
+                continue;
+            }
+            if let Some(root) = self
+                .saved
+                .iter()
+                .find_map(|(root, rows)| rows.contains_key(&id).then(|| root.clone()))
+            {
+                self.mark_finished(&root, &id, failed, None);
+            }
+        }
+    }
+
     pub(super) fn mark_finished(
         &mut self,
         root: &Path,
@@ -286,6 +306,26 @@ impl Sidebar {
     pub(super) fn mark_waiting(&mut self, id: &str, root: &Path) {
         self.waiting_notifications
             .insert(id.to_owned(), root.to_owned());
+    }
+
+    // Windows dispatches toast clicks to the running process. Once it exits
+    // these notifications would remain in Action Center with no click handler.
+    #[cfg(windows)]
+    pub(in crate::desktop) fn dismiss_notifications(
+        &self,
+        cx: &App,
+    ) -> impl Future<Output = ()> + use<> {
+        let pending: Vec<_> = self
+            .unread
+            .keys()
+            .chain(self.waiting_notifications.keys())
+            .map(|id| cx.dismiss_system_notification(id))
+            .collect();
+        async move {
+            for task in pending {
+                task.await;
+            }
+        }
     }
 
     pub(super) fn mark_read(&mut self, id: &str, cx: &App) {

@@ -24,6 +24,33 @@ fn open_file(ui: &mut Ui, contents: &str) -> TempDir {
     dir
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+#[gpui::test]
+fn open_with_preserves_unsaved_document(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let dir = open_file(&mut ui, "saved");
+    ui.cx.simulate_keystrokes("x");
+    let button = ui.cx.debug_bounds("open-with-document").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+    ui.session(|c, _, cx| assert!(c.dock.docs[Path::new(DOCUMENT)].dirty(cx)));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(DOCUMENT)).unwrap(),
+        "saved"
+    );
+    ui.step(|s, w, cx| s.select_tool(Some(Tool::Files), w, cx));
+    ui.cx.run_until_parked();
+    let button = ui.cx.debug_bounds("open-with-entry-0").unwrap();
+    let dock = ui.cx.debug_bounds("workbench").unwrap();
+    assert!(
+        button.is_contained_within(&dock),
+        "{button:?} outside {dock:?}"
+    );
+    ui.cx.simulate_click(button.center(), Default::default());
+    ui.step(|s, _, _| assert_eq!(s.error, Some(Key::SaveBeforeOpen.into())));
+    ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Files)));
+}
+
 fn request_while_editing(ui: &mut Ui, event: ToolEvent) -> (TempDir, UnboundedReceiver<Command>) {
     let (tx, rx) = mpsc::unbounded_channel();
     ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));

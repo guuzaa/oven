@@ -230,7 +230,10 @@ impl Reading {
             .rounded_md()
             .bg(rgb(t.faint));
         if !text.text.is_empty() {
-            panel = panel.child(self.selectable(id, text, (style, false), div(), view.clone()));
+            let caption = div()
+                .text_size(px(t.session_size))
+                .line_height(px(t.session_size + 10.));
+            panel = panel.child(self.selectable(id, text, (style, false), caption, view.clone()));
         }
         let mut header = bar().gap_1();
         let remote = remote_url(&source);
@@ -281,7 +284,7 @@ impl Reading {
             return panel.child(
                 images::image_thumbnail(
                     ("answer-image", part),
-                    images::Thumbnail::History,
+                    images::Gallery::Single,
                     image.clone(),
                     dimensions,
                     lang,

@@ -121,6 +121,7 @@ pub(super) struct Bar {
     recent: Arc<Vec<PathBuf>>,
     sidebar: bool,
     fullscreen: bool,
+    zoom_label: Key,
     appearance: Appearance,
     modes: Arc<Vec<AgentMode>>,
     mode: Option<AgentMode>,
@@ -268,7 +269,7 @@ impl Bar {
             ]),
             Menu::new(t(MenuWindow)).items([
                 M::action(t(MenuMinimize), Minimize),
-                M::action(t(MenuZoom), Zoom),
+                M::action(t(self.zoom_label), Zoom),
                 Sep,
                 M::action(t(MenuFront), Front),
             ]),
@@ -314,6 +315,16 @@ impl Desktop {
         ]
     }
 
+    pub(super) fn zoom_label(w: &Window) -> Key {
+        if !cfg!(windows) {
+            Key::MenuZoom
+        } else if w.is_maximized() {
+            Key::MenuRestoreWindow
+        } else {
+            Key::MenuMaximize
+        }
+    }
+
     pub(super) fn menus_available(&self) -> bool {
         self.guide.is_none()
             && self.editor.is_none()
@@ -337,6 +348,7 @@ impl Desktop {
             recent: self.sidebar.recent.clone(),
             sidebar: self.sidebar.open,
             fullscreen: w.is_fullscreen(),
+            zoom_label: Self::zoom_label(w),
             appearance: cx.global::<General>().appearance,
             modes: session.map(|c| c.frame.modes.clone()).unwrap_or_default(),
             mode: session.map(|c| c.frame.levels.mode),
@@ -355,13 +367,9 @@ impl Desktop {
         let composer = workspace && session.is_some_and(|c| c.showing_draft());
         let root = root
             .on_action(|_: &Close, w, cx| Self::hide_window(w, cx))
-            .on_action(cx.listener(|s, _: &Quit, w, cx| {
-                if s.confirm_quit(w, cx) {
-                    cx.quit()
-                }
-            }))
+            .on_action(cx.listener(|s, _: &Quit, w, cx| s.confirm_quit(w, cx)))
             .on_action(|_: &Minimize, w, _| w.minimize_window())
-            .on_action(|_: &Zoom, w, _| w.zoom_window())
+            .on_action(|_: &Zoom, w, _| Self::zoom_window(w))
             .on_action(|_: &FullScreen, w, _| w.toggle_fullscreen())
             .on_action(cx.listener(|s, a: &ThemeChoice, _, cx| {
                 s.apply_general(

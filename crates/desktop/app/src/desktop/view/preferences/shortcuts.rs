@@ -77,6 +77,9 @@ impl Desktop {
             .flex_1()
             .overflow_y_scroll()
             .track_scroll(&e.scroll)
+            .when(rows.is_empty(), |list| {
+                list.child(t.muted(self.t(Key::NoMatch)).py_3())
+            })
             .children(rows.iter().enumerate().map(|(i, &id)| {
                 let row = self.shortcut_row(e, id, cx);
                 if i == 0 || group(rows[i - 1]) != group(id) {

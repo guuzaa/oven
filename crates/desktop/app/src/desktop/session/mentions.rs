@@ -86,6 +86,18 @@ impl Mentions {
     }
 }
 
+fn bundled_hint<'a>(lang: Locale, name: &str, fallback: &'a str) -> &'a str {
+    lang.get(match name {
+        "loop" => Key::LoopCommand,
+        "usage" => Key::UsageCommand,
+        "usage week" => Key::UsageWeek,
+        "usage month" => Key::UsageMonth,
+        "usage year" => Key::UsageYear,
+        "usage all" => Key::NoteAll,
+        _ => return fallback,
+    })
+}
+
 impl Session {
     pub(in crate::desktop) fn command_suggestions(
         &self,
@@ -113,13 +125,14 @@ impl Session {
             .frame
             .bundled_commands
             .iter()
+            .map(|(name, hint)| (name.as_str(), bundled_hint(lang, name, hint)))
             .chain(
                 self.frame
                     .plugins
                     .iter()
-                    .flat_map(|p| p.commands.iter().chain(&p.subcommands)),
-            )
-            .map(|(name, hint)| (name.as_str(), hint.as_str()));
+                    .flat_map(|p| p.commands.iter().chain(&p.subcommands))
+                    .map(|(name, hint)| (name.as_str(), hint.as_str())),
+            );
         std::iter::once(("plugins", lang.get(Key::ManagePlugins)))
             .chain(commands)
             .filter(|(name, _)| oven_app::complete::slash_matches(name, prefix))
@@ -373,7 +386,28 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::Token;
+    use super::{Locale, Token, bundled_hint};
+
+    #[test]
+    fn bundled_command_hints_follow_display_language() {
+        for name in [
+            "loop",
+            "usage",
+            "usage week",
+            "usage month",
+            "usage year",
+            "usage all",
+        ] {
+            let english = bundled_hint(Locale::En, name, "fallback");
+            assert_ne!(english, "fallback");
+            for lang in [Locale::Zh, Locale::Ja, Locale::Ko] {
+                let hint = bundled_hint(lang, name, "fallback");
+                assert_ne!(hint, english);
+                assert_ne!(hint, "fallback");
+            }
+        }
+        assert_eq!(bundled_hint(Locale::Ja, "other", "original"), "original");
+    }
 
     #[test]
     fn caret_boundaries_and_email() {

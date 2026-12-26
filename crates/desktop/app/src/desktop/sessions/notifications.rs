@@ -12,6 +12,17 @@ impl Desktop {
                 let Some(root) = s.sidebar.unread_root(&response.tag) else {
                     return;
                 };
+                // Dismiss read-only overlays, but keep unfinished edits.
+                s.usage = None;
+                s.preview = None;
+                s.text_preview = None;
+                s.app_menu = None;
+                if s.schedules
+                    .as_ref()
+                    .is_some_and(|panel| panel.form.is_none())
+                {
+                    s.schedules = None;
+                }
                 if let Some(i) = s.live_session_id(&response.tag) {
                     s.sessions.get_mut(&i).unwrap().switch_panel(Panel::Session);
                 }
@@ -55,13 +66,19 @@ impl Desktop {
         roots
     }
 
+    pub(super) fn visible_session_id(&self) -> Option<super::LocalSessionId> {
+        if self.in_settings() || self.sidebar.filtering || !self.menus_available() {
+            return None;
+        }
+        self.active
+            .filter(|i| self.sessions[i].panel() == Panel::Session)
+    }
+
     fn viewing_session(&self, id: &str, cx: &App) -> bool {
         cx.active_window() == Some(self.window)
-            && !self.in_settings()
-            && self.active_session().is_some_and(|session| {
-                session.frame.levels.session.id.as_deref() == Some(id)
-                    && session.panel() == Panel::Session
-            })
+            && self
+                .visible_session_id()
+                .is_some_and(|i| self.sessions[&i].frame.levels.session.id.as_deref() == Some(id))
     }
 
     pub(super) fn notify_finished(
@@ -99,4 +116,30 @@ impl Desktop {
             actions: Vec::new(),
         });
     }
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+fn windows_quit_dismisses_outstanding_toasts_without_reading_sessions(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::desktop::gpui_tests::fixture::Ui;
+    use oven_app::TurnId;
+    let mut ui = Ui::new(cx);
+    ui.cx.deactivate_window();
+    ui.step(|d, _, cx| {
+        let root = std::path::Path::new("background");
+        d.notify_finished(root, "failed", true, None, cx);
+        d.notify_finished(
+            root,
+            "done",
+            false,
+            Some(oven_client::TurnEnd::Completed(TurnId::next())),
+            cx,
+        );
+    });
+    assert_eq!(cx.delivered_system_notifications().len(), 2);
+    ui.cx.dispatch_action(crate::desktop::commands::Quit);
+    assert!(cx.delivered_system_notifications().is_empty());
+    ui.step(|d, _, _| assert!(d.sidebar.unread_root("done").is_some()));
 }

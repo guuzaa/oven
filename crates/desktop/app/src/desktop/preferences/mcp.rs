@@ -74,11 +74,7 @@ impl Form {
             .ok_or(Key::BadMcp)?;
         if self.remote {
             let endpoint = endpoint.trim();
-            let url = url::Url::parse(endpoint).map_err(|_| Key::McpBadUrl)?;
-            if !matches!(url.scheme(), "http" | "https")
-                || !url.has_host()
-                || endpoint.contains(char::is_whitespace)
-            {
+            if !crate::runtime::settings::valid_mcp_url(endpoint) {
                 return Err(Key::McpBadUrl);
             }
             entry.insert("url", value(endpoint));
@@ -236,7 +232,9 @@ mod tests {
         form.remote = true;
         fields[3] = "file:///etc".into();
         assert_eq!(form.apply("", &fields, &[]), Err(Key::McpBadUrl));
-        fields[3] = "https://example.org/mcp".into();
+        fields[3] = "http:127.0.0.1:1/mcp".into();
+        assert_eq!(form.apply("", &fields, &[]), Err(Key::McpBadUrl));
+        fields[3] = "http://[::1]:8080/mcp?workspace=a%20b".into();
         let added = form.apply("", &fields, &[]).unwrap();
         let parsed: AppConfig = toml::from_str(&added).unwrap();
         assert_eq!(parsed.mcps["docs"].url.as_deref(), Some(fields[3].as_str()));

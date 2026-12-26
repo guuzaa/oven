@@ -2,7 +2,10 @@ use super::Desktop;
 use crate::desktop::commands::{Close, Front, Quit, ThemeChoice};
 use gpui::{Action, App, Context, MenuItem, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::{cell::RefCell, ptr::null};
+use std::{
+    cell::{Cell, RefCell},
+    ptr::null,
+};
 use tokio::sync::mpsc;
 use windows_sys::{
     Win32::{
@@ -35,6 +38,7 @@ enum Click {
 // Desktop owns one native window. Keep GPUI updates outside the Win32 callback.
 thread_local! {
     static EVENTS: RefCell<Option<mpsc::Sender<Click>>> = const { RefCell::new(None) };
+    static HIDE_ON_MINIMIZE: Cell<bool> = const { Cell::new(false) };
 }
 
 fn handle(w: &Window) -> Option<HWND> {
@@ -46,6 +50,21 @@ fn handle(w: &Window) -> Option<HWND> {
 
 pub(super) fn minimized(w: &Window) -> bool {
     handle(w).is_some_and(|hwnd| unsafe { IsIconic(hwnd) != 0 })
+}
+
+pub(super) fn restore(w: &Window) {
+    if let Some(hwnd) = handle(w) {
+        unsafe {
+            ShowWindowAsync(hwnd, SW_RESTORE);
+        }
+    }
+}
+
+pub(super) fn hide(w: &Window) {
+    // Only Close and Hide should remove the taskbar button. GPUI restores
+    // iconic windows on activation, so minimize before hiding.
+    HIDE_ON_MINIMIZE.set(EVENTS.with_borrow(Option::is_some));
+    w.minimize_window();
 }
 
 fn icon(hwnd: HWND, operation: u32) -> bool {
@@ -221,7 +240,7 @@ pub(super) fn install(w: &mut Window, cx: &mut Context<Desktop>) {
     let (tx, mut rx) = mpsc::channel(8);
     EVENTS.set(Some(tx));
     cx.observe_window_visibility(w, move |_, _, w, _| {
-        if minimized(w) && EVENTS.with_borrow(Option::is_some) {
+        if HIDE_ON_MINIMIZE.replace(false) && minimized(w) && EVENTS.with_borrow(Option::is_some) {
             unsafe {
                 ShowWindowAsync(hwnd, SW_HIDE);
             }
@@ -271,9 +290,7 @@ fn dispatch(
         if !desktop.unsaved_paths(cx).is_empty() {
             desktop.reopen(None, w, cx);
         }
-        if desktop.confirm_quit(w, cx) {
-            cx.quit();
-        }
+        desktop.confirm_quit(w, cx);
         return;
     }
     if !kind.is::<Close>() && !kind.is::<ThemeChoice>() {

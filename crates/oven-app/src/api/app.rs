@@ -407,7 +407,10 @@ impl App {
             && let Some(window) = self.state.borrow().levels.context_window.filter(|w| *w > 0)
         {
             let (text, images) = match input {
-                Input::Chat(text) | Input::Edit { text, .. } => (text.as_str(), 0),
+                Input::Chat(text) => (text.as_str(), 0),
+                Input::Edit { text, images, .. } => {
+                    (text.as_str(), images.as_ref().map_or(0, Vec::len))
+                }
                 Input::Images { text, images } => (text.as_str(), images.len()),
                 _ => ("", 0),
             };

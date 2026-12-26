@@ -83,7 +83,7 @@ impl Desktop {
         let labels: &[Key] = if section == Section::Mcp {
             &[Key::McpToml]
         } else {
-            &[Key::SkillName, Key::NoteSummary, Key::NoteBody]
+            &[Key::SkillName, Key::NoteSummary, Key::SkillBody]
         };
         self.preferences.extension = Some(Extensions {
             fields: labels

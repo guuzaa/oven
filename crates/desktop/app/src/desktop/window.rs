@@ -78,6 +78,15 @@ impl Desktop {
         }
     }
 
+    pub(super) fn zoom_window(w: &Window) {
+        // GPUI's Windows zoom only maximizes, unlike the caption button.
+        #[cfg(windows)]
+        if w.is_maximized() {
+            return tray::restore(w);
+        }
+        w.zoom_window();
+    }
+
     pub(super) fn hide_window(_w: &Window, cx: &mut App) {
         // GPUI's test platform has no native hide or minimize operation.
         if cx.is_test() {
@@ -85,7 +94,9 @@ impl Desktop {
         }
         #[cfg(target_os = "macos")]
         cx.hide();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        tray::hide(_w);
+        #[cfg(not(any(target_os = "macos", windows)))]
         _w.minimize_window();
     }
 
@@ -128,6 +139,18 @@ impl Desktop {
     }
 
     pub(crate) fn remember_window(w: &mut Window, cx: &mut Context<Self>) {
+        // Monitor handles are valid only for the current desktop configuration.
+        // Resolve the persistent identifier on display changes, not every resize.
+        let display = Rc::new(Cell::new(w.display(cx).and_then(|d| d.uuid().ok())));
+        let current = display.clone();
+        w.observe_window_display(move |w, cx| {
+            #[cfg(windows)]
+            if tray::minimized(w) {
+                return;
+            }
+            current.set(w.display(cx).and_then(|d| d.uuid().ok()));
+        })
+        .detach();
         let bounds = Rc::new(Cell::new(Some(w.window_bounds())));
         let latest = bounds.clone();
         cx.observe_window_bounds(w, move |_, w, _| {
@@ -142,18 +165,20 @@ impl Desktop {
         {
             tray::install(w, cx);
             let latest = bounds.clone();
+            let current = display.clone();
             cx.observe_window_visibility(w, move |desktop, _, w, cx| {
                 if tray::minimized(w)
                     && let Some(bounds) = latest.get()
                 {
-                    desktop.save_window(bounds, cx);
+                    desktop.save_window(bounds, current.get(), cx);
                 }
             })
             .detach();
             let latest = bounds.clone();
+            let current = display.clone();
             cx.on_app_quit(move |desktop, cx| {
                 if let Some(bounds) = latest.take() {
-                    desktop.save_window(bounds, cx);
+                    desktop.save_window(bounds, current.get(), cx);
                 }
                 async {}
             })
@@ -161,14 +186,15 @@ impl Desktop {
         }
         cx.on_release(move |desktop, cx| {
             if let Some(bounds) = bounds.take() {
-                desktop.save_window(bounds, cx);
+                desktop.save_window(bounds, display.get(), cx);
             }
         })
         .detach();
     }
 
-    fn save_window(&self, bounds: gpui::WindowBounds, cx: &App) {
+    fn save_window(&self, bounds: gpui::WindowBounds, display: Option<uuid::Uuid>, cx: &App) {
         let mut state = WindowState {
+            display,
             size: Some(bounds.get_bounds().size),
             maximized: cfg!(windows) && matches!(bounds, gpui::WindowBounds::Maximized(_)),
             session: None,
@@ -328,6 +354,19 @@ impl Desktop {
             Ok(missing) if !missing.is_empty() => self.load_history(missing, cx),
             Ok(_) => {}
             Err(error) => self.error = Some(describe(Key::HistoryFailed, error)),
+        }
+        if !cx.is_test() {
+            let job = self.workers.read(runtime::preferences::missed_schedules());
+            Self::on_result(job, cx, |s, result, cx| {
+                if let Ok(runs) = result {
+                    let active = s
+                        .active_session()
+                        .and_then(|session| session.saved_id())
+                        .map(str::to_owned);
+                    s.sidebar.restore_scheduled_results(runs, active.as_deref());
+                    cx.notify();
+                }
+            });
         }
     }
 }

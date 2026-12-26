@@ -66,7 +66,7 @@ fn window_options_use_the_saved_size_before_opening(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         let initial = |check, restored| {
-            window_options(check, restored, cx)
+            window_options(check, restored, None, cx)
                 .window_bounds
                 .unwrap()
                 .get_bounds()
@@ -83,6 +83,34 @@ fn window_options_use_the_saved_size_before_opening(cx: &mut TestAppContext) {
         );
         let screen = cx.primary_display().unwrap().visible_bounds().size;
         assert_eq!(initial(false, Some(screen + screen)), screen);
+    });
+}
+
+#[gpui::test]
+fn window_restore_tracks_connected_display_and_falls_back_after_disconnect(
+    cx: &mut TestAppContext,
+) {
+    use crate::launch::window_options;
+    let secondary = gpui::DisplayId::new(2);
+    cx.simulate_display_added(secondary, None);
+    let saved = cx.update(|cx| {
+        let display = cx.find_display(secondary).unwrap();
+        let id = display.uuid().unwrap();
+        let options = window_options(false, None, Some(id), cx);
+        assert_eq!(options.display_id, Some(secondary));
+        assert_eq!(
+            options.window_bounds.unwrap().get_bounds().center(),
+            display.visible_bounds().center()
+        );
+        assert_eq!(window_options(true, None, Some(id), cx).display_id, None);
+        id
+    });
+    cx.simulate_display_removed(secondary);
+    cx.update(|cx| {
+        let work = cx.primary_display().unwrap().visible_bounds();
+        let options = window_options(false, Some(work.size + work.size), Some(saved), cx);
+        assert_eq!(options.display_id, None);
+        assert_eq!(options.window_bounds.unwrap().get_bounds(), work);
     });
 }
 
@@ -823,11 +851,19 @@ fn schedules_open_above_workspaces_and_keep_the_active_draft(cx: &mut TestAppCon
     ui.cx.simulate_input("Report");
     ui.cx.simulate_keystrokes("tab");
     ui.cx.simulate_input("Review my changes");
+    ui.cx.simulate_keystrokes("tab");
+    ui.cx.simulate_input("07:15");
+    ui.step(|d, _, cx| {
+        let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
+        assert_eq!(form.time.read(cx).text, "07:15");
+    });
     let interval = ui.cx.debug_bounds("schedule-frequency-1").unwrap();
     ui.cx.simulate_click(interval.center(), Default::default());
+    ui.cx.simulate_input("15");
     ui.step(|d, w, cx| {
         let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
         assert!(form.frequency == Frequency::Minutes);
+        assert_eq!(form.time.read(cx).text, "15");
         assert!(form.time.read(cx).focus.is_focused(w));
         assert_eq!(form.name.read(cx).text, "Report");
         assert_eq!(form.prompt.read(cx).text, "Review my changes");

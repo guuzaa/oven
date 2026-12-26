@@ -1,11 +1,40 @@
 use super::*;
 use crate::ui::input::inline::{Inline, Item};
 
+enum FileTarget {
+    Editor(std::path::PathBuf),
+    Preview(String),
+    System,
+}
+
+fn system_document(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "pdf"
+            | "gif"
+            | "webp"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "docx"
+            | "xlsx"
+            | "pptx"
+            | "mp3"
+            | "mp4"
+            | "zip"
+    )
+}
+
 #[derive(Clone)]
 pub(in crate::desktop) struct TextPreview {
     pub(in crate::desktop) text: Arc<str>,
     slices: Arc<[std::ops::Range<usize>]>,
     paste_at: Option<usize>,
+    file: Option<(Arc<std::path::PathBuf>, Option<Caption>)>,
     scroll: ListState,
 }
 
@@ -29,6 +58,7 @@ impl TextPreview {
             text,
             slices: slices.into(),
             paste_at,
+            file: None,
             scroll,
         }
     }
@@ -91,42 +121,83 @@ impl Desktop {
         self.refocus = true;
     }
 
-    fn open_inline_file(
+    pub(in crate::desktop::view) fn open_inline_file(
         &mut self,
         id: LocalSessionId,
         path: &std::path::Path,
-        relative: Option<&std::path::Path>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.active != Some(id) {
             return;
         }
-        if let Some(p) = relative
-            && !matches!(
-                p.extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or_default()
-                    .to_ascii_lowercase()
-                    .as_str(),
-                "pdf"
-                    | "zip"
-                    | "gif"
-                    | "webp"
-                    | "png"
-                    | "jpg"
-                    | "jpeg"
-                    | "docx"
-                    | "xlsx"
-                    | "pptx"
-                    | "mp3"
-                    | "mp4"
-            )
-        {
-            self.select_tool(Some(Tool::Document(p.to_owned())), w, cx);
-        } else {
-            cx.open_with_system(path);
-        }
+        let root = self.sessions[&id].root.clone();
+        let path = Arc::new(root.join(path));
+        let mut pending = TextPreview::new(Arc::from(""), None);
+        pending.file = Some((path.clone(), Some(Key::FileLoading.into())));
+        self.text_preview = Some(pending);
+        cx.notify();
+        let source = path.clone();
+        let job = cx.background_spawn(async move {
+            use crate::i18n::error::Localized;
+            let relative =
+                oven_host::project_relative(&source, &root).map(std::path::Path::to_owned);
+            let resolved = if let Some(rel) = &relative {
+                crate::desktop::workbench::resolve(&root, rel)?
+            } else {
+                anyhow::ensure!(source.is_absolute(), Localized(Key::WorkspacePathOnly));
+                source.as_ref().clone()
+            };
+            let meta = resolved.symlink_metadata()?;
+            anyhow::ensure!(meta.is_file(), Localized(Key::RegularFileOnly));
+            if system_document(&resolved) {
+                return Ok(FileTarget::System);
+            }
+            let text = crate::runtime::files::read(&resolved)?;
+            Ok::<_, anyhow::Error>(match relative {
+                Some(p) => FileTarget::Editor(p),
+                None => FileTarget::Preview(text),
+            })
+        });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = job.await;
+            let _ = view.update_in(cx, |s, w, cx| {
+                if s.active != Some(id)
+                    || !s
+                        .text_preview
+                        .as_ref()
+                        .and_then(|p| p.file.as_ref())
+                        .is_some_and(|(current, _)| Arc::ptr_eq(current, &path))
+                {
+                    return;
+                }
+                match result {
+                    Ok(FileTarget::Editor(relative)) => {
+                        s.text_preview = None;
+                        let already_open = s.sessions[&id].dock.docs.contains_key(&relative);
+                        s.select_tool(Some(Tool::Document(relative.clone())), w, cx);
+                        if already_open {
+                            s.read_document(relative, w, cx);
+                        }
+                    }
+                    Ok(FileTarget::System) => {
+                        s.text_preview = None;
+                        cx.open_with_system(&path);
+                    }
+                    Ok(FileTarget::Preview(content)) => {
+                        let mut preview = TextPreview::new(content.into(), None);
+                        preview.file = Some((path, None));
+                        s.text_preview = Some(preview);
+                    }
+                    Err(error) => {
+                        let message = crate::i18n::error::describe(Key::FileOpenFailed, error);
+                        s.text_preview.as_mut().unwrap().file = Some((path, Some(message)));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn text_chip(
@@ -219,23 +290,15 @@ impl Desktop {
             Item::Image(image) => {
                 let tile = images::image_thumbnail(
                     ("preview", i),
-                    images::Thumbnail::Draft,
+                    images::Gallery::Draft(i),
                     image,
                     size(px(16.), px(16.)),
                     self.lang,
                     id,
                     owner,
                 )
-                .debug_selector(move || format!("preview-image-{i}"))
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(div().min_w_0().truncate().child(t.marquee(format!(
-                    "{} {}",
-                    self.t(Key::Image),
-                    i + 1
-                ))));
-                ("remove-image", tile)
+                .debug_selector(move || format!("preview-image-{i}"));
+                ("remove-image", images::image_label(tile, t, self.lang, i))
             }
             Item::File { path, bytes } => {
                 let name = path
@@ -247,25 +310,16 @@ impl Desktop {
                 if let Some(n) = bytes {
                     hint.push_str(&format!(" · {n} B"));
                 }
-                let relative = oven_host::project_relative(&path, &self.active_session()?.root)
-                    .map(|p| p.to_path_buf());
                 let tile = bar()
                     .id(("attachment-file", i))
                     .debug_selector(move || format!("attachment-file-{i}"))
                     .gap_1()
                     .cursor_pointer()
-                    .child(
-                        div()
-                            .id("file-info")
-                            .flex_shrink_0()
-                            .tooltip(ui::hint(t, hint))
-                            .child(Icon::Files.draw(13.)),
-                    )
+                    .tooltip(ui::hint(t, hint))
+                    .child(Icon::Files.draw(13.))
                     .child(div().min_w_0().flex_1().truncate().child(t.marquee(name)))
                     .on_click(move |_, w, cx| {
-                        let _ = owner.update(cx, |s, cx| {
-                            s.open_inline_file(id, &path, relative.as_deref(), w, cx)
-                        });
+                        let _ = owner.update(cx, |s, cx| s.open_inline_file(id, &path, w, cx));
                     });
                 ("remove-file", tile)
             }
@@ -323,6 +377,37 @@ impl Desktop {
         });
         let actions = bar()
             .justify_end()
+            .when_some(preview.file.clone(), |bar, (path, status)| {
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let reveal = path.clone();
+                let session = self.active;
+                bar.child(Icon::Files.draw(16.))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .when(status.is_none(), |bar| {
+                        bar.child(
+                            t.button("reveal-attachment", self.t(Key::Reveal), false)
+                                .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+                        )
+                    })
+                    .when(
+                        status.is_some() && status != Some(Key::FileLoading.into()),
+                        |bar| {
+                            bar.child(
+                                t.button("retry-attachment", self.t(Key::Retry), false)
+                                    .debug_selector(|| "retry-attachment".into())
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        if let Some(id) = session {
+                                            s.open_inline_file(id, &path, w, cx)
+                                        }
+                                    })),
+                            )
+                        },
+                    )
+            })
             .when_some(preview.paste_at, |bar, at| {
                 bar.child(
                     t.button("edit-paste", self.t(Key::EditPaste), false)
@@ -330,17 +415,22 @@ impl Desktop {
                         .on_click(cx.listener(move |s, _, w, cx| s.edit_paste(at, w, cx))),
                 )
             })
-            .child(
-                t.icon_button("copy-preview", self.t(Key::Copy), Icon::Copy.draw(15.))
-                    .debug_selector(|| "copy-preview".into())
-                    .on_click(cx.listener(move |s, _, _, cx| s.copy_text(text.to_string(), cx))),
-            )
+            .when(preview.file.is_none() || !text.is_empty(), |bar| {
+                bar.child(
+                    t.icon_button("copy-preview", self.t(Key::Copy), Icon::Copy.draw(15.))
+                        .debug_selector(|| "copy-preview".into())
+                        .on_click(
+                            cx.listener(move |s, _, _, cx| s.copy_text(text.to_string(), cx)),
+                        ),
+                )
+            })
             .child(
                 t.icon_button("close-preview", self.t(Key::Dismiss), Icon::Close.draw(15.))
                     .on_click(close),
             );
         ui::backdrop(0x00000066)
             .id("text-preview")
+            .occlude()
             .debug_selector(|| "text-preview".into())
             .flex()
             .items_center()
@@ -365,7 +455,23 @@ impl Desktop {
                     .p_4()
                     .gap_2()
                     .child(actions)
-                    .child(preview.content()),
+                    .when_some(preview.file.clone(), |body, (path, status)| {
+                        let location = oven_host::display_path(&*path);
+                        body.child(t.muted(location).max_w_full())
+                            .when_some(status.clone(), |b, message| {
+                                b.child(
+                                    div()
+                                        .debug_selector(|| "attachment-status".into())
+                                        .child(message.render(self.lang)),
+                                )
+                            })
+                            .when(status.is_none() && preview.text.is_empty(), |b| {
+                                b.child(t.muted(self.t(Key::EmptyAttachment)))
+                            })
+                    })
+                    .when(!preview.text.is_empty() || preview.file.is_none(), |b| {
+                        b.child(preview.content())
+                    }),
             )
     }
 }

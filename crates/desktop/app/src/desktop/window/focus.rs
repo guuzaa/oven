@@ -3,6 +3,13 @@ use gpui::{Context, Window};
 
 impl Desktop {
     pub(in crate::desktop) fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // Capturing key-down alone does not block native paste or IME input.
+        if self.preview.is_some() || self.text_preview.is_some() {
+            self.remember_workbench_focus(w, cx);
+            self.focus.focus(w, cx);
+            self.refocus = true;
+            return;
+        }
         if !std::mem::take(&mut self.refocus) {
             return;
         }
@@ -21,7 +28,11 @@ impl Desktop {
             focus.focus(w, cx);
             return;
         }
-        if self.sidebar.filtering && self.editor.is_none() {
+        if let Some(editor) = &self.editor {
+            editor.field.read(cx).focus.clone().focus(w, cx);
+            return;
+        }
+        if self.sidebar.filtering {
             self.sidebar.search.read(cx).focus.clone().focus(w, cx);
             return;
         }
@@ -40,6 +51,12 @@ impl Desktop {
         if self.preferences.open {
             if let Some(field) = &self.preferences.font_search {
                 field.read(cx).focus.clone().focus(w, cx);
+            } else if self.preferences.section == Some(crate::desktop::Section::Keybindings)
+                && let Some(editor) = &self.preferences.shortcuts
+                && editor.error.is_none()
+                && !editor.dialog_open()
+            {
+                editor.search.read(cx).focus.clone().focus(w, cx);
             } else if self.preferences.section == Some(crate::desktop::Section::Config)
                 && let Some(i) = self.preferences.cursor
                 && let Some(form) = &self.preferences.config

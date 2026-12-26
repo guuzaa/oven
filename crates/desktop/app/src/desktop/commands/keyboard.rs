@@ -144,6 +144,11 @@ impl Desktop {
         if let Some(id) = self.memory_session() {
             let notes = &mut self.sessions.get_mut(&id).unwrap().notes;
             match k.key.as_str() {
+                "escape" if notes.selected.is_none() && !notes.search.read(cx).text.is_empty() => {
+                    notes
+                        .search
+                        .update(cx, |field, cx| field.set(String::new(), cx));
+                }
                 "escape" => self.navigate_back(cx),
                 "up" | "down" if !notes.busy && notes.selected.is_none() => {
                     let results = &mut notes.results;

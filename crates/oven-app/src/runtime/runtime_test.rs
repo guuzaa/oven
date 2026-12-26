@@ -3071,6 +3071,7 @@ async fn overflowing_edit_preserves_the_saved_suffix() {
             timestamp: snapshot.history[2].timestamp,
             history_len: snapshot.history.len(),
             text: "y".repeat(18_000),
+            images: None,
             question: None,
         })
         .await
@@ -3104,6 +3105,7 @@ async fn rejected_edit_keeps_the_entire_conversation_and_saved_file() {
         timestamp: original.history[0].timestamp,
         history_len: original.history.len(),
         text: "replacement".into(),
+        images: None,
         question: None,
     })
     .await
@@ -3169,6 +3171,7 @@ async fn committed_tool_steps_survive_a_later_provider_failure() {
                 timestamp: original.history[0].timestamp,
                 history_len: original.history.len(),
                 text: "read the note".into(),
+                images: None,
                 question: None,
             })
             .await
@@ -3220,6 +3223,7 @@ async fn edit_replaces_a_saved_suffix_in_place() {
             timestamp: snapshot.history[2].timestamp,
             history_len: snapshot.history.len(),
             text: "replacement".into(),
+            images: None,
             question: None,
         },
     })

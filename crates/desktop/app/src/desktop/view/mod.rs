@@ -297,7 +297,6 @@ impl Desktop {
                 ));
         }
         root.capture_key_down(cx.listener(Self::menu_key))
-            .capture_key_down(cx.listener(Self::image_key))
             .capture_key_down(cx.listener(Self::mention_key))
             .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, cx| {
                 if e.button == MouseButton::Left
@@ -398,12 +397,7 @@ impl Render for Desktop {
             .render_check
             .as_mut()
             .and_then(|check| check.paint_probe(self.active.map(|id| &self.sessions[&id])));
-        if w.is_window_active()
-            && !self.in_settings()
-            && self
-                .active_session()
-                .is_some_and(|c| c.panel() == Panel::Session)
-        {
+        if w.is_window_active() {
             self.mark_active_read(cx);
         }
         self.theme = crate::ui::current_theme(w, cx);
@@ -432,6 +426,7 @@ impl Render for Desktop {
                 |root, family| root.font_family(family),
             )
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::image_key))
             .on_key_down(cx.listener(Self::key));
         let root = if self.navigation.starting && self.guide.is_none() && !settings {
             root.child(self.startup_surface(cx))
@@ -485,7 +480,12 @@ impl Render for Desktop {
             root.child(self.text_overlay(q, cx))
         });
         let root = root.when_some(self.preview.clone(), |root, image| {
-            root.child(self.image_preview(image, cx))
+            let mut viewport = w.viewport_size();
+            #[cfg(windows)]
+            {
+                viewport.height -= px(app_menu::TITLE_HEIGHT);
+            }
+            root.child(self.image_preview(image, viewport, cx))
         });
         let root = root.when(self.copy_feedback.is_some(), |root| {
             root.child(self.copied_toast())

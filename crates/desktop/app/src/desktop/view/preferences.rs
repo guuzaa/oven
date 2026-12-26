@@ -654,7 +654,9 @@ impl Desktop {
             let mut choices = column()
                 .id(("settings-options", menu as usize))
                 .when(font, |list| {
-                    list.max_h(px(204.))
+                    // Keep the search field anchored while filtering. Otherwise
+                    // a short result list can flip the popup below its trigger.
+                    list.h(px(ui::CONTROL * (p.fonts.len() + 1).min(6) as f32))
                         .overflow_y_scroll()
                         .track_scroll(&p.font_scroll)
                 });
@@ -1071,7 +1073,22 @@ impl Desktop {
                         s.run_plugin_command(id, format!("enable {name} {digest:.12}"), cx);
                     }
                 }));
-            bar().px(px(ROW_INSET)).py_3().child(summary).child(toggle)
+            let inspect_id = plugin.id.clone();
+            let inspect = t
+                .button(("inspect-plugin", i), self.t(Key::InspectPlugin), false)
+                .debug_selector(|| "inspect-plugin".into())
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if s.active == Some(id) {
+                        s.close_settings(cx);
+                        s.run_plugin_command(id, format!("inspect {inspect_id}"), cx);
+                    }
+                }));
+            bar()
+                .px(px(ROW_INSET))
+                .py_3()
+                .child(summary)
+                .child(inspect)
+                .child(toggle)
         });
         content.child(self.settings_card(rows))
     }
@@ -1230,7 +1247,7 @@ impl Desktop {
             for (field, label) in
                 ext.fields
                     .iter()
-                    .zip([Key::SkillName, Key::NoteSummary, Key::NoteBody])
+                    .zip([Key::SkillName, Key::NoteSummary, Key::SkillBody])
             {
                 content = content.child(ui::labeled_field(
                     t.muted(self.t(label)),

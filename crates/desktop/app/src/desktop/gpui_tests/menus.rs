@@ -4,6 +4,34 @@ use oven_app::AgentMode;
 use runtime::preferences::{Appearance, General};
 
 #[gpui::test]
+fn shortcut_search_distinguishes_recorded_keys_from_partial_text(cx: &mut TestAppContext) {
+    use oven_app::keybindings::Shortcut;
+    let mut ui = Ui::new(cx);
+    ui.step(|d, w, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Keybindings, cx);
+        d.record_shortcut(None, w, cx);
+    });
+    ui.cx.simulate_keystrokes("secondary-s");
+    ui.step(|d, w, cx| {
+        let e = d.preferences.shortcuts.as_ref().unwrap();
+        assert_eq!(e.rows(d.lang, cx), vec![Shortcut::Save]);
+        d.record_shortcut(None, w, cx);
+    });
+    ui.cx.simulate_keystrokes("b");
+    ui.step(|d, _, cx| {
+        let e = d.preferences.shortcuts.as_ref().unwrap();
+        assert!(e.rows(d.lang, cx).is_empty());
+        for query in ["workb", "b", "mod+shift+"] {
+            e.search.update(cx, |f, cx| f.set(query.into(), cx));
+            assert!(e.rows(Locale::En, cx).contains(&Shortcut::Workbench));
+        }
+        e.search.update(cx, |f, cx| f.set("Mod + S".into(), cx));
+        assert_eq!(e.rows(d.lang, cx), vec![Shortcut::Save]);
+    });
+}
+
+#[gpui::test]
 fn header_and_sidebar_agree_on_the_pinned_session(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let id = d.active.unwrap();
@@ -353,6 +381,49 @@ fn windows_settings_dialog_blocks_back_and_menu_buttons(cx: &mut TestAppContext)
     let close = ui.cx.debug_bounds("settings-close").unwrap();
     ui.cx.simulate_click(close.center(), Default::default());
     ui.step(|d, _, _| assert!(d.in_settings() && d.title_controls_available()));
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[gpui::test]
+fn windows_fractional_dpi_keeps_controls_inside_resized_window(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    for (scale, width, height) in [
+        (1., 1080., 760.),
+        (1.25, 901., 621.),
+        (1.5, 780., 580.),
+        (1.75, 823., 601.),
+        (2., 780., 580.),
+        (1., 1080., 760.),
+    ] {
+        ui.cx.simulate_scale_factor_change(scale);
+        ui.cx.simulate_resize(gpui::size(px(width), px(height)));
+        ui.advance_frame(16);
+        let viewport = ui.step(|_, w, _| {
+            assert_eq!(w.scale_factor(), scale);
+            gpui::Bounds::new(Default::default(), w.viewport_size())
+        });
+        for name in [
+            "window-close",
+            "window-minimize",
+            "toggle-workbench",
+            "composer",
+        ] {
+            let bounds = ui.cx.debug_bounds(name).unwrap();
+            assert!(
+                bounds.left() >= viewport.left()
+                    && bounds.top() >= viewport.top()
+                    && bounds.right().scale(scale).as_f32().round()
+                        <= viewport.right().scale(scale).as_f32().round()
+                    && bounds.bottom().scale(scale).as_f32().round()
+                        <= viewport.bottom().scale(scale).as_f32().round(),
+                "{name} at {scale}: {bounds:?} outside {viewport:?}"
+            );
+        }
+        let menu = ui.cx.debug_bounds("window-menu-1").unwrap();
+        ui.cx.simulate_click(menu.center(), Default::default());
+        ui.step(|d, _, _| assert!(d.app_menu.is_some()));
+        ui.cx.simulate_keystrokes("escape");
+    }
 }
 
 #[cfg(all(windows, debug_assertions))]

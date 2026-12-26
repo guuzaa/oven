@@ -246,7 +246,10 @@ impl Projection {
 
     fn start_input(&mut self, queued: QueuedInput) {
         let row = match queued.input {
-            Input::Chat(text) | Input::Edit { text, .. } => Block::new(BlockKind::User, text),
+            Input::Chat(text) => Block::new(BlockKind::User, text),
+            Input::Edit { text, images, .. } => {
+                Block::with_images(text, images.unwrap_or_default())
+            }
             Input::Images { text, images } => Block::with_images(text, images),
             Input::Slash { name, args } => {
                 Block::new(BlockKind::User, format!("/{name} {args}").trim_end())

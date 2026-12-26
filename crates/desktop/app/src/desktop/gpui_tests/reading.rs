@@ -702,6 +702,50 @@ fn search_wraps_between_visible_results_in_large_history(cx: &mut TestAppContext
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn message_size_reflows_tables_and_code_without_resizing_controls(cx: &mut TestAppContext) {
+    use runtime::preferences::General;
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        let body = "|Item|Count|\n|---|---|\n|订单|42|\n\n```rust\nlet n = 42;\n```";
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, body))];
+        session.update(frame, cx);
+    });
+    let mut measure = |font_size| {
+        ui.step(|d, _, cx| {
+            d.apply_general(
+                General {
+                    font_size,
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
+        ui.advance_frame(16);
+        let mut height = |name| {
+            ui.cx
+                .debug_bounds(name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .size
+                .height
+        };
+        (
+            height("table-grid-0-true-0"),
+            height("code-block-0-4"),
+            height("copy-code-0-4"),
+            height("composer"),
+        )
+    };
+    let small = measure(12);
+    let large = measure(22);
+    assert!(large.0 > small.0, "table height: {small:?} vs {large:?}");
+    assert!(large.1 > small.1, "code height: {small:?} vs {large:?}");
+    assert_eq!((small.2, small.3), (large.2, large.3));
+    assert_eq!(measure(12), small);
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn wide_table_keeps_columns_aligned_and_position_while_streaming(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let row = "| src/lib.rs | 甲 | 乙 | 丙 | 丁 | 戊 | 己 |\n";

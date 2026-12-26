@@ -41,6 +41,35 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
         }
 
         assert!(notes_loaded(desktop, active, w, cx));
+        desktop.sessions[&active]
+            .notes
+            .search
+            .update(cx, |f, cx| f.set("missing".into(), cx));
+        Some(())
+    })?;
+    run.step(
+        "Escape clears the search before leaving memory",
+        |desktop, w, cx| {
+            let active = desktop.active?;
+            let n = &desktop.sessions[&active].notes;
+            assert_eq!(n.results.len(n.rows.len()), 0);
+            desktop.key(&key("escape"), w, cx);
+            assert!(notes_loaded(desktop, active, w, cx));
+            assert!(
+                desktop.sessions[&active]
+                    .notes
+                    .search
+                    .read(cx)
+                    .text
+                    .is_empty()
+            );
+            Some(())
+        },
+    )?;
+    run.step("The full list is available again", |desktop, w, cx| {
+        let active = desktop.active?;
+        let n = &desktop.sessions[&active].notes;
+        assert_eq!(n.results.len(n.rows.len()), 1);
         // Navigate with the list already cached, then verify the actual
         // viewport on the next frame before resetting the filters.
         desktop.key(&key("up"), w, cx);

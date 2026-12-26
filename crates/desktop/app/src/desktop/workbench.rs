@@ -3,6 +3,7 @@ use super::commands::bindings::pressed;
 use oven_app::keybindings::Shortcut as S;
 mod browser;
 mod files;
+pub(super) use files::resolve;
 mod terminal;
 
 use super::*;
@@ -169,10 +170,26 @@ impl Desktop {
             .collect()
     }
 
-    pub(super) fn confirm_quit(&self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn quit(&self, cx: &mut Context<Self>) {
+        // GPUI's Windows toast queue runs on the foreground executor, which
+        // stops pumping messages before on_app_quit observers run.
+        #[cfg(windows)]
+        {
+            let pending = self.sidebar.dismiss_notifications(cx);
+            cx.spawn(async move |_, cx| {
+                pending.await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        }
+        #[cfg(not(windows))]
+        cx.quit();
+    }
+
+    pub(super) fn confirm_quit(&self, w: &mut Window, cx: &mut Context<Self>) {
         let paths = self.unsaved_paths(cx);
         if paths.is_empty() {
-            return true;
+            return self.quit(cx);
         }
         self.confirm_warning(
             Key::UnsavedEdits,
@@ -180,9 +197,8 @@ impl Desktop {
             Key::DiscardEdits,
             w,
             cx,
-            |_, _, cx| cx.quit(),
+            |s, _, cx| s.quit(cx),
         );
-        false
     }
 
     pub(super) fn inspect_tool(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {

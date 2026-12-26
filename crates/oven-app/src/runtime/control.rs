@@ -221,6 +221,15 @@ impl Control {
             )
             .into());
         }
+        if let Input::Edit {
+            images: Some(images),
+            ..
+        } = input
+            && !images.is_empty()
+        {
+            crate::images::validate_attachments(images)?;
+            self.shared.check_vision()?;
+        }
         if let Input::Images { images, .. } = input {
             crate::images::validate_attachments(images)?;
             self.shared.check_vision()?;

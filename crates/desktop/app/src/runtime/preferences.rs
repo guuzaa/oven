@@ -7,8 +7,10 @@ const LAYOUT: &str = "desktop-layout.toml";
 const WIDTH: &str = "window_width";
 const HEIGHT: &str = "window_height";
 const MAXIMIZED: &str = "window_maximized";
+const DISPLAY: &str = "window_display";
 const WORKSPACE: &str = "last_project";
 const SESSION: &str = "last_session";
+const LAST_WINDOW_SAVE: &str = "last_window_save";
 
 pub fn default_language() -> Locale {
     system()
@@ -51,6 +53,7 @@ fn state_path(name: &str) -> std::io::Result<PathBuf> {
 #[derive(Default)]
 pub struct WindowState {
     pub size: Option<Size<Pixels>>,
+    pub display: Option<uuid::Uuid>,
     pub maximized: bool,
     pub session: Option<LastSession>,
 }
@@ -83,6 +86,7 @@ impl WindowState {
             size.is_some() && table.get(MAXIMIZED).and_then(toml::Value::as_bool) == Some(true);
         Self {
             size,
+            display: text(DISPLAY).and_then(|id| id.parse().ok()),
             maximized,
             session,
         }
@@ -90,6 +94,12 @@ impl WindowState {
 
     pub fn save(&self) -> std::io::Result<()> {
         edit_sync(|table| {
+            set(table, LAST_WINDOW_SAVE, chrono::Utc::now().timestamp());
+            if let Some(display) = self.display {
+                set(table, DISPLAY, display.to_string());
+            } else {
+                table.remove(DISPLAY);
+            }
             if self.maximized && self.size.is_some() {
                 set(table, MAXIMIZED, true);
             } else {
@@ -113,6 +123,37 @@ impl WindowState {
             }
         })
     }
+}
+
+pub async fn missed_schedules() -> anyhow::Result<Vec<(String, bool)>> {
+    use oven_client::schedule::Outcome;
+    tokio::task::spawn_blocking(|| {
+        let path = state_path(LAYOUT)?;
+        if !path.try_exists()? {
+            return Ok(Vec::new());
+        }
+        let table = std::fs::read_to_string(path)?.parse::<toml::Table>()?;
+        let Some(since) = table
+            .get(LAST_WINDOW_SAVE)
+            .and_then(toml::Value::as_integer)
+        else {
+            return Ok(Vec::new());
+        };
+        let Some(home) = oven_app::dirs::config_home() else {
+            return Ok(Vec::new());
+        };
+        Ok(oven_store::desktop::scheduled_results(&home, since)?
+            .into_iter()
+            .filter_map(
+                |(id, outcome)| match serde_json::from_str::<Outcome>(&outcome).ok()? {
+                    Outcome::Completed => Some((id, false)),
+                    Outcome::Interrupted | Outcome::Failed(_) => Some((id, true)),
+                    Outcome::Running | Outcome::Cancelled => None,
+                },
+            )
+            .collect())
+    })
+    .await?
 }
 
 pub fn pins() -> std::collections::BTreeSet<String> {
@@ -223,9 +264,12 @@ impl Onboarding {
             Some("model") => Self::Model,
             Some("project") => Self::Workspace,
             None if !returning
-                && table
-                    .keys()
-                    .all(|key| matches!(key.as_str(), WIDTH | HEIGHT | MAXIMIZED)) =>
+                && table.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        WIDTH | HEIGHT | MAXIMIZED | DISPLAY | LAST_WINDOW_SAVE
+                    )
+                }) =>
             {
                 Self::Welcome
             }

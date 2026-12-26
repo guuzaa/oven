@@ -78,7 +78,7 @@ gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 webview2-com.workspace = true
 windows.workspace = true
 raw-window-handle.workspace = true
-windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 gpui = { workspace = true, features = ["windows-manifest"] }
 
 [target.'cfg(windows)'.build-dependencies]

@@ -17,20 +17,24 @@ impl Runtime {
         history_len: usize,
         question: Option<String>,
         text: String,
+        images: Option<Vec<oven_llm::ImageRef>>,
     ) -> Result<(), Report> {
         let Some((message, _, _)) = self
             .agent
             .history_timed()
             .nth(index)
             .filter(|(_, time, _)| *time == timestamp)
-            .filter(|_| self.agent.history().len() == history_len && !text.trim().is_empty())
+            .filter(|_| self.agent.history().len() == history_len)
         else {
             return Err(Report::new(
                 Code::BranchMissing,
                 "Conversation changed. Reopen the message to edit it.",
             ));
         };
-        let images = message.image_refs().cloned().collect::<Vec<_>>();
+        let images = images.unwrap_or_else(|| message.image_refs().cloned().collect());
+        if images.is_empty() && text.trim().is_empty() {
+            return Err(Report::new(Code::BranchMissing, "Edited message is empty."));
+        }
         if !images.is_empty() {
             self.shared.check_vision()?;
         }

@@ -2,8 +2,9 @@ use crate::desktop::{Desktop, Key, LocalSessionId, Locale};
 use crate::ui::{self, Icon};
 use gpui::{
     App, Asset, ClickEvent, Context, Div, ElementId, EntityId, Image, ImageCacheError, ImageFormat,
-    Img, KeyDownEvent, ObjectFit, Pixels, RenderImage, Role, Size, Stateful, WeakEntity, Window,
-    div, img, prelude::*, px, relative, rgb,
+    Img, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point,
+    RenderImage, Role, ScrollEvent, Size, Stateful, WeakEntity, Window, div, img, point,
+    prelude::*, px, rgb, size,
 };
 use oven_llm::ImageRef;
 use std::cell::RefCell;
@@ -109,13 +110,13 @@ impl Desktop {
         let session = self.active.and_then(|id| self.sessions.get(&id));
         let entries = self.pictures.entries.get_mut();
         let expired = entries.extract_if(.., |entry| match entry.key.thumbnail {
-            None => self.preview.as_ref() != Some(&entry.key.image),
+            None => self.preview.as_ref().map(Preview::current) != Some(&entry.key.image),
             Some(Thumbnail::History) => {
                 session.is_none_or(|c| c.frame.history.blocks.is_empty() && c.frame.live.is_empty())
             }
             Some(Thumbnail::Draft) => session.is_none_or(|c| {
                 !c.composer
-                    .draft
+                    .input()
                     .read(cx)
                     .images()
                     .any(|i| i == &entry.key.image)
@@ -183,15 +184,99 @@ fn picture(
     .with_fallback(move || div().child(lang.get(Key::ImageMissing)).into_any_element())
 }
 
+pub(in crate::desktop) enum Gallery {
+    Draft(usize),
+    Message(Arc<[ImageRef]>, usize),
+    Single,
+}
+
+pub(in crate::desktop) fn image_label(
+    tile: Stateful<Div>,
+    t: ui::Theme,
+    lang: Locale,
+    i: usize,
+) -> Stateful<Div> {
+    let label = format!("{} {}", lang.get(Key::Image), i + 1);
+    tile.aria_label(label.clone())
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .text_color(rgb(t.ink))
+        .child(div().min_w_0().truncate().child(t.marquee(label)))
+}
+
+#[derive(Clone)]
+pub(in crate::desktop) struct Preview {
+    images: Arc<[ImageRef]>,
+    index: usize,
+    zoom: f32,
+    pan: Point<Pixels>,
+    drag: Option<Point<Pixels>>,
+}
+
+impl Preview {
+    pub(in crate::desktop) fn new(images: Arc<[ImageRef]>, index: usize) -> Self {
+        Self {
+            images,
+            index,
+            zoom: 1.,
+            pan: Point::default(),
+            drag: None,
+        }
+    }
+
+    pub(in crate::desktop) fn current(&self) -> &ImageRef {
+        &self.images[self.index]
+    }
+
+    fn fit(&self, viewport: Size<Pixels>) -> Size<Pixels> {
+        let image = self.current();
+        let w = image.width.max(1) as f32;
+        let h = image.height.max(1) as f32;
+        let scale = (f32::from(viewport.width * 0.75).min(960.) / w)
+            .min(f32::from(viewport.height * 0.75).min(720.) / h)
+            .min(1.);
+        size(px(w * scale), px(h * scale))
+    }
+
+    fn limit(&self, viewport: Size<Pixels>) -> Point<Pixels> {
+        let fit = self.fit(viewport);
+        // Keep part of the picture reachable even after a resize.
+        let x = (viewport.width + fit.width * self.zoom) * 0.4;
+        let y = (viewport.height + fit.height * self.zoom) * 0.4;
+        point(self.pan.x.clamp(-x, x), self.pan.y.clamp(-y, y))
+    }
+
+    fn scale(&mut self, factor: f32, anchor: Point<Pixels>, viewport: Size<Pixels>) {
+        let next = (self.zoom * factor).clamp(0.25, 16.);
+        let ratio = next / self.zoom;
+        self.zoom = next;
+        self.pan = anchor + (self.pan - anchor) * ratio;
+        self.pan = self.limit(viewport);
+        self.drag = None;
+    }
+
+    fn switch(&mut self, step: isize) {
+        let index = (self.index as isize + step).rem_euclid(self.images.len() as isize) as usize;
+        *self = Self::new(self.images.clone(), index);
+    }
+}
+
 pub(in crate::desktop) fn image_thumbnail(
     id: impl Into<ElementId>,
-    thumbnail: Thumbnail,
+    gallery: Gallery,
     image: ImageRef,
     dimensions: Size<Pixels>,
     lang: Locale,
     session: LocalSessionId,
     view: WeakEntity<Desktop>,
 ) -> Stateful<Div> {
+    let thumbnail = match gallery {
+        Gallery::Draft(_) => Thumbnail::Draft,
+        _ => Thumbnail::History,
+    };
     div()
         .id(id)
         .role(Role::Button)
@@ -199,6 +284,7 @@ pub(in crate::desktop) fn image_thumbnail(
         .cursor_pointer()
         .child(
             picture(image.clone(), Some(thumbnail), lang, view.clone())
+                .aspect_ratio(dimensions.width / dimensions.height)
                 .w(dimensions.width)
                 .max_w_full()
                 .h(dimensions.height),
@@ -206,7 +292,27 @@ pub(in crate::desktop) fn image_thumbnail(
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |s, cx| {
                 if s.active == Some(session) {
-                    s.preview = Some(image.clone());
+                    let (images, index) = match &gallery {
+                        Gallery::Message(group, index) => (group.clone(), *index),
+                        Gallery::Draft(index) => {
+                            let Some(session) = s.active_session() else {
+                                return;
+                            };
+                            let group: Arc<[_]> = session
+                                .composer
+                                .input()
+                                .read(cx)
+                                .images()
+                                .cloned()
+                                .collect();
+                            if group.get(*index) != Some(&image) {
+                                return;
+                            }
+                            (group, *index)
+                        }
+                        Gallery::Single => (Arc::from([image.clone()]), 0),
+                    };
+                    s.preview = Some(Preview::new(images, index));
                     cx.notify();
                 }
             });
@@ -216,7 +322,8 @@ pub(in crate::desktop) fn image_thumbnail(
 impl Desktop {
     pub(in crate::desktop) fn image_preview(
         &self,
-        image: ImageRef,
+        preview: Preview,
+        viewport: Size<Pixels>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
@@ -238,23 +345,160 @@ impl Desktop {
             .shadow_md()
             .on_click(cx.listener(Self::dismiss_image));
 
+        let fit = preview.fit(viewport);
+        let width = fit.width * preview.zoom;
+        let height = fit.height * preview.zoom;
+        let pan = preview.limit(viewport);
+        let button = |id: &'static str, key: Key, label: String, action: &'static str| {
+            t.icon_button(
+                id,
+                self.lang.get(key),
+                div().text_size(px(16.)).child(label),
+            )
+            .debug_selector(move || id.into())
+            .h(px(30.))
+            .min_w(px(32.))
+            .px_1()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.preview_action(action, viewport);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+        };
+        let count = preview.images.len();
+        let tools = div()
+            .absolute()
+            .bottom(px(20.))
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(
+                ui::bar()
+                    .id("image-controls")
+                    .occlude()
+                    .rounded_full()
+                    .p_1()
+                    .bg(rgb(t.page))
+                    .text_color(rgb(t.ink))
+                    .text_size(px(13.))
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .shadow_md()
+                    .gap_1()
+                    .when(count > 1, |b| {
+                        b.child(button(
+                            "previous-image",
+                            Key::PreviousImage,
+                            "←".into(),
+                            "left",
+                        ))
+                        .child(format!("{} / {}", preview.index + 1, count))
+                        .child(button(
+                            "next-image",
+                            Key::NextImage,
+                            "→".into(),
+                            "right",
+                        ))
+                    })
+                    .child(button("zoom-out", Key::ShrinkImage, "−".into(), "-"))
+                    .child(
+                        button(
+                            "reset-image",
+                            Key::ResetImage,
+                            format!("{:.0}%", preview.zoom * 100.),
+                            "0",
+                        )
+                        .w(px(68.)),
+                    )
+                    .child(button("zoom-in", Key::EnlargeImage, "+".into(), "+")),
+            );
         ui::backdrop(0x000000bb)
             .id("full-image")
             .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(Self::dismiss_image))
+            .overflow_hidden()
+            .on_scroll(cx.listener(move |s, e: &ScrollEvent, w, cx| {
+                let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
+                if let Some(p) = &mut s.preview {
+                    let center = point(
+                        viewport.width * 0.5,
+                        w.viewport_size().height - viewport.height * 0.5,
+                    );
+                    p.scale(
+                        (dy / 240.).clamp(-0.7, 0.7).exp(),
+                        e.position - center,
+                        viewport,
+                    );
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }))
+            .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                if let Some(p) = &mut s.preview
+                    && let Some(origin) = p.drag
+                {
+                    if e.dragging() {
+                        p.pan = e.position - origin;
+                        p.pan = p.limit(viewport);
+                    } else {
+                        p.drag = None;
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|s, _, _, cx| {
+                    if let Some(p) = &mut s.preview {
+                        p.drag = None;
+                    }
+                    cx.notify();
+                }),
+            )
             .child(
                 div()
-                    .debug_selector(|| "image-preview-content".into())
-                    .w(relative(0.75))
-                    .h(relative(0.75))
-                    .max_w(px((image.width as f32).min(960.)))
-                    .max_h(px((image.height as f32).min(720.)))
-                    .child(picture(image, None, self.lang, cx.weak_entity()).size_full()),
+                    .absolute()
+                    .inset_0()
+                    .id("image-backdrop")
+                    .on_click(cx.listener(Self::dismiss_image)),
             )
+            .child(
+                div()
+                    .absolute()
+                    .id("preview-pan")
+                    .debug_selector(|| "image-preview-content".into())
+                    .left((viewport.width - width) * 0.5 + pan.x)
+                    .top((viewport.height - height) * 0.5 + pan.y)
+                    .w(width)
+                    .h(height)
+                    .cursor_grab()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                            if let Some(p) = &mut s.preview {
+                                p.drag = Some(e.position - pan);
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        picture(preview.current().clone(), None, self.lang, cx.weak_entity())
+                            .aspect_ratio(width / height)
+                            .size_full(),
+                    ),
+            )
+            .child(tools)
             .child(close)
+    }
+
+    fn preview_action(&mut self, key: &str, viewport: Size<Pixels>) {
+        let Some(p) = &mut self.preview else { return };
+        match key {
+            "left" | "right" if p.images.len() > 1 => p.switch(if key == "left" { -1 } else { 1 }),
+            "+" | "=" => p.scale(1.25, Point::default(), viewport),
+            "-" => p.scale(0.8, Point::default(), viewport),
+            "0" => p.switch(0),
+            _ => {}
+        }
     }
 
     fn dismiss_image(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -266,7 +510,7 @@ impl Desktop {
     pub(in crate::desktop) fn image_key(
         &mut self,
         e: &KeyDownEvent,
-        _w: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let k = &e.keystroke;
@@ -274,6 +518,9 @@ impl Desktop {
             if k.key == "escape" {
                 self.preview = None;
                 self.text_preview = None;
+                cx.notify();
+            } else if self.preview.is_some() {
+                self.preview_action(&k.key, w.viewport_size());
                 cx.notify();
             }
             cx.stop_propagation();

@@ -180,7 +180,13 @@ impl Field {
     fn single_line_search(&self) -> bool {
         matches!(
             self.hint,
-            Key::Search | Key::SearchSettings | Key::SearchFonts
+            Key::Search
+                | Key::SearchSettings
+                | Key::SearchFonts
+                | Key::ShortcutSearch
+                | Key::NoteSearch
+                | Key::FilterModels
+                | Key::FilterProviders
         )
     }
 
@@ -225,6 +231,32 @@ impl Field {
     }
     pub fn composing(&self) -> bool {
         self.marked.is_some()
+    }
+    // Windows IMEs can end a cancelled composition through either text callback.
+    // Restore the selection without treating the discarded candidate as an edit.
+    fn cancel_marked(
+        &mut self,
+        range: &Range<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.marked.as_ref() != Some(range) {
+            return false;
+        }
+        let Some((text, anchor, cursor, items)) = self.history.cancel_composition() else {
+            return false;
+        };
+        self.rebase(
+            range.clone(),
+            text.len().saturating_sub(self.text.len() - range.len()),
+        );
+        self.text = text;
+        self.anchor = anchor;
+        self.cursor = cursor;
+        self.items = items;
+        self.marked = None;
+        self.changed(w, cx);
+        true
     }
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
         self.menu = None;
@@ -325,11 +357,28 @@ impl Field {
                 .nth(i / '•'.len_utf8())
                 .map_or(self.text.len(), |(n, _)| n)
         } else {
-            caret_boundary(
+            let start = caret_boundary(
                 &self.text,
                 self.text
                     .floor_char_boundary(self.markdown.source(i).min(self.text.len())),
-            )
+            );
+            // GPUI hit testing returns the glyph's leading edge. Use the nearest
+            // caret for clicks and drags, without crossing wraps or folded markup.
+            let Some(cluster) = self.text[start..].graphemes(true).next() else {
+                return start;
+            };
+            let end = start + cluster.len();
+            if self.visual(start) == i
+                && self.visual(end) == i + cluster.len()
+                && let Some(left) = layout.position_for_index(i)
+                && let Some(right) = layout.position_for_index(i + cluster.len())
+                && left.y == right.y
+                && right.x > left.x
+                && p.x - left.x > right.x - p.x
+            {
+                return end;
+            }
+            start
         }
     }
     fn select(&mut self, i: usize, extend: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -711,6 +760,7 @@ impl Field {
                         | Key::FileContents
                         | Key::SchedulePrompt
                         | Key::NoteBody
+                        | Key::SkillBody
                         | Key::McpArgsExample
                         | Key::McpToml
                 ) || (matches!(self.hint, Key::AnswerHint | Key::SubagentHint)
@@ -761,6 +811,7 @@ impl Field {
                     Key::FileContents
                         | Key::SchedulePrompt
                         | Key::NoteBody
+                        | Key::SkillBody
                         | Key::McpArgsExample
                         | Key::McpToml
                 ) || shift && matches!(self.hint, Key::AnswerHint | Key::SubagentHint) =>
@@ -821,6 +872,9 @@ impl EntityInputHandler for Field {
         cx: &mut Context<Self>,
     ) {
         let range = self.replacement_range(r);
+        if s.is_empty() && self.cancel_marked(&range, w, cx) {
+            return;
+        }
         if s == " "
             && range.is_empty()
             && self.rich_draft()
@@ -841,6 +895,9 @@ impl EntityInputHandler for Field {
         cx: &mut Context<Self>,
     ) {
         let range = self.replacement_range(r);
+        if s.is_empty() && (self.marked.is_none() || self.cancel_marked(&range, w, cx)) {
+            return;
+        }
         if !self.secret {
             self.history
                 .begin_composition(&self.text, self.anchor, self.cursor, &self.items);

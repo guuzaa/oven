@@ -205,7 +205,7 @@ impl Desktop {
             .h(px(USAGE_HEIGHT))
             .debug_selector(|| "composer-usage".into())
             .block_mouse_except_scroll()
-            .bg(rgb(t.composer_background()))
+            .bg(rgb(t.page))
             .text_color(rgb(t.ink))
             .rounded_full()
             .px_1()

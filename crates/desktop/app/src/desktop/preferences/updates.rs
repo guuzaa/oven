@@ -154,7 +154,7 @@ impl Desktop {
                 Self::on_result(job, cx, |s, result, cx| {
                     // Preparation can take several seconds. Don't quit over new edits.
                     if s.unsaved_paths(cx).is_empty() && result.and_then(|start| start()).is_ok() {
-                        cx.quit();
+                        s.quit(cx);
                         return;
                     }
                     s.preferences.update = Update::InstallFailed;

@@ -43,7 +43,7 @@ impl Document {
 }
 
 // Only ordinary entries reached from the workspace tree can be opened.
-fn resolve(root: &Path, relative: &Path) -> Result<PathBuf> {
+pub(in crate::desktop) fn resolve(root: &Path, relative: &Path) -> Result<PathBuf> {
     let root = root.canonicalize()?;
     let mut path = root.clone();
     for part in relative.components() {
@@ -97,7 +97,125 @@ fn save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<()> 
     Ok(())
 }
 
+#[cfg(windows)]
+fn choose_application(parent: isize, path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        UI::Shell::{OAIF_EXEC, OAIF_HIDE_REGISTRATION, OPENASINFO, SHOpenWithDialog},
+    };
+    let name: Vec<_> = oven_host::shell_path(path)
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect();
+    let info = OPENASINFO {
+        pcszFile: name.as_ptr(),
+        pcszClass: std::ptr::null(),
+        oaifInFlags: OAIF_EXEC | OAIF_HIDE_REGISTRATION,
+    };
+    // The shell owns the modal loop on this dedicated STA. Keep the UTF-16 buffer
+    // alive until the dialog returns and don't change the user's default handler.
+    let hr = unsafe {
+        let init = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        ensure!(init >= 0, "COM initialization failed ({init:#x})");
+        let result = SHOpenWithDialog(parent as _, &info);
+        CoUninitialize();
+        result
+    };
+    if hr < 0 && hr != windows::core::HRESULT::from_win32(1223).0 {
+        return Err(windows::core::Error::from_hresult(windows::core::HRESULT(hr)).into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn choose_application(title: &'static str, path: &Path) -> Result<()> {
+    use std::process::Command;
+    // Pass file names as argv, never as script or shell source.
+    let choice = Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", include_str!("open_with.js")])
+        .arg(path)
+        .arg(title)
+        .output()?;
+    ensure!(
+        choice.status.success(),
+        "{}",
+        String::from_utf8_lossy(&choice.stderr)
+    );
+    let Some(app) = serde_json::from_slice::<Option<PathBuf>>(&choice.stdout)? else {
+        return Ok(());
+    };
+    ensure!(app.is_absolute(), "Invalid application URL");
+    let opened = Command::new("/usr/bin/open")
+        .arg("-a")
+        .arg(app)
+        .arg(path)
+        .output()?;
+    ensure!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    Ok(())
+}
+
 impl Desktop {
+    #[cfg(any(windows, target_os = "macos"))]
+    pub(in crate::desktop) fn open_with(
+        &mut self,
+        relative: PathBuf,
+        _w: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(windows)]
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Some(id) = self.active else { return };
+        let c = &self.sessions[&id];
+        if c.dock
+            .docs
+            .get(&relative)
+            .is_some_and(|doc| doc.dirty(cx) || doc.saving || doc.field.read(cx).composing())
+        {
+            self.error = Some(Key::SaveBeforeOpen.into());
+            cx.notify();
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let parent = self.lang.get(Key::OpenWith);
+        #[cfg(windows)]
+        let parent = match HasWindowHandle::window_handle(_w).map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Win32(raw)) => raw.hwnd.get(),
+            _ => 0,
+        };
+        let root = c.root.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = std::thread::Builder::new()
+            .name("oven-open-with".into())
+            .spawn(move || {
+                let result = resolve(&root, &relative).and_then(|path| {
+                    ensure!(path.metadata()?.is_file(), Localized(Key::RegularFileOnly));
+                    choose_application(parent, &path)
+                });
+                let _ = tx.send(result);
+            });
+        Self::on_task(
+            async move {
+                task?;
+                rx.await?
+            },
+            cx,
+            move |s, result, cx| {
+                if let Err(e) = result
+                    && let Some(c) = s.sessions.get_mut(&id)
+                {
+                    c.local_error(describe(Key::FileOpenFailed, e));
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     pub(super) fn explorer_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.active_session_mut() else {
             return;

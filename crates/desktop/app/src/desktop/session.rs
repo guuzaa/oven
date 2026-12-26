@@ -886,7 +886,10 @@ impl Session {
     }
 
     pub(super) fn image_model_mismatch(&self, cx: &App) -> bool {
-        if !self.showing_draft() || self.composer.draft.read(cx).images().next().is_none() {
+        if self.child.is_some()
+            || self.pending().is_some()
+            || self.composer.input().read(cx).images().next().is_none()
+        {
             return false;
         }
         let levels = &self.frame.levels;

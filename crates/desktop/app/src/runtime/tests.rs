@@ -210,8 +210,10 @@ fn window_restore_respects_disabled_and_invalid_settings() {
         async {
             use preferences::{Onboarding, WindowState};
             let size = gpui::size(gpui::px(1340.), gpui::px(820.));
+            let display = uuid::Uuid::from_u128(42);
             WindowState {
                 size: Some(size),
+                display: Some(display),
                 maximized: true,
                 session: None,
             }
@@ -220,6 +222,7 @@ fn window_restore_respects_disabled_and_invalid_settings() {
             let (_, onboarding, state) = preferences::load_desktop();
             assert_eq!(onboarding, Onboarding::Welcome);
             assert_eq!(state.size, Some(size));
+            assert_eq!(state.display, Some(display));
             assert!(state.maximized);
             WindowState {
                 maximized: false,

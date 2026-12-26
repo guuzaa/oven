@@ -172,6 +172,8 @@ catalog! {
     MenuMode:"会话模式","Mode","モード","모드";
     MenuMinimize:"最小化","Minimize","最小化","최소화";
     MenuZoom:"缩放","Zoom","拡大／縮小","확대/축소";
+    MenuMaximize:"最大化","Maximize","最大化","최대화";
+    MenuRestoreWindow:"还原","Restore","元のサイズに戻す","이전 크기로 복원";
     MenuFront:"前置全部窗口","Bring All to Front","すべてを手前に移動","모두 앞으로 가져오기";
     MenuDocs:"Oven 使用指南","Oven Help","Oven ヘルプ","Oven 도움말";
     MenuReleases:"版本说明","Release Notes","リリースノート","릴리스 노트";
@@ -209,6 +211,11 @@ catalog! {
     ModelKeys:"↑ ↓ 选择模型，Enter 切换","↑ ↓ to select a model, Enter to switch","↑ ↓ でモデルを選択、Enter で切り替え","↑ ↓ 모델 선택, Enter 전환";
     NoteStart:"还没有工作区记忆。可导入工作区指令或参考资料","No workspace notes yet. Import workspace instructions or reference material.","ワークスペースメモはまだありません。指示や参考資料を取り込めます。","작업 공간 메모가 없습니다. 작업 공간 지침이나 참고 자료를 가져올 수 있습니다.";
     Image:"图片","Image","画像","이미지";
+    PreviousImage:"上一张","Previous image","前の画像","이전 이미지";
+    NextImage:"下一张","Next image","次の画像","다음 이미지";
+    EnlargeImage:"放大","Zoom in","拡大","확대";
+    ShrinkImage:"缩小","Zoom out","縮小","축소";
+    ResetImage:"重置缩放和位置","Reset zoom and position","倍率と位置をリセット","확대/축소 및 위치 초기화";
     ClosePreview:"关闭图片预览","Close image preview","画像プレビューを閉じる","이미지 미리보기 닫기";
     Importing:"正在添加附件...","Adding attachments…","ファイルを添付中…","첨부 파일 추가 중…";
     Cut:"剪切","Cut","切り取り","잘라내기";
@@ -268,7 +275,7 @@ catalog! {
     InstallingUpdate:"正在准备安装...","Preparing to install…","インストールの準備中…","설치 준비 중…";
     InstallFailed:"无法启动安装程序，请重试","Could not start installation","インストールを開始できません","설치를 시작할 수 없음";
     Website:"官方网站","Website","公式サイト","공식 웹사이트";
-    Shortcuts:"快捷键","Keyboard shortcuts","キーボードショートカット","키보드 단축키";
+    Shortcuts:"快捷键","Keyboard shortcuts","ショートカットキー","키보드 단축키";
     ShortcutNewline:"换行","New line","改行","줄 바꿈";
     ShortcutSearch:"搜索操作或按键","Search actions or keys","操作またはキーを検索","작업 또는 키 검색";
     ShortcutModified:"仅已修改","Modified only","変更済みのみ","변경된 항목만";
@@ -347,7 +354,7 @@ catalog! {
     ShortcutNavigation:"工作区与会话","Workspaces and sessions","ワークスペースとセッション","작업 공간 및 세션";
     General:"通用设置","General","一般設定","일반 설정";
     DefaultMode:"新会话的默认模式","Default session mode","新規セッションのモード","새 세션 모드";
-    DefaultModeHint:"Ask 运行命令需逐次确认，Agent 和 Plan 可修改文件","Ask prompts per command. Agent and Plan can edit.","Ask はコマンドごとに確認。Agent と Plan は編集可","Ask는 명령마다 확인하며 Agent와 Plan은 편집 가능";
+    DefaultModeHint:"Ask 逐条确认命令，Agent 和 Plan 可改文件","Ask prompts per command. Agent and Plan can edit.","Ask は都度確認。Agent と Plan は編集可","Ask는 명령별 확인, Agent와 Plan은 편집 가능";
     AutoMode:"默认","Default","既定","기본";
     Appearance:"外观","Appearance","外観","테마";
     Light:"浅色","Light","ライト","라이트";
@@ -375,6 +382,7 @@ catalog! {
     Skills:"技能","Skills","スキル","스킬";
     SkillHint:"新技能从下次会话起生效。如有同名技能，优先使用工作区 .oven/skills 目录中的版本","New skills take effect in new sessions. A skill with the same name in the workspace’s .oven/skills folder takes priority.","新しいスキルは次のセッションから使えます。ワークスペースの .oven/skills に同名のスキルがある場合は、そちらが優先されます。","새 스킬은 다음 세션부터 쓸 수 있습니다. 작업 공간의 .oven/skills 폴더에 같은 이름의 스킬이 있으면 작업 공간 스킬이 우선합니다.";
     SkillName:"技能名称","Skill name","スキル名","스킬 이름";
+    SkillBody:"技能指令","Skill instructions","スキルの指示","스킬 지침";
     BadSkill:"请填写全部内容。名称只允许字母、数字、连字符和下划线","Complete all fields. Use letters, numbers, hyphens or underscores in names.","全項目を入力してください。名前には文字、数字、ハイフン、下線が使えます。","모든 항목을 입력하세요. 이름에는 문자, 숫자, 하이픈, 밑줄만 허용됩니다.";
     SkillExists:"已有同名技能目录。请换个名字","A skill folder with this name already exists. Choose another name.","同じ名前のスキルフォルダがあります。別の名前を入力してください。","같은 이름의 스킬 폴더가 있습니다. 다른 이름을 입력하세요.";
     AddSkill:"新建技能","Create skill","スキルを作成","스킬 만들기";
@@ -586,7 +594,7 @@ catalog! {
     UsageScope:"所有工作区 · 本地记录","All workspaces · Local history","全ワークスペース · ローカル履歴","모든 작업 공간 · 로컬 기록";
     UsageWeek:"近 7 天","7 days","過去7日","최근 7일";
     UsageMonth:"近 30 天","30 days","過去30日","최근 30일";
-    UsageYear:"近一年","Last year","過去1年","최근 1년";
+    UsageYear:"近 365 天","365 days","過去365日","최근 365일";
     UsageEmpty:"这段时间没有用量记录","No usage recorded for this period","この期間の使用記録はありません","이 기간에 사용 기록이 없습니다";
     UsageCached:"缓存命中","Cached","キャッシュ","캐시 적중";
     UsageTrend:"Token 用量趋势","Token usage trend","トークン使用量の推移","토큰 사용량 추이";
@@ -634,6 +642,8 @@ catalog! {
     AskHelp:"可读取文件并回答问题。每次运行命令前都会请您确认","Reads the workspace to answer questions. Asks before running commands.","ワークスペースを調べて質問に答えます。コマンドの実行前に許可を求めます。","작업 공간을 살펴보고 질문에 답합니다. 명령을 실행하기 전에 허락을 구합니다.";
     Draft:"描述任务，用 @ 引用文件","Describe a task or type @ to reference a file…","依頼内容を入力。@ でファイルを指定…","할 일을 입력하세요. @로 파일을 참조할 수 있습니다…";
     ManagePlugins:"查看和管理插件","View and manage plugins","プラグインを表示・管理","플러그인 보기 및 관리";
+    LoopCommand:"反复实现和审查改动，直到达成目标。/loop <目标>","Repeat implementation and review. /loop <goal>","実装とレビューを繰り返す。/loop <目標>","목표 달성까지 구현과 검토 반복. /loop <목표>";
+    UsageCommand:"按模型查看 Token 用量","View token usage by model","モデル別のトークン使用量を表示","모델별 토큰 사용량 보기";
     CommandKeys:"↑ ↓ 选择   ·   Tab 补全   ·   Esc 关闭","↑ ↓ select   ·   Tab complete   ·   Esc dismiss","↑ ↓ 選択   ·   Tab 補完   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab 완성   ·   Esc 닫기";
     MentionKeys:"↑ ↓ 选择   ·   Tab / Enter 插入   ·   Esc 关闭","↑ ↓ select   ·   Tab / Enter insert   ·   Esc dismiss","↑ ↓ 選択   ·   Tab / Enter 挿入   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab / Enter 삽입   ·   Esc 닫기";
     FindingFiles:"正在查找文件...","Finding files…","ファイルを検索中…","파일 찾는 중…";
@@ -674,6 +684,9 @@ catalog! {
     Keys:"Enter 发送   ·   Shift + Enter 换行","Enter to send   ·   Shift + Enter for a new line","Enter で送信   ·   Shift + Enter で改行","Enter 전송   ·   Shift + Enter 줄바꿈";
     Options:"↑ ↓ 选择   ·   Enter 确认","↑ ↓ to select   ·   Enter to confirm","↑ ↓ 選択   ·   Enter 確定","↑ ↓ 선택   ·   Enter 확인";
     FileLoading:"正在打开文件...","Opening file…","ファイルを開いています…","파일 여는 중…";
+    OpenWith:"打开方式…","Open with…","プログラムから開く…","연결 프로그램…";
+    SaveBeforeOpen:"请先保存更改，再用其他应用打开","Save changes before opening in another app.","別のアプリで開く前に変更を保存してください。","다른 앱에서 열기 전에 변경 사항을 저장하세요.";
+    EmptyAttachment:"空文件","Empty file","空のファイル","빈 파일";
     FolderLoading:"正在读取文件夹...","Loading folder…","フォルダを読み込み中…","폴더 불러오는 중…";
     UsageLoading:"正在读取用量记录...","Loading usage…","使用量を読み込み中…","사용량 불러오는 중…";
     WorkspacePathOnly:"请选择当前工作区内的文件或文件夹","Choose a file or folder in this workspace.","このワークスペース内のファイルかフォルダを選択してください。","현재 작업 공간의 파일이나 폴더를 선택하세요.";

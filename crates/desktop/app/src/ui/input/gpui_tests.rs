@@ -106,6 +106,73 @@ async fn credential_menu_only_offers_paste(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn cancelling_ime_restores_selected_text_and_direction(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_input("🙂甲乙");
+    cx.simulate_keystrokes("shift-left shift-left");
+    cx.update(|w, cx| {
+        field.update(cx, |f, cx| {
+            for via_mark in [true, false] {
+                f.replace_and_mark_text_in_range(None, "n", None, w, cx);
+                f.replace_and_mark_text_in_range(None, "ni", None, w, cx);
+                assert_eq!(f.text, "🙂ni");
+                if via_mark {
+                    f.replace_and_mark_text_in_range(None, "", None, w, cx);
+                } else {
+                    f.replace_text_in_range(None, "", w, cx);
+                }
+                assert!(!f.composing());
+                assert_eq!(f.text, "🙂甲乙");
+                assert_eq!((f.anchor, f.cursor), (f.text.len(), "🙂".len()));
+            }
+        })
+    });
+    cx.simulate_keystrokes("secondary-z");
+    field.read_with(&cx, |f, _| assert!(f.text.is_empty()));
+}
+
+#[gpui::test]
+async fn pasted_search_terms_stay_on_one_line(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    for hint in [
+        Key::ShortcutSearch,
+        Key::NoteSearch,
+        Key::FilterModels,
+        Key::FilterProviders,
+    ] {
+        field.update(&mut cx, |f, _| f.hint = hint);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "中文\r\nabc\r模型\n🙂".into(),
+        ));
+        cx.simulate_keystrokes("secondary-a secondary-v");
+        field.read_with(&cx, |f, _| assert_eq!(f.text, "中文 abc 模型 🙂"));
+    }
+}
+
+#[gpui::test]
+async fn dragging_to_the_far_half_of_a_character_includes_it(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_input("甲乙🙂正文");
+    let [start, middle, end] = field.read_with(&cx, |f, _| {
+        let layout = f.layout.as_ref().unwrap();
+        [0, "甲".len(), "甲乙".len()]
+            .map(|i| layout.position_for_index(i).unwrap() + point(px(0.), px(8.)))
+    });
+    let near_end = point(end.x - (end.x - middle.x) * 0.2, end.y);
+    for (from, to) in [(start, near_end), (near_end, start)] {
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("甲乙")
+        );
+    }
+}
+
+#[gpui::test]
 async fn search_keeps_long_pastes_and_caret_on_one_line(cx: &mut TestAppContext) {
     let (field, mut cx) = field(cx, false).await;
     cx.update(|w, cx| {

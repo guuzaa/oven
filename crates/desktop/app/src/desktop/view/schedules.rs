@@ -157,6 +157,7 @@ impl Desktop {
                                     panel.error = None;
                                     f.switch_frequency(freq, cx);
                                     f.time.read(cx).focus.clone().focus(w, cx);
+                                    f.time.update(cx, |field, cx| field.select_all(w, cx));
                                     cx.notify();
                                 }
                             }))
