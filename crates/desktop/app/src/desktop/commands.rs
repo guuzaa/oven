@@ -32,6 +32,7 @@ actions!(
         ToggleWorkbench,
         Sidebar,
         Usage,
+        ScheduledTasks,
         Reveal,
         Terminal,
         Rename,
@@ -126,35 +127,40 @@ pub(super) struct Bar {
     pinned: bool,
 }
 
-impl Bar {
-    fn recent_workspaces(&self) -> impl Iterator<Item = M> + '_ {
-        self.recent.iter().take(12).map(|path| {
-            let label = if self
-                .recent
-                .iter()
-                .any(|p| p != path && p.file_name() == path.file_name())
-            {
-                oven_host::display_path(path)
-            } else {
-                sidebar::name(path)
-            };
-            M::action(label, Recent(path.clone()))
-        })
-    }
+fn recent_menu(lang: Locale, recent: &[PathBuf]) -> M {
+    let items = recent.iter().take(12).map(|path| {
+        let label = if recent
+            .iter()
+            .any(|p| p != path && p.file_name() == path.file_name())
+        {
+            oven_host::display_path(path)
+        } else {
+            sidebar::name(path)
+        };
+        M::action(label, Recent(path.clone()))
+    });
+    M::submenu(
+        Menu::new(lang.get(Key::MenuRecent))
+            .items(items)
+            .disabled(recent.is_empty()),
+    )
+}
 
+fn appearance_menu(lang: Locale, appearance: Appearance) -> M {
+    let themes = [
+        (Appearance::System, Key::System),
+        (Appearance::Light, Key::Light),
+        (Appearance::Dark, Key::Dark),
+    ]
+    .map(|(value, key)| M::action(lang.get(key), ThemeChoice(value)).checked(value == appearance));
+    M::submenu(Menu::new(lang.get(Key::Appearance)).items(themes))
+}
+
+impl Bar {
     fn menus(&self) -> Vec<Menu> {
         use Key::*;
         use M::Separator as Sep;
         let t = |key| self.lang.get(key);
-        let recent = self.recent_workspaces();
-        let themes = [
-            (runtime::preferences::Appearance::System, System),
-            (runtime::preferences::Appearance::Light, Light),
-            (runtime::preferences::Appearance::Dark, Dark),
-        ]
-        .map(|(value, key)| {
-            M::action(t(key), ThemeChoice(value)).checked(value == self.appearance)
-        });
         let modes = self.modes.iter().map(|&mode| {
             let label = match mode {
                 AgentMode::Agent => "Agent",
@@ -200,11 +206,7 @@ impl Bar {
             Menu::new(t(MenuFile)).items([
                 M::action(t(New), NewSession),
                 M::action(format!("{}…", t(Open)), OpenFolder),
-                M::submenu(
-                    Menu::new(t(MenuRecent))
-                        .items(recent)
-                        .disabled(self.recent.is_empty()),
-                ),
+                recent_menu(self.lang, &self.recent),
                 Sep,
                 M::action(
                     t(if cfg!(windows) {
@@ -231,7 +233,7 @@ impl Bar {
                 M::action(t(Workbench), ToggleWorkbench),
                 M::action(t(TraceUsage), Usage),
                 Sep,
-                M::submenu(Menu::new(t(Appearance)).items(themes)),
+                appearance_menu(self.lang, self.appearance),
                 Sep,
                 M::action(
                     t(if self.fullscreen {
@@ -286,6 +288,32 @@ impl Bar {
 }
 
 impl Desktop {
+    #[cfg(windows)]
+    pub(super) fn tray_menu(&self, hidden: bool, cx: &App) -> Vec<M> {
+        let t = |key| self.lang.get(key);
+        vec![
+            if hidden {
+                M::action(t(Key::MenuShowOven), Front)
+            } else {
+                M::action(t(Key::MenuHide), Close)
+            },
+            M::Separator,
+            M::action(t(Key::New), NewSession),
+            M::action(format!("{}…", t(Key::Open)), OpenFolder),
+            recent_menu(self.lang, &self.sidebar.recent),
+            M::action(t(Key::Search), Find),
+            M::Separator,
+            M::action(t(Key::Schedules), ScheduledTasks),
+            M::action(t(Key::TraceUsage), Usage),
+            M::Separator,
+            appearance_menu(self.lang, cx.global::<General>().appearance),
+            M::action(format!("{}…", t(Key::Preferences)), Settings),
+            M::action(t(Key::MenuUpdates), CheckUpdates),
+            M::Separator,
+            M::action(t(Key::MenuQuit), Quit),
+        ]
+    }
+
     pub(super) fn menus_available(&self) -> bool {
         self.guide.is_none()
             && self.editor.is_none()
@@ -354,6 +382,7 @@ impl Desktop {
             })
             .when(main_view, |r| {
                 r.on_action(cx.listener(|s, _: &Usage, _, cx| s.show_usage(cx)))
+                    .on_action(cx.listener(|s, _: &ScheduledTasks, _, cx| s.show_schedules(cx)))
                     .on_action(cx.listener(|s, _: &Find, w, cx| s.show_search(w, cx)))
                     .on_action(cx.listener(|s, _: &OpenFolder, _, cx| s.choose(cx)))
                     .on_action(cx.listener(|s, a: &Recent, _, cx| {

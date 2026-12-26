@@ -1,5 +1,6 @@
-use super::{Desktop, Key, Locale};
-use gpui::{Context, Window};
+use super::Desktop;
+use crate::desktop::commands::{Close, Front, Quit, ThemeChoice};
+use gpui::{Action, App, Context, MenuItem, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{cell::RefCell, ptr::null};
 use tokio::sync::mpsc;
@@ -13,8 +14,9 @@ use windows_sys::{
                 NOTIFYICONDATAW, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IsIconic, IsWindowVisible,
-                LoadIconW, MF_STRING, PostMessageW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, IsIconic,
+                IsWindowVisible, LoadIconW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
+                MF_STRING, PostMessageW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE,
                 SetForegroundWindow, ShowWindowAsync, TPM_RETURNCMD, TPM_RIGHTBUTTON,
                 TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
             },
@@ -24,12 +26,15 @@ use windows_sys::{
 };
 
 const CALLBACK: u32 = WM_APP + 101;
-const SHOW: usize = 1;
-const QUIT: usize = 2;
+
+enum Click {
+    Show,
+    Menu(POINT),
+}
 
 // Desktop owns one native window. Keep GPUI updates outside the Win32 callback.
 thread_local! {
-    static EVENTS: RefCell<Option<(Locale, mpsc::Sender<usize>)>> = const { RefCell::new(None) };
+    static EVENTS: RefCell<Option<mpsc::Sender<Click>>> = const { RefCell::new(None) };
 }
 
 fn handle(w: &Window) -> Option<HWND> {
@@ -67,33 +72,104 @@ fn icon(hwnd: HWND, operation: u32) -> bool {
     }
 }
 
-fn menu(hwnd: HWND, lang: Locale) -> usize {
-    unsafe {
-        let mut point = POINT::default();
-        if GetCursorPos(&mut point) == 0 {
-            return 0;
+struct Popup {
+    menu: HMENU,
+    actions: Vec<Box<dyn Action>>,
+}
+
+impl Popup {
+    fn new(items: Vec<MenuItem>, w: &Window, cx: &App) -> Option<Self> {
+        let menu = unsafe { CreatePopupMenu() };
+        if menu.is_null() {
+            return None;
         }
-        let popup = CreatePopupMenu();
-        if popup.is_null() {
-            return 0;
+        let mut popup = Self {
+            menu,
+            actions: Vec::new(),
+        };
+        popup.append(menu, items, w, cx);
+        Some(popup)
+    }
+
+    fn append(&mut self, menu: HMENU, items: Vec<MenuItem>, w: &Window, cx: &App) -> bool {
+        let mut any_enabled = false;
+        for item in items {
+            let (name, id, mut flags, enabled) = match item {
+                MenuItem::Separator => {
+                    unsafe {
+                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                    }
+                    continue;
+                }
+                MenuItem::Action {
+                    name,
+                    action,
+                    checked,
+                    disabled,
+                    ..
+                } => {
+                    let enabled = !disabled && w.is_action_available(action.as_ref(), cx);
+                    self.actions.push(action);
+                    // TrackPopupMenu reserves zero for cancellation.
+                    (
+                        name,
+                        self.actions.len(),
+                        if checked { MF_CHECKED } else { MF_STRING },
+                        enabled,
+                    )
+                }
+                MenuItem::Submenu(sub) => {
+                    let child = unsafe { CreatePopupMenu() };
+                    if child.is_null() {
+                        continue;
+                    }
+                    let enabled = self.append(child, sub.items, w, cx) && !sub.disabled;
+                    (sub.name, child as usize, MF_POPUP, enabled)
+                }
+                MenuItem::SystemMenu(_) => continue,
+            };
+            if !enabled {
+                flags |= MF_GRAYED;
+            }
+            let label: Vec<_> = name.replace('&', "&&").encode_utf16().chain([0]).collect();
+            if unsafe { AppendMenuW(menu, flags, id, label.as_ptr()) } != 0 {
+                any_enabled |= enabled;
+            } else if flags & MF_POPUP != 0 {
+                unsafe {
+                    DestroyMenu(id as HMENU);
+                }
+            }
         }
-        for (id, key) in [(SHOW, Key::MenuShowOven), (QUIT, Key::MenuQuit)] {
-            let label: Vec<_> = lang.get(key).encode_utf16().chain([0]).collect();
-            AppendMenuW(popup, MF_STRING, id, label.as_ptr());
+        any_enabled
+    }
+
+    fn select(mut self, hwnd: HWND, point: POINT) -> Option<Box<dyn Action>> {
+        let id = unsafe {
+            SetForegroundWindow(hwnd);
+            let command = TrackPopupMenu(
+                self.menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                point.x,
+                point.y,
+                0,
+                hwnd,
+                null(),
+            );
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+            command as usize
+        };
+        (1..=self.actions.len())
+            .contains(&id)
+            .then(|| self.actions.swap_remove(id - 1))
+    }
+}
+
+impl Drop for Popup {
+    fn drop(&mut self) {
+        // DestroyMenu also owns the submenus successfully appended to it.
+        unsafe {
+            DestroyMenu(self.menu);
         }
-        SetForegroundWindow(hwnd);
-        let command = TrackPopupMenu(
-            popup,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            0,
-            hwnd,
-            null(),
-        );
-        PostMessageW(hwnd, WM_NULL, 0, 0);
-        DestroyMenu(popup);
-        command as usize
     }
 }
 
@@ -106,16 +182,17 @@ unsafe extern "system" fn callback(
     taskbar: usize,
 ) -> LRESULT {
     if msg == CALLBACK {
-        if let Some((lang, tx)) = EVENTS.with_borrow(Clone::clone) {
-            let action = match lp as u32 {
-                WM_LBUTTONUP => SHOW,
-                WM_RBUTTONUP => menu(hwnd, lang),
-                _ => return 0,
-            };
-            if action != 0 {
-                let _ = tx.try_send(action);
+        let mut point = POINT::default();
+        let click = match lp as u32 {
+            WM_LBUTTONUP => Click::Show,
+            WM_RBUTTONUP if unsafe { GetCursorPos(&mut point) } != 0 => Click::Menu(point),
+            _ => return 0,
+        };
+        EVENTS.with_borrow(|events| {
+            if let Some(tx) = events {
+                let _ = tx.try_send(click);
             }
-        }
+        });
         return 0;
     }
     if msg != 0 && msg as usize == taskbar && !icon(hwnd, NIM_ADD) {
@@ -142,15 +219,7 @@ pub(super) fn install(w: &mut Window, cx: &mut Context<Desktop>) {
         }
     }
     let (tx, mut rx) = mpsc::channel(8);
-    EVENTS.set(Some((*cx.global::<Locale>(), tx)));
-    cx.observe_global::<Locale>(|_, cx| {
-        EVENTS.with_borrow_mut(|events| {
-            if let Some((lang, _)) = events {
-                *lang = *cx.global::<Locale>();
-            }
-        });
-    })
-    .detach();
+    EVENTS.set(Some(tx));
     cx.observe_window_visibility(w, move |_, _, w, _| {
         if minimized(w) && EVENTS.with_borrow(Option::is_some) {
             unsafe {
@@ -169,16 +238,94 @@ pub(super) fn install(w: &mut Window, cx: &mut Context<Desktop>) {
     })
     .detach();
     cx.spawn_in(w, async move |view, cx| {
-        while let Some(action) = rx.recv().await {
+        while let Some(click) = rx.recv().await {
+            let action = match click {
+                Click::Show => Front.boxed_clone(),
+                Click::Menu(point) => {
+                    let Ok(Some(popup)) = view.update_in(cx, |desktop, w, cx| {
+                        Popup::new(desktop.tray_menu(minimized(w), cx), w, cx)
+                    }) else {
+                        continue;
+                    };
+                    // Win32 pumps messages while tracking the popup. Release the GPUI borrow first.
+                    let Some(action) = popup.select(hwnd, point) else {
+                        continue;
+                    };
+                    action
+                }
+            };
             let _ = view.update_in(cx, |desktop, w, cx| {
-                if action == SHOW || !desktop.unsaved_paths(cx).is_empty() {
+                let kind = action.as_any();
+                if kind.is::<Quit>() {
+                    if !desktop.unsaved_paths(cx).is_empty() {
+                        desktop.reopen(None, w, cx);
+                    }
+                    if desktop.confirm_quit(w, cx) {
+                        cx.quit();
+                    }
+                    return;
+                }
+                if !kind.is::<Close>() && !kind.is::<ThemeChoice>() {
                     desktop.reopen(None, w, cx);
                 }
-                if action == QUIT && desktop.confirm_quit(w, cx) {
-                    cx.quit();
+                if !kind.is::<Front>() && w.is_action_available(action.as_ref(), cx) {
+                    desktop.app_menu = None;
+                    w.dispatch_action(action, cx);
                 }
             });
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Close, Front, Popup, ThemeChoice};
+    use crate::desktop::{
+        commands::{NewSession, ScheduledTasks, Usage},
+        gpui_tests::fixture::Ui,
+    };
+    use crate::runtime::preferences::Appearance;
+    use gpui::{Action, TestAppContext};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetMenuState, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED,
+    };
+
+    fn state(popup: &Popup, action: &dyn Action) -> u32 {
+        let index = popup
+            .actions
+            .iter()
+            .position(|a| a.partial_eq(action))
+            .unwrap();
+        let flags = unsafe { GetMenuState(popup.menu, (index + 1) as u32, MF_BYCOMMAND) };
+        assert_ne!(flags, u32::MAX);
+        flags
+    }
+
+    #[gpui::test]
+    fn tray_menu_tracks_visibility_appearance_and_modal_actions(cx: &mut TestAppContext) {
+        let mut ui = Ui::new(cx);
+        ui.step(|d, w, cx| {
+            let popup = Popup::new(d.tray_menu(false, cx), w, cx).unwrap();
+            assert_eq!(state(&popup, &Close) & MF_GRAYED, 0);
+            assert_eq!(state(&popup, &NewSession) & MF_GRAYED, 0);
+            assert_eq!(state(&popup, &ScheduledTasks) & MF_GRAYED, 0);
+        });
+        ui.cx.dispatch_action(ThemeChoice(Appearance::Dark));
+        ui.cx.dispatch_action(Usage);
+        ui.step(|d, w, cx| {
+            let popup = Popup::new(d.tray_menu(true, cx), w, cx).unwrap();
+            assert_eq!(state(&popup, &Front) & MF_GRAYED, 0);
+            assert_ne!(state(&popup, &NewSession) & MF_GRAYED, 0);
+            assert_ne!(state(&popup, &ScheduledTasks) & MF_GRAYED, 0);
+            assert_ne!(
+                state(&popup, &ThemeChoice(Appearance::Dark)) & MF_CHECKED,
+                0
+            );
+            assert_eq!(
+                state(&popup, &ThemeChoice(Appearance::System)) & MF_CHECKED,
+                0
+            );
+        });
+    }
 }
