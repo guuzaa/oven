@@ -201,16 +201,24 @@ the desktop client from source. See [Desktop prerequisites](#desktop-prerequisit
 Preview builds may have an ad hoc macOS signature or an unsigned installer.
 The OS may block them. Use a trusted signed distribution or build from source.
 
-**Upgrade.** Select **Settings → About Oven → Check for Updates**.
-Choose **Download update** to fetch the matching package from oven.paulden.site
-inside Oven. You can leave Settings while the download runs. Return to About
-Oven to see progress. After checking the file size and SHA-256 digest, Oven
-asks whether to **Restart and update**. Save your edits and let running tasks
-finish first. Cancel to defer the restart. The download stays in
-`~/.oven/cache/updates/<version>/` across sessions. To resume, return to
-About Oven and choose **Restart and update**. After reopening Oven, this
-step needs a connection to oven.paulden.site to confirm the release digest.
-Oven checks the file again before launching the installer.
+**Upgrade.** Open **Settings → About Oven** to choose how Oven gets updates.
+
+- By default, select **Check for Updates** and then **Download update**.
+  Oven asks whether to **Restart and update** once it verifies the download.
+- Turn on **Automatically download updates** to check immediately, at startup
+  and every six hours while Oven runs. Oven downloads compatible updates in
+  the background and pauses automatic checks while an update is ready.
+  Click the up-arrow icon at the bottom right of the workspace sidebar to
+  review and confirm installation.
+
+Both modes fetch packages from oven.paulden.site and verify the file size
+and SHA-256 digest. You can leave Settings and return to About Oven to see
+progress. Save your edits and let running tasks finish before confirming a
+restart. If you cancel, the download stays in `~/.oven/cache/updates/<version>/`
+across sessions. Use the sidebar icon or **Restart and update** in About Oven
+to resume. After reopening Oven, this step needs a connection to
+oven.paulden.site to confirm the release digest. Oven checks the file again
+before launching the installer.
 
 On startup, Oven removes installed and older packages in the background
 and discards partial downloads older than 24 hours. If a file is in use,

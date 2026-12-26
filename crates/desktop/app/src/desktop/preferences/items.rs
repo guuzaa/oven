@@ -178,7 +178,12 @@ impl Section {
                 Key::StorageRuns,
                 Key::StorageDatabase,
             ],
-            Self::About => &[Key::Version, Key::MenuUpdates, Key::Website],
+            Self::About => &[
+                Key::Version,
+                Key::MenuUpdates,
+                Key::AutoDownloadUpdates,
+                Key::Website,
+            ],
             Self::Mcp => &[Key::McpAdd, Key::EditMcp],
             Self::Skills => &[Key::AddSkill],
             Self::Memory => &[Key::NoteInstruction, Key::NoteReference],

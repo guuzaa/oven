@@ -184,6 +184,7 @@ pub(super) struct SidebarKey {
 #[derive(PartialEq)]
 enum SidebarContent {
     Workspaces {
+        update: Option<semver::Version>,
         revision: u64,
         status: Vec<(LocalSessionId, bool, bool)>,
         offset: Point<Pixels>,
@@ -220,6 +221,7 @@ impl Snapshot for SidebarKey {
                 }
             } else {
                 SidebarContent::Workspaces {
+                    update: s.preferences.update.ready_version().cloned(),
                     revision: s.sidebar.revision,
                     status: s
                         .sessions

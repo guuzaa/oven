@@ -401,7 +401,7 @@ impl Desktop {
             Some(Section::Storage) if p.storage.pending.is_none() => {
                 runtime::storage::Cleanup::ALL.len() + 1
             }
-            Some(Section::About) => preferences::ABOUT_LINKS.len() + 1,
+            Some(Section::About) => preferences::ABOUT_LINKS.len() + 2,
             Some(Section::Browser) if cx.global::<runtime::preferences::General>().browser_use => {
                 preferences::BROWSER_OPTIONS.len()
             }
@@ -463,6 +463,7 @@ impl Desktop {
                     Some(Section::Storage) => self.activate_storage(i, w, cx),
                     Some(Section::About) => match preferences::ABOUT_LINKS.get(i) {
                         Some(url) => cx.open_url(url),
+                        None if i == preferences::ABOUT_LINKS.len() => self.toggle_auto_updates(cx),
                         None => self.activate_update(w, cx),
                     },
                     Some(Section::Browser) => self.toggle_browser_option(i, cx),

@@ -37,7 +37,7 @@ impl Desktop {
         };
         let section = self.preferences.section.unwrap_or(Section::General);
         let save_hint = match section {
-            Section::General | Section::Browser => Some(Key::AutoSaved),
+            Section::General | Section::Browser | Section::About => Some(Key::AutoSaved),
             Section::Config
                 if self
                     .preferences
@@ -358,6 +358,38 @@ impl Desktop {
         )
     }
 
+    fn auto_download_switch(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let enabled = cx.global::<General>().auto_download_updates;
+        t.control("auto-download-updates")
+            .debug_selector(|| "auto-download-updates".into())
+            .role(Role::Switch)
+            .aria_label(self.t(Key::AutoDownloadUpdates))
+            .aria_toggled(enabled.into())
+            .h_auto()
+            .min_h(px(56.))
+            .px(px(ROW_INSET))
+            .py_2()
+            .gap_3()
+            .when(self.preferences.cursor == Some(ABOUT_LINKS.len()), |row| {
+                t.focused_row(row)
+            })
+            .child(
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .text_size(px(14.))
+                    .child(self.t(Key::AutoDownloadUpdates))
+                    .child(
+                        t.muted(self.t(Key::AutoDownloadUpdatesHint))
+                            .text_size(px(ui::LABEL)),
+                    ),
+            )
+            .child(self.preference_switch(enabled))
+            .on_click(cx.listener(|s, _, _, cx| s.toggle_auto_updates(cx)))
+    }
+
     fn about_preferences(&self, cx: &Context<Self>) -> Div {
         use runtime::update::Update;
         let t = self.theme;
@@ -407,9 +439,10 @@ impl Desktop {
             .text_size(px(14.))
             .rounded_b(px(CARD_RADIUS))
             .gap_2()
-            .when(self.preferences.cursor == Some(ABOUT_LINKS.len()), |row| {
-                t.focused_row(row)
-            })
+            .when(
+                self.preferences.cursor == Some(ABOUT_LINKS.len() + 1),
+                |row| t.focused_row(row),
+            )
             .child(div().flex_1().child(self.t(action)))
             .child(t.muted_marquee(status).truncate())
             .when_else(
@@ -435,7 +468,7 @@ impl Desktop {
                             .child(t.muted(self.t(Key::Slogan)).text_size(px(ui::LABEL))),
                     ),
             )
-            .child(self.settings_card(links.chain([update])))
+            .child(self.settings_card(links.chain([self.auto_download_switch(cx), update])))
             .when_some(
                 match &self.preferences.update {
                     Update::Downloading(percent) => Some(*percent),

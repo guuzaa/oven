@@ -69,6 +69,7 @@ fn desktop_defaults() {
             startup_workspace().await,
             Some(project.canonicalize().unwrap())
         );
+        assert!(!preferences::load().1.auto_download_updates);
         let settings = General {
             mode: Some(AgentMode::Ask),
             appearance: Appearance::Dark,
@@ -77,6 +78,7 @@ fn desktop_defaults() {
             font_size: 18,
             all_replies: true,
             restore_window: false,
+            auto_download_updates: true,
             expand_steps: true,
             browser_use: false,
             browser_files: false,

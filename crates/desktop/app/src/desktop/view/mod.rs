@@ -206,6 +206,19 @@ impl Desktop {
                 )
             },
         )
+        .when_some(self.preferences.update.ready_version(), |bar, version| {
+            bar.child(
+                t.icon_button(
+                    "install-update",
+                    format!("{} · v{version}", self.t(Key::RestartUpdate)),
+                    Icon::CircleArrowUp.draw(19.).text_color(rgb(t.good)),
+                )
+                .debug_selector(|| "install-update".into())
+                .w(px(ui::CONTROL))
+                .rounded_full()
+                .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx))),
+            )
+        })
     }
 
     fn control_tint(&self) -> Rgba {

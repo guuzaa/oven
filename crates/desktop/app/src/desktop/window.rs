@@ -224,12 +224,13 @@ impl Desktop {
             Self::on_task(
                 desktop.workers.read(runtime::update::startup()),
                 cx,
-                |s, cached, _| {
+                |s, cached, cx| {
                     if let Ok(Some(ready)) = cached
                         && matches!(s.preferences.update, runtime::update::Update::Idle)
                     {
                         s.preferences.update = runtime::update::Update::Ready(ready);
                     }
+                    s.schedule_updates(cx);
                 },
             );
         }

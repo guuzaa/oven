@@ -47,6 +47,13 @@ pub struct Ready {
 }
 
 impl Update {
+    pub fn ready_version(&self) -> Option<&Version> {
+        match self {
+            Self::Ready(ready) => Some(&ready.package.version),
+            _ => None,
+        }
+    }
+
     pub fn busy(&self) -> bool {
         matches!(
             self,

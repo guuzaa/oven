@@ -247,6 +247,8 @@ catalog! {
     About:"关于 Oven","About Oven","Oven について","Oven 정보";
     Slogan:"轻量设计，天生就快。","Lightweight by design. Fast by default.","軽量設計。はじめから高速。","가볍게 설계하고, 처음부터 빠르게.";
     Version:"版本","Version","バージョン","버전";
+    AutoDownloadUpdates:"自动下载更新","Automatically download updates","アップデートを自動ダウンロード","업데이트 자동 다운로드";
+    AutoDownloadUpdatesHint:"后台检查并下载新版本，点击侧边栏图标后确认安装。","Oven checks and downloads in the background. Click the sidebar icon to install.","バックグラウンドで確認・ダウンロードし、サイドバーのアイコンからインストールします。","백그라운드에서 확인하고 다운로드합니다. 사이드바 아이콘을 눌러 설치하세요.";
     CheckingUpdates:"正在检查更新...","Checking for updates…","アップデートを確認中…","업데이트 확인 중…";
     UpToDate:"已是最新版本","Up to date","最新バージョンです","최신 버전입니다";
     UpdateCheckFailed:"无法检查更新，请稍后重试","Update check failed","確認に失敗しました","업데이트 확인 실패";
@@ -255,7 +257,7 @@ catalog! {
     DownloadingUpdate:"正在下载更新...","Downloading update","ダウンロード中","업데이트 다운로드 중";
     DownloadFailed:"无法下载或验证更新，请稍后重试","Download or verification failed","ダウンロードまたは検証に失敗しました","다운로드 또는 검증 실패";
     UpdateReady:"更新已下载","Update downloaded","ダウンロード完了","업데이트 다운로드 완료";
-    SaveBeforeUpdate:"请先保存修改，再前往“关于 Oven”安装更新并重启。","Save your edits first, then restart from About Oven.","編集を保存してから「Oven について」で再起動してください。","편집 내용을 저장한 후 Oven 정보에서 다시 시작하세요.";
+    SaveBeforeUpdate:"请先保存修改，再安装更新并重启。","Save your edits before restarting to update.","編集を保存してから再起動して更新してください。","편집 내용을 저장한 후 다시 시작하여 업데이트하세요.";
     RestartDetail:"重启会中断正在运行的任务。确定安装更新并重启 Oven？","Restarting interrupts running tasks. Install the update and restart Oven now?","実行中のタスクは中断されます。今すぐ更新して Oven を再起動しますか？","실행 중인 작업이 중단됩니다. 지금 업데이트를 설치하고 Oven을 다시 시작할까요?";
     RestartUpdate:"安装并重启","Restart and update","再起動して更新","다시 시작하여 업데이트";
     InstallingUpdate:"正在准备安装...","Preparing to install…","インストールの準備中…","설치 준비 중…";

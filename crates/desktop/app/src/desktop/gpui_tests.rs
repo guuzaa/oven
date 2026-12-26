@@ -137,7 +137,7 @@ fn about_links_work_before_opening_a_project(cx: &mut TestAppContext) {
         d.preferences.update = runtime::update::Update::Unsupported;
         cx.notify();
     });
-    cx.simulate_keystrokes("tab enter");
+    cx.simulate_keystrokes("tab tab enter");
     desktop.read_with(&cx, |d, _| {
         assert!(matches!(
             d.preferences.update,
@@ -150,15 +150,19 @@ fn about_links_work_before_opening_a_project(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn about_download_can_be_deferred_without_opening_browser(cx: &mut TestAppContext) {
-    use runtime::update::{Update, tests::sample};
-    let dir = tempfile::tempdir().unwrap();
-    let ready = tokio::runtime::Builder::new_current_thread()
+fn downloaded_update(root: &std::path::Path) -> runtime::update::Ready {
+    tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
-        .block_on(sample(&dir.path().join("updates"), "abc"))
-        .unwrap();
+        .block_on(runtime::update::tests::sample(&root.join("updates"), "abc"))
+        .unwrap()
+}
+
+#[gpui::test]
+fn about_download_can_be_deferred_without_opening_browser(cx: &mut TestAppContext) {
+    use runtime::update::Update;
+    let dir = tempfile::tempdir().unwrap();
+    let ready = downloaded_update(dir.path());
     let (desktop, mut cx) = desktop(cx);
     cx.simulate_keystrokes("secondary-, up enter");
     desktop.update(&mut cx, |d, cx| {
@@ -175,6 +179,94 @@ fn about_download_can_be_deferred_without_opening_browser(cx: &mut TestAppContex
         });
         assert!(cx.opened_url().is_none());
     }
+}
+
+#[gpui::test]
+fn about_auto_updates_check_immediately_and_stop_when_disabled(cx: &mut TestAppContext) {
+    use runtime::{preferences::General, update::Update};
+    use std::time::Duration;
+    let (desktop, mut cx) = desktop(cx);
+    cx.simulate_keystrokes("secondary-, up enter up up enter");
+    desktop.update(&mut cx, |d, cx| {
+        assert!(cx.global::<General>().auto_download_updates);
+        assert!(matches!(d.preferences.update, Update::Checking));
+        d.preferences.update = Update::Failed;
+    });
+    cx.executor().advance_clock(Duration::from_hours(6));
+    cx.run_until_parked();
+    desktop.read_with(&cx, |d, _| {
+        assert!(matches!(d.preferences.update, Update::Checking))
+    });
+    cx.simulate_keystrokes("enter");
+    desktop.update(&mut cx, |d, cx| {
+        assert!(!cx.global::<General>().auto_download_updates);
+        d.preferences.update = Update::Current;
+    });
+    cx.executor().advance_clock(Duration::from_hours(6));
+    cx.run_until_parked();
+    desktop.read_with(&cx, |d, _| {
+        assert!(matches!(d.preferences.update, Update::Current))
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn about_auto_download_shows_sidebar_install_only_when_ready(cx: &mut TestAppContext) {
+    use runtime::{
+        preferences::{Appearance, General},
+        update::{Update, tests::package},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (desktop, mut cx) = desktop(cx);
+    cx.simulate_keystrokes("secondary-, up enter");
+    desktop.update(&mut cx, |d, _| {
+        d.preferences.update = Update::Available(package())
+    });
+    let toggle = cx.debug_bounds("auto-download-updates").unwrap();
+    cx.simulate_click(toggle.center(), Default::default());
+    desktop.read_with(&cx, |d, cx| {
+        assert!(cx.global::<General>().auto_download_updates);
+        assert!(matches!(d.preferences.update, Update::Downloading(0)));
+    });
+    cx.simulate_keystrokes("escape escape");
+    assert!(cx.debug_bounds("usage-nav").is_some());
+    assert!(cx.debug_bounds("install-update").is_none());
+    desktop.update(&mut cx, |d, cx| {
+        d.preferences.update = Update::Ready(downloaded_update(dir.path()));
+        cx.notify();
+    });
+    cx.update(|w, cx| w.simulate_next_frame(cx));
+    assert!(cx.debug_bounds("install-update").is_some());
+    assert!(!cx.has_pending_prompt());
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        desktop.update(&mut cx, |d, cx| {
+            let mut g = cx.global::<General>().clone();
+            g.appearance = appearance;
+            d.apply_general(g, cx);
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            cx.simulate_resize(size);
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            let sidebar = cx.debug_bounds("sidebar").unwrap();
+            let usage = cx.debug_bounds("usage-nav").unwrap();
+            let install = cx.debug_bounds("install-update").unwrap();
+            assert!(install.is_contained_within(&sidebar));
+            assert!(usage.right() < install.left());
+            assert_eq!(usage.center().y, install.center().y);
+            cx.simulate_click(install.center(), Default::default());
+            assert!(cx.has_pending_prompt());
+            cx.simulate_prompt_answer("Cancel");
+        }
+        if appearance == Appearance::Light {
+            desktop.update(&mut cx, fixture::add_session);
+        }
+    }
+    desktop.update(&mut cx, |d, cx| {
+        d.preferences.update = Update::InstallFailed;
+        cx.notify();
+    });
+    cx.update(|w, cx| w.simulate_next_frame(cx));
+    assert!(cx.debug_bounds("install-update").is_none());
 }
 
 #[gpui::test]
@@ -209,8 +301,10 @@ fn about_links_fit_and_accept_clicks(cx: &mut TestAppContext) {
             cx.update(|w, cx| w.simulate_next_frame(cx));
             let site = cx.debug_bounds("about-link-0").unwrap();
             let repo = cx.debug_bounds("about-link-1").unwrap();
+            let toggle = cx.debug_bounds("auto-download-updates").unwrap();
             let update = cx.debug_bounds("about-update").unwrap();
-            assert!(repo.bottom() <= update.top() && update.bottom() <= size.height);
+            assert!(repo.bottom() <= toggle.top() && toggle.bottom() <= update.top());
+            assert!(update.bottom() <= size.height);
             assert!(site.bottom() <= repo.top() && repo.bottom() <= size.height);
         }
     }

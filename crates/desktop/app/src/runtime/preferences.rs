@@ -137,6 +137,7 @@ pub struct General {
     pub expand_steps: bool,
     pub all_replies: bool,
     pub restore_window: bool,
+    pub auto_download_updates: bool,
     pub browser_use: bool,
     pub browser_screenshots: bool,
     pub browser_files: bool,
@@ -154,6 +155,7 @@ impl Default for General {
             expand_steps: false,
             all_replies: false,
             restore_window: true,
+            auto_download_updates: false,
             browser_use: true,
             browser_screenshots: true,
             browser_files: true,
@@ -335,6 +337,7 @@ pub async fn save_general(g: General) -> std::io::Result<()> {
         set(table, "expand_steps", g.expand_steps);
         set(table, "all_replies", g.all_replies);
         set(table, "restore_window", g.restore_window);
+        set(table, "auto_download_updates", g.auto_download_updates);
         set(table, "browser_use", g.browser_use);
         set(table, "browser_screenshots", g.browser_screenshots);
         set(table, "browser_files", g.browser_files);
