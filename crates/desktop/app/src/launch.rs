@@ -97,7 +97,7 @@ pub(crate) fn run(
             runtime::preferences::pins(),
             onboarding,
             shortcuts,
-            state.size,
+            (state.size, state.maximized),
             startup,
         )
     });
@@ -124,10 +124,11 @@ pub(crate) fn run(
     application.run(move |cx| {
         cx.set_app_identity(APP_ID, "Oven");
         let app_ready = started.elapsed();
-        let ((lang, general, layout), pins, onboarding, shortcuts, size, startup) = owner
-            .rt
-            .block_on(preferences)
-            .expect("load desktop preferences");
+        let ((lang, general, layout), pins, onboarding, shortcuts, (size, maximized), startup) =
+            owner
+                .rt
+                .block_on(preferences)
+                .expect("load desktop preferences");
         let text = cx.text_system().clone();
         owner.rt.spawn_blocking(move || {
             ui::prewarm_text(&text, lang);
@@ -156,7 +157,12 @@ pub(crate) fn run(
             async {}
         })
         .detach();
-        let options = window_options(is_check, size, cx);
+        let mut options = window_options(is_check, size, cx);
+        if cfg!(windows) && !is_check && maximized {
+            options.window_bounds = options
+                .window_bounds
+                .map(|b| WindowBounds::Maximized(b.get_bounds()));
+        }
         let window_start = started.elapsed();
         let window = cx.open_window(options, move |w, cx| {
             let window_ready = started.elapsed();

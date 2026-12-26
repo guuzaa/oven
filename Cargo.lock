@@ -5258,6 +5258,7 @@ dependencies = [
  "percent-encoding",
  "portable-pty",
  "pulldown-cmark",
+ "raw-window-handle",
  "reqwest 0.12.28",
  "semver",
  "serde",

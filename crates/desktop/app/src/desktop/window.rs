@@ -1,6 +1,8 @@
 mod focus;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod tray;
 
 use super::{Desktop, Key, Locale, Workers, runtime, sidebar, view};
 use crate::i18n::error::describe;
@@ -68,6 +70,8 @@ impl Desktop {
 
     fn reopen(&mut self, root: Option<std::path::PathBuf>, w: &Window, cx: &mut Context<Self>) {
         cx.activate(true);
+        // On Windows GPUI already restores the minimized window. A second
+        // SW_RESTORE would take a maximized window back to its normal size.
         w.activate_window();
         if let Some(root) = root {
             self.switch_workspace(root, cx);
@@ -124,33 +128,64 @@ impl Desktop {
     }
 
     pub(crate) fn remember_window(w: &mut Window, cx: &mut Context<Self>) {
-        // The native window may already be gone when the root view is released.
-        let size = Rc::new(Cell::new(w.window_bounds().get_bounds().size));
-        let latest = size.clone();
+        let bounds = Rc::new(Cell::new(Some(w.window_bounds())));
+        let latest = bounds.clone();
         cx.observe_window_bounds(w, move |_, w, _| {
-            latest.set(w.window_bounds().get_bounds().size);
+            #[cfg(windows)]
+            if tray::minimized(w) {
+                return;
+            }
+            latest.set(Some(w.window_bounds()));
         })
         .detach();
+        #[cfg(windows)]
+        {
+            tray::install(w, cx);
+            let latest = bounds.clone();
+            cx.observe_window_visibility(w, move |desktop, _, w, cx| {
+                if tray::minimized(w)
+                    && let Some(bounds) = latest.get()
+                {
+                    desktop.save_window(bounds, cx);
+                }
+            })
+            .detach();
+            let latest = bounds.clone();
+            cx.on_app_quit(move |desktop, cx| {
+                if let Some(bounds) = latest.take() {
+                    desktop.save_window(bounds, cx);
+                }
+                async {}
+            })
+            .detach();
+        }
         cx.on_release(move |desktop, cx| {
-            let mut state = WindowState {
-                size: Some(size.get()),
-                session: None,
-            };
-            if cx.global::<General>().restore_window
-                && let Some(session) = desktop.active_session()
-                && let Some(id) = session.saved_id()
-            {
-                state.session = Some(LastSession {
-                    root: session.root.clone(),
-                    id: id.to_owned(),
-                });
-            }
-            // App quit may have already drained the ordinary preference writer.
-            if let Err(error) = state.save() {
-                eprintln!("Failed to save desktop window: {error}");
+            if let Some(bounds) = bounds.take() {
+                desktop.save_window(bounds, cx);
             }
         })
         .detach();
+    }
+
+    fn save_window(&self, bounds: gpui::WindowBounds, cx: &App) {
+        let mut state = WindowState {
+            size: Some(bounds.get_bounds().size),
+            maximized: cfg!(windows) && matches!(bounds, gpui::WindowBounds::Maximized(_)),
+            session: None,
+        };
+        if cx.global::<General>().restore_window
+            && let Some(session) = self.active_session()
+            && let Some(id) = session.saved_id()
+        {
+            state.session = Some(LastSession {
+                root: session.root.clone(),
+                id: id.to_owned(),
+            });
+        }
+        // App quit may have already drained the ordinary preference writer.
+        if let Err(error) = state.save() {
+            eprintln!("Failed to save desktop window: {error}");
+        }
     }
 
     pub fn new(

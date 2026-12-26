@@ -6,6 +6,7 @@ use std::path::PathBuf;
 const LAYOUT: &str = "desktop-layout.toml";
 const WIDTH: &str = "window_width";
 const HEIGHT: &str = "window_height";
+const MAXIMIZED: &str = "window_maximized";
 const WORKSPACE: &str = "last_project";
 const SESSION: &str = "last_session";
 
@@ -50,6 +51,7 @@ fn state_path(name: &str) -> std::io::Result<PathBuf> {
 #[derive(Default)]
 pub struct WindowState {
     pub size: Option<Size<Pixels>>,
+    pub maximized: bool,
     pub session: Option<LastSession>,
 }
 
@@ -77,11 +79,22 @@ impl WindowState {
                 root: root.into(),
                 id: id.into(),
             });
-        Self { size, session }
+        let maximized =
+            size.is_some() && table.get(MAXIMIZED).and_then(toml::Value::as_bool) == Some(true);
+        Self {
+            size,
+            maximized,
+            session,
+        }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
         edit_sync(|table| {
+            if self.maximized && self.size.is_some() {
+                set(table, MAXIMIZED, true);
+            } else {
+                table.remove(MAXIMIZED);
+            }
             if let Some(size) = self.size {
                 set(table, WIDTH, f64::from(size.width));
                 set(table, HEIGHT, f64::from(size.height));
@@ -212,7 +225,7 @@ impl Onboarding {
             None if !returning
                 && table
                     .keys()
-                    .all(|key| matches!(key.as_str(), WIDTH | HEIGHT)) =>
+                    .all(|key| matches!(key.as_str(), WIDTH | HEIGHT | MAXIMIZED)) =>
             {
                 Self::Welcome
             }

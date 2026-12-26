@@ -74,6 +74,11 @@ icons! {
     Clock => "icons/ui/clock.svg",
     Close => "icons/ui/close.svg",
     Copy => "icons/ui/copy.svg",
+    Undo => "icons/ui/undo.svg",
+    Redo => "icons/ui/redo.svg",
+    Scissors => "icons/ui/scissors.svg",
+    Clipboard => "icons/ui/clipboard.svg",
+    SelectAll => "icons/ui/select-all.svg",
     Cpu => "icons/ui/cpu.svg",
     Dot => "icons/ui/dot.svg",
     LoaderCircle => "icons/ui/loader-circle.svg",
@@ -211,6 +216,25 @@ mod tests {
             ("my-openai-proxy", Icon::Agent),
         ] {
             assert_eq!(Icon::provider(name).path(), icon.path());
+        }
+    }
+
+    #[test]
+    fn undo_and_redo_render_as_mirrored_arrows() {
+        let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(Icons));
+        let render = |icon: Icon| {
+            let svg = Icons.load(icon.path()).unwrap().unwrap();
+            renderer.render_single_frame(&svg, 0.75).unwrap()
+        };
+        let undo = render(Icon::Undo);
+        let redo = render(Icon::Redo);
+        let width = undo.size(0).width.0 as usize;
+        let alpha = |image: &gpui::RenderImage, x: usize, y: usize| {
+            image.as_bytes(0).unwrap()[4 * ((y * width / 24) * width + x * width / 24) + 3] > 127
+        };
+        for (x, y, marked) in [(4, 9, true), (19, 9, false), (14, 21, true), (9, 21, false)] {
+            assert_eq!(alpha(&undo, x, y), marked);
+            assert_eq!(alpha(&redo, 23 - x, y), marked);
         }
     }
 

@@ -212,6 +212,7 @@ fn window_restore_respects_disabled_and_invalid_settings() {
             let size = gpui::size(gpui::px(1340.), gpui::px(820.));
             WindowState {
                 size: Some(size),
+                maximized: true,
                 session: None,
             }
             .save()
@@ -219,6 +220,14 @@ fn window_restore_respects_disabled_and_invalid_settings() {
             let (_, onboarding, state) = preferences::load_desktop();
             assert_eq!(onboarding, Onboarding::Welcome);
             assert_eq!(state.size, Some(size));
+            assert!(state.maximized);
+            WindowState {
+                maximized: false,
+                ..state
+            }
+            .save()
+            .unwrap();
+            assert!(!preferences::load_desktop().2.maximized);
             let path = dirs::config_home().unwrap().join("desktop-layout.toml");
             std::fs::write(&path, "restore_window = false\nwindow_width = 900\nwindow_height = 650\nlast_project = 'project'\nlast_session = 'chat'\n").unwrap();
             let (_, _, state) = preferences::load_desktop();

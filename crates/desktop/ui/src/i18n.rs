@@ -152,6 +152,7 @@ catalog! {
     MenuHide:"隐藏 Oven","Hide Oven","Oven を非表示","Oven 가리기";
     MenuHideOthers:"隐藏其他","Hide Others","ほかを非表示","기타 가리기";
     MenuShowAll:"全部显示","Show All","すべてを表示","모두 보기";
+    MenuShowOven:"显示 Oven","Show Oven","Oven を表示","Oven 표시";
     MenuQuit:"退出 Oven","Quit Oven","Oven を終了","Oven 종료";
     MenuRecent:"打开最近工作区","Open Recent","最近のワークスペース","최근 작업 공간";
     AppMenu:"主菜单","Main menu","メインメニュー","기본 메뉴";

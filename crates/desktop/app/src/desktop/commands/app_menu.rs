@@ -248,8 +248,8 @@ impl Desktop {
             Pin => Pin, Attach => Paperclip, Model => Agent, Terminal => Terminal, Rename => New,
             Stop => Stop, Close => Close, Find => Search, About => About, CheckUpdates => Refresh,
             Quit => Close, FullScreen => Maximize, Zoom => Maximize, Minimize => Down, Front => Up,
-            Link => External, Undo => Back, Redo => Forward, CopyText => Copy, Cut => New,
-            Paste => Input, SelectAll => Files, Hide => Down, HideOthers => Down, ShowAll => Up,
+            Link => External, Undo => Undo, Redo => Redo, CopyText => Copy, Cut => Scissors,
+            Paste => Clipboard, SelectAll => SelectAll, Hide => Down, HideOthers => Down, ShowAll => Up,
         }
         Icon::Oven
     }
