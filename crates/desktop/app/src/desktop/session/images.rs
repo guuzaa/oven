@@ -106,19 +106,23 @@ impl Pictures {
 
 impl Desktop {
     pub(in crate::desktop) fn sync_pictures(&mut self, cx: &mut App) {
-        let session = self.active.and_then(|id| self.sessions.get(&id));
+        let visible = [self.active, self.side_id()];
         let entries = self.pictures.entries.get_mut();
         let expired = entries.extract_if(.., |entry| match entry.key.thumbnail {
             None => self.preview.as_ref() != Some(&entry.key.image),
-            Some(Thumbnail::History) => {
-                session.is_none_or(|c| c.frame.history.blocks.is_empty() && c.frame.live.is_empty())
-            }
-            Some(Thumbnail::Draft) => session.is_none_or(|c| {
-                !c.composer
-                    .draft
-                    .read(cx)
-                    .images()
-                    .any(|i| i == &entry.key.image)
+            Some(kind) => !visible.iter().flatten().any(|id| {
+                let session = &self.sessions[id];
+                match kind {
+                    Thumbnail::History => {
+                        !session.frame.history.blocks.is_empty() || !session.frame.live.is_empty()
+                    }
+                    Thumbnail::Draft => session
+                        .composer
+                        .draft
+                        .read(cx)
+                        .images()
+                        .any(|i| i == &entry.key.image),
+                }
             }),
         });
         for entry in expired.collect::<Vec<_>>() {

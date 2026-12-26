@@ -41,6 +41,18 @@ pub struct Frame {
     pub notice: Option<(String, Instant)>,
 }
 impl Frame {
+    pub fn settled(&self) -> bool {
+        self.levels.phase.is_idle() && !self.awaiting_turn && self.queued_inputs.is_empty()
+    }
+
+    pub fn archived_segments(&self) -> u32 {
+        self.levels
+            .session
+            .archive
+            .as_ref()
+            .map_or(0, |a| a.segments)
+    }
+
     pub fn metrics(&self) -> ResponseMetrics {
         self.response.unwrap_or(ResponseMetrics {
             usage: self.levels.last_turn_usage,

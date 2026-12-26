@@ -1,12 +1,14 @@
+mod confirmation;
+
 use super::Session;
 use crate::desktop::{Desktop, Key, LocalSessionId, view::transcript::Marks};
 use crate::i18n::error::describe;
-use crate::model::{Block, BlockKind, Frame, History};
+use crate::model::{Block, History};
+use confirmation::ConfirmedLinks;
 use gpui::Context;
 use oven_store::chat::{self, Anchor, Link, MessageKey};
 use sha2::{Digest, Sha256};
 use std::{
-    path::Path,
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
@@ -37,6 +39,8 @@ pub(in crate::desktop) struct Citation {
 pub(super) struct Citations {
     pub items: Vec<Citation>,
     pub text: String,
+    pub segments: u32,
+    pub before: usize,
 }
 
 impl Chat {
@@ -105,70 +109,6 @@ pub(in crate::desktop) fn locate(rows: &[Arc<Block>], key: &MessageKey) -> Optio
     })
 }
 
-impl Session {
-    // Match the actual committed user block before settlement drops the submitted draft.
-    pub(in crate::desktop) fn confirmed_links(&mut self, frame: &Frame) -> Vec<Link> {
-        let mut links = Vec::new();
-        let Some(target) = frame
-            .levels
-            .session
-            .id
-            .as_ref()
-            .filter(|_| frame.levels.session.persisted)
-        else {
-            return links;
-        };
-        let rows = &frame.history.blocks;
-        let mut next = 0;
-        for sent in &mut self.composer.sent {
-            let Some(citations) = &sent.citations else {
-                continue;
-            };
-            if sent
-                .command
-                .is_none_or(|n| frame.failed_submissions.contains(&n))
-            {
-                continue;
-            }
-            let Some(raw) = (next..rows.len()).find(|&raw| {
-                let row = &rows[raw];
-                row.kind == BlockKind::User
-                    && row.message_index.is_some_and(|i| i >= sent.before)
-                    && row.body.trim() == citations.text.trim()
-            }) else {
-                continue;
-            };
-            let Some(message) = message_key(rows, raw) else {
-                continue;
-            };
-            next = raw + 1;
-            let Some(citations) = sent.citations.take() else {
-                continue;
-            };
-            let submitted = citations.text.len() - citations.text.trim_start().len();
-            let saved = rows[raw].body.len() - rows[raw].body.trim_start().len();
-            for item in citations.items {
-                let start = (item.span.start - submitted) + saved;
-                links.push(Link {
-                    span: start..(start + item.span.len()).min(rows[raw].body.len()),
-                    anchor: item.anchor,
-                    target: target.clone(),
-                    message: message.clone(),
-                });
-            }
-        }
-        links
-    }
-}
-
-async fn database<T: Send + 'static>(
-    job: impl FnOnce(&Path) -> oven_store::Result<T> + Send + 'static,
-) -> anyhow::Result<T> {
-    let home = oven_app::dirs::config_home()
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-    Ok(oven_store::blocking(move || job(&home)).await?)
-}
-
 // Include worker queueing in the budget. A blocking operation can finish after
 // its receiver expires, so never publish a result past the deadline.
 fn best_effort<T: Send + 'static>(
@@ -187,6 +127,24 @@ fn best_effort<T: Send + 'static>(
             .ok()?
             .ok()?;
         result.filter(|_| Instant::now() < deadline)
+    }
+}
+
+impl ConfirmedLinks {
+    fn save(self) -> anyhow::Result<Vec<Link>> {
+        let home = oven_app::dirs::config_home()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        if !self.live.is_empty() {
+            chat::save(&home, &self.live)?;
+        }
+        let Some(lookup) = self.archive else {
+            return Ok(Vec::new());
+        };
+        let recovered = lookup.resolve(&home.join("sessions"))?;
+        if !recovered.is_empty() {
+            chat::save(&home, &recovered)?;
+        }
+        Ok(recovered)
     }
 }
 
@@ -332,14 +290,11 @@ impl Desktop {
         });
     }
 
-    pub(in crate::desktop) fn save_links(&mut self, mut links: Vec<Link>, cx: &mut Context<Self>) {
+    fn publish_links(&mut self, links: &mut Vec<Link>) {
         links.retain(|link| {
             !self.sidebar.removed(&link.target) && !self.sidebar.removed(&link.anchor.session)
         });
-        if links.is_empty() {
-            return;
-        }
-        for link in &links {
+        for link in links.iter() {
             if link.side() {
                 self.sidebar
                     .parents
@@ -352,13 +307,32 @@ impl Desktop {
                 }
             }
         }
+    }
+
+    pub(in crate::desktop) fn save_links(
+        &mut self,
+        mut batch: ConfirmedLinks,
+        cx: &mut Context<Self>,
+    ) {
+        self.publish_links(&mut batch.live);
+        if let Some(lookup) = &mut batch.archive {
+            lookup.pending.retain(|c| {
+                !self.sidebar.removed(&lookup.target)
+                    && c.items
+                        .iter()
+                        .all(|i| !self.sidebar.removed(&i.anchor.session))
+            });
+        }
+        if batch.live.is_empty() && batch.archive.as_ref().is_none_or(|a| a.pending.is_empty()) {
+            return;
+        }
+        // Track lookup and write as a single job so shutdown drains both.
         let job = self
             .workers
-            .background(database(move |home| chat::save(home, &links)));
-        Self::on_result(job, cx, |s, result, _| {
-            if let Err(e) = result {
-                s.error = Some(describe(Key::SaveLinkFailed, e));
-            }
+            .background(async move { tokio::task::spawn_blocking(move || batch.save()).await? });
+        Self::on_result(job, cx, |s, result, _| match result {
+            Ok(mut recovered) => s.publish_links(&mut recovered),
+            Err(e) => s.error = Some(describe(Key::SaveLinkFailed, e)),
         });
     }
 

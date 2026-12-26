@@ -12,7 +12,11 @@ impl Desktop {
         // Reserve room for multiline answers and diagnostics at minimum height.
         let height = w.viewport_size().height;
         let limit = (height * 0.5 - px(238.)).clamp(px(52.), px(112.));
-        let progress = self.session_layout.editor.fraction();
+        let (limit, progress) = if self.side_id() == Some(session) {
+            (px(52.), 0.)
+        } else {
+            (limit, self.session_layout.editor.fraction())
+        };
         let height = panel_body_height(w);
         let question_height = limit + (height * 0.35 - limit) * progress;
         let options_height = limit + (height * 0.2 - limit) * progress;

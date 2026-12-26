@@ -153,11 +153,14 @@ fn append_quote(text: &mut String, excerpt: &str) -> std::ops::Range<usize> {
 impl Desktop {
     pub(in crate::desktop) fn drop_attachments(
         &mut self,
+        id: LocalSessionId,
         paths: &gpui::ExternalPaths,
         w: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.active else { return };
+        if self.reading_id() != Some(id) {
+            return;
+        }
         let field = self.sessions[&id].composer.draft.read(cx);
         let pos = w.mouse_position();
         let at = field.bounds().contains(&pos).then(|| field.index(pos));
@@ -166,7 +169,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn choose_attachments(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
+        let Some(id) = self.reading_id() else { return };
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -176,7 +179,7 @@ impl Desktop {
         cx.spawn(async move |view, cx| {
             let picked = picker.await;
             let _ = view.update(cx, |s, cx| {
-                if s.active != Some(id) {
+                if s.reading_id() != Some(id) {
                     return;
                 }
                 match picked {
@@ -193,7 +196,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
+        let Some(id) = self.reading_id() else { return };
         self.import_attachments(id, None, move || Fragment::load(paths), cx);
     }
 
@@ -203,7 +206,7 @@ impl Desktop {
         paste: images::ClipboardImages,
         cx: &mut Context<Self>,
     ) {
-        if self.active != Some(id)
+        if self.reading_id() != Some(id)
             || self.preferences.open
             || self.sessions[&id].panel() != Panel::Session
             || self.sessions[&id].pending().is_some()

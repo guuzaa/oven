@@ -740,7 +740,11 @@ impl Composer<'_> {
     }
 
     fn select_word(&mut self, x: f32) -> Result<()> {
-        let position = self.bounds("text-1-0-0")?.origin + gpui::point(px(x), px(9.));
+        self.select_word_in("text-1-0-0", x)
+    }
+
+    fn select_word_in(&mut self, selector: &'static str, x: f32) -> Result<()> {
+        let position = self.bounds(selector)?.origin + gpui::point(px(x), px(9.));
         self.run.app.simulate_event(gpui::MouseDownEvent {
             position,
             button: gpui::MouseButton::Left,
@@ -753,3 +757,41 @@ impl Composer<'_> {
         Ok(())
     }
 }
+
+#[cfg(debug_assertions)]
+scenario!(
+    auto_compaction_preserves_the_quote_that_triggered_it,
+    &[
+        Chat("Step 1", "Done 1"),
+        Chat("Step 2", "Done 2"),
+        Chat("Step 3", "Done 3"),
+        Chat("Step 4", "Done 4"),
+        Chat("Step 5", "Done 5"),
+        Chat("Step 6", "Done 6"),
+        Chat("Step 7", "same"),
+        AtLimit("> same\nmore", "Done 8"),
+        Summarize(SUMMARY),
+    ],
+    |ui| {
+        for step in 1..=7 {
+            ui.input(&format!("Step {step}"))?;
+            ui.send()?;
+            if step < 7 {
+                ui.expect_reply(&format!("Done {step}"))?;
+            } else {
+                ui.expect_reply("same")?;
+            }
+        }
+        ui.select_word_in("text-13-0-0", 4.)?;
+        ui.click("selection-quote")?;
+        ui.input("more")?;
+        ui.send()?;
+        ui.expect_compacted(SUMMARY)?;
+        let link = ui.run.step("verify link after compaction", |d, _, _| {
+            d.active_session()?.chat.links.first().cloned()
+        })?;
+        let home = oven_app::dirs::config_home().unwrap();
+        ensure!(oven_store::chat::links(&home, &link.target)?.contains(&link));
+        Ok(())
+    }
+);

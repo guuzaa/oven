@@ -414,7 +414,6 @@ impl Desktop {
         let popup = self.navigation.popup.as_ref().is_some_and(|p| p.child == i);
         if self.active != Some(i)
             && !popup
-            && session.chat.origin.is_some()
             && session.idle()
             && !session.detached()
             && let Some(visible) = &session.visible

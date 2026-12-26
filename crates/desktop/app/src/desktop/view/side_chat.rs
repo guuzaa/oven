@@ -82,7 +82,14 @@ impl Desktop {
         let left = left(w, popup.at.x);
         let y = popup.at.y.clamp(gap, size.height - gap);
         let above = y > size.height * 0.5;
-        let height = (if above { y } else { size.height - y } - gap * 2.).min(px(440.));
+        // A request must leave room for both scrolling lists and a multiline answer.
+        // Shift past the anchor when neither side has enough space.
+        let pending = session.is_some_and(|c| c.pending().is_some());
+        let height = if pending {
+            (size.height - gap * 2.).min(px(480.))
+        } else {
+            (if above { y } else { size.height - y } - gap * 2.).min(px(440.))
+        };
         let title = bar()
             .flex_shrink_0()
             .px_3()
@@ -118,8 +125,10 @@ impl Desktop {
             .left(left)
             .w(width(w))
             .max_h(height)
-            .when(above, |b| b.bottom(size.height - y + gap))
-            .when(!above, |b| b.top(y + gap))
+            .when(above, |b| {
+                b.bottom((size.height - y + gap).min(size.height - height - gap))
+            })
+            .when(!above, |b| b.top((y + gap).min(size.height - height - gap)))
             .occlude()
             .bg(rgb(t.page))
             .border_1()
@@ -217,6 +226,12 @@ impl Desktop {
             .relative()
             .occlude()
             .debug_selector(|| "side-composer".into())
+            .id("side-attachment-drop")
+            .when(c.showing_draft(), |card| {
+                card.on_drop(
+                    cx.listener(move |s, paths, w, cx| s.drop_attachments(id, paths, w, cx)),
+                )
+            })
             .children(self.side_source(c, id, cx))
             .when_some(pending, |b, p| b.child(self.request(c, p, w, cx)))
             .when(pending.is_none_or(|p| p.free), |b| {
@@ -240,7 +255,15 @@ impl Desktop {
             .when(c.read_only(), |b| {
                 b.child(t.muted(self.t(Key::ReadOnlySession)))
             })
-            .when_some(c.error(), |b, error| b.child(self.inline_error(error, cx)))
+            .when_some(c.error(), |b, error| {
+                b.child(
+                    div()
+                        .id("side-error")
+                        .max_h(px(40.))
+                        .overflow_y_scroll()
+                        .child(self.inline_error(error, cx)),
+                )
+            })
             .child(card)
     }
 }

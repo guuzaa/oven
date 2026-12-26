@@ -379,11 +379,7 @@ impl Session {
 
     pub(super) fn idle(&self) -> bool {
         self.locally_idle()
-            && (self.tx.is_closed()
-                || self.frame.levels.phase.is_idle()
-                    && !self.frame.awaiting_turn
-                    && self.frame.queued_inputs.is_empty()
-                    && self.frame.pending.is_none())
+            && (self.tx.is_closed() || self.frame.settled() && self.frame.pending.is_none())
     }
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
         if self.effort_cursor.is_some()
@@ -417,10 +413,8 @@ impl Session {
         if submitted {
             self.composer.submission = None;
         }
-        let settled =
-            frame.levels.phase.is_idle() && !frame.awaiting_turn && frame.queued_inputs.is_empty();
         let ended = frame.end != self.frame.end && frame.end.is_some();
-        if settled
+        if frame.settled()
             && self.composer.submission.is_none()
             && (ended
                 || self.frame.levels.phase.is_active()
@@ -970,6 +964,8 @@ impl Session {
         let citations = (!items.is_empty()).then(|| Citations {
             items,
             text: text.clone(),
+            segments: self.frame.archived_segments(),
+            before: self.frame.history.message_count,
         });
         self.composer.last = text;
         self.composer.sent.push_back(Submission {

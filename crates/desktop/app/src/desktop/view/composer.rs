@@ -699,10 +699,12 @@ impl Desktop {
                     .id("attachment-drop")
                     .debug_selector(|| "composer".into())
                     .when(c.showing_draft(), |card| {
-                        card.on_drop(cx.listener(Self::drop_attachments))
-                            .when(c.composer.draft.read(cx).importing(), |card| {
-                                card.child(self.t(Key::Importing))
-                            })
+                        card.on_drop(cx.listener(move |s, paths, w, cx| {
+                            s.drop_attachments(session, paths, w, cx)
+                        }))
+                        .when(c.composer.draft.read(cx).importing(), |card| {
+                            card.child(self.t(Key::Importing))
+                        })
                     })
                     .when(pending.is_none_or(|p| p.free), |card| {
                         // Keep the card's horizontal padding inside the draft hitbox.

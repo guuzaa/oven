@@ -1,7 +1,7 @@
 //! Restore saved marks from an immutable history snapshot on a blocking worker.
 use super::{Activity, Reading, Theme, passage::Passage};
 use crate::desktop::session::links::locate;
-use crate::model::History;
+use crate::model::{BlockKind, History};
 use crate::ui::input::inline::{Quote, QuotePart};
 use oven_store::chat::{Anchor, Link};
 use std::{collections::HashMap, ops::Range, sync::Arc, time::Instant};
@@ -48,6 +48,18 @@ impl Passage {
     }
 }
 
+// A preview has a different digest. Defer its own mark, but keep a
+// verified source visible until the full target text arrives.
+fn deferred_target(history: &History, link: &Link) -> bool {
+    let key = &link.message;
+    history.deferred.binary_search(&key.index).is_ok()
+        && history.blocks.iter().any(|row| {
+            row.message_index == Some(key.index)
+                && row.timestamp_ms == Some(key.timestamp)
+                && row.kind == BlockKind::User
+        })
+}
+
 impl Marks {
     pub(in crate::desktop) fn project(
         session: &str,
@@ -78,7 +90,7 @@ impl Marks {
                         .entry(raw)
                         .or_default()
                         .push(link.span.clone());
-                } else if !archived {
+                } else if !archived && !deferred_target(history, link) {
                     continue;
                 }
             }
@@ -200,5 +212,50 @@ mod tests {
         assert_eq!(marks.side[1].parts[0].start, 0);
         Arc::make_mut(&mut history.blocks[0]).body.push('!');
         assert!(project(&history).side.is_empty());
+    }
+
+    #[test]
+    fn deferred_target_preserves_verified_source_until_full_text_arrives() {
+        let mut history = History::default();
+        let mut answer = Block::new(BlockKind::Assistant, "answer");
+        answer.message_index = Some(1);
+        answer.timestamp_ms = Some(30);
+        let mut target = Block::new(BlockKind::User, format!("> answer\n{}", "x".repeat(400)));
+        target.message_index = Some(190);
+        target.timestamp_ms = Some(500);
+        history.blocks = vec![Arc::new(answer), Arc::new(target)];
+        let anchor = Arc::new(Anchor {
+            session: "parent".into(),
+            message: message_key(&history.blocks, 0).unwrap(),
+            start: 0,
+            text: "answer".into(),
+        });
+        let links = [Link {
+            anchor,
+            target: "parent".into(),
+            span: 0..8,
+            message: message_key(&history.blocks, 1).unwrap(),
+        }];
+        let project = |h: &History| {
+            Marks::project(
+                "parent",
+                &links,
+                h,
+                false,
+                Theme::new(WindowAppearance::Light),
+                Instant::now() + Duration::from_secs(1),
+            )
+            .unwrap()
+        };
+        assert_eq!(project(&history).saved.len(), 1);
+        history.deferred = Arc::from([190]);
+        Arc::make_mut(&mut history.blocks[1]).body.truncate(220);
+        assert_eq!(project(&history).saved.len(), 1);
+        assert!(project(&history).received.is_empty());
+        Arc::make_mut(&mut history.blocks[1]).timestamp_ms = Some(501);
+        assert!(project(&history).saved.is_empty());
+        Arc::make_mut(&mut history.blocks[1]).timestamp_ms = Some(500);
+        history.deferred = Arc::default();
+        assert!(project(&history).saved.is_empty());
     }
 }

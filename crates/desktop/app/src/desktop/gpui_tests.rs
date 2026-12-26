@@ -9,6 +9,8 @@ mod reading;
 mod session_view;
 mod sessions;
 mod settings;
+#[cfg(debug_assertions)]
+mod side_chat;
 mod workbench;
 
 use crate::model::{Block, BlockKind};
