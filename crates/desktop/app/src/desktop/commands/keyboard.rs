@@ -734,14 +734,12 @@ impl Desktop {
                 if matches!(c.panel(), Panel::Session | Panel::Files | Panel::Patch) =>
             {
                 let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
-                let list = if c.panel() == Panel::Patch {
-                    &c.patch.list
-                } else if c.panel() == Panel::Files {
-                    &c.files.state
-                } else {
-                    &c.list
-                };
-                list.scroll_by(w.viewport_size().height * 0.55 * direction)
+                let distance = w.viewport_size().height * 0.55 * direction;
+                match c.panel() {
+                    Panel::Patch => c.patch.list.scroll_by(distance),
+                    Panel::Files => c.files.state.scroll_by(distance),
+                    _ => c.scroll_transcript_by(distance),
+                }
             }
             _ => return,
         }

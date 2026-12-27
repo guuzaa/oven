@@ -589,7 +589,7 @@ impl Desktop {
         session.reading.revision += 1;
         session.list.scroll_to(gpui::ListOffset {
             item_ix,
-            offset_in_item: if item_ix == 0 {
+            offset_in_item: if item_ix == 0 || self.active != Some(id) {
                 px(0.)
             } else {
                 -px(crate::ui::HEADER)
@@ -615,15 +615,22 @@ fn reveal_after_layout(
         let view = view.clone();
         cx.defer(move |cx| {
             let _ = view.update(cx, |s, cx| {
+                let side = s.active != Some(style.session);
                 let Some(session) = style.current(s) else {
                     return;
                 };
-                if session.reading.reveal == Some((index, start)) {
-                    session.reading.reveal = None;
-                    let top = session.list.viewport_bounds().top() + px(crate::ui::HEADER + 24.);
-                    session.list.scroll_by(point.y - top);
-                    cx.notify();
+                if session.reading.reveal != Some((index, start)) {
+                    return;
                 }
+                session.reading.reveal = None;
+                let viewport = session.list.viewport_bounds();
+                let inset = if side {
+                    px(24.).min(viewport.size.height * 0.5)
+                } else {
+                    px(crate::ui::HEADER + 24.)
+                };
+                session.scroll_transcript_by(point.y - viewport.top() - inset);
+                cx.notify();
             });
         });
     })

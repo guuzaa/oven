@@ -115,6 +115,74 @@ fn inline_cut_paste_undo_and_ime(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn wheel_scroll_after_expanding_a_long_reply_crosses_the_header_inset(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "Question")),
+            Arc::new(Block::new(
+                BlockKind::Assistant,
+                "Long reply\n\n".repeat(160),
+            )),
+        ];
+        session.update(frame, cx);
+        session.list.scroll_to_end();
+    });
+    click(&mut ui, "fold-answer-1");
+    click(&mut ui, "fold-answer-1");
+    let list = ui.session(|session, _, _| session.list.clone());
+    let top = || list.bounds_for_item(1).unwrap().top();
+    let start = top();
+    assert_eq!(start, list.viewport_bounds().top() + px(crate::ui::HEADER));
+    ui.cx.simulate_event(gpui::ScrollEvent {
+        position: list.viewport_bounds().center(),
+        delta: gpui::ScrollDelta::Lines(point(0., -4.)),
+        ..Default::default()
+    });
+    ui.advance_frame(16);
+    let moved = start - top();
+    assert!(moved > px(0.) && moved < px(crate::ui::HEADER));
+    ui.advance_frame(400);
+    assert!((start - top() - px(80.)).abs() < px(0.1));
+    assert!(!list.is_following_tail());
+}
+
+#[gpui::test]
+fn reopening_a_quote_near_the_start_of_a_reply_keeps_it_below_the_header(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|c, _, cx| {
+        let mut frame = c.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "Question")),
+            Arc::new(Block::new(
+                BlockKind::Assistant,
+                format!("Intro\n\nQuoted text\n\n{}", "More text\n\n".repeat(100)),
+            )),
+        ];
+        c.update(frame, cx);
+        c.list.scroll_to(Default::default());
+    });
+    let block = "text-1-0-1";
+    let position = ui.cx.debug_bounds(block).unwrap().origin + point(px(5.), px(8.));
+    ui.cx.simulate_event(MouseDownEvent {
+        position,
+        button: Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    ui.cx.simulate_mouse_up(position, Left, Default::default());
+    click(&mut ui, "selection-quote");
+    ui.session(|c, _, _| c.list.scroll_to_end());
+    assert!(ui.cx.debug_bounds(block).is_none());
+    click(&mut ui, "quote-0");
+    ui.advance_frame(32);
+    let top = ui.session(|c, _, _| c.list.viewport_bounds().top());
+    let quoted = ui.cx.debug_bounds(block).unwrap();
+    assert!((quoted.top() - top - px(crate::ui::HEADER + 24.)).abs() < px(1.));
+}
+
+#[gpui::test]
 fn repeatedly_fold_long_answer_from_tail(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_accessibility_activation();

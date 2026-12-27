@@ -42,6 +42,89 @@ fn show_popup(ui: &mut Ui, question: bool) -> (LocalSessionId, UnboundedReceiver
     })
 }
 
+fn expand_popup_reply(ui: &mut Ui, child: LocalSessionId) -> gpui::ListState {
+    let list = ui.step(|d, _, cx| {
+        let c = d.sessions.get_mut(&child).unwrap();
+        let mut frame = c.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "Question")),
+            Arc::new(Block::new(
+                BlockKind::Assistant,
+                "Long reply\n\n".repeat(160),
+            )),
+        ];
+        c.update(frame, cx);
+        c.list.scroll_to_end();
+        c.list.clone()
+    });
+    for _ in 0..2 {
+        let button = ui.cx.debug_bounds("fold-answer-1").unwrap();
+        ui.cx.simulate_click(button.center(), Default::default());
+    }
+    list
+}
+
+#[gpui::test]
+fn short_popup_scrolls_after_expanding_a_reply(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, _rx) = show_popup(&mut ui, false);
+    let list = expand_popup_reply(&mut ui, child);
+    ui.step(|d, _, cx| {
+        d.sessions[&child].composer.draft.update(cx, |field, cx| {
+            field.set("line\n".repeat(10), cx);
+        });
+    });
+    ui.advance_frame(16);
+    let viewport = list.viewport_bounds();
+    assert!(
+        viewport.size.height > px(0.) && viewport.size.height < px(crate::ui::HEADER),
+        "{viewport:?}"
+    );
+    for (reduce_motion, delta) in [
+        (false, gpui::ScrollDelta::Pixels(point(px(0.), -px(8.)))),
+        (true, gpui::ScrollDelta::Lines(point(0., -1.))),
+    ] {
+        ui.step(|_, _, cx| cx.set_reduce_motion(reduce_motion));
+        let before = list.bounds_for_item(1).unwrap().top();
+        ui.cx.simulate_event(gpui::ScrollEvent {
+            position: viewport.center(),
+            delta,
+            ..Default::default()
+        });
+        assert!(list.bounds_for_item(1).unwrap().top() < before);
+    }
+}
+
+#[gpui::test]
+fn popup_quote_reveals_the_line_without_the_main_header(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, _rx) = show_popup(&mut ui, false);
+    let list = expand_popup_reply(&mut ui, child);
+    assert_eq!(
+        list.bounds_for_item(1).unwrap().top(),
+        list.viewport_bounds().top()
+    );
+    let block = "text-1-0-1";
+    let position = ui.cx.debug_bounds(block).unwrap().origin + point(px(5.), px(8.));
+    ui.cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    ui.cx
+        .simulate_mouse_up(position, gpui::MouseButton::Left, Default::default());
+    let quote = ui.cx.debug_bounds("selection-quote").unwrap();
+    ui.cx.simulate_click(quote.center(), Default::default());
+    ui.step(|_, _, _| list.scroll_to_end());
+    assert!(ui.cx.debug_bounds(block).is_none());
+    let chip = ui.cx.debug_bounds("quote-0").unwrap();
+    ui.cx.simulate_click(chip.center(), Default::default());
+    ui.advance_frame(32);
+    let line = ui.cx.debug_bounds(block).unwrap();
+    assert!((line.top() - list.viewport_bounds().top() - px(24.)).abs() < px(1.));
+}
+
 #[gpui::test]
 fn long_question_fits_popup_and_supports_keyboard_selection(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);

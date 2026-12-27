@@ -401,6 +401,61 @@ fn wheel_moves_progressively_and_stops_at_requested_distance(cx: &mut TestAppCon
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn outline_jump_keeps_its_inset_across_font_and_language_changes(cx: &mut TestAppContext) {
+    use runtime::preferences::General;
+
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1500.), px(900.)));
+    ui.session(|session, _, cx| crate::desktop::sample_history::populate(session, cx));
+    let (list, item) = ui.session(|c, _, _| (c.list.clone(), c.activity.turns[201].item));
+    let marker = ui.cx.debug_bounds("turn-marker-201").unwrap();
+    ui.cx.simulate_click(marker.center(), Default::default());
+    let inset = || list.bounds_for_item(item).unwrap().top() - list.viewport_bounds().top();
+    assert_eq!(inset(), px(crate::ui::HEADER));
+    ui.step(|d, _, cx| {
+        let mut general = cx.global::<General>().clone();
+        general.font_size += 1;
+        d.apply_general(general, cx);
+    });
+    ui.advance_frame(16);
+    assert_eq!(inset(), px(crate::ui::HEADER));
+    ui.session(|c, _, _| c.scroll_transcript_by(px(12.)));
+    ui.step(|d, _, cx| d.switch_language(Locale::Zh, cx));
+    ui.advance_frame(16);
+    assert_eq!(inset(), px(crate::ui::HEADER - 12.));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn reversing_the_wheel_after_an_outline_jump_keeps_the_same_turn_in_view(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1500.), px(900.)));
+    ui.session(|session, _, cx| crate::desktop::sample_history::populate(session, cx));
+    let (list, item) = ui.session(|c, _, _| (c.list.clone(), c.activity.turns[201].item));
+    let marker = ui.cx.debug_bounds("turn-marker-201").unwrap();
+    ui.cx.simulate_click(marker.center(), Default::default());
+    assert_eq!(list.logical_scroll_top().item_ix, item);
+    let top = || list.bounds_for_item(item).unwrap().top();
+    let start = top();
+    assert_eq!(start, list.viewport_bounds().top() + px(crate::ui::HEADER));
+    for (lines, moved) in [(-1., 20.), (2., -20.)] {
+        ui.cx.simulate_event(gpui::ScrollEvent {
+            position: list.viewport_bounds().center(),
+            delta: gpui::ScrollDelta::Lines(point(0., lines)),
+            ..Default::default()
+        });
+        ui.advance_frame(400);
+        assert!((start - top() - px(moved)).abs() < px(0.1));
+    }
+    let marker = ui.cx.debug_bounds("turn-marker-201").unwrap();
+    ui.cx.simulate_click(marker.center(), Default::default());
+    assert_eq!(top(), start);
+    ui.cx.simulate_keystrokes("pagedown");
+    assert!(list.logical_scroll_top().item_ix > item);
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn outline_lines_expand_around_the_pointer(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_resize(gpui::size(px(1500.), px(900.)));

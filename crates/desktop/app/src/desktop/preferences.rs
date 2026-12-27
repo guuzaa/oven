@@ -337,7 +337,7 @@ impl Desktop {
                     .refresh_live(&session.frame, &session.list, None);
             }
             if remeasure {
-                session.list.remeasure();
+                session.remeasure_transcript();
             }
         }
         cx.set_global(general.clone());
@@ -623,7 +623,7 @@ impl Desktop {
         self.lang = lang;
         cx.set_global(self.lang);
         for session in self.sessions.values() {
-            session.list.remeasure();
+            session.remeasure_transcript();
             session.files.state.remeasure();
         }
         self.persist(

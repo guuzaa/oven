@@ -7,6 +7,39 @@ const WHEEL_LINE: f32 = 20.;
 const EASE_SECONDS: f32 = 0.055;
 const WAITING_TITLE: &str = "let's get cooked";
 
+impl Session {
+    pub(in crate::desktop) fn remeasure_transcript(&self) {
+        // Preserve the header gap in pixels. GPUI's proportional remeasure
+        // clamps negative offsets to zero.
+        if self.list.logical_scroll_top().offset_in_item < px(0.) {
+            self.list.remeasure_items(0..self.list.item_count());
+        } else {
+            self.list.remeasure();
+        }
+    }
+
+    pub(in crate::desktop) fn scroll_transcript_by(&self, mut distance: Pixels) {
+        if distance == px(0.) {
+            return;
+        }
+        let mut top = self.list.logical_scroll_top();
+        if top.offset_in_item < px(0.) {
+            // Jumps leave room for the header. GPUI 0.3 seeks forward from
+            // the row start even if a small down-step still ends above it.
+            let target = top.offset_in_item + distance;
+            if distance > px(0.) && target <= px(0.) {
+                top.offset_in_item = target;
+                self.list.scroll_to(top);
+                return;
+            }
+            top.offset_in_item = px(0.);
+            self.list.scroll_to(top);
+            distance = target;
+        }
+        self.list.scroll_by(distance);
+    }
+}
+
 struct Wheel {
     remaining: Pixels,
     last: Instant,
@@ -151,7 +184,7 @@ impl Render for Transcript {
             if cx.reduce_motion() || (wheel.remaining > px(0.) && c.list.is_following_tail()) {
                 self.wheel = None;
             } else {
-                c.list.scroll_by(wheel.step(cx.background_executor().now()));
+                c.scroll_transcript_by(wheel.step(cx.background_executor().now()));
                 if wheel.remaining == px(0.) {
                     self.wheel = None;
                 } else {
@@ -168,7 +201,8 @@ impl Render for Transcript {
         } else {
             desktop.session_width(w)
         };
-        let messages = list(c.list.clone(), move |index, w, cx| {
+        let state = c.list.clone();
+        let messages = list(state.clone(), move |index, w, cx| {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
             };
@@ -201,6 +235,13 @@ impl Render for Transcript {
             move |bounds, w, cx| {
                 let overlap = (w.content_mask().bounds.bottom() - bounds.bottom()).max(px(0.));
                 let size = size(bounds.size.width, bounds.size.height + overlap);
+                // Popups have no overlay header. Also discard a gap that fills
+                // the viewport before GPUI captures the anchor for native scroll.
+                let mut top = state.logical_scroll_top();
+                if top.offset_in_item < px(0.) && (side || -top.offset_in_item >= size.height) {
+                    top.offset_in_item = px(0.);
+                    state.scroll_to(top);
+                }
                 let mut messages = messages.pb(overlap).size_full().into_any_element();
                 messages.prepaint_as_root(bounds.origin, size.into(), w, cx);
                 messages
