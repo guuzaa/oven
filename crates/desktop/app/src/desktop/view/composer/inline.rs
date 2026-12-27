@@ -451,9 +451,8 @@ impl Desktop {
                 t.icon_button("close-preview", self.t(Key::Dismiss), Icon::Close.draw(15.))
                     .on_click(close),
             );
-        ui::backdrop(0x00000066)
+        ui::modal_backdrop()
             .id("text-preview")
-            .occlude()
             .debug_selector(|| "text-preview".into())
             .flex()
             .items_center()
@@ -463,18 +462,14 @@ impl Desktop {
                 cx.notify();
             }))
             .child(
-                column()
+                t.modal_surface()
                     .id("preview-body")
                     .debug_selector(|| "preview-body".into())
-                    .shadow_lg()
-                    .occlude()
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .max_w(px(640.))
                     .w(relative(0.8))
                     .max_h(relative(0.7))
                     .when(preview.slices.len() > 1, |body| body.h(relative(0.7)))
-                    .bg(rgb(t.page))
-                    .rounded_lg()
                     .p_4()
                     .gap_2()
                     .child(actions)

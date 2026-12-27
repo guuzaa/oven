@@ -16,7 +16,7 @@ use gpui::{prelude::*, *};
 pub use list::panel_error;
 pub use marquee::MarqueeText;
 pub use oven_icons::{Icon, Icons};
-pub use overlay::{backdrop, overlay, popup};
+pub use overlay::{backdrop, modal_backdrop, overlay, popup};
 pub use theme::{Preset, Theme};
 
 pub const HEADER: f32 = if cfg!(windows) { 46. } else { 56. };

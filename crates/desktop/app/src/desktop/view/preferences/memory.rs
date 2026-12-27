@@ -141,14 +141,14 @@ impl Desktop {
             )
             .child(
                 bar().child(
-                    self.segmented().children(
+                    t.segmented().children(
                         [
                             ("all-notes", Key::NoteAll, None),
                             ("current-notes", Key::NoteCurrent, Some(true)),
                             ("old-notes", Key::NoteOld, Some(false)),
                         ]
                         .map(|(id, key, filter)| {
-                            let button = self.segment(id, self.t(key), n.results.current == filter);
+                            let button = t.segment(id, self.t(key), n.results.current == filter);
                             self.bind_action(button, cx, move |c, _| c.notes.filter(filter))
                         }),
                     ),
@@ -217,7 +217,7 @@ impl Desktop {
             .bg(rgb(t.page))
             .cursor_pointer()
             .flex_shrink_0()
-            .hover(|d| d.bg(rgb(t.faint)).border_color(rgb(t.accent)))
+            .hover(|d| d.bg(rgb(t.hover)).border_color(rgb(t.focus)))
             .role(Role::Button)
             .aria_label(row.description.clone())
             .aria_selected(focused)

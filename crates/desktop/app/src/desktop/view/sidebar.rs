@@ -407,7 +407,7 @@ impl Desktop {
         if !groups.is_empty() {
             body = body.child(self.search_results(groups, cx));
         }
-        let mut footer = bar().border_t_1().border_color(rgb(t.line)).p_1().gap_1();
+        let mut scopes = t.segmented();
         for (i, key) in [
             Key::NoteAll,
             Key::MenuSession,
@@ -418,12 +418,9 @@ impl Desktop {
         .enumerate()
         {
             let selected = self.sidebar.scope == key;
-            footer = footer.child(
-                t.button(("search-scope", i), self.t(key), false)
+            scopes = scopes.child(
+                t.segment(("search-scope", i), self.t(key), selected)
                     .debug_selector(move || format!("search-scope-{i}"))
-                    .aria_selected(selected)
-                    .when(selected, |b| b.bg(rgb(t.selected)))
-                    .when(!selected, |b| b.text_color(rgb(t.muted)))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.sidebar.scope = key;
                         s.sidebar.reset_results();
@@ -434,24 +431,27 @@ impl Desktop {
         }
         ui::overlay()
             .child(
-                ui::backdrop(0x00000033)
+                ui::modal_backdrop()
                     .id("search-backdrop")
-                    .occlude()
                     .on_click(cx.listener(|s, _, w, cx| s.dismiss_search(w, cx))),
             )
             .child(
                 t.modal_surface()
                     .id("search-dialog")
                     .debug_selector(|| "search-dialog".into())
-                    .occlude()
                     .size_full()
                     .max_w(px(680.))
                     .max_h(px(446.))
-                    .rounded(px(ui::PANEL_RADIUS))
                     .overflow_hidden()
                     .child(header)
                     .child(body)
-                    .child(footer),
+                    .child(
+                        bar()
+                            .border_t_1()
+                            .border_color(rgb(t.line))
+                            .p_1()
+                            .child(scopes),
+                    ),
             )
     }
 

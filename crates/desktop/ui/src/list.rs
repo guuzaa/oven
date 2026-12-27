@@ -8,8 +8,50 @@ impl Theme {
     }
 
     pub fn choice_row(self, row: Stateful<Div>, selected: bool) -> Stateful<Div> {
-        row.aria_selected(selected).when(selected, |b| {
-            b.bg(rgb(self.bubble)).text_color(rgb(self.accent))
+        row.aria_selected(selected)
+            .when(selected, |b| b.bg(rgb(self.selected)))
+    }
+
+    pub fn menu_item(
+        self,
+        id: impl Into<ElementId>,
+        selected: bool,
+        focused: bool,
+    ) -> Stateful<Div> {
+        let row = self
+            .control(id)
+            .justify_start()
+            .min_w_0()
+            .px_2()
+            .border_1()
+            .border_color(transparent_black());
+        self.choice_row(row, selected)
+            .when(focused, |b| self.focused_row(b))
+    }
+
+    pub fn menu_option(
+        self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        selected: bool,
+        focused: bool,
+    ) -> Stateful<Div> {
+        let label = label.into();
+        self.menu_item(id, selected, focused)
+            .aria_label(label.clone())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.marquee(label)),
+            )
+            .child(self.menu_check(selected))
+    }
+
+    pub fn menu_check(self, selected: bool) -> Div {
+        div().size(px(16.)).flex_shrink_0().when(selected, |slot| {
+            slot.child(Icon::Check.draw(16.).text_color(rgb(self.ink)))
         })
     }
 

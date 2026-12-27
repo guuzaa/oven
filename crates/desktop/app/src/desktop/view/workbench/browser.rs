@@ -1,30 +1,20 @@
 use super::*;
 
 #[cfg(any(target_os = "macos", windows))]
-fn spectrum(phase: f32) -> Background {
-    linear_gradient(
-        phase * 360.,
-        linear_color_stop(rgb(0x30dbea), 0.),
-        linear_color_stop(rgb(0x9460ff), 1.),
-    )
-}
-
-#[cfg(any(target_os = "macos", windows))]
-fn glow(phase: f32) -> Div {
+fn glow(t: Theme, phase: f32) -> Div {
     let wave = (phase * std::f32::consts::TAU).sin();
-    let shadow = |offset: f32, color: u32| BoxShadow {
-        inset: false,
-        color: rgb(color).opacity(0.43 + 0.11 * wave).into(),
-        offset: point(px(offset), px(0.)),
-        blur_radius: px(13.),
-        spread_radius: px(1.),
-    };
     div()
         .absolute()
         .inset_0()
-        .rounded(px(6.))
-        .bg(spectrum(phase))
-        .shadow(vec![shadow(-2., 0x38ccff), shadow(2., 0x8854ff)])
+        .rounded(px(ui::RADIUS))
+        .bg(rgb(t.focus))
+        .shadow(vec![BoxShadow {
+            inset: false,
+            color: rgb(t.focus).opacity(0.4 + 0.15 * wave).into(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(12.),
+            spread_radius: px(1.),
+        }])
 }
 
 impl Desktop {
@@ -38,58 +28,31 @@ impl Desktop {
         });
         let stop = self.t(Key::BrowserInterrupt);
         let label = format!("{state} · Esc {stop}");
-        let pill = self
-            .theme
-            .control("browser-stop")
+        let t = self.theme;
+        let pill = t
+            .base_control("browser-stop", t.pressed)
             .debug_selector(|| "browser-stop".into())
             .aria_label(label.clone())
-            .tooltip(ui::hint(self.theme, label))
+            .tooltip(ui::hint(t, label))
             .flex_shrink(1.)
             .min_w_0()
             .h(px(32.))
             .rounded_full()
-            .p(px(1.))
-            .bg(spectrum(0.24))
-            .shadow(vec![BoxShadow {
-                inset: false,
-                color: rgba(0x6749f448).into(),
-                offset: point(px(0.), px(3.)),
-                blur_radius: px(11.),
-                spread_radius: px(0.),
-            }])
+            .px_3()
+            .gap_1()
+            .bg(rgb(t.primary))
+            .text_color(rgb(t.page))
+            .child(Icon::Agent.draw(16.))
+            .child(div().min_w_0().truncate().child(t.marquee(state)))
             .child(
-                bar()
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .h_full()
-                    .px_2()
-                    .rounded_full()
-                    .gap(px(6.))
-                    .bg(rgb(0x19192c))
-                    .text_size(px(12.))
-                    .text_color(rgb(0xf7f7ff))
-                    .child(Icon::Agent.draw(15.).text_color(rgb(0x83ecff)))
-                    .child(
-                        div()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .truncate()
-                            .child(self.theme.marquee(state)),
-                    )
-                    .child(div().h(px(14.)).w(px(1.)).bg(rgba(0xffffff38)))
-                    .child(
-                        div()
-                            .px_1()
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(rgba(0xffffff40))
-                            .bg(rgba(0xffffff14))
-                            .text_size(px(11.))
-                            .line_height(px(16.))
-                            .child("Esc"),
-                    )
-                    .child(stop),
+                div()
+                    .h(px(14.))
+                    .w(px(1.))
+                    .mx_1()
+                    .bg(rgb(t.page).opacity(0.3)),
             )
+            .child(t.shortcut("Esc"))
+            .child(stop)
             .on_click(cx.listener(|s, _, _, cx| {
                 s.interrupt_browser(cx);
             }));
@@ -115,7 +78,7 @@ impl Desktop {
                     .unwrap_or_else(|| format!("{} {number}", self.t(Key::BrowserBlank)));
                 bar()
                     .gap_0()
-                    .rounded(px(7.))
+                    .rounded(px(ui::RADIUS))
                     .min_w_0()
                     .flex_shrink(1.)
                     .when(active, |tab| tab.bg(rgb(t.faint)).min_w(px(94.)))
@@ -186,7 +149,7 @@ impl Desktop {
                     .pr(px(3.))
                     .gap_1()
                     .h(px(32.))
-                    .rounded(px(10.))
+                    .rounded(px(ui::RADIUS))
                     .bg(rgb(t.faint))
                     .child(
                         column()
@@ -291,20 +254,21 @@ impl Desktop {
                     .when(!c.dock.maximized, |v| v.ml(px(layout::RESIZE_INSET)));
                 #[cfg(any(target_os = "macos", windows))]
                 let viewport = viewport.p(px(3.)).when(b.controlling(), |v| {
+                    let t = self.theme;
                     let halo = div()
                         .absolute()
                         .inset_0()
                         .debug_selector(|| "browser-glow".into());
                     if cx.reduce_motion() || b.running.is_none() {
-                        v.child(halo.opacity(0.68).child(glow(0.24)))
+                        v.child(halo.opacity(0.68).child(glow(t, 0.24)))
                     } else {
                         v.child(
                             halo.with_animation(
-                                "browser-spectrum",
+                                "browser-glow-pulse",
                                 Animation::new(Duration::from_millis(3200))
                                     .repeat_synced()
                                     .with_max_fps(24.),
-                                |el, phase| el.child(glow(phase)),
+                                move |el, phase| el.child(glow(t, phase)),
                             ),
                         )
                     }

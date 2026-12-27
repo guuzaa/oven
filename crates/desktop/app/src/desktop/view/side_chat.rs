@@ -119,7 +119,8 @@ impl Desktop {
                     .debug_selector(|| "side-close".into())
                     .on_click(cx.listener(|s, _, _, cx| s.close_side(cx))),
             );
-        let card = column()
+        let card = t
+            .modal_surface()
             .id("side-popup")
             .debug_selector(|| "side-popup".into())
             .absolute()
@@ -130,12 +131,6 @@ impl Desktop {
                 b.bottom((size.height - y + gap).min(size.height - height - gap))
             })
             .when(!above, |b| b.top((y + gap).min(size.height - height - gap)))
-            .occlude()
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .rounded(px(16.))
-            .shadow_lg()
             .overflow_hidden()
             .capture_any_mouse_up(cx.listener(Self::end_selection))
             .on_mouse_down_out(cx.listener(|s, _, _, cx| {

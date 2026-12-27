@@ -1,6 +1,4 @@
-use super::{
-    Desktop, Icon, Key, Locale, Run, TracePanel, bar, column, duration, local_timestamp, ui,
-};
+use super::{Desktop, Key, Locale, Run, TracePanel, bar, column, duration, local_timestamp, ui};
 use crate::ui::Scrollable;
 use gpui::{prelude::*, *};
 
@@ -79,7 +77,9 @@ impl Desktop {
             .px_1()
             .gap_1()
             .child(text)
-            .when(!run.id.is_empty(), |b| b.tooltip(ui::hint(t, hint(run))))
+            .when(!open && !run.id.is_empty(), |b| {
+                b.tooltip(ui::hint(t, hint(run)))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -130,16 +130,11 @@ impl Desktop {
                 duration(run.stats.elapsed_ms)
             };
             let button = t
-                .control(("pick-run", i))
+                .menu_item(("pick-run", i), selected, false)
                 .debug_selector(move || format!("pick-run-{i}"))
                 .w_full()
-                .px_2()
-                .gap_2()
-                .justify_start()
                 .aria_label(format!("{title}  {date}  {tools}  {time}"))
-                .aria_selected(selected)
                 .h(px(if stacked { 52. } else { 38. }))
-                .when(selected, |b| b.bg(rgb(t.faint)))
                 .when(!run.id.is_empty(), |b| b.tooltip(ui::hint(t, hint(run))));
             let name = div()
                 .min_w_0()
@@ -160,32 +155,26 @@ impl Desktop {
                     .child(tools.w(px(94.)))
                     .child(time.w(px(64.)))
             };
-            let check = div().size(px(15.)).flex_shrink_0().when(selected, |d| {
-                d.child(Icon::Check.draw(15.).text_color(rgb(t.ink)))
-            });
             let id = run.id.clone();
-            list = list.child(self.bind_action(button.child(check), cx, move |c, _| {
-                c.trace.picker = None;
-                if let Some(index) = c.trace.runs.iter().position(|r| r.id == id)
-                    && c.trace.selected != index
-                {
-                    c.trace.select(index);
-                }
-            }));
+            list = list.child(self.bind_action(
+                button.child(t.menu_check(selected)),
+                cx,
+                move |c, _| {
+                    c.trace.picker = None;
+                    if let Some(index) = c.trace.runs.iter().position(|r| r.id == id)
+                        && c.trace.selected != index
+                    {
+                        c.trace.select(index);
+                    }
+                },
+            ));
         }
-        column()
+        t.menu_surface(column())
             .absolute()
             .left(px(12.))
             .right(px(12.))
             .top(px(ui::CONTROL + 12.))
             .max_w(px(468.))
-            .p_1()
-            .rounded(px(ui::PANEL_RADIUS))
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .shadow_md()
-            .occlude()
             .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                 if let Some(c) = s.active_session_mut() {
                     c.trace.picker = None;

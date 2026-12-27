@@ -151,30 +151,15 @@ impl Desktop {
                 Key::TextOnly
             })
         });
-        t.control(m.id.clone())
-            .pl_4()
+        t.menu_item(m.id.clone(), selected, focused)
             .aria_label(
                 image_hint.map_or_else(|| m.id.clone(), |hint| format!("{} · {hint}", m.id)),
             )
-            .child(div().min_w_0().truncate().child(t.marquee(label)))
+            .when(qualified, |b| b.tooltip(ui::hint(t, m.id.clone())))
+            .child(Icon::model(&m.id).draw(16.).text_color(rgb(t.muted)))
+            .child(div().min_w_0().flex_1().truncate().child(t.marquee(label)))
             .when_some(image_hint, |b, hint| b.child(t.muted(hint).flex_shrink_0()))
-            .when(focused, |b| t.focused_row(b))
-            .aria_selected(selected || focused)
-            .justify_start()
-            .h(px(36.))
-            .when(selected, |b| b.bg(rgb(t.selected)))
-            .child(
-                bar()
-                    .id("model-id")
-                    .flex_1()
-                    .h_full()
-                    .pr_3()
-                    .justify_end()
-                    .when(qualified, |b| b.tooltip(ui::hint(t, m.id.clone())))
-                    .when(selected, |b| {
-                        b.child(Icon::Check.draw(16.).text_color(rgb(t.ink)))
-                    }),
-            )
+            .child(t.menu_check(selected))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.active != Some(id) {
                     return;
@@ -298,7 +283,7 @@ impl Desktop {
             query,
         } = picker;
         let t = self.theme;
-        let mut rows = column().gap_1();
+        let mut rows = column().when(settings_page, |rows| rows.gap_1());
         if groups.is_empty() {
             return rows.child(
                 t.muted(self.t(if query.is_empty() {
@@ -323,20 +308,22 @@ impl Desktop {
         };
         for (index, (name, choices)) in groups.into_iter().enumerate() {
             let provider = name.to_owned();
-            let logo = Icon::provider(name);
             if searching {
                 rows = rows.child(
                     bar()
                         .id(("model-provider", index))
                         .px_2()
                         .h(px(30.))
-                        .child(logo.draw(17.).text_color(rgb(t.muted)))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .font_weight(FontWeight::MEDIUM)
                         .child(div().min_w_0().truncate().child(t.marquee(provider)))
                         .child(t.muted(choices.len().to_string())),
                 );
                 rows = rows.children(choices.into_iter().map(|m| self.model_row(m, active, cx)));
                 continue;
             }
+            let logo = Icon::provider(name);
             let current = choices.iter().find(|m| m.id == active);
             let expanded = expanded_provider == Some(name);
             rows = rows.child(
@@ -353,7 +340,7 @@ impl Desktop {
                             t.muted_marquee(ModelId::from(m.id.as_str()).wire_id().to_owned())
                                 .truncate(),
                         )
-                        .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
+                        .child(t.menu_check(true))
                     })
                     .child(t.muted(choices.len().to_string()))
                     .child(menu_arrow(t.muted, 14., expanded))

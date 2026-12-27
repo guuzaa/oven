@@ -151,11 +151,7 @@ impl Desktop {
             .h(px(30.))
             .px_2()
             .gap_1()
-            .child(
-                Icon::Check
-                    .draw(13.)
-                    .when(!selected, |icon| icon.invisible()),
-            )
+            .child(t.menu_check(selected))
             .on_click(cx.listener(move |s, _, _, cx| {
                 let form = if let Some(guide) = &mut s.guide {
                     if guide.form.configuring {

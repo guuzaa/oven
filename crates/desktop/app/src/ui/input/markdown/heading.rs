@@ -75,36 +75,25 @@ impl Field {
             return container;
         };
         let target = field.clone();
-        let mut menu = ui::column()
-            .w(px(164.))
-            .p_1()
-            .bg(rgb(t.page))
-            .rounded(px(ui::RADIUS))
-            .shadow_md()
-            .border_1()
-            .border_color(rgb(t.line))
-            .occlude()
-            .on_mouse_down_out(move |_, _, cx| {
-                target.update(cx, |f, cx| {
-                    f.heading_menu = None;
-                    cx.notify();
-                })
-            });
+        let mut menu =
+            t.menu_surface(ui::column())
+                .w(px(164.))
+                .on_mouse_down_out(move |_, _, cx| {
+                    target.update(cx, |f, cx| {
+                        f.heading_menu = None;
+                        cx.notify();
+                    })
+                });
         for (i, (format, key, glyph)) in CHOICES.into_iter().enumerate() {
             let field = field.clone();
             let label = lang.get(key);
             menu = menu.child(
-                t.control(("heading-choice", i))
+                t.menu_item(("heading-choice", i), selected == Some(i), i == cursor)
                     .debug_selector(move || match format {
                         Format::Heading(level) => format!("format-heading-{}", level as u8),
                         _ => "format-paragraph".into(),
                     })
                     .aria_label(label)
-                    .aria_selected(selected == Some(i))
-                    .justify_start()
-                    .px_2()
-                    .gap_2()
-                    .when(i == cursor, |d| d.bg(rgb(t.selected)))
                     .child(
                         div()
                             .w(px(26.))
@@ -112,7 +101,7 @@ impl Field {
                             .child(glyph),
                     )
                     .child(div().flex_1().child(label))
-                    .when(selected == Some(i), |d| d.child(Icon::Check.draw(14.)))
+                    .child(t.menu_check(selected == Some(i)))
                     .on_click(move |_, w, cx| {
                         field.update(cx, |f, cx| {
                             f.heading_menu = None;

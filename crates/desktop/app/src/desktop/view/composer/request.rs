@@ -32,34 +32,22 @@ impl Desktop {
 
             let selected = c.prompt.selected == Some(j);
             choices = choices.child(
-                t.choice_row(
-                    bar()
-                        .id(("option", j))
-                        .w_full()
-                        .min_w_0()
-                        .role(Role::Button)
-                        .cursor_pointer()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .text_size(px(13.))
-                        .hover(move |s| s.bg(rgb(t.hover))),
-                    selected,
-                )
-                .child(div().w(px(16.)).flex_shrink_0().when(selected, |d| {
-                    d.child(Icon::Check.draw(15.).text_color(rgb(t.ink)))
-                }))
-                .child(div().flex_1().min_w_0().child(label.render(self.lang)))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    if s.active != Some(session) && s.side_id() != Some(session) {
-                        return;
-                    }
-                    let c = s.sessions.get_mut(&session).unwrap();
-                    if c.pending().is_some_and(|p| p.id == id) {
-                        s.session_action(session, cx, |c, _| c.respond(answer.clone()));
-                        cx.notify()
-                    }
-                })),
+                t.menu_item(("option", j), selected, false)
+                    .w_full()
+                    .h_auto()
+                    .py_1()
+                    .child(div().flex_1().min_w_0().child(label.render(self.lang)))
+                    .child(t.menu_check(selected))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active != Some(session) && s.side_id() != Some(session) {
+                            return;
+                        }
+                        let c = s.sessions.get_mut(&session).unwrap();
+                        if c.pending().is_some_and(|p| p.id == id) {
+                            s.session_action(session, cx, |c, _| c.respond(answer.clone()));
+                            cx.notify()
+                        }
+                    })),
             );
         }
         column()
@@ -67,7 +55,7 @@ impl Desktop {
             .when(!p.free, |card| {
                 card.track_focus(&c.prompt.answer.read(cx).focus)
             })
-            .rounded(px(13.))
+            .rounded(px(ui::PANEL_RADIUS))
             .border_1()
             .border_color(rgb(t.line))
             .p_2()

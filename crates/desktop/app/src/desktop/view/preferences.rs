@@ -164,24 +164,18 @@ impl Desktop {
         Some(
             ui::overlay()
                 .child(
-                    ui::backdrop(0x00000033)
-                        .bg(rgb(t.page).opacity(0.46))
+                    ui::modal_backdrop()
                         .id("settings-backdrop")
-                        .occlude()
                         .on_click(cx.listener(|s, _, _, cx| s.dismiss_settings_dialog(cx))),
                 )
                 .child(
                     t.modal_surface()
                         .id("settings-dialog")
                         .debug_selector(|| "settings-dialog".into())
-                        .occlude()
                         .w(gpui::Length::Auto)
                         .min_w(px(400.).min((w.viewport_size().width - px(48.)).max(px(0.))))
                         .max_w(px(640.))
                         .max_h(w.viewport_size().height * 0.85)
-                        .rounded(px(16.))
-                        .border_1()
-                        .border_color(rgb(t.line))
                         .overflow_hidden()
                         .child(header)
                         .child(content.flex_auto()),
@@ -509,7 +503,7 @@ impl Desktop {
             .border_1()
             .border_color(gpui::transparent_black())
             .when(self.general_focus(control), |b| {
-                b.border_color(rgb(self.theme.ink))
+                b.border_color(rgb(self.theme.focus))
             });
         if !control.enabled(cx.global::<General>()) {
             return button.opacity(0.4).cursor_default();
@@ -517,41 +511,9 @@ impl Desktop {
         button.on_click(cx.listener(move |s, _, _, cx| s.activate_general(control, cx)))
     }
 
-    fn segmented(&self) -> Div {
-        bar()
-            .p(px(3.))
-            .gap_0()
-            .rounded(px(ui::PANEL_RADIUS))
-            .bg(rgb(self.theme.faint))
-    }
-
-    fn segment(
-        &self,
-        id: impl Into<ElementId>,
-        label: &'static str,
-        selected: bool,
-    ) -> Stateful<Div> {
-        let t = self.theme;
-        t.base_control(
-            id,
-            if selected {
-                t.selected_segment()
-            } else {
-                t.hover
-            },
-        )
-        .aria_label(label)
-        .aria_selected(selected)
-        .h(px(28.))
-        .px(px(10.))
-        .text_size(px(14.))
-        .text_color(rgb(if selected { t.ink } else { t.muted }))
-        .when(selected, |b| b.bg(rgb(t.selected_segment())).shadow_sm())
-        .child(label)
-    }
-
     fn appearance_control(&self, g: &General, cx: &Context<Self>) -> Div {
-        self.segmented()
+        self.theme
+            .segmented()
             .debug_selector(|| "appearance-control".into())
             .children(
                 [
@@ -561,6 +523,7 @@ impl Desktop {
                 ]
                 .map(|(appearance, key)| {
                     let button = self
+                        .theme
                         .segment(
                             ("appearance", appearance as usize),
                             self.t(key),
@@ -606,8 +569,7 @@ impl Desktop {
             .gap_1()
             .justify_between()
             .bg(rgb(t.page))
-            .rounded(px(10.))
-            .shadow_xs()
+            .rounded(px(ui::RADIUS))
             .text_size(px(14.))
             .aria_expanded(open)
             .when(menu == Dropdown::Preset, |b| b.child(swatches(selected)))
@@ -615,7 +577,7 @@ impl Desktop {
             .border_color(rgb(t.line))
             .when(
                 open || self.general_focus(GeneralControl::Menu(menu)),
-                |b| b.border_color(rgb(t.ink)),
+                |b| b.border_color(rgb(t.focus)),
             )
             .child(menu_arrow(t.muted, 14., open))
             .on_mouse_down(
@@ -628,15 +590,9 @@ impl Desktop {
             );
         let mut field = column().w(width).flex_shrink_0().child(trigger);
         if open {
-            let list = column()
+            let list = t
+                .menu_surface(column())
                 .w(width)
-                .p_1()
-                .bg(rgb(t.page))
-                .rounded(px(ui::RADIUS))
-                .shadow_lg()
-                .border_1()
-                .border_color(rgb(t.line))
-                .occlude()
                 .on_mouse_down_out(cx.listener(|s, _, _, cx| s.close_dropdown(cx)));
             let font = menu == Dropdown::Font;
             let mut popup = list.id(("settings-list", menu as usize));
@@ -675,17 +631,24 @@ impl Desktop {
                     &p.fonts[index - N]
                 };
                 choices = choices.child(
-                    t.button(("settings-choice", i), label.clone(), false)
-                        .flex_shrink_0()
-                        .debug_selector(move || format!("settings-choice-{i}"))
-                        .px_2()
-                        .gap_1()
-                        .justify_between()
-                        .aria_selected(index == selected)
-                        .when(menu == Dropdown::Preset, |b| b.child(swatches(i)))
-                        .when(index == selected, |b| b.child(Icon::Check.draw(14.)))
-                        .when(p.cursor == Some(i), |b| b.bg(rgb(t.selected)))
-                        .on_click(cx.listener(move |s, _, _, cx| s.choose_option(i, cx))),
+                    t.menu_item(
+                        ("settings-choice", i),
+                        index == selected,
+                        p.cursor == Some(i) && (index != selected || w.last_input_was_keyboard()),
+                    )
+                    .debug_selector(move || format!("settings-choice-{i}"))
+                    .aria_label(label.clone())
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(t.marquee(label.clone())),
+                    )
+                    .when(menu == Dropdown::Preset, |b| b.child(swatches(index)))
+                    .child(t.menu_check(index == selected))
+                    .on_click(cx.listener(move |s, _, _, cx| s.choose_option(i, cx))),
                 );
             }
             field = field.child(
@@ -853,7 +816,7 @@ impl Desktop {
 
     fn font_size_control(&self, g: &General, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut size = self.segmented().debug_selector(|| "size-control".into());
+        let mut size = t.segmented().debug_selector(|| "size-control".into());
         for delta in [-1i8, 1] {
             let (label, key) = if delta < 0 {
                 ("−", Key::DecreaseFont)

@@ -17,8 +17,7 @@ impl Desktop {
         let button = bar()
             .id("model")
             .h(px(ACTION_SIZE))
-            .rounded_l_full()
-            .when(effort.is_none(), |b| b.rounded_r_full())
+            .rounded_full()
             .text_size(px(ui::LABEL))
             .debug_selector(|| "model".into())
             .aria_label(full.clone())
@@ -80,7 +79,7 @@ impl Desktop {
             .px_2()
             .h(px(38.))
             .border_b_1()
-            .border_color(rgb(t.focus))
+            .border_color(rgb(t.line))
             .child(Icon::Search.draw(16.).text_color(rgb(t.muted)))
             .child(div().flex_1().min_w_0().child(c.model.clone()))
             .when(custom, |b| {
@@ -94,10 +93,9 @@ impl Desktop {
                     },
                 ))
             });
-        let list = column()
-            .flex_1()
-            .h_full()
-            .p_2()
+        t.menu_surface(column())
+            .debug_selector(|| "model-menu".into())
+            .h(self.picker_height(w))
             .gap_1()
             .child(search)
             .child(rows)
@@ -105,19 +103,9 @@ impl Desktop {
                 bar().border_t_1().border_color(rgb(t.line)).pt_1().child(
                     self.panel_button("model-add", self.t(Key::Configure), Panel::Providers, cx)
                         .flex_row_reverse()
-                        .child(Icon::Plus.draw(15.)),
+                        .px_2()
+                        .child(Icon::Plus.draw(16.)),
                 ),
-            );
-        bar()
-            .debug_selector(|| "model-menu".into())
-            .gap_0()
-            .h(self.picker_height(w))
-            .rounded(px(ui::PANEL_RADIUS))
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .shadow_sm()
-            .occlude()
-            .child(list)
+            )
     }
 }

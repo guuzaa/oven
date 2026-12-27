@@ -46,19 +46,17 @@ impl Desktop {
         let field = |key, index: usize| {
             ui::labeled_field(t.muted(self.t(key)), t.field(&ext.fields[index], w, cx))
         };
-        let mut transport = bar().gap_1().p_1().rounded(px(ui::RADIUS)).bg(rgb(t.faint));
+        let mut transport = t.segmented();
         for (remote, label, icon) in [
             (false, Key::McpLocal, Icon::Monitor),
             (true, Key::McpRemote, Icon::Language),
         ] {
             let selected = remote == form.remote;
             transport = transport.child(
-                t.control(("mcp-type", remote as usize))
+                t.segment_control(("mcp-type", remote as usize), selected)
                     .debug_selector(move || if remote { "mcp-remote" } else { "mcp-local" }.into())
                     .flex_1()
                     .aria_label(self.t(label))
-                    .aria_selected(selected)
-                    .when(selected, |b| b.bg(rgb(t.page)).shadow_sm())
                     .child(icon.draw(16.))
                     .child(self.t(label))
                     .on_click(cx.listener(move |s, _, _, cx| {

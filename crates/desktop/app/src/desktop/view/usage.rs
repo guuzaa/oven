@@ -98,23 +98,13 @@ impl Desktop {
                     .w(px(32.))
                     .on_click(cx.listener(|s, _, _, cx| s.close_usage(cx))),
             );
-        let ranges = bar()
-            .gap_1()
-            .p_1()
-            .rounded(px(ui::RADIUS))
-            .bg(rgb(t.surface))
+        let ranges = t
+            .segmented()
             .children(PERIODS.into_iter().enumerate().map(|(i, key)| {
                 let active = i == panel.period;
-                t.button(("usage-period", i), self.t(key), false)
+                t.segment(("usage-period", i), self.t(key), active)
                     .debug_selector(move || format!("usage-period-{i}"))
                     .flex_1()
-                    .aria_selected(active)
-                    .text_color(rgb(if active { t.ink } else { t.muted }))
-                    .when(active, |b| {
-                        b.bg(rgb(t.page))
-                            .shadow_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                    })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if let Some(panel) = &mut s.usage {
                             panel.period = i;
@@ -150,21 +140,16 @@ impl Desktop {
         ui::overlay()
             .p_2()
             .child(
-                ui::backdrop(0x00000066)
+                ui::modal_backdrop()
                     .id("usage-backdrop")
-                    .occlude()
                     .on_click(cx.listener(|s, _, _, cx| s.close_usage(cx))),
             )
             .child(
                 t.modal_surface()
                     .id("usage-dialog")
                     .debug_selector(|| "usage-dialog".into())
-                    .occlude()
                     .max_w(px(800.))
                     .max_h(relative(1.))
-                    .rounded(px(ui::PANEL_RADIUS))
-                    .border_1()
-                    .border_color(rgb(t.line))
                     .overflow_hidden()
                     .child(header)
                     .child(column().px_4().py_3().gap_3().child(ranges).child(body)),

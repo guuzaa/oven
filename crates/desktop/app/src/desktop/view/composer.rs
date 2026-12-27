@@ -14,6 +14,7 @@ const USAGE_HEIGHT: f32 = 21.;
 const FOOTER_FADE_HEIGHT: f32 = 96.;
 const TOOLBAR_HEIGHT: f32 = 45.;
 const ACTION_SIZE: f32 = 32.;
+const PICKER_WIDTH: f32 = 400.;
 const MODEL_CONTROLS: &str = "model-controls";
 
 pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
@@ -42,71 +43,25 @@ impl Desktop {
     pub(super) fn modes(&self, w: &Window, c: &Session, cx: &Context<Self>) -> ui::ScrollArea {
         let t = self.theme;
         let session = self.active;
-        let mut rows = column()
-            .gap_1()
-            .p_2()
-            .bg(rgb(t.page))
-            .rounded(px(ui::PANEL_RADIUS))
-            .border_1()
-            .border_color(rgb(t.line));
+        let mut rows = t.menu_surface(column());
         for (i, mode) in c.frame.modes.iter().copied().enumerate() {
             let (name, icon, help) = mode_info(mode);
             let current = c.frame.levels.mode == mode;
-            let selected = c.mode_cursor == Some(i);
+            let focused = c.mode_cursor == Some(i) && (!current || w.last_input_was_keyboard());
             rows = rows.child(
-                bar()
-                    .id(("mode", i))
-                    .role(Role::Button)
+                t.menu_item(("mode", i), current, focused)
                     .aria_label(name.clone())
                     .aria_description(self.t(help))
-                    .aria_selected(current)
-                    .rounded(px(ui::RADIUS))
-                    .px_3()
-                    .py_2()
-                    .gap_3()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .when(current, |b| b.bg(rgb(t.selected)))
-                    .when(selected, |b| b.border_color(rgb(t.accent)))
-                    .when(!current, |b| b.hover(move |b| b.bg(rgb(t.hover))))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(34.))
-                            .rounded(px(ui::RADIUS))
-                            .bg(rgb(if current { t.primary } else { t.surface }))
-                            .child(icon.draw(19.).text_color(rgb(if current {
-                                t.page
-                            } else {
-                                t.muted
-                            }))),
-                    )
+                    .h_auto()
+                    .py_1()
+                    .child(icon.draw(16.).text_color(rgb(t.muted)))
                     .child(
                         column()
                             .flex_1()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(t.marquee(name)),
-                            )
-                            .child(
-                                t.muted(self.t(help))
-                                    .text_size(px(ui::LABEL))
-                                    .line_height(px(18.)),
-                            ),
+                            .child(div().truncate().child(t.marquee(name)))
+                            .child(t.muted(self.t(help)).line_height(px(17.))),
                     )
-                    .child(
-                        div()
-                            .w(px(16.))
-                            .text_color(rgb(t.accent))
-                            .when(current, |b| {
-                                b.child(Icon::Check.draw(16.).text_color(rgb(t.accent)))
-                            }),
-                    )
+                    .child(t.menu_check(current))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.active != session {
                             return;
@@ -118,12 +73,11 @@ impl Desktop {
                     })),
             );
         }
-        rows.id("mode-list")
+        rows.debug_selector(|| "mode-menu".into())
+            .id("mode-list")
             .w_full()
             .max_h(self.picker_height(w))
             .scrollable_with(&c.mode_scroll)
-            .shadow_sm()
-            .occlude()
     }
 
     fn plugin_review(
@@ -517,7 +471,9 @@ impl Desktop {
                             .text_size(px(ui::LABEL))
                             .debug_selector(|| "mode".into())
                             .aria_label(mode.clone())
-                            .tooltip(ui::hint(t, format!("{mode} · {}", self.t(help))))
+                            .when(!open, |b| {
+                                b.tooltip(ui::hint(t, format!("{mode} · {}", self.t(help))))
+                            })
                             .aria_expanded(open)
                             .max_w(px(124.))
                             .px_3()
@@ -848,7 +804,6 @@ impl Desktop {
         let t = self.theme;
         let session = self.active.unwrap();
         let popup = div()
-            .text_color(rgb(t.ink))
             .absolute()
             .bottom(Self::popup_bottom(c))
             .left_0()
@@ -861,25 +816,28 @@ impl Desktop {
                     cx.notify();
                 }
             }));
-        if let Some(cursor) = c.effort_cursor {
-            popup
-                .left(self.effort_menu_left())
-                .right_auto()
-                .child(ui::reveal(
-                    self.effort_menu(w, c, cursor, cx),
-                    "effort-enter",
-                ))
-        } else if c.model_menu {
-            popup
-                .left_auto()
-                .w_full()
-                .max_w(px(400.))
-                .child(ui::reveal(self.model_menu(w, c, cx), "model-enter"))
+        let (popup, animation) = if let Some(cursor) = c.effort_cursor {
+            (
+                popup
+                    .left(self.effort_menu_left())
+                    .right_auto()
+                    .child(self.effort_menu(w, c, cursor, cx)),
+                "effort-enter",
+            )
         } else {
-            let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
-            popup
-                .child(menu)
-                .child(ui::fade_overlay("mode-enter", t.page, ui::PANEL_RADIUS))
-        }
+            let popup = popup.w_full().max_w(px(PICKER_WIDTH));
+            if c.model_menu {
+                (
+                    popup.left_auto().child(self.model_menu(w, c, cx)),
+                    "model-enter",
+                )
+            } else {
+                let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
+                (popup.right_auto().child(menu), "mode-enter")
+            }
+        };
+        popup.when(!cx.reduce_motion(), |popup| {
+            popup.child(ui::fade_overlay(animation, t.page, ui::PANEL_RADIUS))
+        })
     }
 }

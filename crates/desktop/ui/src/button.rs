@@ -58,6 +58,36 @@ impl Theme {
             })
             .child(div().min_w_0().truncate().child(self.marquee(label)))
     }
+
+    pub fn segmented(self) -> Div {
+        bar()
+            .p(px(3.))
+            .gap_0()
+            .rounded(px(PANEL_RADIUS))
+            .bg(rgb(self.faint))
+    }
+
+    pub fn segment_control(self, id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+        let active = self.selected_segment();
+        self.base_control(id, if selected { active } else { self.hover })
+            .aria_selected(selected)
+            .h(px(CONTROL - 6.))
+            .text_color(rgb(if selected { self.ink } else { self.muted }))
+            .when(selected, |b| b.bg(rgb(active)).shadow_sm())
+    }
+
+    pub fn segment(
+        self,
+        id: impl Into<ElementId>,
+        label: &'static str,
+        selected: bool,
+    ) -> Stateful<Div> {
+        self.segment_control(id, selected)
+            .aria_label(label)
+            .px(px(10.))
+            .child(div().min_w_0().truncate().child(self.marquee(label)))
+    }
+
     pub fn nav(
         self,
         id: impl Into<ElementId>,

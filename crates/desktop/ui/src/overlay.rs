@@ -10,6 +10,10 @@ pub fn overlay() -> Div {
         .p_6()
 }
 
+pub fn modal_backdrop() -> Div {
+    backdrop(0x00000055).occlude()
+}
+
 pub fn backdrop(color: u32) -> Div {
     div()
         .absolute()
@@ -23,7 +27,27 @@ pub fn backdrop(color: u32) -> Div {
 
 impl Theme {
     pub fn modal_surface(self) -> Div {
-        column().w_full().bg(rgb(self.page)).shadow_lg()
+        column()
+            .w_full()
+            .bg(rgb(self.page))
+            .rounded(px(PANEL_RADIUS))
+            .border_1()
+            .border_color(rgb(self.line))
+            .shadow_lg()
+            .occlude()
+    }
+
+    pub fn menu_surface(self, content: Div) -> Div {
+        content
+            .p_1()
+            .rounded(px(PANEL_RADIUS))
+            .bg(rgb(self.page))
+            .border_1()
+            .border_color(rgb(self.line))
+            .shadow_md()
+            .text_color(rgb(self.ink))
+            .text_size(px(LABEL))
+            .occlude()
     }
 }
 
@@ -33,19 +57,11 @@ pub fn popup(position: Point<Pixels>, content: Div, t: Theme) -> AnyElement {
             .position_mode(AnchoredPositionMode::Window)
             .position(position)
             .snap_to_window_with_margin(px(RADIUS))
-            .child(
-                content
-                    .w(px(232.))
-                    .p_1()
-                    .rounded(px(RADIUS))
-                    .bg(rgb(t.page))
-                    .text_color(rgb(t.ink))
-                    .border_1()
-                    .border_color(rgb(t.line))
-                    .shadow_lg()
-                    .occlude()
-                    .with_animation("popup-enter", entrance(), |el, t| el.opacity(0.6 + 0.4 * t)),
-            ),
+            .child(t.menu_surface(content).w(px(232.)).with_animation(
+                "popup-enter",
+                entrance(),
+                |el, t| el.opacity(0.6 + 0.4 * t),
+            )),
     )
     .with_priority(3)
     .into_any_element()

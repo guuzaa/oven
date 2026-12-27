@@ -132,25 +132,17 @@ impl Desktop {
         let Some(cursor) = guide.language_cursor else {
             return field;
         };
-        let mut options = column()
-            .w(px(168.))
-            .p_1()
-            .bg(rgb(t.page))
-            .rounded(px(ui::RADIUS))
-            .shadow_lg()
-            .border_1()
-            .border_color(rgb(t.line))
-            .occlude();
+        let mut options = t.menu_surface(column()).w(px(168.));
         for (i, lang) in Locale::ALL.into_iter().enumerate() {
             options = options.child(
-                t.button(("guide-locale", i), lang.name(), false)
-                    .debug_selector(move || format!("guide-locale-{}", lang.code()))
-                    .px_2()
-                    .justify_between()
-                    .aria_selected(lang == self.lang)
-                    .when(lang == self.lang, |b| b.child(Icon::Check.draw(14.)))
-                    .when(i == cursor, |b| b.bg(rgb(t.selected)))
-                    .on_click(cx.listener(move |s, _, _, cx| s.guide_language(lang, cx))),
+                t.menu_option(
+                    ("guide-locale", i),
+                    lang.name(),
+                    lang == self.lang,
+                    i == cursor,
+                )
+                .debug_selector(move || format!("guide-locale-{}", lang.code()))
+                .on_click(cx.listener(move |s, _, _, cx| s.guide_language(lang, cx))),
             );
         }
         field

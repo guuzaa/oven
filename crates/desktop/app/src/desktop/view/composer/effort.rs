@@ -100,7 +100,7 @@ impl Desktop {
             .aria_label(format!("{} · {label}", self.t(Key::Effort)))
             .aria_expanded(open)
             .h(px(ACTION_SIZE))
-            .rounded_r_full()
+            .rounded_full()
             .text_size(px(ui::LABEL))
             .text_color(rgb(t.muted))
             .pl_2()
@@ -171,35 +171,22 @@ impl Desktop {
         let current = c.effective_effort(&support);
         let rows = c.effort_options(&support).enumerate().map(|(i, level)| {
             let checked = level == current;
-            self.action(
-                ("effort-option", i),
-                label(level, self.lang),
-                false,
-                cx,
-                move |session, _| session.select_effort(i),
-            )
-            .debug_selector(move || format!("effort-{level}"))
-            .justify_start()
-            .aria_selected(checked)
-            .when(i == cursor, |row| t.focused_row(row))
-            .when(checked, |row| {
-                row.child(div().flex_1()).child(Icon::Check.draw(15.))
-            })
+            let row = t
+                .menu_option(
+                    ("effort-option", i),
+                    label(level, self.lang),
+                    checked,
+                    i == cursor && (!checked || w.last_input_was_keyboard()),
+                )
+                .debug_selector(move || format!("effort-{level}"));
+            self.bind_action(row, cx, move |session, _| session.select_effort(i))
         });
-        column()
+        t.menu_surface(column())
             .id("effort-list")
             .debug_selector(|| "effort-menu".into())
             .scrollable_with(&c.model_scroll)
             .max_h(self.picker_height(w))
             .w(px(MENU_WIDTH))
-            .p_2()
-            .gap_1()
-            .occlude()
-            .rounded(px(ui::PANEL_RADIUS))
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .shadow_sm()
             .children(rows)
     }
 }

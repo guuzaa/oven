@@ -401,15 +401,7 @@ impl Field {
             point(start.x.max(bounds.left()), start.y.max(bounds.top())),
             point(start.x.max(bounds.left()), bounds.bottom().max(start.y)),
         );
-        let bar = self
-            .format_bar(&cx.entity(), t, *cx.global::<Locale>(), cx)
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .p_1()
-            .rounded_lg()
-            .shadow_md()
-            .occlude();
+        let bar = t.menu_surface(self.format_bar(&cx.entity(), t, *cx.global::<Locale>(), cx));
         Some(
             deferred(
                 anchored()

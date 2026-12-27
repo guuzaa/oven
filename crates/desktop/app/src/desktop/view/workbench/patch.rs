@@ -3,52 +3,46 @@ impl Desktop {
     pub(in crate::desktop::view) fn diff_layout(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active.unwrap();
-        bar()
-            .gap_0()
-            .p(px(2.))
-            .rounded_md()
-            .bg(rgb(t.faint))
-            .children(
-                [
-                    ("diff-inline", Key::DiffInline, false),
-                    ("diff-split", Key::DiffSplit, true),
-                ]
-                .into_iter()
-                .map(|(id, key, split)| {
-                    let active = c.files.split == split;
-                    let color = rgb(if active { t.ink } else { t.muted });
-                    let icon = div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(16.))
-                        .h(px(13.))
-                        .border_1()
-                        .border_color(color)
-                        .rounded(px(2.))
-                        .child(div().bg(color).when_else(
-                            split,
-                            |d| d.w(px(1.)).h_full(),
-                            |d| d.h(px(1.)).w_full(),
-                        ));
-                    t.icon_button(id, self.t(key), icon)
-                        .debug_selector(move || id.into())
-                        .aria_selected(active)
-                        .w(px(30.))
-                        .h(px(25.))
-                        .rounded(px(4.))
-                        .when(active, |b| b.bg(rgb(t.selected)))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.active != Some(session) {
-                                return;
-                            }
-                            if let Some(c) = s.active_session_mut() {
-                                c.set_diff_split(split);
-                            }
-                            cx.notify();
-                        }))
-                }),
-            )
+        t.segmented().children(
+            [
+                ("diff-inline", Key::DiffInline, false),
+                ("diff-split", Key::DiffSplit, true),
+            ]
+            .into_iter()
+            .map(|(id, key, split)| {
+                let active = c.files.split == split;
+                let color = rgb(if active { t.ink } else { t.muted });
+                let icon = div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(16.))
+                    .h(px(13.))
+                    .border_1()
+                    .border_color(color)
+                    .rounded(px(2.))
+                    .child(div().bg(color).when_else(
+                        split,
+                        |d| d.w(px(1.)).h_full(),
+                        |d| d.h(px(1.)).w_full(),
+                    ));
+                t.segment_control(id, active)
+                    .aria_label(self.t(key))
+                    .tooltip(ui::hint(t, self.t(key)))
+                    .child(icon)
+                    .debug_selector(move || id.into())
+                    .w(px(30.))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active != Some(session) {
+                            return;
+                        }
+                        if let Some(c) = s.active_session_mut() {
+                            c.set_diff_split(split);
+                        }
+                        cx.notify();
+                    }))
+            }),
+        )
     }
 
     pub(in crate::desktop::view) fn patch_button(

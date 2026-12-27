@@ -60,6 +60,72 @@ fn header_and_sidebar_agree_on_the_pinned_session(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn composer_pickers_share_surface_and_selection(cx: &mut TestAppContext) {
+    use crate::ui::{PANEL_RADIUS, RADIUS};
+    use gpui::{Background, rgb};
+
+    let mut ui = Ui::new(cx);
+    ui.session(|c, _, _| {
+        let levels = &mut c.frame.levels;
+        levels.models.push(oven_app::ModelChoice {
+            id: levels.model.clone(),
+            provider: "openai".into(),
+            supports_vision: Some(true),
+            effort_support: Default::default(),
+        });
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.advance_frame(16);
+            let composer = ui.cx.debug_bounds("composer").unwrap();
+            let widths = [("mode", "mode-menu"), ("model", "model-menu")].map(|(button, menu)| {
+                let button = ui.cx.debug_bounds(button).unwrap();
+                ui.cx.simulate_click(button.center(), Default::default());
+                ui.advance_frame(160);
+                let bounds = ui.cx.debug_bounds(menu).unwrap();
+                assert!(bounds.top() >= px(0.) && bounds.bottom() <= composer.top());
+                assert!(bounds.left() >= composer.left() && bounds.right() <= composer.right());
+                ui.step(|desktop, w, _| {
+                    let t = desktop.theme;
+                    let scale = w.scale_factor();
+                    let area = bounds.scale(scale);
+                    let quads = w.painted_quads();
+                    assert!(quads.iter().any(|q| q.bounds == area
+                        && q.background == Background::from(rgb(t.page))
+                        && q.corner_radii.top_left == px(PANEL_RADIUS).scale(scale)));
+                    assert!(quads.iter().any(|q| q.bounds.is_contained_within(&area)
+                        && q.background == Background::from(rgb(t.selected))
+                        && q.corner_radii.top_left == px(RADIUS).scale(scale)));
+                    assert!(!quads.iter().any(|q| q.bounds.is_contained_within(&area)
+                        && q.border_color == rgb(t.focus).into()));
+                });
+                ui.cx.simulate_keystrokes("down");
+                ui.step(|desktop, w, _| {
+                    let area = bounds.scale(w.scale_factor());
+                    assert!(
+                        w.painted_quads()
+                            .iter()
+                            .any(|q| q.bounds.is_contained_within(&area)
+                                && q.border_color == rgb(desktop.theme.focus).into())
+                    );
+                });
+                ui.cx.simulate_keystrokes("escape");
+                bounds.size.width
+            });
+            assert_eq!(widths[0], widths[1]);
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut TestAppContext) {
     use oven_llm::{EffortSupport, ReasoningEffort};
     let mut ui = Ui::new(cx);

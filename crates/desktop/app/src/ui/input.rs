@@ -666,9 +666,11 @@ impl Field {
         }));
         for (i, &key) in self.menu_actions().iter().enumerate() {
             let id = ("clipboard", i);
+            let label = cx.global::<Locale>().get(key);
             menu = menu.child(
-                t.button(id, cx.global::<Locale>().get(key), false)
-                    .justify_start()
+                t.menu_item(id, false, false)
+                    .aria_label(label)
+                    .child(label)
                     .on_click(cx.listener(move |s, _, w, cx| s.clipboard(key, w, cx))),
             );
         }

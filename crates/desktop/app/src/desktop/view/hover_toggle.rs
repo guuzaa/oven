@@ -173,7 +173,7 @@ impl RenderOnce for HoverMenu {
         let slot = div()
             .size(px(ui::LABEL))
             .flex_shrink_0()
-            .when_some(self.hover_group, |slot, group| {
+            .when_some(self.hover_group.filter(|_| !self.open), |slot, group| {
                 slot.invisible().group_hover(group, |s| s.visible())
             });
         let slot = slot.with_spring("menu-hover", transition(highlighted), move |slot, phase| {

@@ -1,6 +1,6 @@
 use super::{
     Context, Desktop, Div, FontWeight, Icon, Key, Panel, Session, Window, column, div, px,
-    relative, rgb, ui,
+    relative, ui,
 };
 use crate::ui::Scrollable;
 use crate::ui::input::Field;
@@ -70,11 +70,13 @@ impl Desktop {
             .left_0()
             .right_0()
             .mb_2();
-        Some(if cx.reduce_motion() {
-            popup.child(menu)
-        } else {
-            popup.child(ui::reveal(menu, "suggestions-enter"))
-        })
+        Some(popup.child(menu).when(!cx.reduce_motion(), |popup| {
+            popup.child(ui::fade_overlay(
+                "suggestions-enter",
+                self.theme.page,
+                ui::PANEL_RADIUS,
+            ))
+        }))
     }
 
     pub(in crate::desktop::view) fn suggestion_menu(
@@ -104,16 +106,8 @@ impl Desktop {
             )
         };
         Some(
-            column()
+            t.menu_surface(column())
                 .debug_selector(move || id.into())
-                .occlude()
-                .text_color(rgb(t.ink))
-                .p_1()
-                .bg(rgb(t.page))
-                .border_1()
-                .border_color(rgb(t.line))
-                .rounded(px(ui::RADIUS))
-                .shadow_sm()
                 .child(rows.id(id).scrollable_with(&c.composer.suggestion_scroll))
                 .when_some(keys, |menu, keys| {
                     menu.child(t.muted(self.t(keys)).flex_shrink_0().px_2().py_1())

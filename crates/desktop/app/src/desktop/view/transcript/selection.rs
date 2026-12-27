@@ -1156,15 +1156,8 @@ impl Desktop {
             }
         }
         let t = self.theme;
-        let mut row = crate::ui::bar()
-            .gap_1()
-            .p_1()
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .rounded_lg()
-            .shadow_md()
-            .occlude()
+        let mut row = t
+            .menu_surface(crate::ui::bar().gap_1())
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (name, key, icon) in [
             ("side-chat", Key::SideChat, Icon::Chat),

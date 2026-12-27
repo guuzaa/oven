@@ -21,13 +21,13 @@ impl Desktop {
             return div();
         };
         let client = e.map.client;
-        let mut header = self.segmented();
+        let mut header = t.segmented();
         for (target, text) in [
             (Client::Desktop, self.t(Key::ShortcutDesktop)),
             (Client::Tui, "TUI"),
         ] {
             header = header.child(
-                self.segment(target.table(), text, client == target)
+                t.segment(target.table(), text, client == target)
                     .debug_selector(move || format!("shortcuts-{}", target.table()))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if client != target {

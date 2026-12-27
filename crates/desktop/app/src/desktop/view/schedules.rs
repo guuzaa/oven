@@ -72,9 +72,8 @@ impl Desktop {
         };
         ui::overlay()
             .child(
-                ui::backdrop(0x00000066)
+                ui::modal_backdrop()
                     .id("schedules-backdrop")
-                    .occlude()
                     .on_click(cx.listener(|s, _, _, cx| {
                         if s.schedules.as_ref().is_some_and(|p| p.form.is_none()) {
                             s.back_schedule(cx)
@@ -85,13 +84,9 @@ impl Desktop {
                 t.modal_surface()
                     .id("schedules-dialog")
                     .debug_selector(|| "schedules-dialog".into())
-                    .occlude()
                     .max_w(px(680.))
                     .max_h(relative(1.))
                     .overflow_hidden()
-                    .rounded(px(ui::PANEL_RADIUS))
-                    .border_1()
-                    .border_color(rgb(t.line))
                     .child(header)
                     .child(
                         div()
@@ -134,36 +129,29 @@ impl Desktop {
 
     fn schedule_form(&self, form: &Form, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let frequencies = bar()
-            .p_1()
-            .gap_1()
-            .rounded(px(ui::RADIUS))
-            .bg(rgb(t.surface))
-            .children(
-                [Frequency::Daily, Frequency::Minutes, Frequency::Once]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, freq)| {
-                        let active = form.frequency == freq;
-                        t.button(("schedule-frequency", i), self.t(freq.label()), false)
-                            .debug_selector(move || format!("schedule-frequency-{i}"))
-                            .aria_selected(active)
-                            .flex_1()
-                            .when(active, |b| b.bg(rgb(t.page)).shadow_sm())
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                if let Some(panel) = s.schedules.as_mut()
-                                    && let Some(f) = panel.form.as_mut()
-                                    && f.frequency != freq
-                                {
-                                    panel.error = None;
-                                    f.switch_frequency(freq, cx);
-                                    f.time.read(cx).focus.clone().focus(w, cx);
-                                    f.time.update(cx, |field, cx| field.select_all(w, cx));
-                                    cx.notify();
-                                }
-                            }))
-                    }),
-            );
+        let frequencies = t.segmented().children(
+            [Frequency::Daily, Frequency::Minutes, Frequency::Once]
+                .into_iter()
+                .enumerate()
+                .map(|(i, freq)| {
+                    let active = form.frequency == freq;
+                    t.segment(("schedule-frequency", i), self.t(freq.label()), active)
+                        .debug_selector(move || format!("schedule-frequency-{i}"))
+                        .flex_1()
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            if let Some(panel) = s.schedules.as_mut()
+                                && let Some(f) = panel.form.as_mut()
+                                && f.frequency != freq
+                            {
+                                panel.error = None;
+                                f.switch_frequency(freq, cx);
+                                f.time.read(cx).focus.clone().focus(w, cx);
+                                f.time.update(cx, |field, cx| field.select_all(w, cx));
+                                cx.notify();
+                            }
+                        }))
+                }),
+        );
         let when = match form.frequency {
             Frequency::Minutes => self.t(Key::ScheduleMinutes).to_owned(),
             Frequency::Daily => format!("{} · HH:MM", self.t(Key::ScheduleWhen)),

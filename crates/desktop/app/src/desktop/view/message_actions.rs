@@ -6,15 +6,15 @@ impl Desktop {
         let t = self.theme;
         let field = editor.field.clone();
         Some(
-            ui::overlay().bg(rgba(0x00000055)).occlude().child(
+            ui::overlay().child(ui::modal_backdrop()).child(
                 t.modal_surface()
                     .max_w(px(620.))
-                    .rounded_xl()
                     .p_4()
                     .gap_3()
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(16.))
                             .child(self.t(Key::RenameSession)),
                     )
                     .child(t.muted(self.t(Key::RenameHint)))

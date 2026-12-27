@@ -307,7 +307,8 @@ impl Desktop {
     ) -> Stateful<Div> {
         let t = self.theme;
         let first = usize::from(popup.anchor.is_some());
-        let mut list = column()
+        let mut list = t
+            .menu_surface(column())
             .id(("app-panel", depth))
             .track_scroll(popup.panel(depth))
             .when(depth == first, |list| {
@@ -345,10 +346,9 @@ impl Desktop {
             let expanded = popup.path.get(depth).is_some_and(|(index, _)| *index == i);
             let selected = expanded || (depth == popup.path.len() && popup.cursor == Some(i));
             list = list.child(
-                t.control(("app-menu", i))
+                t.menu_item(("app-menu", i), selected, expanded)
                     .debug_selector(move || format!("app-menu-{depth}-{i}"))
                     .when(sub, |row| row.aria_expanded(expanded))
-                    .when(expanded, |row| row.border_2().border_color(rgb(t.focus)))
                     .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
                         if !*inside {
                             return;
@@ -361,10 +361,6 @@ impl Desktop {
                         cx.notify();
                     }))
                     .aria_label(name.clone())
-                    .aria_selected(selected)
-                    .px_2()
-                    .gap_2()
-                    .when(selected, |row| row.bg(rgb(t.selected)))
                     .when(!enabled, |row| row.opacity(0.45).cursor_default())
                     .when(enabled, |row| {
                         row.on_click(
@@ -373,7 +369,7 @@ impl Desktop {
                     })
                     .child(icon.draw(16.).text_color(rgb(t.muted)))
                     .child(div().flex_1().min_w_0().truncate().child(t.marquee(name)))
-                    .when(checked, |row| row.child(Icon::Check.draw(14.)))
+                    .when(checked, |row| row.child(t.menu_check(true)))
                     .when(sub, |row| row.child(Icon::Forward.draw(14.)))
                     .when(!shortcut.is_empty(), |row| {
                         row.child(t.muted(shortcut).text_size(px(ui::LABEL)))
@@ -388,14 +384,6 @@ impl Desktop {
         } else {
             248.
         }))
-        .p_1()
-        .rounded(px(ui::RADIUS))
-        .bg(rgb(t.page))
-        .text_color(rgb(t.ink))
-        .border_1()
-        .border_color(rgb(t.line))
-        .shadow_lg()
-        .occlude()
     }
 
     #[cfg(windows)]
