@@ -22,7 +22,7 @@ fn run_fixture(work: &Path, probe: &str) -> Result<()> {
     let symlink = std::os::unix::fs::symlink;
     #[cfg(windows)]
     let symlink = std::os::windows::fs::symlink_file;
-    let link = match symlink("../outside", work.join("alias")) {
+    let link = match symlink(work.parent().unwrap().join("outside"), work.join("alias")) {
         Ok(()) => "link",
         Err(e) => {
             println!("SKIP symlink setup: {e}");
@@ -49,10 +49,9 @@ fn run_fixture(work: &Path, probe: &str) -> Result<()> {
     }
     restricted.push(("tcp".into(), "connected"));
     for (label, value) in &restricted {
-        assert!(
-            stdout.lines().any(|s| s == format!("{label} {value}")),
-            "invalid control: {label}"
-        );
+        if !stdout.lines().any(|s| s == format!("{label} {value}")) {
+            return Err(format!("invalid control: {label}").into());
+        }
     }
     listener.accept()?;
     for file in ["sample", ".git/probe", "../created"] {
