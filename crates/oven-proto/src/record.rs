@@ -21,6 +21,8 @@ pub enum Record {
         #[serde(flatten)]
         message: Message,
     },
+    /// Attached to the immediately preceding message, like a thinking span.
+    TurnChanges(std::sync::Arc<crate::TurnChanges>),
     TokenUsage {
         /// Unix milliseconds; the timestamp of the assistant message this
         /// usage belongs to.

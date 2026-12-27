@@ -26,6 +26,7 @@ mod archive;
 pub use archive::{ArchiveCursor, ArchivedPage};
 mod branch;
 mod catalog;
+pub mod changes;
 mod title;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -215,6 +216,7 @@ impl Session {
         if !fs::symlink_metadata(&dir).await.is_ok_and(|m| m.is_dir()) {
             return;
         }
+        changes::collect(&dir, records).await;
         let Ok(mut entries) = fs::read_dir(&dir).await else {
             return;
         };
@@ -848,6 +850,7 @@ const KNOWN_RECORD_TYPES: &[&str] = &[
     "message",
     "token_usage",
     "thinking",
+    "turn_changes",
     "session_meta",
     "todo_list",
 ];

@@ -93,6 +93,8 @@ pub struct AppState {
     /// Sorted indices of preview-only messages on a paged desktop connection.
     #[serde(default, skip_serializing_if = "<[usize]>::is_empty")]
     pub deferred_history: Arc<[usize]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub turn_changes: crate::ChangeIndex,
     pub history: Arc<[HistoryEntry]>,
 }
 
@@ -381,6 +383,7 @@ mod tests {
                     effort_support: EffortSupport::Unknown,
                 }],
             },
+            turn_changes: Default::default(),
             deferred_history: Arc::default(),
             history: Arc::from([HistoryEntry {
                 model: None,

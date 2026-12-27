@@ -224,10 +224,17 @@ impl Desktop {
                         .gap_1()
                         .py_1()
                         .child(t.muted(format!(
-                            "{} · {}",
-                            self.t(Key::Changes),
-                            c.frame.history.files.len()
-                        )))
+                                "{} · {}",
+                                self.t(if c.workspace_changes.is_some() {
+                                    Key::TurnWorkspace
+                                } else {
+                                    Key::ToolEdits
+                                }),
+                                c.workspace_changes.as_ref().map_or_else(
+                                    || c.shown_files().len(),
+                                    |w| w.turn.summary.files
+                                )
+                            )))
                         .child(div().flex_1())
                         .child(self.diff_layout(c, cx))
                         .child(self.patch_button(self.t(Key::GitDiff), cx).px_2()),

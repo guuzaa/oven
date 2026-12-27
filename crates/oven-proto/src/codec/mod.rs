@@ -149,6 +149,32 @@ mod tests {
     }
 
     #[test]
+    fn turn_changes_travel_outside_the_history_archive() {
+        let mut state = state([Message::assistant_text("done")]);
+        state.turn_changes = std::sync::Arc::new(
+            [(
+                0,
+                std::sync::Arc::new(crate::TurnChanges {
+                    id: "test".into(),
+                    message_count: 1,
+                    files: 2,
+                    added: 3,
+                    removed: 4,
+                    ..Default::default()
+                }),
+            )]
+            .into(),
+        );
+        round_trip(
+            Update::State {
+                state,
+                same_history: false,
+            },
+            SNAPSHOT,
+        );
+    }
+
+    #[test]
     fn stream_and_tool_deltas_preserve_routing() {
         round_trip(text(), DELTA);
         round_trip(

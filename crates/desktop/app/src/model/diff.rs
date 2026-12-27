@@ -96,6 +96,12 @@ impl Diff {
         Self::parse(raw, None)
     }
 
+    pub fn workspace(raw: String, path: &str) -> Self {
+        let mut diff = Self::git(raw);
+        diff.languages[0] = extension(path);
+        diff
+    }
+
     pub fn edit(raw: String, path: &str) -> Self {
         Self::parse(raw, Some(path))
     }

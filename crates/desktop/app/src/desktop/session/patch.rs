@@ -36,7 +36,8 @@ impl Session {
         }
         self.changes.clear_selection();
         self.patch.reading.clear_selection();
-        self.files.set_split(split, &self.frame.history.files);
+        let shown = self.shown_files().clone();
+        self.files.set_split(split, &shown);
         if let Some(Ok(diff)) = &self.patch.result {
             let list = &self.patch.list;
             let mut top = list.logical_scroll_top();

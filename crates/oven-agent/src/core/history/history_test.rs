@@ -25,6 +25,37 @@ fn usage_inputs(h: &History) -> Vec<u32> {
         .collect()
 }
 
+#[test]
+fn rewind_preserves_only_the_covered_prefix_of_a_split_execution() {
+    let mut h = History::new();
+    for text in ["old", "edit", "also check", "and test"] {
+        h.push(Message::user_text(text));
+        h.push(Message::assistant_text("done"));
+    }
+    h.record_changes(Arc::new(oven_proto::TurnChanges {
+        id: "full".into(),
+        message_count: 6,
+        files: 2,
+        added: 4,
+        inline: Some(Arc::default()),
+        ..Default::default()
+    }));
+    for count in [4, 2] {
+        h.rewind_last_turn().unwrap();
+        let saved = serde_json::to_vec(&h.records()).unwrap();
+        h.set_messages_with_records(serde_json::from_slice(&saved).unwrap());
+        let changes = h.turn_changes();
+        let prefix = &changes[&(count + 1)];
+        assert!(prefix.truncated);
+        assert_eq!(prefix.first_message(count + 1), Some(2));
+        assert_eq!((prefix.files, prefix.added), (0, 0));
+        assert!(prefix.id.is_empty() && prefix.inline.is_none());
+    }
+    h.rewind_last_turn().unwrap();
+    assert_eq!(h.messages().len(), 2);
+    assert!(h.turn_changes().is_empty());
+}
+
 fn record_kinds(records: &[Record]) -> Vec<&str> {
     records
         .iter()
@@ -34,6 +65,7 @@ fn record_kinds(records: &[Record]) -> Vec<&str> {
             Record::Thinking { .. } => "thinking",
             Record::SessionMeta(_) => "meta",
             Record::TodoList { .. } => "todo_list",
+            Record::TurnChanges(_) => "turn_changes",
         })
         .collect()
 }

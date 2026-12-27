@@ -129,9 +129,12 @@ objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false }
 objc2-app-kit = { version = "0.3.2", default-features = false }
 unicode-segmentation = "1"
+unicode-normalization = "0.1"
+unicase = "2.10"
 globset = "0.4"
 ignore = "0.4"
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 regex = "1"
 http = "1"
 rmcp = { version = "3.1.2", default-features = false, features = [

@@ -17,7 +17,7 @@ const HEIGHT: f32 = 21.;
 impl Session {
     pub(super) fn diff_passage(&self, panel: Panel, (item, _, side): BlockId) -> Option<Passage> {
         let (diff, page) = match panel {
-            Panel::Files => self.files.comparison(item, &self.frame.history.files)?,
+            Panel::Files => self.files.comparison(item, self.shown_files())?,
             Panel::Patch => (self.patch.result.as_ref()?.as_ref().ok()?, item),
             _ => return None,
         };

@@ -107,6 +107,7 @@ async fn follow(
         let history = agent.history_snapshot();
         tx.send_modify(|state| {
             state.history = history;
+            state.turn_changes = agent.turn_changes();
             state.levels.session.archive = agent.archive().cloned();
             state.levels.session.title = crate::session::session_title(&records);
             state.levels.todos = agent.todos().clone();

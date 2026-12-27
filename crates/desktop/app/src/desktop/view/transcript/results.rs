@@ -1,20 +1,29 @@
 use super::*;
+use crate::model::WorkspaceChanges;
 use crate::{
     desktop::{Tool, workbench::DocumentAction},
     model::outcome::{Edits, Outcome},
 };
 use indexmap::IndexMap;
+use oven_app::Incomplete;
+use std::sync::Arc;
+
+const EXPAND_FILES: usize = 8;
 
 #[derive(Default)]
 struct FileRow {
     source: usize,
+    uncounted: bool,
+    workspace: Option<Arc<WorkspaceChanges>>,
     added: usize,
     removed: usize,
     undo: Option<Vec<Edits>>,
+    undo_fingerprint: Option<[u8; 32]>,
 }
 
 enum Target {
     Changes,
+    Workspace(Arc<WorkspaceChanges>, Option<String>),
     Output(usize),
     Document(std::path::PathBuf, DocumentAction),
 }
@@ -47,6 +56,15 @@ fn action(
                     app.activate(style.session, cx);
                 }
                 match &target {
+                    Target::Workspace(changes, path) => {
+                        app.select_tool(Some(Tool::Changes), w, cx);
+                        app.open_workspace_changes(
+                            style.session,
+                            changes.clone(),
+                            path.clone(),
+                            cx,
+                        );
+                    }
                     Target::Changes => app.select_tool(Some(Tool::Changes), w, cx),
                     Target::Output(i) => app.inspect_tool(style.session, *i, w, cx),
                     Target::Document(path, action) => {
@@ -57,7 +75,7 @@ fn action(
         })
 }
 
-fn counts(t: Theme, plus: usize, minus: usize) -> Div {
+pub(super) fn counts(t: Theme, plus: usize, minus: usize) -> Div {
     bar()
         .gap_1()
         .flex_shrink_0()
@@ -70,6 +88,14 @@ fn label(t: Theme, text: String) -> Div {
 }
 
 impl Session {
+    pub(in crate::desktop) fn files_expanded(&self, index: usize, count: usize) -> bool {
+        self.reading
+            .file_lists
+            .get(&index)
+            .copied()
+            .unwrap_or(count <= EXPAND_FILES)
+    }
+
     pub(super) fn results(
         &self,
         (index, position): (usize, usize),
@@ -79,14 +105,36 @@ impl Session {
         let t = style.theme;
         let blocks = &self.frame.history.blocks;
         let turn = self.activity.reply_turn(index)?;
-        let rows = blocks.get(turn.user + 1..=index)?;
+        let start = turn.files_from.unwrap_or(turn.user + 1);
+        let rows = blocks.get(start..=index)?;
         let mut files = IndexMap::<&str, FileRow>::new();
+        let workspace = blocks[index].workspace.as_ref();
+        let manifest = workspace.and_then(|w| self.manifests.get(w));
+        if let (Some(changes), Some(manifest)) = (workspace, manifest) {
+            for (source, file) in manifest.iter().enumerate() {
+                let (added, removed) = file.lines.unwrap_or_default();
+                files.insert(
+                    &file.path,
+                    FileRow {
+                        source,
+                        added,
+                        removed,
+                        uncounted: file.lines.is_none(),
+                        workspace: Some(changes.clone()),
+                        undo_fingerprint: file.undo_fingerprint,
+                        undo: (file.kind == oven_app::ChangeKind::Modified
+                            && file.undo_fingerprint.is_some())
+                        .then(Vec::new),
+                    },
+                );
+            }
+        }
         let mut other = vec![];
         for (offset, block) in rows.iter().enumerate() {
             let Some(result) = block.outcome.as_deref() else {
                 continue;
             };
-            let source = turn.user + 1 + offset;
+            let source = start + offset;
             match result {
                 Outcome::Edit {
                     added,
@@ -96,26 +144,40 @@ impl Session {
                     let Some((path, true)) = &block.file else {
                         continue;
                     };
-                    if block.message_index.is_none() {
+                    if turn.files_from.is_none() || block.message_index.is_none() {
                         continue;
                     }
-                    let file = files.entry(path).or_insert_with(|| FileRow {
-                        source,
-                        undo: Some(vec![]),
-                        ..Default::default()
-                    });
-                    file.added += added;
-                    file.removed += removed;
+                    let file = if workspace.is_some() {
+                        // Only the original tool batches may be previewed for undo.
+                        // They never contribute to a measured count.
+                        oven_app::session::changes::tool_path(&self.root, path)
+                            .and_then(|key| files.get_mut(key.as_str()))
+                    } else {
+                        let file = files.entry(path).or_insert_with(|| FileRow {
+                            source,
+                            undo: Some(vec![]),
+                            ..Default::default()
+                        });
+                        file.added += added;
+                        file.removed += removed;
+                        Some(file)
+                    };
+                    let Some(file) = file else { continue };
                     match (&mut file.undo, undo) {
                         (Some(batches), Some(edits)) => batches.push(edits.clone()),
                         _ => file.undo = None,
                     }
                 }
+                _ if source <= turn.user => {}
                 Outcome::Findings(_) if !block.in_answer(&blocks[index], index == source) => {}
                 _ => other.push((source, result)),
             }
         }
-        if files.is_empty() && other.is_empty() {
+        let summary = workspace.map(|w| &w.summary);
+        let partial = summary.and_then(|s| s.incomplete);
+        let count = summary.map_or(files.len(), |s| s.files);
+        let missing = count > 0 && manifest.is_some_and(<[_]>::is_empty);
+        if count == 0 && other.is_empty() && partial.is_none() {
             return None;
         }
         let mut card = column()
@@ -128,17 +190,52 @@ impl Session {
             .text_size(px(ui::LABEL))
             .p_1()
             .gap_1();
-        if !files.is_empty() {
-            let open = self
-                .reading
-                .file_lists
-                .get(&index)
-                .copied()
-                .unwrap_or(files.len() <= 8);
-            card = card.child(file_header((index, position), &files, open, view, style));
-            if open {
+        if let Some(reason) = partial {
+            let message = match reason {
+                Incomplete::Limit => Key::ChangesLimit,
+                Incomplete::Unreadable => Key::ChangesRead,
+                Incomplete::Unsupported => Key::ChangesUnsupported,
+                Incomplete::ScanFailed => Key::ChangesFailed,
+            };
+            card = card.child(t.muted(style.lang.get(message)).px_2());
+        }
+        if let Some(summary) = summary {
+            if summary.uncounted > 0 {
+                card = card.child(t.muted(style.lang.get(Key::PartialLines)).px_2());
+            }
+            if missing {
+                card = card.child(
+                    bar()
+                        .gap_2()
+                        .px_2()
+                        .child(t.muted(format!(
+                            "{} · {}",
+                            style.lang.get(Key::MissingDetails),
+                            summary.files
+                        )))
+                        .child(counts(t, summary.added, summary.removed)),
+                );
+            }
+        }
+        if count > 0 && !missing {
+            let open = self.files_expanded(index, count);
+            card = card.child(file_header(
+                (index, position),
+                &files,
+                workspace,
+                open,
+                view,
+                style,
+            ));
+            if open && workspace.is_some() && manifest.is_none() {
+                card = card.child(t.muted(style.lang.get(Key::ChangesLoading)).px_2());
+            }
+            if open && !files.is_empty() {
                 let can_undo = !self.read_only() && self.idle();
-                let has_undo = can_undo && files.values().any(|file| file.undo.is_some());
+                let has_undo = can_undo
+                    && files
+                        .values()
+                        .any(|file| file.undo.as_ref().is_some_and(|edits| !edits.is_empty()));
                 let rows = files
                     .into_iter()
                     .map(|(path, file)| file_line(path, file, has_undo, view, style));
@@ -161,15 +258,31 @@ impl Session {
 fn file_header(
     (index, position): (usize, usize),
     files: &IndexMap<&str, FileRow>,
+    workspace: Option<&Arc<WorkspaceChanges>>,
     open: bool,
     view: &WeakEntity<crate::Desktop>,
     style: TranscriptContext,
 ) -> Div {
     let TranscriptContext { theme: t, lang, .. } = style;
-    let title = lang.edited_files(files.len());
+    let (count, added, removed) = if let Some(w) = workspace {
+        (w.summary.files, w.summary.added, w.summary.removed)
+    } else {
+        (
+            files.len(),
+            files.values().map(|f| f.added).sum(),
+            files.values().map(|f| f.removed).sum(),
+        )
+    };
+    let title = format!(
+        "{} · {}",
+        lang.get(if workspace.is_some() {
+            Key::TurnWorkspace
+        } else {
+            Key::ToolEdits
+        }),
+        count
+    );
     let toggle = lang.get(if open { Key::Collapse } else { Key::Expand });
-    let added = files.values().map(|f| f.added).sum();
-    let removed = files.values().map(|f| f.removed).sum();
     let target = view.clone();
     let summary = t
         .control(("turn-toggle", index))
@@ -228,7 +341,9 @@ fn file_header(
     let changes = action(
         ("turn-changes", index),
         lang.get(Key::ViewChanges).into(),
-        Target::Changes,
+        workspace.map_or(Target::Changes, |changes| {
+            Target::Workspace(changes.clone(), None)
+        }),
         view,
         style,
     )
@@ -270,31 +385,48 @@ fn file_line(
         );
     let mut row = bar().gap_0().w_full().child(
         action(
-            ("turn-file", file.source),
+            (
+                if file.workspace.is_some() {
+                    "workspace-file"
+                } else {
+                    "turn-file"
+                },
+                file.source,
+            ),
             path.to_owned(),
-            Target::Output(file.source),
+            file.workspace
+                .map_or(Target::Output(file.source), |changes| {
+                    Target::Workspace(changes, Some(path.to_owned()))
+                }),
             view,
             style,
         )
         .flex_1()
         .h(px(36.))
         .child(name)
-        .child(counts(t, file.added, file.removed)),
+        .when(!file.uncounted, |d| {
+            d.child(counts(t, file.added, file.removed))
+        }),
     );
     if has_undo {
         let slot = div().w(px(30.)).flex_shrink_0();
-        row = row.child(slot.when_some(file.undo, |slot, batches| {
-            slot.child(
-                action(
-                    ("turn-undo", file.source),
-                    lang.get(Key::PreviewUndo).into(),
-                    Target::Document(path.into(), DocumentAction::Undo(batches)),
-                    view,
-                    style,
+        row = row.child(
+            slot.when_some(file.undo.filter(|b| !b.is_empty()), |slot, batches| {
+                slot.child(
+                    action(
+                        ("turn-undo", file.source),
+                        lang.get(Key::PreviewUndo).into(),
+                        Target::Document(
+                            path.into(),
+                            DocumentAction::Undo(batches, file.undo_fingerprint),
+                        ),
+                        view,
+                        style,
+                    )
+                    .child(Icon::Undo.draw(14.).text_color(rgb(t.muted))),
                 )
-                .child(Icon::Undo.draw(14.).text_color(rgb(t.muted))),
-            )
-        }));
+            }),
+        );
     }
     row
 }

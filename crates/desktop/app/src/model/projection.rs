@@ -16,7 +16,15 @@ fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Block>)]) -> Ar
     let mut history = base.clone();
     for (at, row) in interrupted.iter().rev() {
         if *at <= history.blocks.len() {
-            history.blocks.insert(*at, row.clone());
+            if let Some(last) = at.checked_sub(1).and_then(|i| history.blocks.get_mut(i))
+                && last.kind == BlockKind::Stopped
+                && last.workspace.is_some()
+                && last.body.is_empty()
+            {
+                Arc::make_mut(last).body = row.body.clone();
+            } else {
+                history.blocks.insert(*at, row.clone());
+            }
         }
     }
     Arc::new(history)
@@ -56,6 +64,11 @@ pub struct Projection {
     first_request: Option<u64>,
     plugin_notice: Option<Arc<String>>,
 }
+fn change_source(state: &AppState) -> Option<oven_app::session::changes::Source> {
+    let id = state.levels.session.id.as_deref()?;
+    oven_app::session::changes::Source::session(&oven_app::dirs::sessions_dir()?, id)
+}
+
 impl Projection {
     pub fn new(initial: AppState, startup: Option<&str>) -> Self {
         let pending = pending_prompt(&initial);
@@ -65,6 +78,8 @@ impl Projection {
             &initial.history,
             &initial.deferred_history,
             initial.levels.session.archive.is_some(),
+            &initial.turn_changes,
+            change_source(&initial).as_ref(),
         );
         let frame = Frame {
             modes: initial.modes,
@@ -357,6 +372,8 @@ impl Projection {
                 &current.history,
                 &current.deferred_history,
                 current.levels.session.archive.is_some(),
+                &current.turn_changes,
+                change_source(current).as_ref(),
             );
             if !self.interrupted.is_empty() && !Arc::ptr_eq(&old, &base) {
                 let prefix = unchanged_prefix(&old, &base);

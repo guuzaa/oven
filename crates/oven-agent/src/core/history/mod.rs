@@ -27,6 +27,7 @@ struct TurnUsage {
 
 #[derive(Debug, Default)]
 struct MessageMetadata {
+    changes: Option<Arc<oven_proto::TurnChanges>>,
     model: Option<Arc<str>>,
     /// Thinking span (duration in milliseconds, start time).
     thinking: Option<(u64, Timestamp)>,
@@ -110,12 +111,20 @@ impl History {
     }
 
     pub(crate) fn truncate(&mut self, len: usize) {
+        let prefix = self.metadata[len..]
+            .iter()
+            .enumerate()
+            .find_map(|(i, row)| Some((i + 1, row.changes.as_ref()?)))
+            .and_then(|(removed, changes)| changes.retained_prefix(removed));
         self.users -= self.messages[len..]
             .iter()
             .filter(|(m, _)| m.role == Role::User)
             .count();
         self.messages.truncate(len);
         self.metadata.truncate(len);
+        if let Some(prefix) = prefix {
+            self.record_changes(prefix);
+        }
         self.turn_usage.truncate(self.users);
     }
 
@@ -136,6 +145,7 @@ impl History {
         self.metadata.push(MessageMetadata {
             model,
             thinking: None,
+            changes: None,
         });
     }
 
@@ -226,6 +236,7 @@ impl History {
                     message,
                     model,
                 } => self.push_at(message, timestamp, model),
+                Record::TurnChanges(changes) => self.record_changes(changes),
                 Record::TokenUsage {
                     timestamp,
                     usage,
@@ -292,6 +303,22 @@ impl History {
     /// costs one refcount per message instead of copying every message.
     pub fn shared_messages(&self) -> impl ExactSizeIterator<Item = &Arc<Message>> + '_ {
         self.messages.iter().map(|(m, _)| m)
+    }
+
+    pub fn turn_changes(&self) -> oven_proto::ChangeIndex {
+        Arc::new(
+            self.metadata
+                .iter()
+                .enumerate()
+                .filter_map(|(i, row)| Some((i, row.changes.clone()?)))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn record_changes(&mut self, changes: Arc<oven_proto::TurnChanges>) {
+        if let Some(row) = self.metadata.last_mut() {
+            row.changes = Some(changes);
+        }
     }
 
     pub fn snapshot(&self) -> Arc<[oven_proto::HistoryEntry]> {

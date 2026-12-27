@@ -1,6 +1,7 @@
 pub(super) mod activity;
 pub(super) mod archive;
 pub(super) mod attachments;
+mod changes;
 pub(super) mod images;
 pub(super) mod links;
 mod mentions;
@@ -142,6 +143,8 @@ pub(super) struct Session {
     pub(super) archive: archive::ArchiveView,
     pub(super) patch: patch::Patch,
     pub(super) files: FileList,
+    pub(super) workspace_changes: Option<changes::WorkspacePanel>,
+    pub(super) manifests: changes::Manifests,
     pub(super) trace: trace::TracePanel,
     pub(super) reading: Reading,
     pub(super) changes: Reading,
@@ -150,6 +153,23 @@ pub(super) struct Session {
     pub(super) mode_scroll: ScrollHandle,
 }
 impl Session {
+    pub(super) fn shown_files(&self) -> &Arc<Vec<crate::model::FileChange>> {
+        self.workspace_changes
+            .as_ref()
+            .map_or(&self.frame.history.files, |w| &w.files)
+    }
+
+    pub(super) fn show_files(&mut self, scope: Option<changes::WorkspacePanel>) {
+        if self.workspace_changes.is_none() && scope.is_none() {
+            return;
+        }
+        self.workspace_changes = scope;
+        self.changes.clear_selection();
+        let mut files = FileList::new(self.shown_files());
+        files.split = self.files.split;
+        self.files = files;
+    }
+
     pub(super) fn new(
         id: LocalSessionId,
         root: PathBuf,
@@ -215,6 +235,8 @@ impl Session {
             trace: Default::default(),
             patch: Default::default(),
             files: FileList::new(&frame.history.files),
+            workspace_changes: None,
+            manifests: Default::default(),
             frame,
             list,
             transcript: Transcript::new(id, cx),
@@ -472,7 +494,19 @@ impl Session {
         {
             self.modified = Some(std::time::SystemTime::now());
         }
-        if !Arc::ptr_eq(&self.frame.history.files, &frame.history.files) {
+        if !Arc::ptr_eq(&self.frame.history, &frame.history)
+            && let Some(scope) = &self.workspace_changes
+            && !frame.history.blocks.iter().any(|r| {
+                r.workspace
+                    .as_ref()
+                    .is_some_and(|w| w.summary.id == scope.turn.summary.id)
+            })
+        {
+            self.show_files(None);
+            self.files.refresh(&frame.history.files);
+        } else if self.workspace_changes.is_none()
+            && !Arc::ptr_eq(&self.frame.history.files, &frame.history.files)
+        {
             self.files.refresh(&frame.history.files);
         }
         self.update_children(&frame, cx);

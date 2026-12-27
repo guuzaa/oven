@@ -54,6 +54,9 @@ impl History {
                 }
                 _ => {}
             }
+            if let Some(changes) = &self.metadata[i].changes {
+                out.push(Record::TurnChanges(changes.clone()));
+            }
             self.push_thinking_record(&mut out, i);
             out.push(Record::Message {
                 timestamp: *timestamp,

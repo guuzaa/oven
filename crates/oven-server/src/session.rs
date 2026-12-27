@@ -79,6 +79,7 @@ impl Members {
             let mut next = state.clone();
             if same_history {
                 next.history = Arc::from([]);
+                next.turn_changes = Default::default();
             }
             next.levels.session.read_only |= assigned || observer;
             // The first successful send is the controller, including when

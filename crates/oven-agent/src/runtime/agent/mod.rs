@@ -329,6 +329,14 @@ impl Agent {
         self.history.session_meta()?.archive.as_ref()
     }
 
+    pub fn turn_changes(&self) -> oven_proto::ChangeIndex {
+        self.history.turn_changes()
+    }
+
+    pub fn record_changes(&mut self, changes: oven_proto::TurnChanges) {
+        self.history.record_changes(Arc::new(changes));
+    }
+
     pub fn history_snapshot(&self) -> Arc<[oven_proto::HistoryEntry]> {
         self.history.snapshot()
     }

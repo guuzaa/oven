@@ -54,13 +54,13 @@ pub use oven_plugin as plugin;
 pub use oven_proto::{
     AgentError, AgentEvent, AgentEventEnvelope, AgentId, AgentMode, AnswerResponse, AppEvent,
     AppEventKind, AppId, AppLevels, AppPhase, AppState, ApprovalDecision, COMPACTION_CANCELLED,
-    CallOutcome, Command, CommandResult, CompactionEvent, ContextArchive, Delivery,
-    HistoryChangeReason, HistoryEntry, Input, InputId, LoopLimitDecision, ModelChoice,
-    ModelSettings, NodeInfo, NodeStatus, PluginInfo, PluginReview, ProviderSettings, ProviderView,
-    Question, QuestionOption, QueuedInput, QueuedInputView, SessionState, ShellEvent, StepStop,
-    StreamEvent, SubagentEvent, TodoItem, TodoList, TodoStatus, ToolCallId, ToolEvent,
-    ToolOutputStream, ToolResult, ToolView, TurnEvent, TurnId, UserRequestId, UserResponse,
-    workflow_label,
+    CallOutcome, ChangeIndex, ChangeKind, ChangedFile, Command, CommandResult, CompactionEvent,
+    ContextArchive, Delivery, HistoryChangeReason, HistoryEntry, Incomplete, Input, InputId,
+    LoopLimitDecision, ModelChoice, ModelSettings, NodeInfo, NodeStatus, PluginInfo, PluginReview,
+    ProviderSettings, ProviderView, Question, QuestionOption, QueuedInput, QueuedInputView,
+    SessionState, ShellEvent, StepStop, StreamEvent, SubagentEvent, TodoItem, TodoList, TodoStatus,
+    ToolCallId, ToolEvent, ToolOutputStream, ToolResult, ToolView, TurnChanges, TurnEvent, TurnId,
+    UserRequestId, UserResponse, workflow_label,
 };
 pub use platform::shell::{LocalShell, ShellInput, display_shell_line};
 pub use platform::{dirs, log, trace};

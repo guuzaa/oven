@@ -2720,6 +2720,14 @@ async fn a_steered_chat_is_appended_when_tool_results_are_uploaded() {
     const FOLLOW_UP: &str = "also check the tests";
 
     let tmp = tempdir::TempDir::new("app-runtime-steer").unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(tmp.path())
+            .status()
+            .unwrap()
+            .success()
+    );
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (release_tx, release_rx) = oneshot::channel();
@@ -2794,10 +2802,17 @@ async fn a_steered_chat_is_appended_when_tool_results_are_uploaded() {
         matches!(&uploaded[tool_at + 1].content[0], ContentBlock::Text { text } if text == FOLLOW_UP),
         "the queued chat follows the tool result"
     );
+    // Completed precedes workspace capture and publication of saved history.
+    handle.wait_until_idle().await;
     assert_eq!(
         user_texts(&history(&handle)),
         vec!["read note.txt", FOLLOW_UP]
     );
+    let state = handle.state();
+    assert_eq!(state.turn_changes.len(), 1);
+    let (&last, summary) = state.turn_changes.last_key_value().unwrap();
+    assert_eq!(last + 1, state.history.len());
+    assert_eq!(summary.first_message(last), Some(0));
     handle.shutdown().await;
 }
 
@@ -7669,6 +7684,36 @@ async fn image_on_legacy_session_forks_before_writing_new_sources() {
 {"type":"message","role":"user","timestamp":2,"content":[{"type":"text","text":"before"}]}
 "#;
     std::fs::write(session.path(), original).unwrap();
+    let summary = oven_proto::TurnChanges {
+        id: uuid::Uuid::now_v7().to_string(),
+        files: 1,
+        added: 1,
+        ..Default::default()
+    };
+    crate::session::changes::save(
+        session.path(),
+        &summary.id,
+        &[oven_proto::ChangedFile {
+            undo_fingerprint: None,
+            path: "note".into(),
+            kind: oven_proto::ChangeKind::Added,
+            lines: Some((1, 0)),
+            preview: Some("+text".into()),
+        }],
+    )
+    .unwrap();
+    session
+        .append_records(&[
+            Record::Message {
+                timestamp: 3,
+                model: None,
+                message: Message::assistant_text("done"),
+            },
+            Record::TurnChanges(Arc::new(summary.clone())),
+        ])
+        .await
+        .unwrap();
+    let original = std::fs::read_to_string(session.path()).unwrap();
     let mut provider = WindowedProvider::new(128000, vec![text_response("ok")]);
     provider.info.capabilities.supports_vision = true;
     let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
@@ -7700,7 +7745,21 @@ async fn image_on_legacy_session_forks_before_writing_new_sources() {
         .unwrap();
     assert_eq!(crate::session::session_format_version(&records), 3);
     assert!(matches!(&records[1],Record::Message{message,..} if message.text()=="before"));
-    assert!(matches!(&records[2],Record::Message{message,..} if message.text()=="after"));
+    assert!(matches!(&records[4],Record::Message{message,..} if message.text()=="after"));
+    let Record::TurnChanges(saved) = &records[3] else {
+        panic!("missing turn summary")
+    };
+    assert_eq!(saved.id, summary.id);
+    std::fs::remove_file(
+        session
+            .path()
+            .with_extension("assets")
+            .join("changes")
+            .join(&summary.id),
+    )
+    .unwrap();
+    let files = crate::session::changes::load(&dir, &id, saved).unwrap();
+    assert_eq!(files[0].preview.as_deref(), Some("+text"));
 }
 
 #[tokio::test]
@@ -10143,4 +10202,112 @@ async fn compact_save_failure_keeps_the_original_file_and_model_context() {
     let sent = serde_json::to_string(&requests.lock().unwrap()[2].messages).unwrap();
     assert!(sent.contains("remember me") && !sent.contains("discard this"));
     handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn turn_changes_persist_net_writes_and_zero_independently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("workspace");
+    std::fs::create_dir(&root).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let dir = tmp.path().join("sessions");
+    let session = Session::open(&dir, "edits").await.unwrap();
+    let write = |id: &str, content: &str| {
+        tool_response(
+            id,
+            "file_write",
+            serde_json::json!({"path":"note","content":content}),
+        )
+    };
+    let mock = MockProvider::new(vec![
+        write("a", "intermediate"),
+        write("b", "final\n"),
+        text_response("done"),
+        write("c", "temporary"),
+        write("d", "final\n"),
+        text_response("restored"),
+        write("e", "after failure\n"),
+    ]);
+    let builder = AppBuilder::new(&root);
+    let app = spawn_app_session(&builder, Box::new(mock), session.clone()).await;
+    app.set_mode(AgentMode::Agent).await.unwrap();
+    app.prompt("first").await.unwrap();
+    app.prompt("second").await.unwrap();
+    app.prompt("fail after writing").await.unwrap_err();
+    app.wait_until_idle().await;
+    let state = app.state();
+    assert_eq!(state.turn_changes.len(), 3);
+    let summaries = state.turn_changes.values().collect::<Vec<_>>();
+    let mut start = 0;
+    for (&last, changes) in state.turn_changes.iter() {
+        assert_eq!(changes.message_count, last + 1 - start);
+        start = last + 1;
+    }
+    assert_eq!(
+        summaries
+            .iter()
+            .map(|s| (s.files, s.added, s.removed))
+            .collect::<Vec<_>>(),
+        [(1, 1, 0), (0, 0, 0), (1, 1, 1)]
+    );
+    let files = crate::session::changes::load(&dir, "edits", summaries[0]).unwrap();
+    assert_eq!(files[0].preview.as_deref(), Some("@@ -0,0 +1 @@\n+final\n"));
+    app.shutdown().await;
+    let resumed = spawn_app_session(&builder, Box::new(MockProvider::new(vec![])), session).await;
+    assert_eq!(
+        serde_json::to_value(&resumed.state().turn_changes).unwrap(),
+        serde_json::to_value(&state.turn_changes).unwrap()
+    );
+    resumed.shutdown().await;
+}
+
+#[tokio::test]
+async fn turn_changes_cancelled_writes_do_not_leak_to_queued_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (started, ready) = oneshot::channel();
+    let provider = RoundProvider {
+        rounds: Mutex::new(std::collections::VecDeque::from([
+            hang_round(CANCEL_PARTIAL, started),
+            finish_round("done", Usage::default()),
+        ])),
+    };
+    let app = spawn_app(&AppBuilder::new(dir.path()), Box::new(provider)).await;
+    let mut events = app.subscribe();
+    app.submit(app.classify("block")).await.unwrap();
+    let id = wait_turn_id(&mut events).await;
+    tokio::time::timeout(settle_timeout(), ready)
+        .await
+        .unwrap()
+        .unwrap();
+    std::fs::write(dir.path().join("script-output"), "saved\n").unwrap();
+    app.submit(app.classify("queued")).await.unwrap();
+    app.cancel(id);
+    wait_state(&app, |s| {
+        s.levels.phase.is_idle() && s.turn_changes.len() == 2
+    })
+    .await;
+    let state = app.state();
+    let mut results = state.turn_changes.values();
+    assert_eq!(
+        results.next().unwrap().inline.as_ref().unwrap()[0].path,
+        "script-output"
+    );
+    let next = results.next().unwrap();
+    assert_eq!(next.files, 0, "{next:?}");
+    app.shutdown().await;
 }

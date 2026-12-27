@@ -10,7 +10,7 @@ mod prompt;
 pub mod timeline;
 mod timeline_usage;
 use crate::i18n::Caption;
-pub use history::{Block, BlockKind, FileChange, History};
+pub use history::{Block, BlockKind, FileChange, History, WorkspaceChanges};
 use oven_app::AppLevels;
 pub use projection::Projection;
 pub use prompt::Prompt;

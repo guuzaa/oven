@@ -38,6 +38,8 @@ pub(in crate::desktop) struct Turn {
     pub item: usize,
     pub user: usize,
     pub reply: Option<usize>,
+    // None when a later reply owns the same execution's file results.
+    pub files_from: Option<usize>,
 }
 
 #[derive(Default)]
@@ -152,6 +154,7 @@ impl Activity {
                     item: self.items.len(),
                     user: start,
                     reply: None,
+                    files_from: Some(start + page.len()),
                 });
                 self.items
                     .extend((start..start + page.len()).map(Item::Block));
@@ -168,6 +171,36 @@ impl Activity {
                 }
             });
             self.push_response(start, &rows[start..end], answer, duration);
+        }
+        self.group_turn_files(rows);
+    }
+
+    // Inputs and subagent notices can split one execution into several pages.
+    // Leave navigation and non-file results attached to their original pages.
+    fn group_turn_files(&mut self, rows: &[Arc<Block>]) {
+        for i in 1..self.turns.len() {
+            let (earlier, rest) = self.turns.split_at_mut(i);
+            let current = &mut rest[0];
+            let Some(reply) = current.reply.map(|r| &rows[r]) else {
+                continue;
+            };
+            let Some(start) = reply
+                .workspace
+                .as_ref()
+                .and_then(|w| w.summary.first_message(reply.message_index?))
+            else {
+                continue;
+            };
+            for page in earlier.iter_mut().rev() {
+                if rows[page.user]
+                    .message_index
+                    .is_none_or(|index| index < start)
+                    || page.reply.is_some_and(|r| rows[r].workspace.is_some())
+                {
+                    break;
+                }
+                current.files_from = page.files_from.take();
+            }
         }
     }
 

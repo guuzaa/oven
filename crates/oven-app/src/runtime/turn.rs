@@ -76,7 +76,13 @@ impl Runtime {
                 }
             }
             self.control
-                .drive(session.overwrite(&records))
+                .drive(async {
+                    store
+                        .current()
+                        .copy_history_assets(&session, &records)
+                        .await?;
+                    session.overwrite(&records).await
+                })
                 .await
                 .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
             self.switch_session(Some(session));
@@ -124,6 +130,13 @@ impl Runtime {
             .with_selection_updates(self.control.selection_updates())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
+        let baseline = self
+            .control
+            .drive(super::turn_diff::Baseline::start(
+                &self.root,
+                self.session.as_deref(),
+            ))
+            .await;
         let has_command = command_owner.is_some();
         let hooks = self.plugins.prepare_turn(command_owner, &mut self.agent);
         if let Some(h) = &hooks {
@@ -218,6 +231,17 @@ impl Runtime {
         let mut auto_compact = result.is_ok().then(|| self.arm_auto_compact()).flatten();
         let editing = edit.is_some();
         let commit = result.is_ok() || keep_prefix && self.agent.history().len() > start;
+        if commit
+            && self.agent.history().len() > start
+            && let Some(baseline) = baseline
+        {
+            let session = self.session.as_ref().map(|s| s.current().path().to_owned());
+            let changes = self
+                .control
+                .drive(baseline.complete(&self.root, session, self.agent.history().skip(start)))
+                .await;
+            self.agent.record_changes(changes);
+        }
         if let Some(edit) = edit {
             if !self.finish_edit(edit, commit).await {
                 auto_compact = None;

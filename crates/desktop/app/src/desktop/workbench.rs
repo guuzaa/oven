@@ -253,8 +253,10 @@ impl Desktop {
                 if self.active == Some(id)
                     && c.frame.history.files.iter().any(|f| f.path == *path) =>
             {
+                let path = path.clone();
+                c.show_files(None);
                 c.changes.clear_selection();
-                c.files.reveal(path, &c.frame.history.files);
+                c.files.reveal(&path, &c.frame.history.files);
                 Tool::Changes
             }
             Some((path, false)) if !row.failed => {
@@ -313,6 +315,9 @@ impl Desktop {
         let Some(id) = self.active else { return };
         let c = self.sessions.get_mut(&id).unwrap();
         c.close_pickers();
+        if tool == Some(Tool::Changes) {
+            c.show_files(None);
+        }
         let fresh = tool.as_ref().is_some_and(|t| !c.dock.tabs.contains(t));
         let opening = !c.dock.open;
         let returning = tool == Some(Tool::Patch) && (opening || c.dock.active != tool);

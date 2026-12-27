@@ -616,6 +616,7 @@ impl Runtime {
         let history = agent.history_snapshot();
         self.shared.state.send_modify(|state| {
             state.history = history;
+            state.turn_changes = agent.turn_changes();
             state.levels.todos = agent.todos().clone();
             state.levels.last_turn_usage = agent.last_turn_usage();
             state.levels.context_breakdown = agent.context_breakdown();
@@ -1181,6 +1182,7 @@ pub(crate) mod scheduler;
 pub(crate) mod shared;
 mod snapshot;
 mod turn;
+mod turn_diff;
 
 #[cfg(test)]
 #[path = "runtime_test.rs"]

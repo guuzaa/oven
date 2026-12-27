@@ -4,6 +4,7 @@ use crate::{
     runtime::files::{check_text, read},
 };
 use anyhow::{Result, ensure};
+use oven_app::session::changes::{reverse_edits, undo_fingerprint};
 use std::{
     fs,
     io::Write,
@@ -23,32 +24,7 @@ pub(in crate::desktop) struct Explorer {
 #[derive(Clone)]
 pub(in crate::desktop) enum DocumentAction {
     Line(usize),
-    Undo(Vec<crate::model::outcome::Edits>),
-}
-
-// Prepare an unsaved draft only. Never reverse a partial or ambiguous batch.
-fn reverse_edits(
-    original: &str,
-    batches: &[crate::model::outcome::Edits],
-) -> Option<(String, usize)> {
-    if batches.iter().map(|batch| batch.len()).sum::<usize>() > 128 {
-        return None;
-    }
-    let mut result = original.to_owned();
-    let mut first = 0;
-    for (before, after) in batches.iter().rev().flat_map(|batch| batch.iter().rev()) {
-        if after.is_empty() {
-            return None;
-        }
-        first = result.find(after)?;
-        if result.rfind(after)? != first {
-            return None;
-        }
-        result.replace_range(first..first + after.len(), before);
-        check_text(result.as_bytes()).ok()?;
-    }
-    let line = result[..first].bytes().filter(|&b| b == b'\n').count() + 1;
-    (result != original).then_some((result, line))
+    Undo(Vec<crate::model::outcome::Edits>, Option<[u8; 32]>),
 }
 
 pub(in crate::desktop) struct Document {
@@ -69,13 +45,16 @@ impl Document {
         };
         let line = match action {
             DocumentAction::Line(line) => line,
-            DocumentAction::Undo(batches) => {
+            DocumentAction::Undo(batches, expected) => {
                 if !self.can_reload(cx) {
                     return false;
                 }
                 let Some((draft, line)) = reverse_edits(original, &batches) else {
                     return false;
                 };
+                if expected.is_some_and(|hash| undo_fingerprint(original, &draft) != hash) {
+                    return false;
+                }
                 self.field
                     .update(cx, |f, cx| f.replace_file_contents(&draft, w, cx));
                 line
@@ -397,7 +376,7 @@ impl Desktop {
         let Some(session) = self.active_session() else {
             return;
         };
-        if matches!(action, DocumentAction::Undo(_)) && (session.read_only() || !session.idle()) {
+        if matches!(action, DocumentAction::Undo(..)) && (session.read_only() || !session.idle()) {
             return;
         }
         let path = oven_host::project_relative(&path, &session.root).unwrap_or(&path);
@@ -410,7 +389,7 @@ impl Desktop {
             return;
         }
         let refresh =
-            session.dock.docs.contains_key(&path) && matches!(action, DocumentAction::Undo(_));
+            session.dock.docs.contains_key(&path) && matches!(action, DocumentAction::Undo(..));
         self.select_tool(Some(Tool::Document(path.clone())), w, cx);
         if refresh {
             self.read_document(path.clone(), w, cx);

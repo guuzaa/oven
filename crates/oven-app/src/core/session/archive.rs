@@ -30,6 +30,8 @@ impl ArchiveCursor {
 }
 
 pub struct ArchivedPage {
+    pub turn_changes: oven_proto::ChangeIndex,
+    pub change_source: Option<super::changes::Source>,
     pub messages: Arc<[HistoryEntry]>,
     pub earlier: Option<ArchiveCursor>,
     pub starts_with_summary: bool,
@@ -111,6 +113,8 @@ impl Session {
         };
         Ok(ArchivedPage {
             messages: history.snapshot(),
+            turn_changes: history.turn_changes(),
+            change_source: Some(super::changes::Source::archive(directory)),
             earlier,
             starts_with_summary: page == 0 && cursor.segment > 1,
         })
@@ -164,7 +168,7 @@ impl Session {
     }
 }
 
-fn check_dir(path: &Path) -> io::Result<()> {
+pub(super) fn check_dir(path: &Path) -> io::Result<()> {
     if path.symlink_metadata()?.is_dir() {
         Ok(())
     } else {
@@ -172,7 +176,7 @@ fn check_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-fn check_file(path: &Path) -> io::Result<()> {
+pub(super) fn check_file(path: &Path) -> io::Result<()> {
     if path.symlink_metadata()?.is_file() {
         Ok(())
     } else {
@@ -180,7 +184,7 @@ fn check_file(path: &Path) -> io::Result<()> {
     }
 }
 
-fn ensure_dir(path: &Path) -> io::Result<()> {
+pub(super) fn ensure_dir(path: &Path) -> io::Result<()> {
     let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
@@ -191,7 +195,7 @@ fn ensure_dir(path: &Path) -> io::Result<()> {
 }
 
 // Immutable assets and pages survive independent GC/deletion of each branch.
-fn link_or_copy(source: &Path, target: &Path) -> io::Result<()> {
+pub(super) fn link_or_copy(source: &Path, target: &Path) -> io::Result<()> {
     check_file(source)?;
     if fs::hard_link(source, target).is_err() {
         fs::copy(source, target)?;
@@ -215,6 +219,14 @@ fn branch_segment(src: &Path, dst: &Path) -> io::Result<()> {
         link_or_copy(&src.join(&name), &dst.join(&name))?;
     }
     link_or_copy(&src.join("last"), &dst.join("last"))?;
+    let changes = src.join("changes");
+    if check_dir(&changes).is_ok() {
+        for entry in fs::read_dir(changes)? {
+            if let Some(id) = entry?.file_name().to_str() {
+                let _ = super::changes::copy(src, dst, id);
+            }
+        }
+    }
     let images = src.join("images.assets");
     if images.try_exists()? {
         check_dir(&images)?;
@@ -264,6 +276,10 @@ fn split_pages(source: &Path, destination: &Path, segment: u32) -> io::Result<()
     }
     #[derive(serde::Deserialize)]
     struct Header {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+        #[serde(default)]
+        id: serde_json::Value,
         role: Option<Role>,
         message: Option<LegacyMessage>,
         archive: Option<ContextArchive>,
@@ -286,6 +302,11 @@ fn split_pages(source: &Path, destination: &Path, segment: u32) -> io::Result<()
                 return Err(io::ErrorKind::InvalidData.into());
             }
             first = false;
+            if header.kind.as_deref() == Some("turn_changes")
+                && let Some(id) = header.id.as_str()
+            {
+                let _ = super::changes::copy(&source.with_extension("assets"), destination, id);
+            }
             let role = header.role.or_else(|| header.message.and_then(|m| m.role));
             if role == Some(Role::User)
                 && messages > 0
@@ -387,6 +408,25 @@ mod tests {
             }])),
             message(Message::assistant_text("image")),
         ];
+        let summary = oven_proto::TurnChanges {
+            id: uuid::Uuid::now_v7().to_string(),
+            files: 1,
+            added: 1,
+            ..Default::default()
+        };
+        crate::session::changes::save(
+            session.path(),
+            &summary.id,
+            &[oven_proto::ChangedFile {
+                undo_fingerprint: None,
+                path: "note".into(),
+                kind: oven_proto::ChangeKind::Added,
+                lines: Some((1, 0)),
+                preview: None,
+            }],
+        )
+        .unwrap();
+        records.push(Record::TurnChanges(std::sync::Arc::new(summary)));
         for i in 1..130 {
             records.push(message(Message::user_text(format!("user {i}"))));
             records.push(message(Message::assistant_text(format!("reply {i}"))));
@@ -415,6 +455,11 @@ mod tests {
             let page = Session::archive_page(dir.path(), "pages", cursor.unwrap()).unwrap();
             assert_eq!(page.messages.len(), length);
             if first == 0 {
+                let summary = &page.turn_changes[&1];
+                assert!(summary.inline.is_none());
+                let source = page.change_source.as_ref().unwrap();
+                assert_eq!(source.manifest(summary).unwrap()[0].path, "note");
+                assert_eq!(source.load(summary).unwrap()[0].path, "note");
                 assert!(
                     page.messages[0]
                         .message

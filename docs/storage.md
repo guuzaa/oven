@@ -9,10 +9,20 @@ and Desktop use the same schema. No database daemon or setup command is needed.
 | --- | --- |
 | `state.db` | Recent sessions by project, Desktop projects, pins and [chat links](chat-links.md), memory statistics, session plugin versions, schedules, run history and plugin values |
 | `index.db` | Rebuildable session previews, trace run summaries and usage events |
-| `sessions/` | Authoritative conversation JSONL, attachments and writer locks |
+| `sessions/` | Authoritative conversation JSONL, attachments, turn changes and writer locks |
 | `traces/` | Authoritative session traces and temporary runs |
 | `memory/`, `skills/`, `plugins/` | Editable notes and extensions |
 | `plugin-grants/`, `plugin-descriptions/` | Local authorization and review data |
+
+Keep each session's `.assets` directory with its JSONL file. The optional
+`turn_changes` record stores counts for the preceding message. Files under
+`.assets/changes/` hold relative paths, change counts and optional diff
+previews. Previews can contain private source code. For verified edits,
+Oven also stores a fingerprint of the final file and undo draft.
+Archived segments, branches and sessions created by adding the first image
+to an older session keep independent references to the change details.
+Restoring only the JSONL preserves the counts but loses the file list,
+previews and undo fingerprints.
 
 Keep the TOML files, workspace memory and other project files with their
 respective projects or user settings. Both databases can contain private

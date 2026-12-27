@@ -62,6 +62,11 @@ impl FileList {
             if !self.expanded.contains(&file.path) {
                 continue;
             }
+            let parse = if file.kind.is_some() {
+                Diff::workspace
+            } else {
+                Diff::edit
+            };
             let mut start = 0;
             for chunks in file.chunks.chunk_by(|a, b| a.attempt == b.attempt) {
                 let first = &chunks[0];
@@ -71,7 +76,8 @@ impl FileList {
                         .map(|c| c.body.as_ref())
                         .collect::<Vec<_>>()
                         .join("\n");
-                    (start, Diff::edit(text, &file.path))
+                    let diff = parse(text, &file.path);
+                    (start, diff)
                 };
                 let count = if first.failed || first.body.is_empty() {
                     chunks.len()
@@ -122,9 +128,11 @@ impl FileList {
         if let Some(j) = part {
             let chunk = &file.chunks[j];
             let mut block = column().w_full();
-            if chunk.first && self.split && !chunk.failed {
+            if file.kind.is_some() && chunk.first && self.split && !chunk.body.is_empty() {
+                block = block.child(comparison::headings(style, None));
+            } else if file.kind.is_none() && chunk.first && self.split && !chunk.failed {
                 block = block.child(comparison::headings(style, Some(chunk.attempt)));
-            } else if chunk.first {
+            } else if file.kind.is_none() && chunk.first {
                 let label = if chunk.failed { Key::Failed } else { Key::Edit };
                 block = block.child(
                     t.muted(format!("#{} · {}", chunk.attempt, lang.get(label)))
@@ -135,7 +143,14 @@ impl FileList {
             }
             if chunk.body.is_empty() {
                 return block
-                    .child(t.muted(lang.get(Key::NoDetail)).px_3())
+                    .child(
+                        t.muted(lang.get(if file.kind.is_some() {
+                            Key::NoPreview
+                        } else {
+                            Key::NoDetail
+                        }))
+                        .px_3(),
+                    )
                     .into_any_element();
             }
             if let Some((diff, page)) = self.comparison(index, files) {
@@ -184,7 +199,8 @@ impl FileList {
                             return;
                         };
                         session.changes.selection = None;
-                        session.files.toggle(&path, &session.frame.history.files);
+                        let shown = session.shown_files().clone();
+                        session.files.toggle(&path, &shown);
                         cx.notify();
                     });
                 }),
@@ -216,19 +232,27 @@ impl FileList {
                     file.failures
                 )))
             })
+            .when_some(file.kind, |d, kind| {
+                let status = match kind {
+                    oven_app::ChangeKind::Added => Key::FileAdded,
+                    oven_app::ChangeKind::Deleted => Key::FileDeleted,
+                    oven_app::ChangeKind::Modified => Key::FileModified,
+                };
+                d.child(t.muted(lang.get(status)))
+            })
             .when(file.edits > 0, |d| {
                 d.child(div().text_color(rgb(t.muted)).child(lang.edits(file.edits)))
-                    .child(
-                        div()
-                            .text_color(rgb(t.good))
-                            .child(format!("+{}", file.added)),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(t.bad))
-                            .child(format!("−{}", file.removed)),
-                    )
-                    .child(
+            })
+            .when(
+                (file.kind.is_some() && !file.uncounted) || file.edits > 0,
+                |d| d.child(results::counts(t, file.added, file.removed)),
+            )
+            .when(
+                file.edits > 0
+                    || file.kind.is_some()
+                        && file.chunks.first().is_some_and(|c| !c.body.is_empty()),
+                |d| {
+                    d.child(
                         t.icon_button(("copy-file", i), lang.get(Key::Copy), Icon::Copy.draw(14.))
                             .size(px(24.))
                             .on_click(move |_, _, cx| {
@@ -236,7 +260,8 @@ impl FileList {
                                     copy_view.update(cx, |s, cx| s.copy_text(copy[i].diff(), cx));
                             }),
                     )
-            })
+                },
+            )
             .into_any_element()
     }
 }
@@ -244,6 +269,43 @@ impl FileList {
 #[cfg(test)]
 mod tests {
     use super::{FileChange, FileList};
+
+    #[test]
+    fn workspace_preview_pages_use_the_saved_hunk_location() {
+        use oven_app::{ChangeKind, ChangedFile, TurnChanges};
+        use std::sync::Arc;
+        let snapshot = crate::model::WorkspaceChanges::new(
+            &Arc::new(TurnChanges {
+                files: 1,
+                added: 150,
+                inline: Some(
+                    vec![ChangedFile {
+                        undo_fingerprint: None,
+                        path: "new.rs".into(),
+                        kind: ChangeKind::Added,
+                        lines: Some((150, 0)),
+                        preview: Some(format!(
+                            "@@ -100,0 +101,150 @@\n{}",
+                            "+let value = 1;\n".repeat(150)
+                        )),
+                    }]
+                    .into(),
+                ),
+                ..Default::default()
+            }),
+            None,
+        );
+        let files = snapshot.files();
+        let mut list = FileList::new(&files);
+        list.reveal("new.rs", &files);
+        for split in [false, true] {
+            list.set_split(split, &files);
+            assert_eq!(list.state.item_count(), 5);
+            let (diff, page) = list.comparison(4, &files).unwrap();
+            assert_eq!(diff.page(page, split).last().unwrap().new, 250);
+        }
+    }
+
     #[test]
     fn expanding_and_collapsing_keeps_later_files_in_order() {
         let mut files = vec![

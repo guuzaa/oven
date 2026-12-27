@@ -36,7 +36,7 @@ impl Session {
         records.insert(
             0,
             Record::SessionMeta(SessionMeta {
-                archive: archive.clone(),
+                archive,
                 title,
                 working_dir: Some(root.clone()),
                 root,
@@ -50,9 +50,7 @@ impl Session {
         let dir = self.path.parent().unwrap();
         let branch = Session::resolve(dir, None).await?.lock_writer().await?;
         let result = async {
-            if let Some(archive) = archive {
-                self.branch_archive(&branch, archive.segments).await?;
-            }
+            self.copy_history_assets(&branch, &records).await?;
             branch.write_branch(&records).await
         }
         .await;
@@ -62,6 +60,38 @@ impl Session {
             return Err(e);
         }
         Ok(Some(branch.id))
+    }
+
+    pub(crate) async fn copy_history_assets(
+        &self,
+        target: &Session,
+        records: &[Record],
+    ) -> Result<(), SessionError> {
+        if let Some(archive) = session_meta(records).and_then(|m| m.archive.as_ref()) {
+            self.branch_archive(target, archive.segments).await?;
+        }
+        let ids: Vec<_> = records
+            .iter()
+            .filter_map(|record| match record {
+                Record::TurnChanges(summary) if summary.files > 0 => Some(summary.id.clone()),
+                _ => None,
+            })
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let src = self.path.with_extension("assets");
+        let dst = target.path.with_extension("assets");
+        tokio::task::spawn_blocking(move || {
+            for id in ids {
+                if let Err(error) = super::changes::copy(&src, &dst, &id) {
+                    tracing::warn!(%error, %id, "could not copy turn details");
+                }
+            }
+        })
+        .await
+        .map_err(|e| SessionError::Io(self.path.clone(), std::io::Error::other(e)))?;
+        Ok(())
     }
 
     pub(crate) fn retain_prefix(
@@ -83,8 +113,8 @@ impl Session {
         let Record::Message { message, .. } = &mut records[at] else {
             unreachable!()
         };
-        match (message.role, answer) {
-            (Role::User, None) => records.truncate(at),
+        let cut = match (message.role, answer) {
+            (Role::User, None) => at,
             (Role::Assistant, Some(text)) if !text.trim().is_empty() => {
                 if message.text() != text
                     || message
@@ -94,9 +124,26 @@ impl Session {
                 {
                     *message = Message::assistant_text(text);
                 }
-                records.truncate(end);
+                end
             }
             _ => return Err(SessionError::InvalidBranch),
+        };
+        // Only messages count toward a span, not usage or thinking records.
+        let mut removed = 0;
+        let mut prefix = None;
+        for record in &records[cut..] {
+            match record {
+                Record::Message { .. } => removed += 1,
+                Record::TurnChanges(changes) => {
+                    prefix = changes.retained_prefix(removed);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        records.truncate(cut);
+        if let Some(prefix) = prefix {
+            records.push(Record::TurnChanges(prefix));
         }
         Ok(())
     }
@@ -130,6 +177,50 @@ mod tests {
             message,
             model: None,
         }
+    }
+
+    #[test]
+    fn branches_inside_a_measured_execution_keep_its_span_without_the_manifest() {
+        let records = vec![
+            message(1, Message::user_text("edit")),
+            message(2, Message::assistant_text("working")),
+            Record::Thinking {
+                timestamp: 2,
+                duration_ms: 10,
+            },
+            message(3, Message::user_text("also check")),
+            message(4, Message::assistant_text("done")),
+            Record::Thinking {
+                timestamp: 4,
+                duration_ms: 20,
+            },
+            Record::TurnChanges(std::sync::Arc::new(oven_proto::TurnChanges {
+                id: "full".into(),
+                message_count: 4,
+                files: 1,
+                ..Default::default()
+            })),
+            message(5, Message::user_text("next turn")),
+        ];
+        for (index, answer) in [(1, Some("working".into())), (2, None), (4, None)] {
+            let mut branch = records.clone();
+            Session::retain_prefix(&mut branch, index, answer).unwrap();
+            let Record::TurnChanges(summary) = branch.last().unwrap() else {
+                panic!("missing execution boundary");
+            };
+            if index == 4 {
+                assert_eq!(summary.id, "full");
+                assert!(!summary.truncated);
+            } else {
+                assert!(summary.truncated);
+                assert_eq!(summary.message_count, 2);
+                assert!(summary.id.is_empty());
+                assert_eq!(summary.files, 0);
+            }
+        }
+        let mut empty = records;
+        Session::retain_prefix(&mut empty, 0, None).unwrap();
+        assert!(empty.is_empty());
     }
 
     #[tokio::test]

@@ -12,6 +12,8 @@
 //! any of them render what it reports.
 
 mod app_event;
+mod changes;
+pub use changes::{ChangeIndex, ChangeKind, ChangedFile, Incomplete, TurnChanges};
 mod command;
 mod error;
 mod event;

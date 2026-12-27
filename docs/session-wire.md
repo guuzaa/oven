@@ -59,6 +59,20 @@ Only `Ready` and `State` with a nonempty replacement history use the snapshot fr
 
 The payload codecs live in [oven-proto](../crates/oven-proto/src/codec/mod.rs). The field order and enum variants of the archived structs are part of the format. `encode_update` appends to the transport buffer and `decode_update` takes a payload slice without the frame header. [oven-client](../crates/oven-client/src/wire.rs) handles the length prefix, asynchronous I/O and draft attachments for both endpoints.
 
+The optional `turn_changes` map in the JSON state associates message
+indices in the reconstructed history with saved workspace change summaries.
+Its keys stay absolute in an append frame. The summary's `message_count`
+includes the final message and any inputs delivered during the execution.
+Subtracting this count from the exclusive end index locates the beginning
+of the turn. Older records without the field use the previous display
+boundaries. When a rewind or branch cuts through a measured turn, the
+last retained message carries `truncated: true` and the retained message
+count. This marker has no asset ID or file details. Clients can display
+tool edits in that span but must disable undo for them.
+A receiver reuses the existing map for `same_history` updates
+and keeps it when a page replaces just the message bodies. Persistent sessions carry asset IDs, while ephemeral
+sessions can include files inline. The history archive layout is unchanged.
+
 Both endpoints use little-endian, unaligned rkyv archives with 32-bit relative pointers. The receiver checks the frame bounds, validates the archive with `rkyv::access` and builds owned application objects so the frontend can release the input buffer. No archive bytes are persisted.
 
 ## Measurement

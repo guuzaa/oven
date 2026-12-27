@@ -155,6 +155,9 @@ impl Render for Transcript {
                     c, index, &view, style, can_branch, w, width,
                 ))
                 .into_any_element();
+            if let Some(turn) = c.requested_manifest(index) {
+                load_manifest(&view, style, index, turn, cx);
+            }
             if load {
                 archive::load_visible(&view, style, cx);
             }
@@ -323,6 +326,19 @@ impl Desktop {
             c.list.clone()
         };
         if files && state.item_count() == 0 {
+            if let Some(panel) = &c.workspace_changes {
+                let label = if panel.loading {
+                    Key::ChangesLoading
+                } else {
+                    Key::MissingDetails
+                };
+                return column()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(t.muted(self.t(label)))
+                    .into_any_element();
+            }
             return self
                 .empty_panel(Icon::Files, Key::NoSessionChanges, Key::ChangesHint)
                 .into_any_element();
@@ -361,13 +377,8 @@ impl Desktop {
             let Some(c) = entity.read(cx).sessions.get(&i) else {
                 return div().into_any_element();
             };
-            c.files.render(
-                index,
-                &c.frame.history.files,
-                &c.changes,
-                view.clone(),
-                style,
-            )
+            c.files
+                .render(index, c.shown_files(), &c.changes, view.clone(), style)
         })
         .flex_1()
         .w_full();
@@ -517,6 +528,23 @@ fn process_label(
         }) if single_tool && failed == 0 => Activity::tool_label(name, lang),
         _ => label.to_owned(),
     }
+}
+
+fn load_manifest(
+    view: &WeakEntity<Desktop>,
+    style: TranscriptContext,
+    position: usize,
+    turn: std::sync::Arc<crate::model::WorkspaceChanges>,
+    cx: &mut gpui::App,
+) {
+    let target = view.clone();
+    cx.defer(move |cx| {
+        let _ = target.update(cx, |app, cx| {
+            if style.current(app).is_some() {
+                app.read_manifest(style.session, position, turn, cx);
+            }
+        });
+    });
 }
 
 fn transcript_item(

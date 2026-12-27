@@ -1,5 +1,6 @@
 use super::{diff::unified_edit, outcome::Outcome};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use oven_app::session::changes::{FileInfo, Source};
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
 use oven_llm::{ContentBlock, ImageSource, Role, ToolUse};
 use std::sync::Arc;
@@ -31,6 +32,7 @@ pub struct Block {
     pub detail: Option<String>,
     pub file: Option<(String, bool)>,
     pub outcome: Option<Arc<Outcome>>,
+    pub workspace: Option<Arc<WorkspaceChanges>>,
 }
 impl Block {
     pub fn with_images(text: String, images: Vec<oven_llm::ImageRef>) -> Self {
@@ -136,6 +138,7 @@ impl Block {
             detail: None,
             file: None,
             outcome: None,
+            workspace: None,
         }
     }
 }
@@ -148,6 +151,8 @@ pub struct FileChange {
     pub removed: usize,
     pub failures: usize,
     pub chunks: Vec<FileChunk>,
+    pub kind: Option<oven_app::ChangeKind>,
+    pub uncounted: bool,
 }
 
 #[derive(Clone)]
@@ -156,6 +161,71 @@ pub struct FileChunk {
     pub first: bool,
     pub failed: bool,
     pub body: Arc<str>,
+}
+
+pub struct WorkspaceChanges {
+    pub summary: Arc<oven_app::TurnChanges>,
+    source: Option<Source>,
+}
+
+impl WorkspaceChanges {
+    pub fn new(summary: &Arc<oven_app::TurnChanges>, source: Option<&Source>) -> Arc<Self> {
+        Arc::new(Self {
+            summary: summary.clone(),
+            source: source.cloned(),
+        })
+    }
+
+    pub fn manifest(&self) -> Option<Vec<FileInfo>> {
+        if let Some(inline) = &self.summary.inline {
+            return Some(inline.iter().map(FileInfo::from).collect());
+        }
+        self.source.as_ref()?.manifest(&self.summary)
+    }
+
+    pub fn files(&self) -> Arc<Vec<FileChange>> {
+        let source = self
+            .summary
+            .inline
+            .clone()
+            .or_else(|| self.source.as_ref()?.load(&self.summary));
+        let files = source
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|change| {
+                let (added, removed) = change.lines.unwrap_or_default();
+                let mut file = FileChange {
+                    path: change.path.clone(),
+                    kind: Some(change.kind),
+                    uncounted: change.lines.is_none(),
+                    added,
+                    removed,
+                    ..Default::default()
+                };
+                file.push_chunks(change.preview.as_deref().unwrap_or_default(), 1, false);
+                file
+            })
+            .collect();
+        Arc::new(files)
+    }
+
+    fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.summary.id.len()
+            + self
+                .summary
+                .inline
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|f| {
+                    std::mem::size_of_val(f)
+                        + f.path.len()
+                        + f.preview.as_ref().map_or(0, String::len)
+                })
+                .sum::<usize>()
+    }
 }
 
 impl FileChange {
@@ -167,12 +237,16 @@ impl FileChange {
         }
         let attempt = self.edits + self.failures;
         let edit = (!failed).then(|| unified_edit(text));
-        let mut lines = edit.as_deref().unwrap_or(text).lines().peekable();
+        self.push_chunks(edit.as_deref().unwrap_or(text), attempt, failed);
+    }
+
+    fn push_chunks(&mut self, text: &str, attempt: usize, failed: bool) {
+        let mut lines = text.lines().peekable();
         let mut first = true;
         loop {
             let mut chunk = String::new();
             for (i, line) in lines.by_ref().take(super::diff::PAGE_LINES).enumerate() {
-                if !failed {
+                if self.kind.is_none() && !failed {
                     self.added += usize::from(line.starts_with('+'));
                     self.removed += usize::from(line.starts_with('-'));
                 }
@@ -221,6 +295,7 @@ pub(super) struct HistoryCache {
     messages: Vec<HistoryEntry>,
     history: Arc<History>,
     unmatched_calls: bool,
+    source: Option<Source>,
 }
 
 impl HistoryCache {
@@ -308,9 +383,12 @@ impl HistoryCache {
         messages: &[HistoryEntry],
         deferred: &Arc<[usize]>,
         summarized: bool,
+        changes: &oven_app::ChangeIndex,
+        source: Option<&Source>,
     ) -> Arc<History> {
         let prefix = self.messages.len();
-        let extends = messages.len() >= prefix
+        let extends = self.source.as_ref() == source
+            && messages.len() >= prefix
             && self.messages.iter().zip(messages).all(|(a, b)| {
                 Arc::ptr_eq(&a.message, &b.message)
                     && a.timestamp == b.timestamp
@@ -329,11 +407,12 @@ impl HistoryCache {
             self.messages.clear();
             0
         };
+        self.source = source.cloned();
         self.messages.extend_from_slice(&messages[start..]);
         let history = Arc::make_mut(&mut self.history);
         history.deferred = deferred.clone();
         history.generation = Arc::default();
-        self.unmatched_calls = history.append(messages, start);
+        self.unmatched_calls = history.append(messages, start, changes, source);
         if start == 0
             && summarized
             && let Some(first) = history.blocks.first_mut()
@@ -347,6 +426,7 @@ impl HistoryCache {
             .iter()
             .map(|row| {
                 std::mem::size_of::<Block>()
+                    + row.workspace.as_ref().map_or(0, |w| w.bytes())
                     + row.body.capacity()
                     + row.outcome.as_ref().map_or(0, |o| o.bytes())
                     + row.detail.as_ref().map_or(0, String::capacity)
@@ -367,6 +447,8 @@ impl History {
             &page.messages,
             &Arc::default(),
             page.starts_with_summary,
+            &page.turn_changes,
+            page.change_source.as_ref(),
         ));
         for row in &mut history.blocks {
             let row = Arc::make_mut(row);
@@ -422,6 +504,7 @@ impl History {
         content: &[ContentBlock],
         is_error: bool,
         timestamp: u64,
+        allow_undo: bool,
     ) {
         let output = content
             .iter()
@@ -487,6 +570,7 @@ impl History {
                         call,
                         file.added - added,
                         file.removed - removed,
+                        allow_undo,
                     )));
                 }
             }
@@ -497,7 +581,47 @@ impl History {
         }
     }
 
-    fn append(&mut self, messages: &[HistoryEntry], start: usize) -> bool {
+    fn attach_changes(
+        &mut self,
+        first: usize,
+        i: usize,
+        changes: &oven_app::ChangeIndex,
+        source: Option<&Source>,
+    ) {
+        let Some(summary) = changes.get(&i).filter(|s| !s.truncated) else {
+            return;
+        };
+        let workspace = WorkspaceChanges::new(summary, source);
+        if let Some(reply) = self.blocks[first..]
+            .iter_mut()
+            .rev()
+            .find(|r| r.kind == BlockKind::Assistant)
+        {
+            Arc::make_mut(reply).workspace = Some(workspace);
+        } else if summary.files > 0
+            || summary.incomplete.is_some()
+            || self.blocks[..first]
+                .iter()
+                .rev()
+                .take_while(|r| match summary.first_message(i) {
+                    Some(start) => r.message_index.is_some_and(|index| index >= start),
+                    None => r.kind != BlockKind::User,
+                })
+                .any(|r| matches!(r.outcome.as_deref(), Some(Outcome::Edit { .. })))
+        {
+            let mut row = Block::new(BlockKind::Stopped, "");
+            row.workspace = Some(workspace);
+            self.blocks.push(Arc::new(row));
+        }
+    }
+
+    fn append(
+        &mut self,
+        messages: &[HistoryEntry],
+        start: usize,
+        changes: &oven_app::ChangeIndex,
+        source: Option<&Source>,
+    ) -> bool {
         self.message_count = messages.len();
         let mut calls = std::collections::HashMap::new();
         for (i, entry) in messages.iter().enumerate().skip(start) {
@@ -513,6 +637,7 @@ impl History {
                     row.message_index = Some(i);
                     row.timestamp_ms = Some(entry.timestamp);
                     self.blocks.push(Arc::new(row));
+                    self.attach_changes(first, i, changes, source);
                     continue;
                 }
             }
@@ -542,16 +667,25 @@ impl History {
                         content,
                         is_error,
                     } => {
+                        // A rewind or branch can keep a tool edit but remove the
+                        // end of its measured execution. Never offer legacy undo
+                        // for that edit, even across intervening user messages.
+                        let truncated = changes
+                            .range(i..)
+                            .next()
+                            .is_some_and(|(&last, s)| s.truncated && last - i < s.message_count);
                         self.apply_tool_result(
                             calls.remove(tool_use_id.as_str()),
                             content,
                             *is_error,
                             entry.timestamp,
+                            !truncated,
                         );
                     }
                     _ => {}
                 }
             }
+            self.attach_changes(first, i, changes, source);
             for row in &mut self.blocks[first..] {
                 let row = Arc::make_mut(row);
                 row.message_index = Some(i);
@@ -582,7 +716,7 @@ impl HistoryCache {
                 thinking_ms: None,
             })
             .collect::<Vec<_>>();
-        self.project(&entries, &Arc::default(), false)
+        self.project(&entries, &Arc::default(), false, &Default::default(), None)
     }
 }
 
@@ -590,6 +724,56 @@ impl HistoryCache {
 mod tests {
     use super::*;
     use oven_llm::Message;
+
+    #[test]
+    fn workspace_history_projection_keeps_only_the_summary_until_requested() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("history.assets/changes");
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = Source::session(dir.path(), "history").unwrap();
+        let summary = Arc::new(oven_app::TurnChanges {
+            id: uuid::Uuid::now_v7().to_string(),
+            files: 1,
+            added: 1,
+            ..Default::default()
+        });
+        let asset = folder.join(&summary.id);
+        let write = |preview: &str| {
+            let files = [oven_app::ChangedFile {
+                undo_fingerprint: None,
+                path: "file".into(),
+                kind: oven_app::ChangeKind::Added,
+                lines: Some((1, 0)),
+                preview: Some(preview.into()),
+            }];
+            std::fs::write(&asset, serde_json::to_vec(&files).unwrap()).unwrap();
+        };
+        write(&"x".repeat(1 << 20));
+        let entries = [HistoryEntry {
+            message: Arc::new(Message::assistant_text("done")),
+            model: None,
+            timestamp: 1,
+            thinking_ms: None,
+        }];
+        let changes = Arc::new([(0, summary)].into());
+        let mut cache = HistoryCache::default();
+        let history = cache.project(&entries, &Arc::default(), false, &changes, Some(&source));
+        assert!(history.cache_bytes < 4096);
+        let turn = history.blocks[0].workspace.as_ref().unwrap();
+        assert_eq!(turn.manifest().unwrap()[0].path, "file");
+        write("+loaded on demand");
+        assert_eq!(turn.files()[0].diff(), "+loaded on demand");
+        let other = Source::session(dir.path(), "other").unwrap();
+        let switched = cache.project(&entries, &Arc::default(), false, &changes, Some(&other));
+        assert!(
+            switched.blocks[0]
+                .workspace
+                .as_ref()
+                .unwrap()
+                .manifest()
+                .is_none()
+        );
+    }
 
     #[test]
     fn incremental_projection_keeps_message_indices_and_timestamps() {

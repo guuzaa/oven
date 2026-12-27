@@ -419,6 +419,7 @@ async fn pump(
                     if same_history {
                         let previous = bridge.state.borrow();
                         state.history = previous.history.clone();
+                        state.turn_changes=previous.turn_changes.clone();
                         state.deferred_history = previous.deferred_history.clone();
                     }
                     bridge.state.send_replace(*state);

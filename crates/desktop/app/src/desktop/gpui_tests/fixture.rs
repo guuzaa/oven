@@ -32,6 +32,7 @@ pub(super) fn state() -> AppState {
             session: Default::default(),
             models: vec![],
         },
+        turn_changes: Default::default(),
         deferred_history: Default::default(),
         history: Arc::default(),
     }

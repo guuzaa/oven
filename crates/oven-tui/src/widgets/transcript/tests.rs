@@ -5948,6 +5948,8 @@ fn replacing_archive_pages_keeps_live_thinking_stream_and_active_layouts() {
             })
             .collect();
         let page = ArchivedPage {
+            change_source: None,
+            turn_changes: Default::default(),
             messages,
             earlier: None,
             starts_with_summary: false,

@@ -541,7 +541,7 @@ fn result_undo_refreshes_a_clean_tab_and_preserves_mixed_line_endings(cx: &mut T
         let edits = vec![("before".into(), "after".into())].into();
         s.open_result(
             "./demo.txt".into(),
-            DocumentAction::Undo(vec![edits]),
+            DocumentAction::Undo(vec![edits], None),
             w,
             cx,
         );
@@ -1662,4 +1662,388 @@ fn background_browser_request_cannot_replace_document_under_search(cx: &mut Test
         );
         assert!(d.sidebar.search.read(cx).focus.is_focused(w));
     });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn turn_changes_keep_each_reply_scoped_and_hide_net_zero(cx: &mut TestAppContext) {
+    use crate::model::{WorkspaceChanges, outcome::Outcome};
+    use oven_app::{ChangeKind, ChangedFile, TurnChanges};
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.session(|c, _, cx| {
+        let mut frame = c.frame.clone();
+        let history = Arc::make_mut(&mut frame.history);
+        history.blocks.clear();
+        for (i, name) in ["first", "second", "zero"].iter().enumerate() {
+            let mut edit = Block::new(BlockKind::Tool("edit".into()), "ok");
+            edit.file = Some((DOCUMENT.into(), true));
+            edit.message_index = Some(i * 3 + 1);
+            edit.outcome = Some(Arc::new(Outcome::Edit {
+                added: 7,
+                removed: 1,
+                undo: Some(vec![("old".into(), name.to_string())].into()),
+            }));
+            let mut reply = Block::new(BlockKind::Assistant, *name);
+            reply.message_index = Some(i * 3 + 2);
+            let files = if i == 2 {
+                vec![]
+            } else {
+                vec![ChangedFile {
+                    undo_fingerprint: None,
+                    path: DOCUMENT.into(),
+                    kind: ChangeKind::Modified,
+                    lines: Some((1, 1)),
+                    preview: Some(format!("- old\n+ {name}")),
+                }]
+            };
+            reply.workspace = Some(WorkspaceChanges::new(
+                &Arc::new(TurnChanges {
+                    id: name.to_string(),
+                    files: files.len(),
+                    inline: Some(files.into()),
+                    added: 1,
+                    removed: 1,
+                    ..Default::default()
+                }),
+                None,
+            ));
+            history.blocks.extend([
+                Arc::new(Block::new(BlockKind::User, "edit")),
+                Arc::new(edit),
+                Arc::new(reply),
+            ]);
+        }
+        c.update(frame, cx);
+    });
+    assert!(ui.cx.debug_bounds("turn-results-8").is_none());
+    // A tool result and a preview alone cannot authorize workspace undo.
+    assert!(ui.cx.debug_bounds("turn-undo-0").is_none());
+    for (button, text) in [
+        ("turn-changes-2", "first"),
+        ("turn-changes-5", "second"),
+        ("turn-changes-2", "first"),
+    ] {
+        click(&mut ui, button);
+        ui.session(|c, _, _| {
+            assert_eq!(c.dock.active, Some(Tool::Changes));
+            assert_eq!(c.shown_files()[0].diff(), format!("- old\n+ {text}"));
+        });
+    }
+    ui.step(|d, w, cx| d.select_tool(Some(Tool::Changes), w, cx));
+    ui.session(|c, _, _| assert!(c.shown_files().is_empty()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn workspace_undo_reverses_partial_edits_across_path_aliases(cx: &mut TestAppContext) {
+    use crate::model::{WorkspaceChanges, outcome::Outcome};
+    use oven_app::{ChangeKind, ChangedFile, Incomplete, TurnChanges};
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DOCUMENT);
+    let final_text = "let x = 2;\nlet y = 4;\n";
+    std::fs::write(&path, final_text).unwrap();
+    ui.session(|c, _, cx| {
+        c.root = dir.path().to_owned();
+        let mut frame = c.frame.clone();
+        let history = Arc::make_mut(&mut frame.history);
+        history.blocks = vec![Arc::new(Block::new(BlockKind::User, "edit"))];
+        for (file, before, after) in [
+            (DOCUMENT.to_owned(), "1", "2"),
+            (format!("./{DOCUMENT}"), "3", "4"),
+        ] {
+            let mut edit = Block::new(BlockKind::Tool("edit".into()), "ok");
+            edit.file = Some((file, true));
+            edit.message_index = Some(history.blocks.len());
+            edit.outcome = Some(Arc::new(Outcome::Edit {
+                added: 1,
+                removed: 1,
+                undo: Some(vec![(before.into(), after.into())].into()),
+            }));
+            history.blocks.push(Arc::new(edit));
+        }
+        let mut answer = Block::new(BlockKind::Assistant, "done");
+        answer.message_index = Some(3);
+        answer.workspace = Some(WorkspaceChanges::new(
+            &Arc::new(TurnChanges {
+                id: "partial".into(),
+                files: 2,
+                added: 3,
+                removed: 3,
+                incomplete: Some(Incomplete::Unsupported),
+                inline: Some(
+                    [DOCUMENT, "shell.txt"]
+                        .map(|name| ChangedFile {
+                            undo_fingerprint: (name == DOCUMENT).then(|| {
+                                oven_app::session::changes::undo_fingerprint(
+                                    final_text,
+                                    "let x = 1;\nlet y = 3;\n",
+                                )
+                            }),
+                            path: name.into(),
+                            kind: ChangeKind::Modified,
+                            lines: Some((1, 1)),
+                            preview: None,
+                        })
+                        .into(),
+                ),
+                ..Default::default()
+            }),
+            None,
+        ));
+        history.blocks.push(Arc::new(answer));
+        c.update(frame, cx);
+    });
+    ui.cx.run_until_parked();
+    assert!(ui.cx.debug_bounds("turn-undo-1").is_none());
+    // Even a unique replacement must not undo edits against a newer file.
+    let later = format!("{final_text}unrelated\n");
+    std::fs::write(&path, &later).unwrap();
+    click(&mut ui, "turn-undo-0");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert!(!doc.dirty(cx));
+        assert_eq!(doc.field.read(cx).text, later);
+    });
+    std::fs::write(&path, final_text).unwrap();
+    // A matching end file is insufficient if history only provides one batch.
+    ui.step(|s, w, cx| {
+        let proof =
+            oven_app::session::changes::undo_fingerprint(final_text, "let x = 1;\nlet y = 3;\n");
+        let edits = vec![("1".into(), "2".into())].into();
+        s.open_result(
+            DOCUMENT.into(),
+            crate::desktop::workbench::DocumentAction::Undo(vec![edits], Some(proof)),
+            w,
+            cx,
+        );
+    });
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert!(!doc.dirty(cx));
+        assert_eq!(doc.field.read(cx).text, final_text);
+    });
+    click(&mut ui, "turn-undo-0");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert!(doc.dirty(cx));
+        assert_eq!(doc.field.read(cx).text, "let x = 1;\nlet y = 3;\n");
+    });
+    assert_eq!(std::fs::read_to_string(path).unwrap(), final_text);
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn workspace_manifest_waits_for_expansion_and_panel_uses_the_latest_request(
+    cx: &mut TestAppContext,
+) {
+    use crate::model::WorkspaceChanges;
+    use oven_app::{ChangeKind, ChangedFile, TurnChanges, session::changes::Source};
+
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    let source = Source::session(dir.path(), "history").unwrap();
+    let folder = dir.path().join("history.assets/changes");
+    std::fs::create_dir_all(&folder).unwrap();
+    let summary = Arc::new(TurnChanges {
+        id: uuid::Uuid::now_v7().to_string(),
+        files: 9,
+        added: 9,
+        ..Default::default()
+    });
+    let turn = WorkspaceChanges::new(&summary, Some(&source));
+    ui.session(|c, _, cx| {
+        let mut frame = c.frame.clone();
+        let mut reply = Block::new(BlockKind::Assistant, "done");
+        reply.workspace = Some(turn.clone());
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "edit")),
+            Arc::new(reply),
+        ];
+        c.update(frame, cx);
+    });
+    ui.cx.run_until_parked();
+    ui.session(|c, _, _| assert!(c.manifests.get(&turn).is_none()));
+    let files = (0..9)
+        .map(|i| ChangedFile {
+            undo_fingerprint: None,
+            path: format!("file-{i}"),
+            kind: ChangeKind::Added,
+            lines: Some((1, 0)),
+            preview: Some(format!("@@ -0,0 +1 @@\n+line {i}\n")),
+        })
+        .collect::<Vec<_>>();
+    std::fs::write(
+        folder.join(&summary.id),
+        serde_json::to_vec(&files).unwrap(),
+    )
+    .unwrap();
+    click(&mut ui, "turn-toggle-1");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, _| {
+        assert_eq!(c.manifests.get(&turn).unwrap().len(), 9);
+        assert!(c.workspace_changes.is_none());
+    });
+    click(&mut ui, "workspace-file-0");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, _| {
+        assert_eq!(c.shown_files()[0].diff(), "@@ -0,0 +1 @@\n+line 0");
+        assert_eq!(c.files.state.item_count(), 10);
+    });
+    ui.step(|app, _, cx| {
+        let id = app.active.unwrap();
+        app.open_workspace_changes(id, turn.clone(), None, cx);
+        app.open_workspace_changes(id, turn.clone(), Some("file-0".into()), cx);
+    });
+    ui.cx.run_until_parked();
+    ui.session(|c, _, _| assert_eq!(c.files.state.item_count(), 10));
+    ui.step(|app, w, cx| {
+        app.open_workspace_changes(app.active.unwrap(), turn.clone(), None, cx);
+        app.select_tool(Some(Tool::Changes), w, cx);
+    });
+    ui.cx.run_until_parked();
+    ui.session(|c, _, _| assert!(c.workspace_changes.is_none()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn workspace_undo_stays_disabled_in_a_rewound_execution(cx: &mut TestAppContext) {
+    use crate::model::Projection;
+    use oven_app::{HistoryEntry, TurnChanges};
+    use oven_llm::{ContentBlock, Message};
+
+    let mut ui = Ui::new(cx);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(DOCUMENT), "a=1\nb=2\nc=3\n").unwrap();
+    let mut state = fixture::state();
+    state.history = [
+        Message::user_text("edit"),
+        Message::assistant(vec![ContentBlock::tool_use(
+            "edit",
+            "file_edit",
+            serde_json::json!({"path": DOCUMENT, "edit": [{"old_string":"1", "new_string":"2"}]}),
+        )]),
+        Message::tool_result("edit", "ok", false),
+        Message::assistant(vec![
+            ContentBlock::text("running a script"),
+            ContentBlock::tool_use("script", "bash", serde_json::json!({"command":"script"})),
+        ]),
+        Message::tool_result("script", "ok", false),
+    ]
+    .map(|message| HistoryEntry {
+        message: Arc::new(message),
+        timestamp: 1,
+        model: None,
+        thinking_ms: None,
+    })
+    .into();
+    let summary = TurnChanges {
+        message_count: 7,
+        files: 1,
+        ..Default::default()
+    };
+    for truncated in [false, true] {
+        if truncated {
+            state.turn_changes = Arc::new([(4, summary.retained_prefix(2).unwrap())].into());
+        }
+        let frame = Projection::new(state.clone(), None).snapshot();
+        ui.session(|c, _, cx| {
+            c.root = dir.path().into();
+            c.update(frame, cx);
+        });
+        ui.cx.run_until_parked();
+        assert!(ui.cx.debug_bounds("turn-results-2").is_some());
+        assert_eq!(ui.cx.debug_bounds("turn-undo-1").is_none(), truncated);
+    }
+}
+
+#[gpui::test]
+fn workspace_undo_uses_the_execution_span_across_injected_inputs(cx: &mut TestAppContext) {
+    use crate::model::{WorkspaceChanges, outcome::Outcome};
+    use oven_app::{ChangeKind, ChangedFile, TurnChanges, session::changes::undo_fingerprint};
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    let original = "x=1\ny=3\n";
+    let current = "x=2\ny=4\n";
+    std::fs::write(dir.path().join(DOCUMENT), current).unwrap();
+    std::fs::write(dir.path().join("mixed"), "a=1\nb=2\nc=3\n").unwrap();
+    ui.session(|c, _, cx| {
+        c.root = dir.path().into();
+        let mut frame = c.frame.clone();
+        let history = Arc::make_mut(&mut frame.history);
+        let block = |index, kind, text: &str| {
+            let mut row = Block::new(kind, text);
+            row.message_index = Some(index);
+            row
+        };
+        let edit = |index, path: &str, before: &str, after: &str| {
+            let mut row = block(index, BlockKind::Tool("edit".into()), "ok");
+            row.file = Some((path.into(), true));
+            row.outcome = Some(Arc::new(Outcome::Edit {
+                added: 1,
+                removed: 1,
+                undo: Some(vec![(before.into(), after.into())].into()),
+            }));
+            Arc::new(row)
+        };
+        let mut answer = block(10, BlockKind::Assistant, "done");
+        answer.workspace = Some(WorkspaceChanges::new(
+            &Arc::new(TurnChanges {
+                id: "with-notice".into(),
+                message_count: 11,
+                files: 2,
+                inline: Some(
+                    [DOCUMENT, "mixed"]
+                        .map(|path| ChangedFile {
+                            path: path.into(),
+                            kind: ChangeKind::Modified,
+                            lines: Some((1, 1)),
+                            preview: None,
+                            undo_fingerprint: (path == DOCUMENT)
+                                .then(|| undo_fingerprint(current, original)),
+                        })
+                        .into(),
+                ),
+                ..Default::default()
+            }),
+            None,
+        ));
+        history.blocks = vec![
+            Arc::new(block(0, BlockKind::User, "edit")),
+            edit(1, "mixed", "1", "2"),
+            edit(3, DOCUMENT, "1", "2"),
+            Arc::new(block(5, BlockKind::Assistant, "running a script")),
+            Arc::new(block(5, BlockKind::Tool("shell".into()), "ok")),
+            Arc::new(block(7, BlockKind::User, "[subagent notice] ready")),
+            edit(8, DOCUMENT, "3", "4"),
+            Arc::new(answer),
+        ];
+        c.update(frame, cx);
+    });
+    ui.cx.run_until_parked();
+    // The intermediate reply must never expose the unverified legacy action.
+    assert!(ui.cx.debug_bounds("turn-undo-1").is_none());
+    assert!(ui.cx.debug_bounds("turn-results-3").is_none());
+    click(&mut ui, "turn-undo-0");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert!(doc.dirty(cx));
+        assert_eq!(doc.field.read(cx).text, original);
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(DOCUMENT)).unwrap(),
+        current
+    );
 }

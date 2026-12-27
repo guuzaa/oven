@@ -1,9 +1,8 @@
 //! Project execution evidence once, when matching the tool result to its call.
 //! Never infer successful writes or shell commands from assistant prose.
+pub use oven_app::session::changes::Edits;
 use oven_llm::ToolUse;
-use std::{path::PathBuf, sync::Arc};
-
-pub type Edits = Arc<[(String, String)]>;
+use std::path::PathBuf;
 
 #[derive(Debug)]
 pub enum Outcome {
@@ -63,22 +62,12 @@ impl Outcome {
         }
     }
 
-    pub fn edit(call: &ToolUse, added: usize, removed: usize) -> Self {
-        let undo = call.input()["edit"]
-            .as_array()
-            .filter(|e| call.name() == "file_edit" && !e.is_empty() && e.len() <= 128)
-            .and_then(|edits| {
-                let mut budget = 256 * 1024usize;
-                edits
-                    .iter()
-                    .map(|e| {
-                        let before = e["old_string"].as_str()?;
-                        let after = e["new_string"].as_str()?;
-                        budget = budget.checked_sub(before.len() + after.len())?;
-                        (!after.is_empty()).then(|| (before.to_owned(), after.to_owned()))
-                    })
-                    .collect::<Option<Edits>>()
-            });
+    pub fn edit(call: &ToolUse, added: usize, removed: usize, allow_undo: bool) -> Self {
+        let undo = if allow_undo {
+            oven_app::session::changes::edit_batch(call)
+        } else {
+            None
+        };
         Self::Edit {
             added,
             removed,

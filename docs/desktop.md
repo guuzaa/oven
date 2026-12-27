@@ -764,7 +764,36 @@ file editor, **Copy edits** copies your unsaved text. Use **Reload** to
 read changes made on disk, for example by a terminal command. Reload is
 available when the file has no unsaved edits.
 
-**Changes** (文件变更) groups file_edit and file_write calls by path.
+In a Git workspace, **Workspace changes this turn** compares files on disk
+before and after the turn. Choose **View changes** or a file in the reply
+to open that turn's saved results. The list includes shell writes, untracked
+files that Git exposes, and commits made during the turn. Existing local
+edits count only if they change again. A file restored to its original
+contents disappears from the list. A rename appears as a deletion and an
+addition. Concurrent edits by other processes can also appear.
+
+Oven saves a preview only when the changed lines are covered by successful
+tool inputs. Other files can have counts without a preview. Expanding a
+visible reply loads its file list. Opening the changes panel loads the saved
+previews. Binary files have no line counts. A notice indicates incomplete
+scans.
+
+If a follow-up or subagent notice arrives during a turn, the final reply
+groups file edits from the whole turn. Intermediate replies keep their
+other results.
+
+For a modified file, **Undo** requires a unique match for each replacement.
+Reversing all edits must restore the entire starting file. This also works
+for partial-line edits without a saved preview. Oven checks both the file
+on disk and the proposed draft against a saved fingerprint. If either has
+changed, Oven skips the undo. You decide whether to save a verified draft.
+
+Older turns, non-Git projects and turns without a baseline fall back to
+**Tool edits**.
+See [turn changes](turn-changes.md) for the capture limits.
+
+Opening **Changes** (文件变更) directly shows the session's **Tool edits**.
+This view groups file_edit and file_write calls by path.
 Expand a file to read numbered attempts and failure messages in order, in
 chunks of up to 48 lines. Only successful edits contribute to the line
 counts and the copied diff. Files with only failed attempts have no copy
