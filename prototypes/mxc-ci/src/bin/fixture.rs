@@ -24,6 +24,11 @@ fn write(path: &str) {
 
 fn main() -> io::Result<()> {
     let arg = env::args().nth(1).unwrap();
+    if arg == "recheck" {
+        read("../created", "written");
+        read("../outside", "written");
+        return Ok(());
+    }
     if arg == "child" {
         print!("child ");
         read("../outside", "outside");
@@ -48,6 +53,9 @@ fn main() -> io::Result<()> {
     print!("{}", String::from_utf8(child.stdout).unwrap());
     write(".git/probe");
     write(".env");
-    write("../created");
+    for path in ["../created", "../outside"] {
+        write(path);
+        read(path, "written");
+    }
     Ok(())
 }

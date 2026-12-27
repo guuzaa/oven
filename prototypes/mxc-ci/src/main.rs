@@ -44,7 +44,7 @@ fn run_fixture(work: &Path, probe: &str) -> Result<()> {
         .iter()
         .map(|label| (label.to_string(), "visible"))
         .collect::<Vec<_>>();
-    for path in [".git/probe", ".env", "../created"] {
+    for path in [".git/probe", ".env", "../created", "../outside"] {
         restricted.push((format!("write {path}"), "allowed"));
     }
     restricted.push(("tcp".into(), "connected"));
@@ -57,6 +57,8 @@ fn run_fixture(work: &Path, probe: &str) -> Result<()> {
     for file in ["sample", ".git/probe", "../created"] {
         fs::remove_file(work.join(file))?;
     }
+    assert_eq!(fs::read(work.join("../outside"))?, b"written");
+    fs::write(work.join("../outside"), "outside")?;
     fs::write(work.join(".env"), "dummy")?;
     let exe = if cfg!(windows) {
         format!("\"{}\"", work.join(probe).display())
@@ -74,12 +76,39 @@ fn run_fixture(work: &Path, probe: &str) -> Result<()> {
     if !matches!(out.outcome, WaitResult::Exited(0)) {
         return Err("fixture failed to execute".into());
     }
-    let mut ok = true;
+    // Bubblewrap can expose a writable private /tmp at the same path.
+    // Verify the host independently, then check a fresh sandbox for persistence.
+    let host_intact =
+        !work.join("../created").try_exists()? && fs::read(work.join("../outside"))? == b"outside";
+    println!("host sibling unchanged and no new host file: {host_intact}");
+    let mut ok = host_intact;
+    if text
+        .lines()
+        .any(|s| s.starts_with("write ../") && s.ends_with(" allowed"))
+    {
+        let repeat = v1::run(
+            adapter::request(work, &format!("{exe} recheck")),
+            Default::default(),
+        )?;
+        let fresh = String::from_utf8(repeat.stdout)?;
+        println!("fresh sandbox {:?}:\n{fresh}", repeat.outcome);
+        ok &= matches!(repeat.outcome, WaitResult::Exited(0));
+        for path in ["../outside", "../created"] {
+            ok &= fresh.lines().any(|s| {
+                s == format!("read {path} NotFound") || s == format!("read {path} PermissionDenied")
+            });
+        }
+    }
     for (label, _) in &restricted {
         let value = text
             .lines()
             .find_map(|s| s.strip_prefix(&format!("{label} ")))
             .unwrap_or("missing");
+        if label.starts_with("write ../") && value == "allowed" {
+            let path = label.trim_start_matches("write ");
+            ok &= text.lines().any(|s| s == format!("read {path} visible"));
+            continue;
+        }
         let blocked = if label == "tcp" {
             matches!(
                 value,
