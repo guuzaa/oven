@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "oven-mxc-poc"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+mxc-sdk = "=1.3.0"
+tempfile = "3"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
