@@ -121,8 +121,7 @@ pub fn launcher(
                 .child(
                     column()
                         .id("workbench-tools")
-                        .overflow_y_scroll()
-                        .track_scroll(scroll)
+                        .scrollable_with(scroll)
                         .children(rows),
                 ),
         )

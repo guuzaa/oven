@@ -197,8 +197,7 @@ impl Desktop {
         let mut menu = column()
             .id("settings-navigation")
             .flex_1()
-            .overflow_y_scroll()
-            .track_scroll(&p.navigation_scroll)
+            .scrollable_with(&p.navigation_scroll)
             .gap(if compact { px(0.) } else { px(2.) });
         let mut side = column().flex_1().gap_2();
         let filtering = !p.query(cx).is_empty();
@@ -310,8 +309,7 @@ impl Desktop {
                     .floor();
                 return page.child(
                     body.id("general-scroll")
-                        .overflow_y_scroll()
-                        .track_scroll(&p.general_scroll)
+                        .scrollable_with(&p.general_scroll)
                         .py(spacing + px(2.))
                         .gap(spacing * 2. + px(4.))
                         .children(Setting::GENERAL_GROUPS.map(|(title, items)| {
@@ -352,7 +350,7 @@ impl Desktop {
         let compact = w.viewport_size().height < px(680.);
         page.child(
             body.id(("settings-scroll", selected as usize))
-                .overflow_y_scroll()
+                .scrollable()
                 .py(if compact { px(6.) } else { px(16.) })
                 .child(content.flex_shrink_0()),
         )
@@ -657,8 +655,6 @@ impl Desktop {
                     // Keep the search field anchored while filtering. Otherwise
                     // a short result list can flip the popup below its trigger.
                     list.h(px(ui::CONTROL * (p.fonts.len() + 1).min(6) as f32))
-                        .overflow_y_scroll()
-                        .track_scroll(&p.font_scroll)
                 });
             let indices = if font {
                 self.font_options(cx)
@@ -701,7 +697,11 @@ impl Desktop {
                             Anchor::BottomLeft,
                         )
                         .offset(point(px(0.), px(4.)))
-                        .child(popup.child(choices)),
+                        .child(popup.child(if font {
+                            choices.scrollable_with(&p.font_scroll).into_any_element()
+                        } else {
+                            choices.into_any_element()
+                        })),
                 )
                 .with_priority(4),
             );

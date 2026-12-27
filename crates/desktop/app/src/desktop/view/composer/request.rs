@@ -23,9 +23,8 @@ impl Desktop {
         let mut choices = column()
             .flex_shrink_0()
             .id("options")
-            .track_scroll(&c.prompt.options)
+            .scrollable_with(&c.prompt.options)
             .max_h(options_height)
-            .overflow_y_scroll()
             .gap_1();
         for (j, (label, response)) in p.options.iter().enumerate() {
             let answer = response.clone();
@@ -102,9 +101,8 @@ impl Desktop {
                 card.child(
                     div()
                         .id("question")
-                        .track_scroll(&c.prompt.question)
+                        .scrollable_with(&c.prompt.question)
                         .max_h(question_height)
-                        .overflow_y_scroll()
                         .child(c.transcript_row(
                             c.frame.history.blocks.len() + c.frame.live.len(),
                             &row,
@@ -119,9 +117,8 @@ impl Desktop {
                 card.child(
                     div()
                         .id("question")
-                        .track_scroll(&c.prompt.question)
+                        .scrollable_with(&c.prompt.question)
                         .max_h(limit.min(px(86.)))
-                        .overflow_y_scroll()
                         .px_2()
                         .child(p.text.render(self.lang)),
                 )

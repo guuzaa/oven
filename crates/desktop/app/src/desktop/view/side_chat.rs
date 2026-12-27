@@ -1,4 +1,5 @@
 use super::{Desktop, Field, Icon, Key, LocalSessionId, Session, bar, column, ui};
+use crate::ui::Scrollable;
 use gpui::{AnyElement, Context, Div, Pixels, Window, div, prelude::*, px, rgb};
 
 const MARGIN: f32 = 12.;
@@ -263,7 +264,7 @@ impl Desktop {
                     div()
                         .id("side-error")
                         .max_h(px(40.))
-                        .overflow_y_scroll()
+                        .scrollable()
                         .child(self.inline_error(error, cx)),
                 )
             })

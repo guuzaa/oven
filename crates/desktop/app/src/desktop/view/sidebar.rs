@@ -537,7 +537,7 @@ impl Desktop {
                 rows
             }),
         )
-        .track_scroll(&self.sidebar.result_scroll)
+        .scrollable_with(&self.sidebar.result_scroll)
         .flex_1()
         .w_full()
     }
@@ -581,9 +581,8 @@ impl Desktop {
         let groups = self.groups(cx);
         let mut tree = column()
             .id("workspace-tree")
-            .track_scroll(&self.sidebar.tree_scroll)
+            .scrollable_with(&self.sidebar.tree_scroll)
             .flex_1()
-            .overflow_y_scroll()
             .gap(px(2.));
 
         for (i, group) in groups.iter().enumerate() {

@@ -5,7 +5,7 @@ pub(crate) mod inline;
 mod layout;
 mod markdown;
 mod paste;
-use super::{Theme, syntax::FileSyntax};
+use super::{Scrollable, Theme, syntax::FileSyntax};
 use crate::i18n::{Key, Locale};
 use gpui::{prelude::*, *};
 use icu_segmenter::WordSegmenter;
@@ -1017,7 +1017,7 @@ impl Render for Field {
         let field = div().id("field");
         let field = self.edit_actions(field, cx);
         let field = self.format_actions(field, cx);
-        field
+        let field = field
             .role(if self.secret {
                 Role::PasswordInput
             } else {
@@ -1043,9 +1043,8 @@ impl Render for Field {
                     .h(px(24.))
                     .overflow_x_scroll()
                     .overflow_y_hidden()
+                    .track_scroll(&self.scroll)
             })
-            .when(!self.single_line_search(), |b| b.overflow_y_scroll())
-            .track_scroll(&self.scroll)
             .line_height(px(22.))
             .text_size(px(14.))
             .cursor_text()
@@ -1132,7 +1131,12 @@ impl Render for Field {
                 )
                 .absolute()
                 .inset_0(),
-            )
+            );
+        if self.single_line_search() {
+            field.into_any_element()
+        } else {
+            field.scrollable_with(&self.scroll).into_any_element()
+        }
     }
 }
 #[cfg(test)]

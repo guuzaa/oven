@@ -448,7 +448,7 @@ impl Desktop {
             .h(px(
                 MODEL_ROW_HEIGHT * data.rows.len().min(MAX_VISIBLE_MODELS) as f32
             ))
-            .overflow_y_scroll()
+            .scrollable()
             .children(data.rows.iter().enumerate().map(|(i, row)| {
                 let value = |id: &'static str, key, n| {
                     let (text, hint) = self.usage_count(key, n, row.missing_cache);

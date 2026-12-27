@@ -2,6 +2,8 @@
 mod button;
 mod form;
 pub mod i18n;
+mod scroll;
+pub use scroll::{ScrollArea, Scrollable, Scrollbar, list_with_scrollbar, scroll_list_by};
 mod session;
 pub mod workbench;
 pub use session::{sidebar, sidebar_width};

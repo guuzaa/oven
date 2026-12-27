@@ -20,7 +20,7 @@ impl Desktop {
                 div()
                     .id("mcp-scroll")
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scrollable()
                     .child(body.p_6()),
             )
             .when_some(ext.status, |d, key| {

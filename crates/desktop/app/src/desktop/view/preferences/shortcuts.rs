@@ -75,8 +75,7 @@ impl Desktop {
             .id("shortcut-list")
             .min_h_0()
             .flex_1()
-            .overflow_y_scroll()
-            .track_scroll(&e.scroll)
+            .scrollable_with(&e.scroll)
             .when(rows.is_empty(), |list| {
                 list.child(t.muted(self.t(Key::NoMatch)).py_3())
             })
@@ -400,7 +399,7 @@ impl Desktop {
                     .id("shortcut-dialog-body")
                     .debug_selector(|| "shortcut-dialog-body".into())
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scrollable()
                     .child(body),
             )
             .child(buttons.px_4().pb_4())

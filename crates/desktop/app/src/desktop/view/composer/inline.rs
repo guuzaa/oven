@@ -87,19 +87,19 @@ impl TextPreview {
         if self.slices.len() <= 1 {
             return div()
                 .id("text-content")
-                .overflow_y_scroll()
+                .scrollable()
                 .child(self.text.to_string())
                 .into_any_element();
         }
-        list(self.scroll, move |i, _, _| {
+        let list = list(self.scroll.clone(), move |i, _, _| {
             let part = &self.text[self.slices[i].clone()];
             div()
                 .child(part.strip_suffix('\n').unwrap_or(part).to_owned())
                 .into_any_element()
         })
         .w_full()
-        .h_full()
-        .into_any_element()
+        .h_full();
+        ui::list_with_scrollbar("text-preview", list, self.scroll).into_any_element()
     }
 }
 

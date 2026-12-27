@@ -186,7 +186,7 @@ impl Desktop {
                     .collect()
             }),
         )
-        .track_scroll(&n.scroll)
+        .scrollable_with(&n.scroll)
         .flex_1()
         .w_full()
     }
@@ -336,7 +336,7 @@ impl Desktop {
                         "note-preview"
                     })
                     .gap_2()
-                    .overflow_y_scroll()
+                    .scrollable()
                     .when(!n.editing, |d| d.child(heading(row.description.clone())))
                     .when(n.importing, |d| d.child(t.muted(self.t(Key::NoteReview))))
                     .child(t.muted(self.t(if row.kind == MemoryKind::Preference {

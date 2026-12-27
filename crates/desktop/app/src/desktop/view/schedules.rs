@@ -1,5 +1,6 @@
 use super::{Desktop, Icon, Key, bar, column, ui};
 use crate::desktop::schedules::{Form, Frequency, Panel, local, timing};
+use crate::ui::Scrollable;
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, relative, rgb};
 use oven_client::schedule::{Operation, Outcome, Schedule, Timing};
 use oven_host::display_path;
@@ -96,7 +97,7 @@ impl Desktop {
                         div()
                             .id("schedules-scroll")
                             .min_h_0()
-                            .overflow_y_scroll()
+                            .scrollable()
                             .child(body),
                     )
                     .when_some(panel.error.as_ref(), |b, error| {

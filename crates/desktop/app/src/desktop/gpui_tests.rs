@@ -6,6 +6,8 @@ mod menus;
 mod providers;
 mod questions;
 mod reading;
+#[cfg(debug_assertions)]
+mod scrollbar;
 mod session_view;
 mod sessions;
 mod settings;

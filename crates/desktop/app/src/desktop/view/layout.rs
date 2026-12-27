@@ -1,6 +1,7 @@
 use super::*;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
+pub(super) const RESIZE_WIDTH: f32 = 10.;
 const RAIL: f32 = 28.;
 const MARK: f32 = 17.5;
 const MARK_WIDTHS: [f32; 5] = [46., 35., 25., 18., 11.];
@@ -214,7 +215,7 @@ impl Desktop {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .w(px(10.))
+                .w(px(RESIZE_WIDTH))
                 .when(right, |b| b.right_0())
                 .when(!right, |b| b.left_0())
                 .id(("session-width", right as usize))
@@ -372,7 +373,7 @@ impl Desktop {
             let s = owner.read(cx);
             range.map(|i| s.turn_marker(id, i, weak.clone())).collect()
         })
-        .track_scroll(&layout.scroll)
+        .scrollable_with(&layout.scroll)
         .size_full()
     }
 

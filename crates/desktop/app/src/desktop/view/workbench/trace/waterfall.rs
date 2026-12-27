@@ -2,6 +2,7 @@ use super::{
     Desktop, Icon, Key, Kind, Locale, Run, Span, Theme, TraceLayout, TracePanel, TraceRow, bar,
     column, duration, label, line, tick, ui,
 };
+use crate::ui::Scrollable;
 use gpui::{prelude::*, *};
 use std::time::Duration;
 
@@ -81,7 +82,7 @@ impl Desktop {
                 })
                 .collect()
         })
-        .track_scroll(&state.scroll)
+        .scrollable_with(&state.scroll)
         .flex_1()
         .w_full();
         column()

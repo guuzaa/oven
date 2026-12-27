@@ -1,4 +1,5 @@
 use super::{Desktop, Field, Key, LocalSessionId, Panel, Session, bar, column, tree_guide, ui};
+use crate::ui::Scrollable;
 use gpui::{
     AnyElement, Context, Div, ScrollHandle, SharedString, Window, div, prelude::*, px, relative,
     rgb,
@@ -185,8 +186,7 @@ impl Desktop {
             .debug_selector(|| "child-conversation".into())
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&session.child_scroll)
+            .scrollable_with(&session.child_scroll)
             .gap_4()
             .py_3();
         for exchange in &dialog.exchanges {

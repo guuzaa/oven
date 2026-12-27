@@ -221,7 +221,7 @@ impl Desktop {
                     .id(id)
                     .flex_1()
                     .min_w_0()
-                    .overflow_y_scroll()
+                    .scrollable()
                     .max_h(px(max_height))
                     .child(message),
             )

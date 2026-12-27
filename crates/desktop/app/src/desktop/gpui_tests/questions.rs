@@ -146,7 +146,7 @@ fn question(
 }
 
 #[cfg(debug_assertions)]
-fn toggle_composer(ui: &mut Ui) {
+pub(super) fn toggle_composer(ui: &mut Ui) {
     let button = ui.cx.debug_bounds("expand-composer").unwrap();
     ui.cx.simulate_click(button.center(), Default::default());
 }

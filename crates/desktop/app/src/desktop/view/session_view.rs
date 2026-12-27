@@ -1,10 +1,7 @@
 mod archive;
 use super::*;
-use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
-const WHEEL_LINE: f32 = 20.;
-const EASE_SECONDS: f32 = 0.055;
 const WAITING_TITLE: &str = "let's get cooked";
 
 impl Session {
@@ -18,43 +15,8 @@ impl Session {
         }
     }
 
-    pub(in crate::desktop) fn scroll_transcript_by(&self, mut distance: Pixels) {
-        if distance == px(0.) {
-            return;
-        }
-        let mut top = self.list.logical_scroll_top();
-        if top.offset_in_item < px(0.) {
-            // Jumps leave room for the header. GPUI 0.3 seeks forward from
-            // the row start even if a small down-step still ends above it.
-            let target = top.offset_in_item + distance;
-            if distance > px(0.) && target <= px(0.) {
-                top.offset_in_item = target;
-                self.list.scroll_to(top);
-                return;
-            }
-            top.offset_in_item = px(0.);
-            self.list.scroll_to(top);
-            distance = target;
-        }
-        self.list.scroll_by(distance);
-    }
-}
-
-struct Wheel {
-    remaining: Pixels,
-    last: Instant,
-}
-
-impl Wheel {
-    fn step(&mut self, now: Instant) -> Pixels {
-        let elapsed = now.duration_since(self.last).as_secs_f32();
-        self.last = now;
-        let before = self.remaining;
-        self.remaining *= (-elapsed / EASE_SECONDS).exp();
-        if self.remaining.abs() < px(0.5) {
-            self.remaining = px(0.);
-        }
-        before - self.remaining
+    pub(in crate::desktop) fn scroll_transcript_by(&self, distance: Pixels) {
+        ui::scroll_list_by(&self.list, distance);
     }
 }
 
@@ -95,7 +57,6 @@ pub(in crate::desktop) struct Transcript {
     pub(super) session: LocalSessionId,
     owner: WeakEntity<Desktop>,
     last: Option<Snapshot>,
-    wheel: Option<Wheel>,
 }
 
 impl Transcript {
@@ -108,11 +69,10 @@ impl Transcript {
             session,
             owner,
             last: None,
-            wheel: None,
         })
     }
 
-    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn hide_popup(&mut self, cx: &mut Context<Self>) {
         let _ = self.owner.update(cx, |s, cx| {
             if let Some(session) = s.sessions.get_mut(&self.session)
                 && session.reading.hide_popup()
@@ -120,25 +80,6 @@ impl Transcript {
                 cx.notify();
             }
         });
-        let ScrollDelta::Lines(delta) = event.delta else {
-            self.wheel = None;
-            return;
-        };
-        if cx.reduce_motion() || delta.y == 0. || delta.x.abs() > delta.y.abs() {
-            self.wheel = None;
-            return;
-        }
-        let distance = px(-delta.y * WHEEL_LINE);
-        let wheel = self.wheel.get_or_insert_with(|| Wheel {
-            remaining: px(0.),
-            last: cx.background_executor().now(),
-        });
-        if (wheel.remaining < px(0.)) != (distance < px(0.)) {
-            wheel.remaining = px(0.);
-        }
-        wheel.remaining += distance;
-        cx.stop_propagation();
-        cx.notify();
     }
 
     pub(in crate::desktop) fn refresh_from(
@@ -180,18 +121,6 @@ impl Render for Transcript {
         let desktop = owner.read(cx);
         let c = &desktop.sessions[&self.session];
         let side = desktop.active != Some(self.session);
-        if let Some(wheel) = &mut self.wheel {
-            if cx.reduce_motion() || (wheel.remaining > px(0.) && c.list.is_following_tail()) {
-                self.wheel = None;
-            } else {
-                c.scroll_transcript_by(wheel.step(cx.background_executor().now()));
-                if wheel.remaining == px(0.) {
-                    self.wheel = None;
-                } else {
-                    w.request_animation_frame();
-                }
-            }
-        }
         let snapshot = Snapshot::new(desktop, c, self.session);
         let style = snapshot.style;
         let can_branch = snapshot.can_branch;
@@ -201,6 +130,8 @@ impl Render for Transcript {
         } else {
             desktop.session_width(w)
         };
+        let parent = owner.entity_id();
+        let reader = cx.weak_entity();
         let state = c.list.clone();
         let messages = list(state.clone(), move |index, w, cx| {
             let Some(entity) = view.upgrade() else {
@@ -217,8 +148,8 @@ impl Render for Transcript {
                 .w_full()
                 .when(index == 0 && !side, |b| b.pt(px(ui::HEADER)))
                 .when(archived, |b| b.child(archive::navigation(c, &view, style)))
-                .on_scroll(move |event, w, cx| {
-                    let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
+                .on_scroll(move |_, _, cx| {
+                    let _ = listener.update(cx, |view, cx| view.hide_popup(cx));
                 })
                 .child(transcript_item(
                     c, index, &view, style, can_branch, w, width,
@@ -244,9 +175,22 @@ impl Render for Transcript {
                 }
                 let mut messages = messages.pb(overlap).size_full().into_any_element();
                 messages.prepaint_as_root(bounds.origin, size.into(), w, cx);
-                messages
+                let mut track = bounds;
+                if !side {
+                    track.origin.y += px(ui::HEADER);
+                    track.size.height -= px(ui::HEADER);
+                    track.size.width -= px(layout::RESIZE_WIDTH);
+                }
+                let scrollbar = ui::Scrollbar::list("transcript".into(), track, &state, w);
+                (messages, state, scrollbar)
             },
-            |_, mut messages, w, cx| messages.paint(w, cx),
+            move |_, (mut messages, state, scrollbar), w, cx| {
+                messages.paint(w, cx);
+                scrollbar.paint_list(state, w, cx, move |cx| {
+                    let _ = reader.update(cx, |s, cx| s.hide_popup(cx));
+                    cx.notify(parent);
+                });
+            },
         )
         .flex_1()
         .size_full()
@@ -405,7 +349,7 @@ impl Desktop {
             theme: t,
             lang: self.lang,
         };
-        list(state.clone(), move |index, _, cx| {
+        let rows = list(state.clone(), move |index, _, cx| {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
             };
@@ -421,8 +365,8 @@ impl Desktop {
             )
         })
         .flex_1()
-        .w_full()
-        .into_any_element()
+        .w_full();
+        ui::list_with_scrollbar("file-changes", rows, state).into_any_element()
     }
 }
 

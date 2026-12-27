@@ -1,6 +1,7 @@
 use super::{
     Desktop, Icon, Key, Locale, Run, TracePanel, bar, column, duration, local_timestamp, ui,
 };
+use crate::ui::Scrollable;
 use gpui::{prelude::*, *};
 
 fn run_title(lang: Locale, index: usize, run: &Run) -> String {
@@ -117,8 +118,7 @@ impl Desktop {
             .id("trace-picker")
             .debug_selector(|| "trace-picker".into())
             .max_h(px(220.))
-            .overflow_y_scroll()
-            .track_scroll(scroll);
+            .scrollable_with(scroll);
         for (i, run) in state.runs.iter().enumerate().rev() {
             let selected = i == state.selected;
             let title = run_title(self.lang, i, run);

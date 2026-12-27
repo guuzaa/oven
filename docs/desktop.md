@@ -697,7 +697,16 @@ If a later request fails after tools have run, the session keeps those
 completed steps. Editing or branching does not undo changes to workspace files.
 
 Scroll up to read earlier messages and use the jump button to return to
-the latest reply. Click a tool summary for details. The copy button
+the latest reply. Scroll or move the pointer to the right edge to reveal
+the scrollbar. Hover over the scrollbar to widen the thumb and reveal
+the track. Mouse wheel steps and track clicks scroll smoothly. Drag
+the thumb to take over immediately. Trackpad gestures follow your fingers.
+With reduced motion enabled, wheel steps and track clicks take effect
+immediately. Reaching the bottom of the transcript resumes following new
+replies. The transcript, compact and expanded drafts, questions, and
+answer choices scroll independently.
+
+Click a tool summary for details. The copy button
 copies the original message. Code blocks show the language when supplied
 and have their own copy button. Use Page Up and Page Down in the session
 or file list. During a pending request these keys scroll the question.

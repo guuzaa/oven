@@ -220,9 +220,8 @@ impl Desktop {
         let catalog = oven_models::snapshot();
         let mut list = column()
             .id("guide-providers")
-            .track_scroll(&guide.scroll)
+            .scrollable_with(&guide.scroll)
             .flex_1()
-            .overflow_y_scroll()
             .gap_1();
         let mut custom_row = None;
         for (i, provider) in guide.providers(cx).into_iter().enumerate() {
@@ -277,8 +276,7 @@ impl Desktop {
         let recent = &self.sidebar.recent;
         let mut list = column()
             .id("guide-recent")
-            .track_scroll(&guide.scroll)
-            .overflow_y_scroll()
+            .scrollable_with(&guide.scroll)
             .max_h(px(210.))
             .gap_1();
         for (i, path) in recent.iter().enumerate() {

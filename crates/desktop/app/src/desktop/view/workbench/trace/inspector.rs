@@ -2,6 +2,7 @@ use super::{
     Desktop, Icon, Key, Run, TraceLayout, TracePanel, bar, column, cost, duration, label, ui,
 };
 use crate::desktop::session::trace::Detail;
+use crate::ui::Scrollable;
 use gpui::{prelude::*, *};
 
 impl TraceLayout {
@@ -120,7 +121,7 @@ impl Desktop {
                     .flex_1()
                     .min_h_0()
                     .px_1()
-                    .overflow_y_scroll()
+                    .scrollable()
                     .text_size(px(ui::LABEL))
                     .when(detail.tab != Key::TraceOverview, |d| {
                         d.font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })

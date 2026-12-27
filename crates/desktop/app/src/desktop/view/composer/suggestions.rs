@@ -2,6 +2,7 @@ use super::{
     Context, Desktop, Div, FontWeight, Icon, Key, Panel, Session, Window, column, div, px,
     relative, rgb, ui,
 };
+use crate::ui::Scrollable;
 use crate::ui::input::Field;
 use gpui::{AvailableSpace, Entity, Pixels, SharedString, canvas, point, prelude::*, size};
 
@@ -113,11 +114,7 @@ impl Desktop {
                 .border_color(rgb(t.line))
                 .rounded(px(ui::RADIUS))
                 .shadow_sm()
-                .child(
-                    rows.id(id)
-                        .overflow_y_scroll()
-                        .track_scroll(&c.composer.suggestion_scroll),
-                )
+                .child(rows.id(id).scrollable_with(&c.composer.suggestion_scroll))
                 .when_some(keys, |menu, keys| {
                     menu.child(t.muted(self.t(keys)).flex_shrink_0().px_2().py_1())
                 }),

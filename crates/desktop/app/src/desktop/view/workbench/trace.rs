@@ -427,6 +427,7 @@ fn usage(run: &Run, state: &TracePanel, lang: Locale, t: Theme) -> Div {
                         .collect()
                 },
             )
+            .scrollable()
             .flex_1()
             .w_full(),
         )

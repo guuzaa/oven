@@ -1,5 +1,6 @@
 use super::*;
 use crate::desktop::images;
+use crate::ui::Scrollable;
 
 const LINES: usize = 6;
 const PAGE_BYTES: usize = 8192;
@@ -332,7 +333,7 @@ impl Reading {
                                     .id(("user-slice", slice.start))
                                     .max_w_full()
                                     .max_h(px(240.))
-                                    .overflow_y_scroll()
+                                    .scrollable()
                                     .child(text),
                             )
                         } else {

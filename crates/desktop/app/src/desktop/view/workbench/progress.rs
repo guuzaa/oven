@@ -6,7 +6,7 @@ impl Desktop {
         &self,
         session: &Session,
         glass: &std::rc::Rc<glass::Glass>,
-    ) -> Stateful<Div> {
+    ) -> ui::ScrollArea {
         let t = self.theme;
         let items = &session.frame.levels.todos.items;
         let rows = items.iter().enumerate().map(|(i, item)| {
@@ -40,7 +40,7 @@ impl Desktop {
         column()
             .id("checklist-items")
             .debug_selector(|| "checklist-items".into())
-            .overflow_y_scroll()
+            .scrollable()
             .pt(px(ui::HEADER + 12.))
             .pb_3()
             .gap_1()

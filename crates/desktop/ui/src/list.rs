@@ -24,6 +24,6 @@ impl Theme {
     }
 }
 
-pub fn panel_error(id: &'static str, message: impl IntoElement) -> Stateful<Div> {
-    div().id(id).overflow_y_scroll().child(message)
+pub fn panel_error(id: &'static str, message: impl IntoElement) -> ScrollArea {
+    div().id(id).scrollable().child(message)
 }

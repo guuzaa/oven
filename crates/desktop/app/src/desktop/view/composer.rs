@@ -39,7 +39,7 @@ impl Desktop {
             .map_or(height, |top| height.min((top - px(16.)).max(px(0.))))
     }
 
-    pub(super) fn modes(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn modes(&self, w: &Window, c: &Session, cx: &Context<Self>) -> ui::ScrollArea {
         let t = self.theme;
         let session = self.active;
         let mut rows = column()
@@ -121,8 +121,7 @@ impl Desktop {
         rows.id("mode-list")
             .w_full()
             .max_h(self.picker_height(w))
-            .overflow_y_scroll()
-            .track_scroll(&c.mode_scroll)
+            .scrollable_with(&c.mode_scroll)
             .shadow_sm()
             .occlude()
     }
@@ -164,7 +163,7 @@ impl Desktop {
             .id("plugin-inspector")
             .debug_selector(|| "plugin-inspector".into())
             .max_h(px(240.))
-            .overflow_y_scroll()
+            .scrollable()
             .gap_1()
             .p_2()
             .bg(rgb(t.page));
@@ -276,13 +275,13 @@ impl Desktop {
         footer
     }
 
-    fn queued_messages(&self, c: &Session, cx: &Context<Self>) -> Stateful<Div> {
+    fn queued_messages(&self, c: &Session, cx: &Context<Self>) -> ui::ScrollArea {
         let t = self.theme;
         let id = self.active.unwrap();
         let mut queue = column()
             .id(("queue", c.composer.draft.entity_id()))
             .max_h(px(104.))
-            .overflow_y_scroll();
+            .scrollable();
         let deferred = c.frame.queued_inputs.iter().filter(|q| q.deferred);
         let total = deferred.clone().count();
         for (i, input) in deferred.enumerate() {

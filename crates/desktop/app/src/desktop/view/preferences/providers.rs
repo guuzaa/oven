@@ -33,9 +33,8 @@ impl Desktop {
         }
         let mut list = column()
             .id("providers")
-            .track_scroll(&c.provider_scroll)
+            .scrollable_with(&c.provider_scroll)
             .flex_auto()
-            .overflow_y_scroll()
             .gap_1();
         let catalog = oven_models::snapshot();
         let providers = provider_choices(c, &catalog, cx);
@@ -585,11 +584,10 @@ impl Desktop {
         column().flex_1().min_h_0().child(
             div()
                 .id("setup-scroll")
-                .track_scroll(&setup.scroll)
+                .scrollable_with(&setup.scroll)
                 .flex_auto()
                 .min_h_0()
                 .w_full()
-                .overflow_y_scroll()
                 .child(column().items_center().px_6().py_4().child(form)),
         )
     }

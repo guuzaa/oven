@@ -27,7 +27,7 @@ mod workbench;
 use super::commands::bindings;
 use super::*;
 use crate::model::{Block, BlockKind};
-use crate::ui::{self, Icon, Theme, bar, column, heading};
+use crate::ui::{self, Icon, Scrollable, Theme, bar, column, heading};
 use oven_app::AgentMode;
 use oven_app::keybindings::Shortcut;
 

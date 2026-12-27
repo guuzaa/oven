@@ -287,7 +287,7 @@ impl Desktop {
                         div()
                             .id("tool-output")
                             .flex_1()
-                            .overflow_y_scroll()
+                            .scrollable()
                             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
                             .text_size(px(13.))
                             .child(body.clone()),
@@ -582,7 +582,7 @@ impl Desktop {
                     .filter_map(|index| s.directory_entry(c, index, id, t, view.clone()))
                     .collect::<Vec<_>>()
             })
-            .track_scroll(&e.scroll)
+            .scrollable_with(&e.scroll)
             .flex_1()
             .w_full(),
         );
@@ -780,7 +780,7 @@ impl Desktop {
             return self.dock_empty(Key::NoPlugins);
         };
         let t = self.theme;
-        let mut rows = column().id("panel-commands").overflow_y_scroll().gap_2();
+        let mut rows = column().id("panel-commands").scrollable().gap_2();
         for (name, description) in plugin
             .commands
             .iter()

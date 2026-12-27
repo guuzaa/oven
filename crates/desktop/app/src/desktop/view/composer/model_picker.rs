@@ -279,12 +279,11 @@ impl Desktop {
         c: &Session,
         picker: ModelPicker<'_>,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> ui::ScrollArea {
         self.model_groups(picker, false, cx)
             .id(id)
-            .track_scroll(&c.model_scroll)
+            .scrollable_with(&c.model_scroll)
             .flex_1()
-            .overflow_y_scroll()
     }
 
     pub(in crate::desktop::view) fn model_groups(

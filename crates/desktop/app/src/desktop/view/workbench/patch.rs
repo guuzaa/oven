@@ -141,23 +141,26 @@ impl Desktop {
             }
             Some(Ok(_)) => {
                 let view = cx.weak_entity();
-                panel.child(
-                    list(c.patch.list.clone(), move |i, _, cx| {
-                        if let Some(entity) = view.upgrade()
-                            && let Some(session) = entity.read(cx).sessions.get(&style.session)
-                            && let Some(Ok(diff)) = &session.patch.result
-                        {
-                            return session
-                                .patch
-                                .reading
-                                .comparison(i, (diff, i), session.files.split, style, view.clone())
-                                .into_any_element();
-                        }
-                        div().into_any_element()
-                    })
-                    .flex_1()
-                    .w_full(),
-                )
+                let rows = list(c.patch.list.clone(), move |i, _, cx| {
+                    if let Some(entity) = view.upgrade()
+                        && let Some(session) = entity.read(cx).sessions.get(&style.session)
+                        && let Some(Ok(diff)) = &session.patch.result
+                    {
+                        return session
+                            .patch
+                            .reading
+                            .comparison(i, (diff, i), session.files.split, style, view.clone())
+                            .into_any_element();
+                    }
+                    div().into_any_element()
+                })
+                .flex_1()
+                .w_full();
+                panel.child(ui::list_with_scrollbar(
+                    "patch-list",
+                    rows,
+                    c.patch.list.clone(),
+                ))
             }
         }
     }

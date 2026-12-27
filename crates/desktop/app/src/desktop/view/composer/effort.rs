@@ -164,7 +164,7 @@ impl Desktop {
         c: &Session,
         cursor: usize,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> ui::ScrollArea {
         let t = self.theme;
         let levels = &c.frame.levels;
         let support = levels.effort_support();
@@ -189,9 +189,8 @@ impl Desktop {
         column()
             .id("effort-list")
             .debug_selector(|| "effort-menu".into())
-            .track_scroll(&c.model_scroll)
+            .scrollable_with(&c.model_scroll)
             .max_h(self.picker_height(w))
-            .overflow_y_scroll()
             .w(px(MENU_WIDTH))
             .p_2()
             .gap_1()

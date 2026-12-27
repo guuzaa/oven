@@ -7,6 +7,9 @@ use tokio::sync::mpsc;
 #[cfg(windows)]
 mod windows_shell;
 
+const ROW_HEIGHT: f32 = 18.;
+const SCROLL_PIXELS_PER_ROW: f32 = 12.;
+
 struct Shell {
     master: Box<dyn MasterPty + Send>,
     input: mpsc::Sender<Vec<u8>>,
@@ -233,7 +236,7 @@ impl Terminal {
         cx.notify()
     }
     fn resize(&mut self, size: Size<Pixels>, cx: &mut Context<Self>) {
-        let rows = (f32::from(size.height) / 18.).clamp(2., 180.) as u16;
+        let rows = (f32::from(size.height) / ROW_HEIGHT).clamp(2., 180.) as u16;
         let cols = (f32::from(size.width) / 7.9).clamp(10., 400.) as u16;
         if let Some(shell) = &self.shell
             && self.parser.screen().size() != (rows, cols)
@@ -297,7 +300,7 @@ fn terminal_row(
         }
     }
     div()
-        .h(px(18.))
+        .h(px(ROW_HEIGHT))
         .flex_shrink_0()
         .whitespace_nowrap()
         .child(StyledText::new(line).with_highlights(spans))
@@ -306,7 +309,12 @@ impl Render for Terminal {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = crate::ui::current_theme(w, cx);
         let lang = *cx.global::<Locale>();
-        let screen = self.parser.screen();
+        let screen = self.parser.screen_mut();
+        let back = screen.scrollback();
+        // vt100 exposes the available history only by clamping a requested offset.
+        screen.set_scrollback(usize::MAX);
+        let history = screen.scrollback();
+        screen.set_scrollback(back);
         let (rows, cols) = screen.size();
         let view = cx.weak_entity();
         let cursor = screen.cursor_position();
@@ -324,7 +332,7 @@ impl Render for Terminal {
                 "monospace"
             })
             .text_size(px(13.))
-            .line_height(px(18.))
+            .line_height(px(ROW_HEIGHT))
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
@@ -351,12 +359,12 @@ impl Render for Terminal {
                 }
             }))
             .on_scroll(cx.listener(|s, e: &ScrollEvent, _, cx| {
-                let delta = f32::from(e.delta.pixel_delta(px(18.)).y);
+                let delta = f32::from(e.delta.pixel_delta(px(ROW_HEIGHT)).y);
                 let next = s
                     .parser
                     .screen()
                     .scrollback()
-                    .saturating_add_signed((delta / 12.).round() as isize);
+                    .saturating_add_signed((delta / SCROLL_PIXELS_PER_ROW).round() as isize);
                 s.parser.screen_mut().set_scrollback(next);
                 cx.notify();
                 cx.stop_propagation();
@@ -364,8 +372,28 @@ impl Render for Terminal {
             .children((0..rows).map(|r| terminal_row(screen, r, cols, cursor, show, t)))
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |bounds, _, w, cx| {
+                    move |bounds, w, _| {
+                        crate::ui::Scrollbar::new(
+                            "terminal".into(),
+                            bounds,
+                            px(ROW_HEIGHT * history.saturating_sub(back) as f32),
+                            px(ROW_HEIGHT * history as f32),
+                            w,
+                        )
+                    },
+                    move |bounds, scrollbar, w, cx| {
+                        let terminal = view.clone();
+                        let rows_per_line = ROW_HEIGHT / SCROLL_PIXELS_PER_ROW;
+                        scrollbar.paint(
+                            w,
+                            cx,
+                            px(ROW_HEIGHT * rows_per_line),
+                            move |fraction, cx| {
+                                let back = ((1. - fraction) * history as f32).round() as usize;
+                                let _ = terminal
+                                    .update(cx, |s, _| s.parser.screen_mut().set_scrollback(back));
+                            },
+                        );
                         w.defer(cx, move |_, cx| {
                             let _ = view.update(cx, |s, cx| s.resize(bounds.size, cx));
                         });
