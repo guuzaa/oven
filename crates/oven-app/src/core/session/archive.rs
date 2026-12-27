@@ -40,34 +40,46 @@ impl Session {
         self.path.with_extension("assets").join("contexts")
     }
 
+    fn archive_directory(dir: &Path, id: &str, segment: u32) -> Result<PathBuf, SessionError> {
+        let assets = Self::file_path(dir, id)?.with_extension("assets");
+        let contexts = assets.join("contexts");
+        let directory = contexts.join(segment.to_string());
+        for path in [&assets, &contexts, &directory] {
+            check_dir(path).map_err(|e| SessionError::Io(path.clone(), e))?;
+        }
+        Ok(directory)
+    }
+
+    /// Walk a published segment in message order without loading all its pages at once.
+    pub fn archive_cursors(
+        dir: &Path,
+        id: &str,
+        segment: u32,
+    ) -> Result<impl Iterator<Item = ArchiveCursor> + use<>, SessionError> {
+        let directory = Self::archive_directory(dir, id, segment)?;
+        let last = last_page(&directory).map_err(|e| SessionError::Io(directory, e))?;
+        Ok((0..=last).map(move |page| ArchiveCursor {
+            segment,
+            page: Some(page),
+        }))
+    }
+
     /// Read one page without opening a writer or changing the recent session.
     pub fn archive_page(
         dir: &Path,
         id: &str,
         cursor: ArchiveCursor,
     ) -> Result<ArchivedPage, SessionError> {
-        let path = Self::file_path(dir, id)?;
-        let session = Self {
-            path,
-            id: id.to_owned(),
-            writer: None,
-        };
-        let directory = session.contexts().join(cursor.segment.to_string());
+        let directory = Self::archive_directory(dir, id, cursor.segment)?;
         let io_error = |e| SessionError::Io(directory.clone(), e);
-        for dir in [
-            session.path.with_extension("assets"),
-            session.contexts(),
-            directory.clone(),
-        ] {
-            check_dir(&dir).map_err(io_error)?;
-        }
         let page = match cursor.page {
             Some(page) => page,
             None => last_page(&directory).map_err(io_error)?,
         };
         let source = Self {
             path: directory.join(page.to_string()),
-            ..session.clone()
+            id: id.to_owned(),
+            writer: None,
         };
         check_file(&source.path).map_err(io_error)?;
         let images = directory.join("images");

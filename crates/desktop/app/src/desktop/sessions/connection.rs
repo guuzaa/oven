@@ -1,8 +1,9 @@
 use crate::desktop::{Desktop, Key, LocalSessionId, NOTICE_DURATION, Panel, Session, runtime};
 use crate::i18n::error::describe;
 use crate::model::Frame;
-use gpui::Context;
+use gpui::{Context, Pixels, Point};
 use oven_client::TurnEnd;
+use oven_store::chat::Anchor;
 use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use tokio::sync::oneshot;
 
@@ -10,6 +11,8 @@ pub(in crate::desktop) struct OpenRequest {
     root: PathBuf,
     id: Option<String>,
     modified: Option<SystemTime>,
+    origin: Option<Arc<Anchor>>,
+    at: Option<Point<Pixels>>,
 }
 
 impl Desktop {
@@ -24,17 +27,81 @@ impl Desktop {
                 root,
                 id,
                 modified: None,
+                origin: None,
+                at: None,
             },
             cx,
         )
     }
 
+    pub(in crate::desktop) fn open_parent(
+        &mut self,
+        root: PathBuf,
+        anchor: Arc<Anchor>,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_open(
+            OpenRequest {
+                root,
+                id: Some(anchor.session.clone()),
+                modified: None,
+                origin: Some(anchor),
+                at: None,
+            },
+            cx,
+        );
+    }
+
+    pub(in crate::desktop) fn open_side_chat(
+        &mut self,
+        id: Option<String>,
+        anchor: Arc<Anchor>,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(parent) = self.active_session().filter(|c| {
+            c.saved_id() == Some(&anchor.session) && c.chat.origin.is_none() && c.chat.ready()
+        }) else {
+            return;
+        };
+        let root = parent.root.clone();
+        if id.is_none()
+            && let Some((&child, _)) = self
+                .sessions
+                .iter()
+                .find(|(_, c)| c.saved_id().is_none() && c.chat.origin.as_ref() == Some(&anchor))
+        {
+            self.show_side(child, at, cx);
+            return;
+        }
+        self.start_open(
+            OpenRequest {
+                root,
+                id,
+                modified: None,
+                origin: Some(anchor),
+                at: Some(at),
+            },
+            cx,
+        );
+    }
+
     pub(in crate::desktop) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
         let OpenRequest { root, id, .. } = &request;
+        if request.at.is_some()
+            && !request.origin.as_ref().is_some_and(|origin| {
+                self.active_session()
+                    .is_some_and(|parent| parent.saved_id() == Some(&origin.session))
+            })
+        {
+            return;
+        }
         if self.deleting.as_ref() == Some(root) {
             return;
         }
+        self.dismiss_side(None);
         if id.is_none()
+            && request.origin.is_none()
             && let Some(i) = self.navigation.most_recent(|i| {
                 let session = &self.sessions[&i];
                 &session.root == root && self.sidebar.workspace_draft(session)
@@ -49,7 +116,16 @@ impl Desktop {
         }
         if let Some(id) = id {
             if let Some(i) = self.live_session_id(id) {
+                if let Some(at) = request.at {
+                    // The parent may have loaded the link while the child's read timed out.
+                    self.sessions.get_mut(&i).unwrap().chat.origin = request.origin;
+                    self.show_side(i, at, cx);
+                    return;
+                }
                 self.activate(i, cx);
+                if let Some(anchor) = request.origin {
+                    self.reveal_anchor(&anchor);
+                }
                 return;
             }
             if self.sidebar.removed(id) {
@@ -59,9 +135,13 @@ impl Desktop {
         self.failed_open = None;
         self.error = None;
         cx.notify();
-        let Some(i) = self.navigation.begin(id.as_deref()) else {
-            return;
-        };
+        let opening = self.navigation.begin(id.as_deref());
+        if let Some(at) = request.at
+            && let Some(child) = self.navigation.pending
+        {
+            self.navigation.popup = Some(super::side::Popup { child, at });
+        }
+        let Some(i) = opening else { return };
         let prior = self.navigation.take_shutdown(id.as_deref());
         let (rx, done) = self.workers.open(root.clone(), id.clone(), prior);
         self.wait_for_open(i, request, rx, done, cx);
@@ -84,7 +164,19 @@ impl Desktop {
         if let Some(key) = &id {
             self.navigation.opening.entry(key.clone()).or_insert(i);
         }
-        self.wait_for_open(i, OpenRequest { root, id, modified }, ready, done, cx);
+        self.wait_for_open(
+            i,
+            OpenRequest {
+                root,
+                id,
+                modified,
+                origin: None,
+                at: None,
+            },
+            ready,
+            done,
+            cx,
+        );
     }
 
     fn wait_for_open(
@@ -109,6 +201,7 @@ impl Desktop {
             let conn = match result {
                 Ok(c) => c,
                 Err(e) => {
+                    s.navigation.popup = None;
                     s.error = Some(describe(Key::SessionOpenFailed, e));
                     s.failed_open = Some(request);
                     return;
@@ -131,7 +224,13 @@ impl Desktop {
         done: oneshot::Receiver<()>,
         cx: &mut Context<Self>,
     ) {
-        let OpenRequest { root, id, modified } = request;
+        let OpenRequest {
+            root,
+            id,
+            modified,
+            origin,
+            ..
+        } = request;
         // Opening a session is not activity. A pending scan can supply its timestamp later.
         let modified = id
             .as_ref()
@@ -139,7 +238,12 @@ impl Desktop {
             .map(|item| item.modified)
             .or(modified);
         let frame = conn.frames.borrow_and_update().clone();
-        let mut session = Session::new(root, modified, frame, conn.send, conn.memory, done, cx);
+        let mut session =
+            Session::new(i, root, modified, frame, (conn.send, done), conn.memory, cx);
+        let mut reveal = origin.filter(|a| !self.sidebar.removed(&a.session));
+        if id.is_none() || self.navigation.popup.is_some() {
+            session.chat.origin = reveal.take();
+        }
         session.visible = Some(conn.visible);
         session.viewport = Some(conn.viewport);
         session.retry_writer = Some(conn.retry_writer);
@@ -156,7 +260,18 @@ impl Desktop {
             self.listen_browser(i, browser, cx);
         }
         self.observe_composer(i, cx);
-        self.show_session(i, cx);
+        self.load_links(i, cx);
+        self.sidebar.invalidate();
+        if let Some(popup) = &self.navigation.popup
+            && popup.child == i
+        {
+            self.show_side(i, popup.at, cx);
+        } else {
+            self.show_session(i, cx);
+        }
+        if let Some(anchor) = reveal {
+            self.reveal_anchor(&anchor);
+        }
         Self::watch(conn.frames, cx, move |s, frame, cx| {
             s.apply_frame(i, frame, cx)
         });
@@ -208,6 +323,7 @@ impl Desktop {
         let (ready, done) = self.workers.open(session.root.clone(), Some(saved), None);
         session.done = done;
         Self::on_result(ready, cx, move |s, result, cx| {
+            let visible = s.active == Some(i) || s.side_id() == Some(i);
             let Some(session) = s.sessions.get_mut(&i) else {
                 return;
             };
@@ -215,7 +331,7 @@ impl Desktop {
             match result {
                 Ok(conn) => {
                     // Navigation may have moved on while the session was opening.
-                    conn.visible.send_replace(s.active == Some(i));
+                    conn.visible.send_replace(visible);
                     #[cfg(any(target_os = "macos", windows))]
                     let (conn, browser) = {
                         let mut conn = conn;
@@ -297,7 +413,22 @@ impl Desktop {
         {
             session.dock.browser.revoke();
         }
+        let changed = session.saved_id().is_some()
+            && session.frame.levels.session.id != frame.levels.session.id;
+        if changed {
+            session.chat = Default::default();
+        }
+        let links = session.confirmed_links(&frame);
         session.update(frame, cx);
+        let popup = self.navigation.popup.as_ref().is_some_and(|p| p.child == i);
+        if self.active != Some(i)
+            && !popup
+            && session.idle()
+            && !session.detached()
+            && let Some(visible) = &session.visible
+        {
+            visible.send_replace(false);
+        }
         if self.active == Some(i) && settings_dialog && !session.in_settings() {
             self.preferences.expanded_provider = session.current_model_group();
             self.preferences.open = true;
@@ -306,7 +437,7 @@ impl Desktop {
         let pending_changed = pending != session.pending().map(|p| p.id);
         let status_changed =
             was_running != session.frame.levels.phase.is_active() || pending_changed;
-        if self.active == Some(i)
+        if (self.active == Some(i) || popup)
             && !self.preferences.open
             && self.editor.is_none()
             && !self.sidebar.filtering
@@ -319,6 +450,10 @@ impl Desktop {
         }
         if self.sidebar.promote(i, session) {
             self.save_pins(cx);
+        }
+        self.save_links(links, cx);
+        if changed {
+            self.load_links(i, cx);
         }
         if let Some(failed) = outcome {
             let session = &self.sessions[&i];
@@ -338,7 +473,11 @@ impl Desktop {
         }
         // Background token deltas change no visible rows. Keep processing
         // their snapshots, but repaint only on a sidebar or active session change.
-        if self.active == Some(i) || status_changed || self.sidebar.revision != sidebar_revision {
+        if self.active == Some(i)
+            || self.side_id() == Some(i)
+            || status_changed
+            || self.sidebar.revision != sidebar_revision
+        {
             cx.notify();
         }
     }

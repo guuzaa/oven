@@ -14,6 +14,9 @@ impl Desktop {
         {
             retry.notify_one();
         }
+        if self.active != Some(i) && session.chat.unavailable() {
+            self.load_links(i, cx);
+        }
         // Async opens already clear errors at start. A concurrent deletion can fail before attach.
         self.error = None;
         self.failed_open = None;
@@ -44,10 +47,10 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn mark_active_read(&mut self, cx: &App) {
-        if let Some(i) = self.visible_session_id()
-            && let Some(id) = self.sessions[&i].frame.levels.session.id.as_deref()
-        {
-            self.sidebar.mark_read(id, cx);
+        for i in self.visible_session_ids().into_iter().flatten() {
+            if let Some(id) = self.sessions[&i].frame.levels.session.id.as_deref() {
+                self.sidebar.mark_read(id, cx);
+            }
         }
     }
 
@@ -56,6 +59,7 @@ impl Desktop {
         next: Option<LocalSessionId>,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_side(next);
         let previous = std::mem::replace(&mut self.active, next);
         self.mark_active_read(cx);
         if previous != next {
@@ -66,6 +70,7 @@ impl Desktop {
             for (id, visible) in [(previous, false), (next, true)] {
                 if let Some(sender) = id
                     .and_then(|i| self.sessions.get(&i))
+                    .filter(|c| visible || !c.pending_citations())
                     .and_then(|c| c.visible.as_ref())
                 {
                     sender.send_replace(visible);

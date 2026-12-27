@@ -1,4 +1,6 @@
 use super::*;
+use indexmap::IndexMap;
+use std::collections::HashMap;
 
 use super::super::{
     sessions::{Group, Item, Target},
@@ -8,6 +10,7 @@ use super::super::{
 enum SessionRow {
     Search,
     Tree { last: bool },
+    Side { last: bool },
 }
 
 fn status_dot(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
@@ -494,6 +497,38 @@ impl Desktop {
         .w_full()
     }
 
+    fn session_tree(&self, group: &Group) -> IndexMap<usize, Vec<usize>> {
+        let limit = self.sidebar.session_limit(&group.root);
+        let visible = visible_sessions(&group.sessions, limit, |item| {
+            matches!(item.target, Target::Live(id) if self.active == Some(id))
+                || self.sidebar.status(&item.target, &self.sessions).is_some()
+                || self.sidebar.unread(&item.target, &self.sessions).is_some()
+        });
+        let indices: HashMap<_, _> = group
+            .sessions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| {
+                item.target
+                    .saved_id(|id| self.sessions[&id].saved_id())
+                    .map(|key| (key, i))
+            })
+            .collect();
+        let mut tree_rows = IndexMap::<usize, Vec<usize>>::new();
+        for (j, item) in visible {
+            if let Some(parent) = self
+                .sidebar
+                .parent(&item.target, &self.sessions)
+                .and_then(|key| indices.get(key))
+            {
+                tree_rows.entry(*parent).or_default().push(j);
+            } else {
+                tree_rows.entry(j).or_default();
+            }
+        }
+        tree_rows
+    }
+
     fn workspace_tree(&self, cx: &Context<Self>) -> AnyElement {
         let t = self.sidebar_theme();
         let groups = self.groups(cx);
@@ -510,22 +545,18 @@ impl Desktop {
                 tree = tree.child(folder);
                 continue;
             }
-            let limit = self.sidebar.session_limit(&group.root);
+            let tree_rows = self.session_tree(group);
             let mut shown = 0;
-            let mut sessions = visible_sessions(&group.sessions, limit, |item| {
-                matches!(item.target, Target::Live(id) if self.active == Some(id))
-                    || self.sidebar.status(&item.target, &self.sessions).is_some()
-                    || self.sidebar.unread(&item.target, &self.sessions).is_some()
-            })
-            .peekable();
-            while let Some((j, item)) = sessions.next() {
-                let last = sessions.peek().is_none();
-                let row = SessionRow::Tree { last };
-                folder = folder.child(self.session_row(j, item.clone(), row, cx));
-                if let Target::Live(id) = item.target {
-                    folder = folder.children(self.child_rows(id, last, cx));
+            for (position, (&j, children)) in tree_rows.iter().enumerate() {
+                let last = position + 1 == tree_rows.len();
+                folder = self.append_session(folder, group, j, SessionRow::Tree { last }, last, cx);
+                for (i, &child) in children.iter().enumerate() {
+                    let row = SessionRow::Side {
+                        last: i + 1 == children.len(),
+                    };
+                    folder = self.append_session(folder, group, child, row, last, cx);
                 }
-                shown += 1;
+                shown += 1 + children.len();
             }
             if shown < group.sessions.len() {
                 let root = group.root.clone();
@@ -549,6 +580,23 @@ impl Desktop {
         tree.into_any_element()
     }
 
+    fn append_session(
+        &self,
+        folder: Stateful<Div>,
+        group: &Group,
+        index: usize,
+        row: SessionRow,
+        last: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let item = &group.sessions[index];
+        let folder = folder.child(self.session_row(index, item.clone(), row, cx));
+        match item.target {
+            Target::Live(id) => folder.children(self.child_rows(id, last, cx)),
+            Target::Saved(..) => folder,
+        }
+    }
+
     fn session_row(
         &self,
         index: usize,
@@ -557,6 +605,7 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> AnyElement {
         let search_result = matches!(row, SessionRow::Search);
+        let nested = matches!(row, SessionRow::Side { .. });
         let t = if search_result {
             self.theme
         } else {
@@ -611,7 +660,7 @@ impl Desktop {
             .justify_start()
             .relative()
             .h(px(32.))
-            .pl(px(32.))
+            .pl(px(if nested { 50. } else { 32. }))
             .pr_1()
             .gap_1()
             .text_color(rgb(if selected { t.ink } else { t.muted }))
@@ -620,7 +669,15 @@ impl Desktop {
                 SessionRow::Tree { last } if children.is_some() => {
                     Some(session_branch(t, selected, last))
                 }
+                SessionRow::Side { last } => Some(session_branch(t, selected, last).left(px(34.))),
                 _ => None,
+            })
+            .when(nested, |b| {
+                b.child(
+                    Icon::Chat
+                        .draw(14.)
+                        .debug_selector(move || format!("side-chat-row-{index}")),
+                )
             })
             .when_some(children, |row, id| {
                 let expanded = !self.sessions[&id].children_folded;

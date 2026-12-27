@@ -553,12 +553,12 @@ fn workbench_inspects_recorded_actions_without_replaying_them(cx: &mut TestAppCo
         history.blocks = vec![Arc::new(edit), Arc::new(run)];
         c.update(frame, cx);
     });
-    ui.step(|s, w, cx| s.inspect_tool(0, w, cx));
+    ui.step(|s, w, cx| s.inspect_tool(s.active.unwrap(), 0, w, cx));
     ui.session(|c, _, _| {
         assert_eq!(c.dock.active, Some(Tool::Changes));
         assert_eq!(c.files.state.item_count(), 2);
     });
-    ui.step(|s, w, cx| s.inspect_tool(1, w, cx));
+    ui.step(|s, w, cx| s.inspect_tool(s.active.unwrap(), 1, w, cx));
     ui.session(|c, _, _| {
         assert_eq!(c.dock.active, Some(Tool::Output));
         assert_eq!(c.dock.output.as_ref().unwrap().1.as_ref(), "tests passed");

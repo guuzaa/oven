@@ -7,8 +7,13 @@ use crate::{desktop::session::activity::RenderSlice, ui};
 mod answers;
 mod comparison;
 mod files;
+#[cfg(target_os = "macos")]
+mod glyphs;
+mod marker_layer;
+mod marks;
 mod media;
 use super::glass;
+pub(in crate::desktop) use marks::Marks;
 mod passage;
 mod results;
 mod selection;
@@ -150,6 +155,8 @@ use crate::ui::input::inline::{BlockId, Quote};
 
 #[derive(Default)]
 pub struct Reading {
+    #[cfg(target_os = "macos")]
+    glyphs: RefCell<glyphs::Warmup>,
     pub(in crate::desktop) glass: std::rc::Rc<glass::Glass>,
     pub(super) revision: u64,
     media: media::Cache,
@@ -159,6 +166,8 @@ pub struct Reading {
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<selection::Selection>,
     quotes: Vec<Quote>,
+    side_drafts: Vec<(crate::desktop::LocalSessionId, Quote)>,
+    marks: Marks,
     reveal: Option<(BlockId, usize)>,
 }
 impl Reading {
@@ -571,7 +580,7 @@ impl Reading {
         let inspect_tool = move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
             let _ = inspect.update(cx, |app, cx| {
                 if style.current(app).is_some() {
-                    app.inspect_tool(index, w, cx);
+                    app.inspect_tool(style.session, index, w, cx);
                 }
             });
         };

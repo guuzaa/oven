@@ -71,6 +71,46 @@ pub(crate) fn open_with_timeout(
     }
 }
 
+fn connect(path: &Path, flags: OpenFlags) -> Result<Connection> {
+    // macOS exposes temporary directories via /var -> /private/var.
+    // Resolve the directory only. NOFOLLOW still protects the database file.
+    #[cfg(unix)]
+    let path = path
+        .parent()
+        .unwrap()
+        .canonicalize()?
+        .join(path.file_name().unwrap());
+    Ok(Connection::open_with_flags(
+        path,
+        flags | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?)
+}
+
+// Optional desktop data must not create a database, migrate it, or wait for writers.
+pub(crate) fn state_snapshot<T: Default>(
+    home: &Path,
+    marker: &str,
+    read: impl FnOnce(&Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    let path = state_path(home);
+    if !path.try_exists()? {
+        return Ok(T::default());
+    }
+    let mut db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::ZERO)?;
+    let tx = db.transaction()?;
+    match tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? {
+        0 => return Ok(T::default()),
+        1 => (),
+        v => return Err(Error::Version(v)),
+    }
+    if imported(&tx, marker, "")? {
+        read(&tx)
+    } else {
+        Ok(T::default())
+    }
+}
+
 fn initialize(path: &Path, schema: &str, timeout: Duration) -> Result<Connection> {
     if !path.try_exists()? {
         if let Some(parent) = path.parent() {
@@ -89,18 +129,7 @@ fn initialize(path: &Path, schema: &str, timeout: Duration) -> Result<Connection
             return Err(e.into());
         }
     }
-    // macOS exposes temporary directories via /var -> /private/var.
-    // Resolve the directory only. NOFOLLOW still protects the database file.
-    #[cfg(unix)]
-    let path = path
-        .parent()
-        .unwrap()
-        .canonicalize()?
-        .join(path.file_name().unwrap());
-    let mut db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
+    let mut db = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.busy_timeout(timeout)?;
     db.pragma_update(None, "foreign_keys", true)?;
     let version =
@@ -149,7 +178,7 @@ pub(crate) fn access<T>(
     Ok(result)
 }
 
-fn imported(tx: &Transaction<'_>, kind: &str, key: &str) -> Result<bool> {
+pub(crate) fn imported(tx: &Transaction<'_>, kind: &str, key: &str) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM imported WHERE kind=?1 AND key=?2)",
         [kind, key],

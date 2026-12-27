@@ -2,33 +2,64 @@ use super::markdown::RichText;
 use super::{
     Activity, BlockId, BlockKind, Reading, Styles, Theme, TranscriptContext, passage::Passage,
 };
+use crate::desktop::session::links::{locate, message_key};
 use crate::ui::input::inline::{Item, Quote, QuotePart};
 use crate::{
-    desktop::{Desktop, Panel, menu::Subject},
+    desktop::{Desktop, LocalSessionId, Panel, menu::Subject},
     ui::{Icon, input::clicked_range},
 };
 use gpui::{
     AnyElement, Context, Div, HighlightStyle, MouseButton, Pixels, Point, SharedString, StyledText,
     TextLayout, WeakEntity, Window, combine_highlights, div, prelude::*, px, rgb,
 };
-use std::ops::Range;
+use oven_store::chat::Anchor;
+use std::{ops::Range, sync::Arc};
 use unicode_segmentation::GraphemeCursor;
+
+const DENSE_MARKS: usize = 32;
 
 pub(super) fn selection_styles(styles: Styles, selected: Range<usize>, t: Theme) -> Styles {
     background(styles, selected, t.highlight)
 }
 
 fn background(styles: Styles, selected: Range<usize>, color: u32) -> Styles {
-    // Split at selection boundaries before assigning the background. GPUI
-    // doesn't guarantee precedence when two highlights set the same color.
-    combine_highlights(styles, [(selected.clone(), HighlightStyle::default())])
+    backgrounds(styles, std::slice::from_ref(&selected), color)
+}
+
+// Split all boundaries of one color together. GPUI doesn't guarantee
+// precedence when two highlights set the same background.
+fn backgrounds(styles: Styles, ranges: &[Range<usize>], color: u32) -> Styles {
+    if ranges.is_empty() {
+        return styles;
+    }
+    let boundaries = ranges
+        .iter()
+        .cloned()
+        .map(|range| (range, HighlightStyle::default()));
+    let mut remaining = ranges;
+    combine_highlights(styles, boundaries)
         .map(|(range, mut style)| {
-            if selected.contains(&range.start) {
+            while remaining.first().is_some_and(|r| r.end <= range.start) {
+                remaining = &remaining[1..];
+            }
+            if remaining.first().is_some_and(|r| r.start <= range.start) {
                 style.background_color = Some(rgb(color).into());
             }
             (range, style)
         })
         .collect()
+}
+
+fn markers_background(styles: Styles, mut ranges: Vec<Range<usize>>, color: u32) -> Styles {
+    ranges.sort_unstable_by_key(|r| r.start);
+    ranges.dedup_by(|next, previous| {
+        if next.start > previous.end {
+            return false;
+        }
+        previous.end = previous.end.max(next.end);
+        true
+    });
+    backgrounds(styles, &ranges, color)
 }
 
 pub(super) struct Selection {
@@ -86,6 +117,83 @@ impl Selection {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn sync_side_drafts(&mut self) {
+        let Some(main) = self.active_session() else {
+            return;
+        };
+        if main.reading.side_drafts.is_empty() {
+            return;
+        }
+        let keep = |(id, q): &(LocalSessionId, Quote)| {
+            self.sessions
+                .get(id)
+                .is_some_and(|c| c.chat.origin == q.anchor)
+        };
+        if main.reading.side_drafts.iter().all(keep) {
+            return;
+        }
+        let drafts = main
+            .reading
+            .side_drafts
+            .iter()
+            .filter(|entry| keep(entry))
+            .cloned()
+            .collect();
+        let main = self.active_session_mut().unwrap();
+        main.reading.side_drafts = drafts;
+        main.reading.revision += 1;
+    }
+
+    fn open_marker(&mut self, block: BlockId, offset: usize, cx: &mut Context<Self>) {
+        let Some(c) = self.active_session() else {
+            return;
+        };
+        let Some(sel) = &c.reading.selection else {
+            return;
+        };
+        if sel.origin != block || !sel.range().is_empty() {
+            return;
+        }
+        let matches = |q: &Quote| {
+            q.parts
+                .iter()
+                .any(|p| p.block == block && (p.start..p.start + p.excerpt.len()).contains(&offset))
+        };
+        if c.reading
+            .marks
+            .saved
+            .iter()
+            .chain(&c.reading.quotes)
+            .any(matches)
+        {
+            return;
+        }
+        let Some(at) = sel.popup else { return };
+        if let Some((child, _)) = c.reading.side_drafts.iter().find(|(_, q)| matches(q)) {
+            self.show_side(*child, at, cx);
+            return;
+        }
+        let Some(anchor) = c
+            .reading
+            .marks
+            .side
+            .iter()
+            .find(|q| matches(q))
+            .and_then(|q| q.anchor.as_ref())
+        else {
+            return;
+        };
+        let Some(link) = c
+            .chat
+            .links
+            .iter()
+            .find(|l| l.side() && l.anchor == *anchor)
+        else {
+            return;
+        };
+        self.open_side_chat(Some(link.target.clone()), anchor.clone(), at, cx);
+    }
+
     pub(in crate::desktop) fn reading_focused(&self, w: &Window) -> bool {
         !self.in_settings()
             && self
@@ -99,7 +207,7 @@ impl Desktop {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session) = self.active_session_mut() else {
+        let Some(session) = self.reading_id().and_then(|id| self.sessions.get_mut(&id)) else {
             return false;
         };
         let reading = if index.is_some() {
@@ -137,8 +245,8 @@ impl Desktop {
         clicks: usize,
     ) {
         let passage = self
-            .active_session()
-            .and_then(|c| c.diff_passage(panel, index));
+            .reading_id()
+            .and_then(|id| self.sessions[&id].diff_passage(panel, index));
         let reading = self.reading_mut();
         reading.begin(index, body, range, clicks);
         if let Some(passage) = passage
@@ -174,7 +282,7 @@ impl Desktop {
 
     fn expand_selection(&mut self, through: Option<usize>) {
         let theme = self.theme;
-        let Some(session) = self.active_session_mut() else {
+        let Some(session) = self.reading_id().and_then(|id| self.sessions.get_mut(&id)) else {
             return;
         };
         let Some(sel) = &mut session.reading.selection else {
@@ -201,10 +309,10 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn select_reading(&mut self, cx: &mut Context<Self>) {
-        if self
-            .active_session()
-            .is_some_and(|c| c.panel() == Panel::Session && c.dock.selection == Panel::Session)
-        {
+        if self.reading_id().is_some_and(|id| {
+            let c = &self.sessions[&id];
+            c.panel() == Panel::Session && c.dock.selection == Panel::Session
+        }) {
             self.expand_selection(None);
         }
         let reading = self.reading_mut();
@@ -246,14 +354,63 @@ impl Reading {
         }
         Quote {
             owner: Some(owner),
+            anchor: None,
             text: sel.text[range].into(),
             parts: parts.into(),
         }
     }
 
     pub(in crate::desktop) fn markers(&self, id: BlockId, body: &str) -> Vec<Range<usize>> {
-        self.quotes
-            .iter()
+        if let Some(ranges) = self.marks.received.get(&id.0) {
+            return ranges
+                .iter()
+                .filter_map(|r| {
+                    let start = r.start.saturating_sub(id.1);
+                    let end = r.end.saturating_sub(id.1).min(body.len());
+                    (start < end && body.get(start..end).is_some()).then_some(start..end)
+                })
+                .collect();
+        }
+        Self::quote_ranges(self.quotes.iter().chain(&self.marks.saved), id, body)
+    }
+
+    pub(in crate::desktop) fn selection_point(&self) -> Option<Point<Pixels>> {
+        self.selection.as_ref()?.popup
+    }
+
+    pub(in crate::desktop) fn keep_side_draft(
+        &mut self,
+        child: LocalSessionId,
+        anchor: Arc<Anchor>,
+        owner: gpui::EntityId,
+    ) {
+        if self.has_selection() && !self.side_drafts.iter().any(|(id, _)| *id == child) {
+            let mut quote = self.quote(owner);
+            if quote.text == anchor.text {
+                quote.anchor = Some(anchor);
+                self.side_drafts.push((child, quote));
+                self.revision += 1;
+            }
+        }
+    }
+
+    pub(in crate::desktop) fn side_markers(&self, id: BlockId, body: &str) -> Vec<Range<usize>> {
+        Self::quote_ranges(
+            self.marks
+                .side
+                .iter()
+                .chain(self.side_drafts.iter().map(|(_, q)| q)),
+            id,
+            body,
+        )
+    }
+
+    fn quote_ranges<'a>(
+        quotes: impl Iterator<Item = &'a Quote>,
+        id: BlockId,
+        body: &str,
+    ) -> Vec<Range<usize>> {
+        quotes
             .filter_map(|q| {
                 let i = q.parts.binary_search_by_key(&id, |p| p.block).ok()?;
                 let part = &q.parts[i];
@@ -265,6 +422,70 @@ impl Reading {
 }
 
 impl super::Session {
+    fn passage(&self, raw: usize, theme: Theme) -> Option<Passage> {
+        let row = self.frame.history.blocks.get(raw)?;
+        let mut passage = Passage::default();
+        for slice in self.activity.render_slices(raw, row) {
+            passage.append(raw, slice, &row.body, theme);
+        }
+        Some(passage)
+    }
+
+    pub(in crate::desktop) fn selection_quote(&self, theme: Theme) -> Quote {
+        let mut quote = self.reading.quote(self.composer.draft.entity_id());
+        quote.anchor = self.anchor(&quote, theme).map(Arc::new);
+        quote
+    }
+
+    fn anchor(&self, quote: &Quote, theme: Theme) -> Option<Anchor> {
+        let session = self.saved_id()?.to_owned();
+        let first = quote.parts.first()?;
+        let raw = first.block.0;
+        let message = message_key(&self.frame.history.blocks, raw)?;
+        let passage = self.passage(raw, theme)?;
+        let (_, span) = passage
+            .parts
+            .iter()
+            .find(|(block, _)| *block == first.block)?;
+        let start = (span.start + first.start).checked_sub(first.excerpt.start)?;
+        passage
+            .text
+            .get(start..)?
+            .starts_with(quote.text.as_ref())
+            .then(|| Anchor {
+                session,
+                message,
+                start,
+                text: quote.text.clone(),
+            })
+    }
+
+    fn resolve_anchor(&self, anchor: &Arc<Anchor>, theme: Theme) -> Option<Quote> {
+        if let Some(quote) = self
+            .reading
+            .marks
+            .side
+            .iter()
+            .find(|q| q.anchor.as_ref() == Some(anchor))
+        {
+            let mut quote = quote.clone();
+            quote.owner = Some(self.composer.draft.entity_id());
+            return Some(quote);
+        }
+        let raw = locate(&self.frame.history.blocks, &anchor.message)?;
+        let row = &self.frame.history.blocks[raw];
+        let mut passage = Passage::default();
+        for slice in self.activity.render_slices(raw, row) {
+            passage.append(raw, slice, &row.body, theme);
+            if passage.text.len() >= anchor.start.saturating_add(anchor.text.len()) {
+                break;
+            }
+        }
+        let mut quote = passage.resolve(anchor)?;
+        quote.owner = Some(self.composer.draft.entity_id());
+        Some(quote)
+    }
+
     pub(in crate::desktop) fn sync_quotes(&mut self, cx: &gpui::App) {
         let draft = &self.composer.draft;
         let quotes = draft.read(cx).items.iter().filter_map(|i| match &i.item {
@@ -279,17 +500,29 @@ impl super::Session {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn reveal_anchor(&mut self, anchor: &Arc<Anchor>) {
+        if let Some(c) = self.active_session()
+            && c.saved_id() == Some(&anchor.session)
+            && let Some(quote) = c.resolve_anchor(anchor, self.theme)
+        {
+            self.reveal_quote(&quote);
+        }
+    }
+
     pub(in crate::desktop::view) fn reveal_quote(&mut self, quote: &Quote) -> bool {
         let theme = self.theme;
-        let Some(session) = self.active_session_mut() else {
+        let Some(id) = self
+            .active
+            .into_iter()
+            .chain(self.side_id())
+            .find(|id| quote.owner == Some(self.sessions[id].composer.draft.entity_id()))
+        else {
             return false;
         };
+        let session = self.sessions.get_mut(&id).unwrap();
         let Some(first) = quote.parts.first() else {
             return false;
         };
-        if quote.owner != Some(session.composer.draft.entity_id()) {
-            return false;
-        }
         let (raw, offset, _) = first.block;
         let Some(row) = Activity::block(&session.frame, raw) else {
             return false;
@@ -422,6 +655,20 @@ fn inline_code(
     .absolute()
     .inset_0();
     (styled, block.relative().child(bg))
+}
+
+fn file_styles(styles: Styles, files: &[(Range<usize>, std::path::PathBuf)]) -> Styles {
+    if files.is_empty() {
+        return styles;
+    }
+    let style = HighlightStyle {
+        underline: Some(gpui::UnderlineStyle {
+            thickness: px(1.),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    combine_highlights(styles, files.iter().map(|(r, _)| (r.clone(), style))).collect()
 }
 
 fn file_links(
@@ -633,6 +880,33 @@ impl Reading {
             .into_any_element()
     }
 
+    fn mark_text(
+        &self,
+        mut styles: Styles,
+        index: BlockId,
+        body: &str,
+        style: TranscriptContext,
+    ) -> Styles {
+        let t = style.theme;
+        if style.panel == Panel::Session {
+            styles =
+                markers_background(styles, self.side_markers(index, body), t.selection_marker());
+            styles = markers_background(styles, self.markers(index, body), t.quote_marker());
+        }
+        if let Some(range) = self
+            .selection
+            .as_ref()
+            .and_then(|s| s.highlight(index, body))
+        {
+            styles = if style.panel == Panel::Session {
+                background(styles, range, t.selection_marker())
+            } else {
+                selection_styles(styles, range, t)
+            };
+        }
+        styles
+    }
+
     pub(super) fn selectable(
         &self,
         index: BlockId,
@@ -643,48 +917,30 @@ impl Reading {
     ) -> Div {
         let RichText {
             text,
-            mut styles,
+            styles,
             files,
             inline,
             prefix: _,
             streaming,
         } = text;
         let body = SharedString::from(text);
-        if !files.is_empty() {
-            styles = combine_highlights(
-                styles,
-                files.iter().map(|(r, _)| {
-                    (
-                        r.clone(),
-                        HighlightStyle {
-                            underline: Some(gpui::UnderlineStyle {
-                                thickness: px(1.),
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                    )
-                }),
-            )
-            .collect();
-        }
+        let styles = file_styles(styles, &files);
         let (style, tool) = presentation;
         let t = style.theme;
-        if style.panel == Panel::Session {
-            for range in self.markers(index, &body) {
-                styles = background(styles, range, t.quote_marker());
-            }
-        }
-        if let Some(range) = self
-            .selection
-            .as_ref()
-            .and_then(|s| s.highlight(index, &body))
-        {
-            styles = selection_styles(styles, range, t);
-        }
+        let plain = !streaming && styles.is_empty() && inline.is_empty();
+        let mut styles = self.mark_text(styles, index, &body, style);
         let styled = StyledText::new(body.clone());
         let layout = styled.layout().clone();
         let (styled, block) = inline_code(styled, block, inline, t);
+        let block = block.when(
+            plain && styles.len() >= DENSE_MARKS && !body.contains('\n'),
+            |b| {
+                b.child(super::marker_layer::behind_text(
+                    layout.clone(),
+                    std::mem::take(&mut styles),
+                ))
+            },
+        );
         let block = file_links(block, files, index, body.len(), style, &layout, &view);
         let block = if let Some((_, start)) = self.reveal.filter(|(id, _)| *id == index) {
             reveal_after_layout(block, index, start, style, layout.clone(), view.clone())
@@ -705,6 +961,8 @@ impl Reading {
             super::glass::Text(styled.with_highlights(styles), self.glass.clone())
                 .into_any_element()
         };
+        let click_layout = layout.clone();
+        let click_view = view.clone();
         let context_layout = layout.clone();
         let context_view = view.clone();
         let drag = layout.clone();
@@ -750,8 +1008,9 @@ impl Reading {
                         return;
                     };
                     session.dock.selection = style.panel;
-                    if session.panel() != style.panel {
-                        session.dock.focus.focus(w, cx);
+                    let dock = session.panel() != style.panel;
+                    if dock {
+                        app.active_session().unwrap().dock.focus.focus(w, cx);
                     } else {
                         app.focus.focus(w, cx);
                     }
@@ -764,6 +1023,19 @@ impl Reading {
                     cx.notify();
                 });
             })
+            .on_mouse_up(MouseButton::Left, move |e, _, cx| {
+                if e.click_count != 1 || e.modifiers.shift || style.panel != Panel::Session {
+                    return;
+                }
+                let Ok(offset) = click_layout.index_for_position(e.position) else {
+                    return;
+                };
+                let _ = click_view.update(cx, |app, cx| {
+                    if app.active == Some(style.session) && app.reading_id() == app.active {
+                        app.open_marker(index, offset, cx);
+                    }
+                });
+            })
             .on_mouse_move(move |e, _, cx| {
                 if !e.dragging() {
                     return;
@@ -772,7 +1044,9 @@ impl Reading {
                     let Some(session) = style.current(app) else {
                         return;
                     };
-                    if session.dock.selection != style.panel {
+                    if session.dock.selection != style.panel
+                        || app.reading_id() != Some(style.session)
+                    {
                         return;
                     }
                     let Some(sel) = &app.reading_mut().selection else {
@@ -792,6 +1066,16 @@ impl Reading {
 }
 
 impl super::Session {
+    pub(in crate::desktop) fn can_ask_side(&self, index: usize) -> bool {
+        self.chat.origin.is_none()
+            && self.chat.ready()
+            && self.saved_id().is_some()
+            && self.quotable(index)
+            && self.frame.history.blocks.get(index).is_some_and(|b| {
+                b.timestamp_ms.is_some() && (b.message_index.is_some() || b.archive_index.is_some())
+            })
+    }
+
     pub(in crate::desktop) fn quotable(&self, index: usize) -> bool {
         self.panel() == Panel::Session
             && self.showing_draft()
@@ -812,20 +1096,29 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         use super::Key;
-        let session = self.active_session()?;
+        let id = self.reading_id()?;
+        let session = &self.sessions[&id];
+        let focus = &self.focus;
         let sel = session.reading.selection.as_ref()?;
         let index = sel.origin.0;
         let mut pos = sel.popup?;
         if self.menu.is_some()
             || self.text_preview.is_some()
             || self.preview.is_some()
-            || !self.focus.is_focused(w)
+            || !focus.is_focused(w)
             || !session.quotable(index)
             || session.composer.draft.read(cx).composing()
         {
             return None;
         }
         pos.y -= px(44.);
+        let mut toolbar = gpui::anchored().position(pos);
+        if let Some(popup) = &self.navigation.popup {
+            use crate::desktop::view::side_chat;
+            if pos.x > side_chat::left(w, popup.at.x) + side_chat::width(w) * 0.5 {
+                toolbar = toolbar.anchor(gpui::Anchor::TopRight);
+            }
+        }
         let t = self.theme;
         let mut row = crate::ui::bar()
             .gap_1()
@@ -838,9 +1131,13 @@ impl Desktop {
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (name, key, icon) in [
+            ("side-chat", Key::SideChat, Icon::Chat),
             ("quote", Key::Quote, Icon::Quote),
             ("copy", Key::Copy, Icon::Copy),
         ] {
+            if key == Key::SideChat && (self.active != Some(id) || !session.can_ask_side(index)) {
+                continue;
+            }
             row = row.child(
                 t.control(name)
                     .debug_selector(move || format!("selection-{name}"))
@@ -856,13 +1153,51 @@ impl Desktop {
             );
         }
         Some(
-            gpui::deferred(
-                gpui::anchored()
-                    .position(pos)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(row),
-            )
-            .into_any_element(),
+            gpui::deferred(toolbar.snap_to_window_with_margin(px(8.)).child(row))
+                .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HighlightStyle, Styles, background, markers_background, rgb};
+
+    #[test]
+    fn batched_markers_preserve_overlap_precedence_and_inline_styles() {
+        let syntax = HighlightStyle {
+            color: Some(rgb(0x123456).into()),
+            background_color: Some(rgb(0x444444).into()),
+            ..Default::default()
+        };
+        let mut sequential = vec![(1..7, syntax)];
+        let mut batched = sequential.clone();
+        for (color, ranges) in [
+            (0xffff00, vec![8..12, 0..4, 2..5, 8..12, 12..14]),
+            (0x0000ff, vec![9..10, 3..6, 4..5]),
+            (0xffff00, vec![4..5, 10..11]),
+        ] {
+            for range in &ranges {
+                sequential = background(sequential, range.clone(), color);
+            }
+            batched = markers_background(batched, ranges, color);
+        }
+        for i in 0..16 {
+            let at = |runs: &Styles| {
+                runs.iter()
+                    .find(|(r, _)| r.contains(&i))
+                    .map(|(_, s)| (s.color, s.background_color))
+            };
+            assert_eq!(at(&batched), at(&sequential), "offset {i}");
+        }
+    }
+
+    #[test]
+    fn duplicate_and_touching_markers_share_one_run() {
+        let ranges = (0..512).rev().map(|start| start..start + 2).collect();
+        let styles = markers_background(Vec::new(), ranges, 0xffee00);
+        assert_eq!(styles.len(), 1);
+        assert_eq!(styles[0].0, 0..513);
+        assert_eq!(styles[0].1.background_color, Some(rgb(0xffee00).into()));
     }
 }

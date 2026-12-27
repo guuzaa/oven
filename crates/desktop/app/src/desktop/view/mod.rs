@@ -17,6 +17,7 @@ mod regions;
 pub(super) mod session_view;
 pub(super) use regions::Regions;
 mod schedules;
+mod side_chat;
 mod sidebar;
 mod subagents;
 pub(in crate::desktop) mod transcript;
@@ -119,7 +120,7 @@ impl Desktop {
 
 impl TranscriptContext {
     fn current(self, desktop: &mut Desktop) -> Option<&mut Session> {
-        if desktop.active != Some(self.session) {
+        if desktop.active != Some(self.session) && desktop.side_id() != Some(self.session) {
             return None;
         }
         desktop
@@ -282,6 +283,15 @@ impl Desktop {
             )
     }
 
+    fn end_selection(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if e.button == MouseButton::Left
+            && self.active.is_some()
+            && self.reading_mut().end_drag(e.position)
+        {
+            cx.notify();
+        }
+    }
+
     fn workspace_panels(&self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
         let mut main = self.main_panel(w, self.active_session(), cx);
         let dock = self.dock_view(w, cx);
@@ -298,14 +308,7 @@ impl Desktop {
         }
         root.capture_key_down(cx.listener(Self::menu_key))
             .capture_key_down(cx.listener(Self::mention_key))
-            .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, cx| {
-                if e.button == MouseButton::Left
-                    && app.active.is_some()
-                    && app.reading_mut().end_drag(e.position)
-                {
-                    cx.notify();
-                }
-            }))
+            .capture_any_mouse_up(cx.listener(Self::end_selection))
             .child(main)
             .children(dock)
     }
@@ -329,9 +332,10 @@ impl Desktop {
         } else if !self.navigation.loading() {
             main = main.child(self.welcome(cx));
         }
-        main.when(self.navigation.loading() || self.branching, |b| {
-            b.child(self.loading_session(w, cx))
-        })
+        main.when(
+            (self.navigation.loading() && self.navigation.popup.is_none()) || self.branching,
+            |b| b.child(self.loading_session(w, cx)),
+        )
     }
 
     fn session_content(&self, w: &Window, session: &Session, cx: &Context<Self>) -> Div {
@@ -403,8 +407,18 @@ impl Render for Desktop {
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
-        if let Some(session) = self.active_session_mut() {
-            session.sync_quotes(cx);
+        if self.navigation.popup.is_some()
+            && (self.in_settings()
+                || self
+                    .active_session()
+                    .is_none_or(|s| s.panel() != Panel::Session))
+        {
+            self.dismiss_side(None);
+        }
+        self.sync_side_drafts();
+        for id in self.active.into_iter().chain(self.side_id()) {
+            self.refresh_marks(id, cx);
+            self.sessions.get_mut(&id).unwrap().sync_quotes(cx);
         }
         self.advance_panels(w, cx);
         self.sync_workbench_focus(w, cx);
@@ -460,6 +474,7 @@ impl Render for Desktop {
                     .when(self.sidebar.filtering, |root| {
                         root.child(self.search_overlay(cx))
                     })
+                    .children(self.side_popup(w, cx))
                     .children(self.selection_popup(w, cx))
                     .children(self.popup(cx))
                     .children(self.rename_editor(w, cx))
@@ -471,6 +486,12 @@ impl Render for Desktop {
                     })
             }
         };
+        #[cfg(target_os = "macos")]
+        let root = root.children(
+            self.active_session()
+                .filter(|s| !settings && s.panel() == Panel::Session)
+                .and_then(|s| s.reading.warm_glyphs(s, t)),
+        );
         #[cfg(test)]
         let root = root
             .children(probe)

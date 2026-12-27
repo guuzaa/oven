@@ -39,7 +39,95 @@ pub(in crate::desktop) fn cycle_focus(
     Some(next)
 }
 
+impl Session {
+    fn navigate_prompt(&mut self, k: &Keystroke) -> bool {
+        let Some(prompt) = self.pending().filter(|_| self.panel() == Panel::Session) else {
+            return false;
+        };
+        match k.key.as_str() {
+            "up" | "down" => {
+                self.prompt.selected =
+                    next_index(prompt.options.len(), self.prompt.selected, k.key == "up");
+                if let Some(i) = self.prompt.selected {
+                    self.prompt.options.scroll_to_item(i);
+                }
+            }
+            "pageup" | "pagedown" => {
+                let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
+                let handle = if k.modifiers.shift {
+                    &self.prompt.options
+                } else {
+                    &self.prompt.question
+                };
+                let mut offset = handle.offset();
+                offset.y = (offset.y - handle.bounds().size.height * direction)
+                    .clamp(-handle.max_offset().y, px(0.));
+                handle.set_offset(offset);
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 impl Desktop {
+    fn overlay_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.guide.is_some() {
+            self.guide_key(k, w, cx);
+            return true;
+        }
+        if self.schedules.is_some() {
+            self.schedule_key(k, w, cx);
+            return true;
+        }
+        if self.usage.is_some() {
+            self.usage_key(k, cx);
+            cx.stop_propagation();
+            return true;
+        }
+        if self.navigation.popup.is_some() {
+            self.side_key(k, w, cx);
+            return true;
+        }
+        false
+    }
+
+    fn side_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        let field = self
+            .side_id()
+            .map(|id| self.sessions[&id].composer_field().clone());
+        if field.as_ref().is_some_and(|f| f.read(cx).composing()) {
+            return;
+        }
+        if k.key == "escape" {
+            self.close_side(cx);
+            cx.stop_propagation();
+            return;
+        }
+        let Some(id) = self.side_id() else { return };
+        let c = self.sessions.get_mut(&id).unwrap();
+        if !k.modifiers.platform && !k.modifiers.control && c.navigate_prompt(k) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if c.pending().is_some_and(|p| !p.free) && pressed(cx, k, S::CompactSend) {
+            self.submit_side(id, false, cx);
+            cx.stop_propagation();
+            return;
+        }
+        let Some(field) = field.filter(|f| f.read(cx).focus.is_focused(w)) else {
+            return;
+        };
+        if pressed(cx, k, S::CompactSend) {
+            self.submit_side(id, false, cx);
+            cx.stop_propagation();
+        } else if pressed(cx, k, S::CompactBreak) {
+            field.update(cx, |f, cx| f.draft_newline(true, w, cx));
+            cx.stop_propagation();
+        }
+    }
+
     fn session_composing(&self, w: &Window, cx: &App) -> bool {
         self.active_session().is_some_and(|c| {
             [
@@ -72,17 +160,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.guide.is_some() {
-            self.guide_key(k, w, cx);
-            return;
-        }
-        if self.schedules.is_some() {
-            self.schedule_key(k, w, cx);
-            return;
-        }
-        if self.usage.is_some() {
-            self.usage_key(k, cx);
-            cx.stop_propagation();
+        if self.overlay_key(k, w, cx) {
             return;
         }
         if self.session_composing(w, cx) {
@@ -609,6 +687,7 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
+            _ if c.navigate_prompt(k) => {}
             "escape" if c.composer.expanded => {
                 c.composer.expanded = false;
                 self.refocus = true;
@@ -633,33 +712,14 @@ impl Desktop {
                 if matches!(c.panel(), Panel::Session | Panel::Files | Panel::Patch) =>
             {
                 let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
-                if c.panel() == Panel::Session && c.pending().is_some() {
-                    let handle = if k.modifiers.shift {
-                        &c.prompt.options
-                    } else {
-                        &c.prompt.question
-                    };
-                    let mut offset = handle.offset();
-                    offset.y = (offset.y - handle.bounds().size.height * direction)
-                        .clamp(-handle.max_offset().y, px(0.));
-                    handle.set_offset(offset);
+                let list = if c.panel() == Panel::Patch {
+                    &c.patch.list
+                } else if c.panel() == Panel::Files {
+                    &c.files.state
                 } else {
-                    let list = if c.panel() == Panel::Patch {
-                        &c.patch.list
-                    } else if c.panel() == Panel::Files {
-                        &c.files.state
-                    } else {
-                        &c.list
-                    };
-                    list.scroll_by(w.viewport_size().height * 0.55 * direction)
-                }
-            }
-            "up" | "down" if c.panel() == Panel::Session && c.pending().is_some() => {
-                let n = c.pending().unwrap().options.len();
-                c.prompt.selected = next_index(n, c.prompt.selected, k.key == "up");
-                if let Some(i) = c.prompt.selected {
-                    c.prompt.options.scroll_to_item(i);
-                }
+                    &c.list
+                };
+                list.scroll_by(w.viewport_size().height * 0.55 * direction)
             }
             _ => return,
         }

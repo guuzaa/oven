@@ -19,7 +19,7 @@ pub enum BlockKind {
 pub struct Block {
     pub kind: BlockKind,
     pub summary: bool,
-    pub(super) archive_index: Option<usize>,
+    pub(crate) archive_index: Option<usize>,
     pub message_index: Option<usize>,
     pub timestamp_ms: Option<u64>,
     pub model: Option<Arc<str>>,

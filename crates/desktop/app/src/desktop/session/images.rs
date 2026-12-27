@@ -1,3 +1,4 @@
+use super::Session;
 use crate::desktop::{Desktop, Key, LocalSessionId, Locale};
 use crate::ui::{self, Icon};
 use gpui::{
@@ -107,19 +108,23 @@ impl Pictures {
 
 impl Desktop {
     pub(in crate::desktop) fn sync_pictures(&mut self, cx: &mut App) {
-        let session = self.active.and_then(|id| self.sessions.get(&id));
+        let visible = [self.active, self.side_id()];
         let entries = self.pictures.entries.get_mut();
         let expired = entries.extract_if(.., |entry| match entry.key.thumbnail {
             None => self.preview.as_ref().map(Preview::current) != Some(&entry.key.image),
-            Some(Thumbnail::History) => {
-                session.is_none_or(|c| c.frame.history.blocks.is_empty() && c.frame.live.is_empty())
-            }
-            Some(Thumbnail::Draft) => session.is_none_or(|c| {
-                !c.composer
-                    .input()
-                    .read(cx)
-                    .images()
-                    .any(|i| i == &entry.key.image)
+            Some(kind) => !visible.iter().flatten().any(|id| {
+                let session = &self.sessions[id];
+                match kind {
+                    Thumbnail::History => {
+                        !session.frame.history.blocks.is_empty() || !session.frame.live.is_empty()
+                    }
+                    Thumbnail::Draft => session
+                        .composer
+                        .input()
+                        .read(cx)
+                        .images()
+                        .any(|i| i == &entry.key.image),
+                }
             }),
         });
         for entry in expired.collect::<Vec<_>>() {
@@ -191,11 +196,11 @@ pub(in crate::desktop) enum Gallery {
 }
 
 impl Gallery {
-    fn preview(&self, image: &ImageRef, desktop: &Desktop, cx: &App) -> Option<Preview> {
+    fn preview(&self, image: &ImageRef, session: &Session, cx: &App) -> Option<Preview> {
         let (images, index) = match self {
             Self::Message(group, index) => (group.clone(), *index),
             Self::Draft(index) => {
-                let field = desktop.active_session()?.composer.input().read(cx);
+                let field = session.composer.input().read(cx);
                 let group: Arc<[_]> = field.images().cloned().collect();
                 if group.get(*index) != Some(image) {
                     return None;
@@ -309,8 +314,8 @@ pub(in crate::desktop) fn image_thumbnail(
         )
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |s, cx| {
-                if s.active == Some(session)
-                    && let Some(preview) = gallery.preview(&image, s, cx)
+                if (s.active == Some(session) || s.side_id() == Some(session))
+                    && let Some(preview) = gallery.preview(&image, &s.sessions[&session], cx)
                 {
                     s.preview = Some(preview);
                     cx.notify();

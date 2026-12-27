@@ -450,7 +450,11 @@ impl Desktop {
                 }))
             })
             .when(
-                composer && session.is_some_and(|c| c.panel() == Panel::Session),
+                workspace
+                    && self.reading_id().is_some_and(|id| {
+                        let c = &self.sessions[&id];
+                        c.showing_draft() && c.panel() == Panel::Session
+                    }),
                 |r| r.on_action(cx.listener(|s, _: &Attach, _, cx| s.choose_attachments(cx))),
             )
             .when(

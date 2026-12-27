@@ -1,0 +1,211 @@
+use super::{questions::ask_question, *};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+fn add_child(
+    d: &mut Desktop,
+    cx: &mut Context<Desktop>,
+) -> (LocalSessionId, LocalSessionId, UnboundedReceiver<Command>) {
+    let parent = d.active.unwrap();
+    let main = d.sessions.get_mut(&parent).unwrap();
+    main.frame.levels.session.id = Some("parent".into());
+    main.frame.levels.session.persisted = true;
+    let child = fixture::add_session(d, cx);
+    let c = d.sessions.get_mut(&child).unwrap();
+    let (tx, rx) = unbounded_channel();
+    c.tx = tx;
+    c.chat.origin = Some(Arc::new(oven_store::chat::Anchor {
+        session: "parent".to_owned(),
+        message: oven_store::chat::MessageKey {
+            index: 1,
+            timestamp: 20,
+            block: 0,
+            digest: [0; 32],
+        },
+        start: 0,
+        text: "excerpt".into(),
+    }));
+    (parent, child, rx)
+}
+
+fn show_popup(ui: &mut Ui, question: bool) -> (LocalSessionId, UnboundedReceiver<Command>) {
+    ui.step(|d, w, cx| {
+        let (parent, child, rx) = add_child(d, cx);
+        if question {
+            ask_question(d, cx);
+        }
+        d.active = Some(parent);
+        d.show_side(child, point(px(400.), w.viewport_size().height * 0.5), cx);
+        (child, rx)
+    })
+}
+
+#[gpui::test]
+fn long_question_fits_popup_and_supports_keyboard_selection(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, _rx) = show_popup(&mut ui, true);
+    ui.cx.simulate_keystrokes("down");
+    ui.step(|d, _, cx| {
+        assert_eq!(d.sessions[&child].prompt.selected, Some(0));
+        d.sessions[&child]
+            .prompt
+            .answer
+            .update(cx, |field, cx| field.set("line\n".repeat(10), cx));
+    });
+    // With a nonempty answer, arrows move the caret instead of changing the option.
+    ui.cx.simulate_keystrokes("up");
+    let (answer, selected) = ui.step(|d, _, cx| {
+        let c = &d.sessions[&child];
+        (c.prompt.answer.read(cx).bounds(), c.prompt.selected)
+    });
+    let popup = ui.cx.debug_bounds("side-popup").unwrap();
+    let send = ui.cx.debug_bounds("side-send").unwrap();
+    assert!(answer.size.height > px(24.));
+    assert!(answer.bottom() <= popup.bottom() && send.bottom() <= popup.bottom());
+    assert_eq!(selected, Some(0));
+}
+
+#[gpui::test]
+fn popup_approval_requires_an_explicit_keyboard_choice(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    let request = UserRequestId::next();
+    ui.step(|d, _, cx| {
+        let mut frame = d.sessions[&child].frame.clone();
+        frame.levels.phase = AppPhase::Awaiting {
+            turn_id: TurnId::next(),
+        };
+        frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
+            oven_app::ToolEvent::ApprovalRequested {
+                request_id: request,
+                call_id: oven_app::ToolCallId::next(),
+                name: "example".into(),
+                view: oven_app::ToolView::named("example"),
+            },
+        ));
+        d.apply_frame(child, frame, cx);
+    });
+    ui.cx.simulate_keystrokes("enter");
+    assert!(rx.try_recv().is_err());
+    ui.cx.simulate_keystrokes("down enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Respond {
+        request_id,
+        response: UserResponse::Approval(oven_app::ApprovalDecision::Rejected),
+    }) if request_id == request));
+}
+
+#[gpui::test]
+fn switching_away_waits_for_the_first_side_chat_message_before_detaching(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (visibility, _rx) = tokio::sync::watch::channel(true);
+    ui.step(|d, _, cx| {
+        let (parent, child, mut rx) = add_child(d, cx);
+        let c = d.sessions.get_mut(&child).unwrap();
+        c.visible = Some(visibility);
+        c.frame.levels.session.id = Some("child".to_string());
+        c.frame.levels.provider.has_api_key = true;
+        c.composer.draft.update(cx, |f, cx| f.set("why".into(), cx));
+        c.send(cx);
+        let Command::Submit {
+            input: oven_app::Input::Chat(text),
+        } = rx.try_recv().unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(text, "why\n> excerpt\n");
+        let mut summary = oven_client::Summary {
+            root: c.root.clone(),
+            id: "child".into(),
+            title: None,
+            active: true,
+            persisted: false,
+            waiting: false,
+            message_count: 0,
+            end: None,
+        };
+        d.apply_directory(vec![summary.clone()], cx);
+        d.set_active(Some(parent), cx);
+        assert!(!d.sessions[&child].detached());
+        summary.active = false;
+        summary.persisted = true;
+        summary.message_count = 2;
+        summary.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
+        d.apply_directory(vec![summary], cx);
+        d.sync_saved_sessions(cx);
+        let c = d.sessions.get_mut(&child).unwrap();
+        let mut frame = c.frame.clone();
+        frame.levels.session.persisted = true;
+        frame.commands_processed = 1;
+        let mut row = Block::new(BlockKind::User, text);
+        row.message_index = Some(0);
+        row.timestamp_ms = Some(100);
+        let history = Arc::make_mut(&mut frame.history);
+        history.message_count = 2;
+        history.blocks = vec![
+            Arc::new(row),
+            Arc::new(Block::new(BlockKind::Assistant, "detail")),
+        ];
+        d.apply_frame(child, frame, cx);
+        assert_eq!(d.sessions[&child].chat.links.len(), 1);
+        assert!(d.sessions[&child].detached());
+    });
+}
+
+#[gpui::test]
+fn popup_changes_open_the_child_workbench(cx: &mut TestAppContext) {
+    use crate::{desktop::Tool, model::outcome::Outcome};
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1080.), px(900.)));
+    let (child, _rx) = show_popup(&mut ui, false);
+    let parent = ui.step(|d, _, cx| {
+        let c = d.sessions.get_mut(&child).unwrap();
+        let mut frame = c.frame.clone();
+        let mut edit = Block::new(BlockKind::Tool("edit".into()), "ok");
+        edit.file = Some(("demo.txt".into(), true));
+        edit.message_index = Some(1);
+        edit.outcome = Some(Arc::new(Outcome::Edit {
+            added: 1,
+            removed: 0,
+            undo: None,
+        }));
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "edit")),
+            Arc::new(edit),
+            Arc::new(Block::new(BlockKind::Assistant, "done")),
+        ];
+        c.update(frame, cx);
+        d.active.unwrap()
+    });
+    let changes = ui.cx.debug_bounds("turn-changes-2").unwrap();
+    ui.cx.simulate_click(changes.center(), Default::default());
+    ui.step(|d, _, _| {
+        assert_eq!(d.active, Some(child));
+        assert!(d.side_id().is_none());
+        assert_eq!(d.sessions[&child].dock.active, Some(Tool::Changes));
+        assert!(d.sessions[&parent].dock.active.is_none());
+    });
+}
+
+#[gpui::test]
+fn attachment_picker_in_popup_only_updates_the_child(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, _rx) = show_popup(&mut ui, false);
+    ui.step(|d, w, cx| {
+        assert!(
+            d.sessions[&child]
+                .composer
+                .draft
+                .read(cx)
+                .focus
+                .is_focused(w)
+        )
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-i");
+    assert!(cx.did_prompt_for_paths());
+    let file = tempfile::NamedTempFile::new().unwrap();
+    cx.simulate_path_prompt_response(|_| Some(vec![file.path().to_owned()]));
+    ui.cx.run_until_parked();
+    ui.step(|d, _, cx| {
+        let get = |id: LocalSessionId| d.sessions[&id].composer.draft.read(cx).items.len();
+        assert_eq!((get(d.active.unwrap()), get(child)), (0, 1));
+    });
+}

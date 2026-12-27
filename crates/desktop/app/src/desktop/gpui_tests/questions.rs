@@ -1,7 +1,7 @@
 use super::session_view::expand_activity;
 use super::*;
 
-fn ask_question(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
+pub(super) fn ask_question(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
     let id = desktop.active.unwrap();
     let mut frame = desktop.sessions[&id].frame.clone();
     frame.levels.phase = AppPhase::Awaiting {

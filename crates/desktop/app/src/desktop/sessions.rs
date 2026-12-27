@@ -4,6 +4,7 @@ mod connection;
 mod editor;
 mod navigation;
 mod notifications;
+mod side;
 pub(super) mod sidebar;
 
 use super::{Desktop, Key, runtime};
@@ -17,12 +18,24 @@ use tokio::sync::oneshot;
 
 const MAX_LIVE_CHATS: usize = 5;
 const INACTIVE_HISTORY_BYTES: usize = 8 * 1024 * 1024;
+// Allow one direct parent to carry a small amount of message metadata
+// beyond the shared budget while the user is reading its side chat.
+const PARENT_HEADROOM: usize = 1024 * 1024;
+
+fn history_charge(bytes: usize, direct_parent: bool) -> usize {
+    if direct_parent && bytes <= INACTIVE_HISTORY_BYTES + PARENT_HEADROOM {
+        bytes.min(INACTIVE_HISTORY_BYTES)
+    } else {
+        bytes
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct LocalSessionId(u64);
 
 #[derive(Default)]
 pub(super) struct Navigation {
+    pub(in crate::desktop) popup: Option<side::Popup>,
     next: u64,
     // Oldest first. This order is independent of sidebar modification times.
     usage: Vec<LocalSessionId>,
@@ -180,8 +193,9 @@ impl Desktop {
     pub(super) fn trim_sessions(&mut self, cx: &App) {
         // Keep other workspaces available for workspace navigation and deletion fallback.
         // Retry on frame updates in case a startup command was still pending.
+        let side = self.side_id();
         self.navigation.usage.retain(|&id| {
-            if self.active == Some(id) {
+            if self.active == Some(id) || side == Some(id) {
                 return true;
             }
             let session = &self.sessions[&id];
@@ -198,10 +212,20 @@ impl Desktop {
             false
         });
 
+        let parent = self
+            .active
+            .and_then(|active| self.sidebar.parent(&Target::Live(active), &self.sessions))
+            .and_then(|key| self.live_session_id(key));
         while let Some(id) = self.navigation.evict(|id| {
             let session = &self.sessions[&id];
-            (!self.sidebar.draft_pinned(id) && self.sidebar.can_evict(session, cx))
-                .then_some(session.frame.history.cache_bytes)
+            (self.active != Some(id)
+                && side != Some(id)
+                && !self.sidebar.draft_pinned(id)
+                && self.sidebar.can_evict(session, cx))
+            .then_some(history_charge(
+                session.frame.history.cache_bytes,
+                parent == Some(id),
+            ))
         }) {
             let session = self.sessions.remove(&id).unwrap();
             self.sidebar.remove_session(id);
@@ -358,6 +382,29 @@ mod tests {
         );
         assert_eq!(nav.evict(|_| Some(0)), Some(LocalSessionId(1)));
         assert_eq!(nav.evict(|_| Some(0)), None);
+    }
+
+    #[test]
+    fn only_an_active_side_chats_parent_gets_bounded_headroom() {
+        use super::{INACTIVE_HISTORY_BYTES, PARENT_HEADROOM, history_charge};
+        let mut nav = Navigation::default();
+        let parent = LocalSessionId(1);
+        let child = LocalSessionId(2);
+        nav.touch(parent);
+        nav.touch(child);
+        let limit = INACTIVE_HISTORY_BYTES + PARENT_HEADROOM;
+        assert_eq!(nav.evict(|_| Some(history_charge(limit, true))), None);
+        assert_eq!(
+            nav.evict(|_| Some(history_charge(limit, false))),
+            Some(parent)
+        );
+        nav.touch(parent);
+        nav.touch(child);
+        assert_eq!(
+            nav.evict(|_| Some(history_charge(limit + 1, true))),
+            Some(parent)
+        );
+        assert_eq!(history_charge(1024, true), 1024);
     }
 
     #[test]

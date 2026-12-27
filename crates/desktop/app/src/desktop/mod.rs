@@ -109,7 +109,8 @@ impl Desktop {
     }
 
     fn reading_mut(&mut self) -> &mut Reading {
-        let session = self.active_session_mut().unwrap();
+        let id = self.reading_id().unwrap();
+        let session = self.sessions.get_mut(&id).unwrap();
         let panel = if session.panel() == Panel::Session && session.dock.open {
             session.dock.selection
         } else {

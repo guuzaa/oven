@@ -1,4 +1,5 @@
 //! SQLite persistence. State survives cache rebuilds. Each blocking job owns its connection.
+pub mod chat;
 mod database;
 pub mod desktop;
 pub mod index;

@@ -59,6 +59,7 @@ pub fn remove(dir: &Path, id: &str, unlink: impl FnOnce() -> Result<bool>) -> Re
         import(tx, "plugins", id)?;
         crate::desktop::import_pins(tx, store_root(dir, "sessions"))?;
         tx.execute("DELETE FROM session_pins WHERE session=?1", [id])?;
+        crate::chat::remove(tx, id)?;
         unlink()
     })
 }

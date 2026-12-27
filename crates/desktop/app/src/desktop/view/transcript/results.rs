@@ -42,9 +42,13 @@ fn action(
                 if style.current(app).is_none() {
                     return;
                 }
+                // The workbench and its undo checks belong to the active session.
+                if app.side_id() == Some(style.session) {
+                    app.activate(style.session, cx);
+                }
                 match &target {
                     Target::Changes => app.select_tool(Some(Tool::Changes), w, cx),
-                    Target::Output(i) => app.inspect_tool(*i, w, cx),
+                    Target::Output(i) => app.inspect_tool(style.session, *i, w, cx),
                     Target::Document(path, action) => {
                         app.open_result(path.clone(), action.clone(), w, cx)
                     }

@@ -66,19 +66,21 @@ impl Desktop {
         roots
     }
 
-    pub(super) fn visible_session_id(&self) -> Option<super::LocalSessionId> {
+    pub(super) fn visible_session_ids(&self) -> [Option<super::LocalSessionId>; 2] {
         if self.in_settings() || self.sidebar.filtering || !self.menus_available() {
-            return None;
+            return [None; 2];
         }
-        self.active
-            .filter(|i| self.sessions[i].panel() == Panel::Session)
+        [self.active, self.side_id()]
+            .map(|id| id.filter(|i| self.sessions[i].panel() == Panel::Session))
     }
 
     fn viewing_session(&self, id: &str, cx: &App) -> bool {
         cx.active_window() == Some(self.window)
             && self
-                .visible_session_id()
-                .is_some_and(|i| self.sessions[&i].frame.levels.session.id.as_deref() == Some(id))
+                .visible_session_ids()
+                .into_iter()
+                .flatten()
+                .any(|i| self.sessions[&i].frame.levels.session.id.as_deref() == Some(id))
     }
 
     pub(super) fn notify_finished(

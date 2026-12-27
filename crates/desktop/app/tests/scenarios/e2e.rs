@@ -411,3 +411,387 @@ scenario!(
         ui.expect_reply("Checklist complete")
     }
 );
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
+    const ANSWER: &str = "same **same**\n\n中文";
+    isolated(
+        cx,
+        module_path!(),
+        async |test| {
+            let home = common::test_home(".first-chat-test")?;
+            let project = home.path().join("project");
+            fs::create_dir(&project)?;
+            for i in 0..6 {
+                fs::write(project.join(format!("sample-{i}.md")), "sample")?;
+            }
+            let _model = Model::start(
+                home.path(),
+                &[
+                    Chat("main", ANSWER),
+                    Chat("@\"sample-0.md\" why?\n> same", "detail"),
+                    Chat("> same\nmore", "ok"),
+                ],
+            )
+            .await?;
+            let mut cmd = common::window(test, home.path(), &project)?;
+            common::launch(&mut cmd, home.path(), false).await?;
+            let db = home.path().join(".oven");
+            let parents = oven_store::chat::parents(&db)?;
+            ensure!(parents.len() == 1, "missing parent {parents:?}");
+            let (child, parent) = parents.iter().next().unwrap();
+            let links = oven_store::chat::links(&db, parent)?;
+            ensure!(links.len() == 2, "missing quote {links:?}");
+            ensure!(
+                links
+                    .iter()
+                    .any(|l| l.target == *child && l.anchor.start == 5)
+            );
+            ensure!(
+                links
+                    .iter()
+                    .any(|l| l.target == *parent && l.anchor.start == 0)
+            );
+            common::launch(&mut cmd, home.path(), true).await
+        },
+        |run| {
+            drive(run, |ui| {
+                if super::restarted() {
+                    ui.run.step("load saved tree", |d, _, cx| {
+                        let key = d.sidebar.parents.values().next()?.clone();
+                        let root = d.active_session()?.root.clone();
+                        d.open(root, Some(key), cx);
+                        Some(())
+                    })?;
+                    ui.run.step("restore both marks", |d, _, _| {
+                        let c = d.active_session()?;
+                        if !c.chat.ready() || c.chat.links.len() != 2 {
+                            return None;
+                        }
+                        assert_eq!(d.sidebar.parents.len(), 1);
+                        assert_eq!(c.reading.markers((1, 0, 0), "same same"), vec![0..4]);
+                        assert_eq!(c.reading.side_markers((1, 0, 0), "same same"), vec![5..9]);
+                        assert_eq!(c.reading.markers((2, 0, 0), "> same\nmore"), vec![0..6]);
+                        Some(())
+                    })?;
+                    ui.open_yellow()?;
+                    ui.run.step("reopen saved side chat", |d, _, _| {
+                        let c = &d.sessions[&d.side_id().expect("saved popup")];
+                        assert_eq!(c.chat.origin.as_ref()?.start, 5);
+                        assert_eq!(c.frame.history.blocks.len(), 2);
+                        assert!(d.active_session()?.chat.origin.is_none());
+                        Some(())
+                    })?;
+                    ui.run
+                        .app
+                        .simulate_click(gpui::point(px(12.), px(450.)), Default::default());
+                    ui.run.step("outside click dismisses popup", |d, _, _| {
+                        assert!(d.side_id().is_none());
+                        Some(())
+                    })?;
+                    let row = ["side-chat-row-0", "side-chat-row-1"]
+                        .into_iter()
+                        .find_map(|id| ui.run.app.debug_bounds(id))
+                        .ok_or_else(|| anyhow::anyhow!("missing child row"))?;
+                    ui.run.app.simulate_click(row.center(), Default::default());
+                    ui.run.step("open saved child", |d, _, _| {
+                        let c = d.active_session()?;
+                        assert_eq!(c.chat.origin.as_ref()?.start, 5);
+                        assert_eq!(c.frame.history.blocks.len(), 2);
+                        Some(())
+                    })?;
+                    ui.select_word(4.)?;
+                    ensure!(ui.run.app.debug_bounds("selection-side-chat").is_none());
+                    ui.bounds("selection-quote")?;
+                    return Ok(());
+                }
+                ui.input("main")?;
+                ui.send()?;
+                ui.expect_reply(ANSWER)?;
+                ui.ask_in_popup()?;
+                ui.replies = 0;
+                ui.expect_reply("detail")?;
+                ui.run
+                    .step("only the selected excerpt is sent", |d, _, _| {
+                        let c = d.active_session()?;
+                        assert_eq!(
+                            c.frame.history.blocks[0].body.trim(),
+                            "@\"sample-0.md\" why?\n> same"
+                        );
+                        Some(())
+                    })?;
+                ui.click("parent-chat")?;
+                ui.run.step("return to source", |d, _, _| {
+                    let c = d.active_session()?;
+                    (c.chat.origin.is_none() && c.idle() && !c.read_only()).then_some(())
+                })?;
+                ui.select_word(4.)?;
+                ui.click("selection-quote")?;
+                ui.input("more")?;
+                ui.send()?;
+                ui.expect_reply("ok")
+            })
+        },
+    )
+}
+
+#[cfg(debug_assertions)]
+impl Composer<'_> {
+    fn open_yellow(&mut self) -> Result<()> {
+        let pos = self.bounds("text-1-0-0")?.origin + gpui::point(px(48.), px(9.));
+        self.run.app.simulate_click(pos, Default::default());
+        Ok(())
+    }
+
+    fn check_side_source(&mut self, selector: &'static str) -> Result<()> {
+        let composer = self.bounds(selector)?;
+        let source = self.bounds("side-chat-source")?;
+        ensure!(
+            composer.contains(&source.center())
+                && source.top() >= composer.top()
+                && source.bottom() <= composer.bottom(),
+            "source outside composer {source:?} {composer:?}"
+        );
+        ensure!(source.contains(&self.bounds("side-excerpt")?.center()));
+        self.click("side-excerpt")?;
+        self.bounds("text-preview")?;
+        self.press("escape");
+        ensure!(self.run.app.debug_bounds("text-preview").is_none());
+        self.bounds(selector)?;
+        Ok(())
+    }
+
+    fn check_side_mentions(&mut self) -> Result<()> {
+        self.run
+            .app
+            .simulate_input("one\ntwo\nthree\nfour\nfive\n@sample");
+        self.run.step("popup file matches", |d, _, _| {
+            let m = &d.sessions[&d.side_id()?].composer.mentions;
+            (m.matches.len() == 6).then_some(())
+        })?;
+        self.press("up");
+        self.run
+            .step("scroll to last popup suggestion", |d, _, _| {
+                assert_eq!(d.sessions[&d.side_id()?].composer.mentions.selected, 5);
+                Some(())
+            })?;
+        let popup = self.bounds("side-popup")?;
+        let list = self.bounds("mention-list")?;
+        let composer = self.bounds("side-composer")?;
+        ensure!(
+            list.top() >= popup.top()
+                && list.bottom() <= popup.bottom()
+                && (list.top() >= composer.bottom() || list.bottom() <= composer.top()),
+            "misplaced suggestions {list:?} in {popup:?} with {composer:?}"
+        );
+        let last = self.bounds("mention-5")?;
+        ensure!(
+            list.contains(&last.center()),
+            "last suggestion clipped {last:?} {list:?}"
+        );
+        self.press("escape");
+        ensure!(self.run.app.debug_bounds("mention-list").is_none());
+        self.bounds("side-popup")?;
+        self.press("secondary-a backspace");
+        for action in ["down tab", "enter", "click"] {
+            self.run.app.simulate_input("@sample");
+            let expected = self.run.step("select popup file", |d, _, _| {
+                let m = &d.sessions[&d.side_id()?].composer.mentions;
+                m.matches.get(usize::from(action == "down tab")).cloned()
+            })?;
+            if action == "click" {
+                self.click("mention-0")?;
+            } else {
+                self.press(action);
+            }
+            self.run.step("attachment belongs to popup", |d, _, cx| {
+                let c = &d.sessions[&d.side_id().expect("popup")];
+                let draft = c.composer.draft.read(cx);
+                assert_eq!(draft.items.len(), 1, "{action}");
+                let crate::ui::input::inline::Item::File { path, .. } = &draft.items[0].item else {
+                    panic!("expected a file after {action}");
+                };
+                assert_eq!(path, &c.root.join(&expected));
+                let main = d.active_session()?.composer.draft.read(cx);
+                assert!(main.text.is_empty() && main.items.is_empty());
+                Some(())
+            })?;
+            self.bounds("attachment-file-0")?;
+            self.press("secondary-a backspace");
+        }
+        Ok(())
+    }
+
+    fn ask_in_popup(&mut self) -> Result<()> {
+        use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
+        let before = self.bounds("text-1-0-0")?;
+        self.select_word(48.)?;
+        self.click("selection-side-chat")?;
+        let child = self.run.step("open independent draft", |d, _, _| {
+            let id = d.side_id().expect("side popup");
+            let c = &d.sessions[&id];
+            assert_eq!(c.chat.origin.as_ref()?.start, 5);
+            assert!(c.frame.history.blocks.is_empty());
+            let parent = d.active_session()?;
+            assert!(parent.chat.origin.is_none());
+            assert_eq!(
+                parent.reading.side_markers((1, 0, 0), "same same"),
+                vec![5..9]
+            );
+            Some(id)
+        })?;
+        ensure!(self.bounds("text-1-0-0")? == before);
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            self.run.app.dispatch_action(ThemeChoice(appearance));
+            for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+                self.run.app.simulate_resize(size);
+                let field = self.run.step("layout side chat", |d, _, cx| {
+                    Some(d.sessions[&child].composer.draft.read(cx).bounds())
+                })?;
+                let popup = self.bounds("side-popup")?;
+                ensure!(
+                    popup.left() >= px(0.)
+                        && popup.right() <= size.width
+                        && popup.top() >= px(0.)
+                        && popup.bottom() <= size.height,
+                    "popup outside {size:?} {popup:?}"
+                );
+                ensure!(
+                    popup.size.width == px(420.) && popup.contains(&field.center()),
+                    "misplaced field {field:?} {popup:?}"
+                );
+                self.check_side_source("side-composer")?;
+                ensure!(self.bounds("side-chat-source")?.bottom() <= field.top());
+                self.check_side_mentions()?;
+                for id in ["side-composer", "side-expand", "side-close", "side-send"] {
+                    ensure!(
+                        popup.contains(&self.bounds(id)?.center()),
+                        "misplaced {id} in {popup:?}"
+                    );
+                }
+            }
+        }
+        self.run.app.simulate_input("@sample-0");
+        self.run.step("file for first side question", |d, _, _| {
+            let m = &d.sessions[&d.side_id()?].composer.mentions;
+            (m.matches.first()? == "sample-0.md").then_some(())
+        })?;
+        self.press("tab");
+        self.run.app.simulate_input("why?");
+        self.press("escape");
+        self.run.step("dismiss draft", |d, _, cx| {
+            assert!(d.side_id().is_none());
+            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
+            Some(())
+        })?;
+        self.open_yellow()?;
+        self.run.step("restore draft", |d, w, cx| {
+            assert_eq!(d.side_id(), Some(child));
+            let draft = d.sessions[&child].composer.draft.read(cx);
+            assert_eq!(draft.text, "\u{fffc} why?");
+            assert_eq!(draft.items.len(), 1);
+            assert!(draft.focus.is_focused(w));
+            Some(())
+        })?;
+        self.press("enter");
+        self.press("escape");
+        self.run.step("finish while hidden", |d, _, _| {
+            assert!(d.side_id().is_none());
+            let c = &d.sessions[&child];
+            assert!(c.error().is_none(), "{:?}", c.error());
+            if !c.idle() || c.frame.history.blocks.len() < 2 {
+                return None;
+            }
+            assert_eq!(c.frame.history.blocks[1].body, "detail");
+            assert_eq!(d.active_session()?.frame.history.blocks.len(), 2);
+            Some(())
+        })?;
+        self.open_yellow()?;
+        self.run.step("reopen reply", |d, _, _| {
+            assert_eq!(d.side_id(), Some(child));
+            let c = &d.sessions[&child];
+            c.list.bounds_for_item(1)?;
+            Some(())
+        })?;
+        self.check_side_mentions()?;
+        self.select_word(4.)?;
+        ensure!(self.run.app.debug_bounds("selection-side-chat").is_none());
+        self.click("selection-quote")?;
+        self.run.step("quote only in child", |d, _, cx| {
+            assert_eq!(d.side_id(), Some(child));
+            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
+            assert!(d.active_session()?.composer.draft.read(cx).items.is_empty());
+            Some(())
+        })?;
+        self.click("side-expand")?;
+        self.run.step("expand same session", |d, _, cx| {
+            assert_eq!(d.active, Some(child));
+            assert!(d.side_id().is_none());
+            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
+            Some(())
+        })?;
+        self.check_side_source("composer")?;
+        ensure!(
+            self.bounds("side-chat-source")?
+                .contains(&self.bounds("parent-chat")?.center())
+        );
+        Ok(())
+    }
+
+    fn select_word(&mut self, x: f32) -> Result<()> {
+        self.select_word_in("text-1-0-0", x)
+    }
+
+    fn select_word_in(&mut self, selector: &'static str, x: f32) -> Result<()> {
+        let position = self.bounds(selector)?.origin + gpui::point(px(x), px(9.));
+        self.run.app.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+            ..Default::default()
+        });
+        self.run
+            .app
+            .simulate_mouse_up(position, gpui::MouseButton::Left, Default::default());
+        Ok(())
+    }
+}
+
+#[cfg(debug_assertions)]
+scenario!(
+    auto_compaction_preserves_the_quote_that_triggered_it,
+    &[
+        Chat("Step 1", "Done 1"),
+        Chat("Step 2", "Done 2"),
+        Chat("Step 3", "Done 3"),
+        Chat("Step 4", "Done 4"),
+        Chat("Step 5", "Done 5"),
+        Chat("Step 6", "Done 6"),
+        Chat("Step 7", "same"),
+        AtLimit("> same\nmore", "Done 8"),
+        Summarize(SUMMARY),
+    ],
+    |ui| {
+        for step in 1..=7 {
+            ui.input(&format!("Step {step}"))?;
+            ui.send()?;
+            if step < 7 {
+                ui.expect_reply(&format!("Done {step}"))?;
+            } else {
+                ui.expect_reply("same")?;
+            }
+        }
+        ui.select_word_in("text-13-0-0", 4.)?;
+        ui.click("selection-quote")?;
+        ui.input("more")?;
+        ui.send()?;
+        ui.expect_compacted(SUMMARY)?;
+        let link = ui.run.step("verify link after compaction", |d, _, _| {
+            d.active_session()?.chat.links.first().cloned()
+        })?;
+        let home = oven_app::dirs::config_home().unwrap();
+        ensure!(oven_store::chat::links(&home, &link.target)?.contains(&link));
+        Ok(())
+    }
+);

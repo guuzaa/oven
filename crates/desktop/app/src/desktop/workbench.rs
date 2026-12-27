@@ -201,8 +201,14 @@ impl Desktop {
         );
     }
 
-    pub(super) fn inspect_tool(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let c = self.sessions.get_mut(&self.active.unwrap()).unwrap();
+    pub(super) fn inspect_tool(
+        &mut self,
+        id: LocalSessionId,
+        index: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let c = self.sessions.get_mut(&id).unwrap();
         let Some(row) = Activity::block(&c.frame, index) else {
             return;
         };
@@ -210,7 +216,10 @@ impl Desktop {
             return;
         };
         let tool = match &row.file {
-            Some((path, true)) if c.frame.history.files.iter().any(|f| f.path == *path) => {
+            Some((path, true))
+                if self.active == Some(id)
+                    && c.frame.history.files.iter().any(|f| f.path == *path) =>
+            {
                 c.changes.clear_selection();
                 c.files.reveal(path, &c.frame.history.files);
                 Tool::Changes
@@ -224,7 +233,8 @@ impl Desktop {
                 )
             }
             _ => {
-                c.dock.output = Some((label.clone(), row.body.clone().into()));
+                let output = (label.clone(), row.body.clone().into());
+                self.active_session_mut().unwrap().dock.output = Some(output);
                 Tool::Output
             }
         };

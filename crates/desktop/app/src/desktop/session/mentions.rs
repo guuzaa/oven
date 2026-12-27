@@ -279,7 +279,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active != Some(id) {
+        if self.reading_id() != Some(id) {
             return;
         }
         let Some(c) = self.sessions.get_mut(&id) else {
@@ -330,7 +330,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.active else { return };
+        let Some(id) = self.reading_id() else { return };
         let c = self.sessions.get_mut(&id).unwrap();
         let field = c.composer.draft.read(cx);
         let k = &e.keystroke;
@@ -350,7 +350,9 @@ impl Desktop {
         }
         let m = &mut c.composer.mentions;
         if !m.open() {
-            self.command_key(id, e, w, cx);
+            if self.active == Some(id) {
+                self.command_key(id, e, w, cx);
+            }
             return;
         }
         let n = m.matches.len();

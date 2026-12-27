@@ -78,6 +78,15 @@ impl Desktop {
             }
             return;
         }
+        if let Some(id) = self.side_id() {
+            let c = &self.sessions[&id];
+            if c.pending().is_some_and(|p| !p.free) {
+                self.focus.focus(w, cx);
+            } else {
+                c.composer_field().read(cx).focus.clone().focus(w, cx);
+            }
+            return;
+        }
         let Some(c) = self.active_session() else {
             self.focus.focus(w, cx);
             return;

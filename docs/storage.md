@@ -7,7 +7,7 @@ and Desktop use the same schema. No database daemon or setup command is needed.
 
 | Location under `~/.oven` | Contents |
 | --- | --- |
-| `state.db` | Recent sessions by project, Desktop projects and pins, memory statistics, session plugin versions, schedules, run history and plugin values |
+| `state.db` | Recent sessions by project, Desktop projects, pins and [chat links](chat-links.md), memory statistics, session plugin versions, schedules, run history and plugin values |
 | `index.db` | Rebuildable session previews, trace run summaries and usage events |
 | `sessions/` | Authoritative conversation JSONL, attachments and writer locks |
 | `traces/` | Authoritative session traces and temporary runs |
@@ -16,7 +16,7 @@ and Desktop use the same schema. No database daemon or setup command is needed.
 
 Keep the TOML files, workspace memory and other project files with their
 respective projects or user settings. Both databases can contain private
-information, including prompts, paths or snippets of the first user message.
+information, including prompts, paths, selected answer text or snippets of the first user message.
 They use WAL mode and Unix creation mode 0600. Back up the entire home with
 Oven and its server stopped. Preserve any WAL files alongside the databases.
 

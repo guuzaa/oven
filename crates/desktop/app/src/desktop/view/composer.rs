@@ -687,6 +687,7 @@ impl Desktop {
 
     pub(super) fn composer(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let session = self.active.unwrap();
         let pending = c.pending();
         let suggestions = self.suggestion_popup(w, c, cx);
         let has_popup = c.picker_open() || suggestions.is_some();
@@ -722,15 +723,21 @@ impl Desktop {
                     .relative()
                     .occlude()
                     .when(expanded, |card| card.flex_1())
+                    .children(
+                        self.side_source(c, session, cx)
+                            .map(|row| row.pr(px(ACTION_SIZE))),
+                    )
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("attachment-drop")
                     .group("composer")
                     .debug_selector(|| "composer".into())
                     .when(c.showing_draft(), |card| {
-                        card.on_drop(cx.listener(Self::drop_attachments))
-                            .when(c.composer.draft.read(cx).importing(), |card| {
-                                card.child(self.t(Key::Importing))
-                            })
+                        card.on_drop(cx.listener(move |s, paths, w, cx| {
+                            s.drop_attachments(session, paths, w, cx)
+                        }))
+                        .when(c.composer.draft.read(cx).importing(), |card| {
+                            card.child(self.t(Key::Importing))
+                        })
                     })
                     .when(pending.is_none_or(|p| p.free), |card| {
                         // Keep the card's horizontal padding inside the draft hitbox.
