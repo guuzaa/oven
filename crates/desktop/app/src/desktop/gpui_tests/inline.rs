@@ -117,7 +117,9 @@ fn inline_cut_paste_undo_and_ime(cx: &mut TestAppContext) {
 #[gpui::test]
 fn repeatedly_fold_long_answer_from_tail(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    ui.cx.simulate_accessibility_activation();
     for body in [
+        "一段中文回答。\n\n```rs\nlet a = 1;\n```\n\n```rs\nlet b = 2;\n```\n\n".repeat(64),
         "## **标题**\n\n一段很长的中文回答，带有 `code`。\n\n".repeat(200),
         "- **中文** · [link](src/main.rs) 👩‍💻\n".repeat(350),
         format!("```rs\n{}```\n", "let value = 0;\n".repeat(500)),
@@ -145,6 +147,60 @@ fn repeatedly_fold_long_answer_from_tail(cx: &mut TestAppContext) {
                 assert!(!session.activity.collapsed(1));
                 assert_eq!(session.list.item_count(), session.activity.len());
             });
+        }
+    }
+}
+
+#[gpui::test]
+fn folded_answer_fades_above_controls_across_source_blocks(cx: &mut TestAppContext) {
+    use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
+    use gpui::{linear_color_stop, linear_gradient, rgb, size};
+
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let mut ui = Ui::new(cx);
+        ui.cx.simulate_accessibility_activation();
+        ui.cx.dispatch_action(ThemeChoice(appearance));
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
+            let reply = |name| {
+                let mut block = Block::new(
+                    BlockKind::Assistant,
+                    format!(
+                        "```rs\nfn {name}() {{}}\n```\n\n{}",
+                        "详细说明。".repeat(150)
+                    ),
+                );
+                block.message_index = Some(1);
+                Arc::new(block)
+            };
+            Arc::make_mut(&mut frame.history).blocks = vec![
+                Arc::new(Block::new(BlockKind::User, "示例")),
+                reply("first"),
+                reply("second"),
+            ];
+            session.update(frame, cx);
+        });
+        for size in [crate::minimum_size(), size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.session(|s, _, _| s.list.scroll_to_end());
+            click(&mut ui, "fold-answer-2");
+            let first = ui.cx.debug_bounds("code-block-1-0").unwrap();
+            let button = ui.cx.debug_bounds("fold-answer-2").unwrap();
+            ui.step(|d, w, _| {
+                let page = rgb(d.theme.page);
+                let fade = linear_gradient(
+                    180.,
+                    linear_color_stop(page.opacity(0.), 0.),
+                    linear_color_stop(page, 1.),
+                );
+                let quads = w.painted_quads();
+                let mask = quads.iter().find(|q| q.background == fade).unwrap();
+                let scale = w.scale_factor();
+                assert!(mask.bounds.top() > first.top().scale(scale));
+                assert!(mask.bounds.bottom() <= button.top().scale(scale));
+            });
+            click(&mut ui, "fold-answer-2");
+            assert!(ui.cx.debug_bounds("folded-answer-2").is_none());
         }
     }
 }

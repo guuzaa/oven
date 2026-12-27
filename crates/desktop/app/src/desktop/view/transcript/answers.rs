@@ -171,33 +171,44 @@ impl Session {
         // Parse complete slices before clipping to preserve paired delimiters
         // and the original block IDs used for selection, links and quotes.
         let mut summary = Vec::new();
+        let mut remaining = PREVIEW_LINES;
         for (raw, row) in Page::answer(&self.frame.history.blocks, index) {
             let Some(slice) = self.activity.render_slices(raw, row).next() else {
                 continue;
             };
             let blocks = markdown(&slice.source(&row.body), style.theme);
-            summary.extend(self.reading.answer_blocks(
+            let elements = self.reading.answer_blocks(
                 raw,
                 slice,
-                blocks.into_iter().take(PREVIEW_LINES - summary.len()),
+                blocks.into_iter().take(remaining),
                 style,
                 view.clone(),
                 true,
-            ));
-            if summary.len() >= PREVIEW_LINES {
+            );
+            // Part IDs restart at zero in each source block of a single reply.
+            remaining -= elements.len();
+            summary.push(
+                column()
+                    .id(("preview-source", raw))
+                    .flex_shrink_0()
+                    .children(elements)
+                    .into_any_element(),
+            );
+            if remaining == 0 {
                 break;
             }
         }
+        let line_height = px(style.theme.session_size + 10.);
         column()
             .px_6()
             .py_2()
             .gap_1()
             .debug_selector(move || format!("folded-answer-{index}"))
             .child(
-                column()
-                    .max_h(px(PREVIEW_LINES as f32 * (style.theme.session_size + 10.)))
-                    .overflow_hidden()
-                    .children(summary),
+                self.reading
+                    .glass
+                    .preview(summary, line_height, rgb(style.theme.page))
+                    .max_h(line_height * PREVIEW_LINES),
             )
             .child(actions)
     }

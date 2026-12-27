@@ -318,7 +318,7 @@ impl Reading {
         folded: bool,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let TranscriptContext { theme: t, lang, .. } = style;
         let (index, _, part) = id;
         let source = code.text.clone();
@@ -367,6 +367,7 @@ impl Reading {
             .pt_1()
             .pb_2();
         markdown::code_block(column().w_full(), t)
+            .id(("code-block", part))
             .debug_selector(move || format!("code-block-{index}-{part}"))
             .border_1()
             .border_color(rgb(t.line))
