@@ -29,26 +29,12 @@ pub struct Finding {
     pub line: usize,
 }
 
-fn git_rows(command: &str, output: &str) -> Vec<String> {
-    let mut full = None;
+fn commit_rows(output: &str) -> Vec<String> {
     output
         .lines()
         .filter_map(|line| {
-            if let Some(hash) = line
-                .strip_prefix("commit ")
-                .and_then(|s| s.split_whitespace().next())
-            {
-                full = Some(hash);
-                return None;
-            }
-            let (hash, subject) = if command == "commit" {
-                let (head, subject) = line.strip_prefix('[')?.split_once("] ")?;
-                (head.split_whitespace().last()?, subject)
-            } else if let Some(subject) = line.strip_prefix("    ") {
-                (full.take()?, subject)
-            } else {
-                line.split_once(' ')?
-            };
+            let (head, subject) = line.strip_prefix('[')?.split_once("] ")?;
+            let hash = head.split_whitespace().last()?;
             if !(7..=64).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return None;
             }
@@ -104,11 +90,11 @@ impl Outcome {
         let mut args = command.split_whitespace();
         let program = args.next()?.rsplit('/').next()?;
         let action = args.next();
-        if program == "git" && matches!(action, Some("commit" | "log" | "show")) {
+        if program == "git" && action == Some("commit") {
             if failed || output.contains("[exit code:") {
                 return None;
             }
-            let rows = git_rows(action?, output);
+            let rows = commit_rows(output);
             return (!rows.is_empty()).then_some(Self::Commits(rows));
         }
         let rust = program == "cargo" && action == Some("test");
@@ -225,24 +211,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn git_results_are_limited_to_recognized_commands_and_hashes() {
+    fn only_successful_git_commits_produce_commit_cards() {
         let output = "[main 1af2be8] Fix rendering\n 1 file changed";
-        assert!(
-            matches!(Outcome::shell("git commit -m fix", output, false),Some(Outcome::Commits(v)) if v == ["1af2be8  Fix rendering"])
-        );
-        assert_eq!(
-            git_rows(
-                "show",
-                "commit abc12345ef001122\nAuthor: Example\n\n    Update examples"
-            ),
-            ["abc12345  Update examples"]
-        );
+        assert!(matches!(
+            Outcome::shell("git commit -m fix", output, false),
+            Some(Outcome::Commits(rows)) if rows == ["1af2be8  Fix rendering"]
+        ));
         assert!(Outcome::shell("echo git commit", output, false).is_none());
         assert!(Outcome::shell("git commit", output, true).is_none());
-        assert!(Outcome::shell("git log --oneline", "not-a-hash summary", false).is_none());
         assert!(
-            matches!(Outcome::shell("git log -2 --oneline", "cafef00 first\n1234567 second", false), Some(Outcome::Commits(rows)) if rows.len() == 2)
+            Outcome::shell("git commit", &format!("{output}\n[exit code: 1]"), false).is_none()
         );
+        assert!(Outcome::shell("git commit", "[main not-a-hash] Fix rendering", false).is_none());
     }
 
     #[test]

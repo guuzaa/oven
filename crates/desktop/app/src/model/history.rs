@@ -730,6 +730,30 @@ mod tests {
             })
         ));
     }
+
+    #[test]
+    fn git_queries_keep_tool_output_without_commit_cards() {
+        for (command, output) in [
+            ("git log --oneline", "cafef00 first\n1234567 second"),
+            (
+                "git show HEAD",
+                "commit abc12345ef001122\nAuthor: Example\n\n    Update examples",
+            ),
+        ] {
+            let messages = [
+                Arc::new(Message::assistant(vec![ContentBlock::tool_use(
+                    "query",
+                    "bash",
+                    serde_json::json!({"command":command}),
+                )])),
+                Arc::new(Message::tool_result("query", output, false)),
+            ];
+            let history = HistoryCache::default().project_test(&messages, &[]);
+            assert_eq!(history.blocks[0].body, output);
+            assert!(history.blocks[0].outcome.is_none());
+        }
+    }
+
     #[test]
     fn execution_results_stay_attached_to_their_calls() {
         let mut cache = HistoryCache::default();
@@ -740,7 +764,7 @@ mod tests {
             &[
                 Arc::new(Message::user_text("check")),
                 Arc::new(Message::assistant(vec![
-                    call("a", "git log --oneline"),
+                    call("a", "git commit -m 'Fix title'"),
                     call("b", "cargo test"),
                 ])),
                 Arc::new(Message::tool_result(
@@ -748,7 +772,11 @@ mod tests {
                     "test result: ok. 1 passed; 0 failed; 0 ignored;",
                     false,
                 )),
-                Arc::new(Message::tool_result("a", "aabbccdd Fix title", false)),
+                Arc::new(Message::tool_result(
+                    "a",
+                    "[main aabbccdd] Fix title",
+                    false,
+                )),
                 Arc::new(Message::assistant(vec![ContentBlock::Text {
                     text: "[P1] src/lib.rs:10".into(),
                 }])),
