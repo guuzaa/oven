@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.4.3] - 2026-12-27
+
+### Shared sessions
+- **Before upgrading, finish active work, quit all clients and stop the old server.** Back up `~/.oven` if you may need to downgrade. Oven imports local state into SQLite as you use each feature. Conversations and traces stay in JSONL. Avoid running both versions against the same data. See the [storage and recovery guide](https://github.com/guuzaa/oven/blob/v0.4.3/docs/storage.md#upgrade-and-recovery).
+- Keep working in the same conversation after context compaction. Desktop and the TUI let you page back through archived turns.
+- Schedule a workspace task once, daily or at an interval from the Desktop sidebar. The server keeps running after you quit Desktop. Open a run's chat to review the result, answer a question or approve a tool. After a reboot, launch Desktop or the TUI to resume scheduling.
+
+### Desktop
+- Open a subagent under its parent chat to ask a follow-up, queue a question or interrupt and redirect the current task. Each subagent has its own draft.
+- Review files changed in each turn, expand the file list and compare edits inline or side by side. Preview an undo in the editor before saving. Replies can also show Git commits, test totals and links to review findings.
+- Read long replies with clearer Markdown lists and inline code. The workbench editor now highlights syntax. Settings shows disk usage and lets you preview cleanup.
+- Reopening Desktop brings your existing window forward. Windows users can restore it from the system tray. On macOS and Windows, opt in to background update downloads and confirm installation from the sidebar.
+
+### Models and TUI
+- Connect to Ollama or llama.cpp and load models from the local server. Models from the same provider share an endpoint and credentials. Oven remembers reasoning effort per model.
+- Open a live subagent with `/agents` in the TUI and press Enter to ask a question. Use `oven stop-server` after closing all clients and finishing active work to stop the background server.
+
+### Fixed
+- Editing a message preserves its files and images without disturbing your current draft. Repeated Select All works on replies that start with a list.
+- A failed tool call no longer interrupts unrelated calls in the same turn. Remote MCP waits have time limits and failures reach the model.
+- The CLI verifies model changes using the selected credentials and respects project overrides.
+
 ## [0.4.2] - 2026-12-25
 
 ### Desktop
