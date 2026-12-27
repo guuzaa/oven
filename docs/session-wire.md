@@ -34,8 +34,10 @@ pending command on reconnect.
 
 `AgentError`, `Error` events and `ImagesRejected` events keep their message
 and add an optional snake_case `code`. Older readers ignore the field. New
-readers treat missing or unrecognized codes as `Unknown`, discard the
-unclassified remote diagnostic and use a localized fallback for the operation.
+readers recognize the exact, redacted `CREDENTIAL_REJECTED` value sent by
+older servers when `code` is absent. All other missing codes and all
+unrecognized codes map to `Unknown`. Readers discard the unclassified
+remote diagnostic and use a localized fallback for the operation.
 This also applies to legacy string rejections. Authentication rejections
 discard the provider response body. A typed `session_closing` rejection can
 retry the opening handshake. Error text never triggers a retry.

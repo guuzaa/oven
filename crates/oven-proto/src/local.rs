@@ -153,6 +153,33 @@ mod tests {
     }
 
     #[test]
+    fn only_the_exact_legacy_key_rejection_recovers_a_missing_code() {
+        let legacy = "API key rejected. Check the key, endpoint and provider permissions.";
+        let error: AgentError = serde_json::from_value(json!({"message":legacy})).unwrap();
+        assert_eq!(error.code, Code::CredentialRejected);
+        assert!(Report::from(error).diagnostic().is_none());
+
+        for (payload, expected) in [
+            (
+                json!({"message":format!("{legacy} private-value")}),
+                Code::Unknown,
+            ),
+            (
+                json!({"message":legacy,"code":"future_code"}),
+                Code::Unknown,
+            ),
+            (
+                json!({"message":legacy,"code":"service_busy"}),
+                Code::ServiceBusy,
+            ),
+        ] {
+            let error: AgentError = serde_json::from_value(payload).unwrap();
+            assert_eq!(error.code, expected);
+            assert!(!error.message.contains("private-value"));
+        }
+    }
+
+    #[test]
     fn legacy_and_future_errors_drop_untrusted_details_without_losing_drafts() {
         for mut payload in [json!({}), json!({"code":"future_code"})] {
             payload["message"] = json!("authentication failed: private-value");

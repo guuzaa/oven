@@ -2,7 +2,7 @@ use crate::Code;
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt, io::ErrorKind};
 
-/// Safe to send to older clients where the message is the only available field.
+/// Fixed wire value shared with servers that predate structured error codes.
 pub const CREDENTIAL_REJECTED: &str =
     "API key rejected. Check the key, endpoint and provider permissions.";
 
@@ -26,14 +26,19 @@ pub struct Report {
 
 #[derive(Deserialize)]
 struct Incoming {
-    #[serde(default)]
-    code: Code,
+    code: Option<Code>,
     message: String,
 }
 
 impl From<Incoming> for Report {
     fn from(value: Incoming) -> Self {
-        Self::from_wire(value.code, value.message)
+        // Older servers replaced the entire authentication body with this constant.
+        let code = match value.code {
+            Some(code) => code,
+            None if value.message == CREDENTIAL_REJECTED => Code::CredentialRejected,
+            None => Code::Unknown,
+        };
+        Self::from_wire(code, value.message)
     }
 }
 

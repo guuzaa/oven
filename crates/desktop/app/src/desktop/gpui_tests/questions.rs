@@ -485,6 +485,42 @@ fn escape_closes_search_and_panel_before_cancelling_once(cx: &mut TestAppContext
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn error_banner_fits_the_message_and_keeps_actions_visible(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    let mut ui = Ui::new(cx);
+    for (viewport, appearance) in [
+        (crate::minimum_size(), Appearance::Light),
+        (gpui::size(px(1080.), px(760.)), Appearance::Dark),
+    ] {
+        ui.cx.simulate_resize(viewport);
+        ui.step(|d, _, cx| {
+            cx.global_mut::<General>().appearance = appearance;
+            d.lang = Locale::Zh;
+            cx.set_global(d.lang);
+        });
+        ui.session(|s, _, _| s.local_error(Key::CredentialRejected));
+        let short = ui.cx.debug_bounds("global-toast").unwrap();
+        assert!((short.center().x - viewport.width / 2.).abs() <= px(1.));
+        let copy = ui.cx.debug_bounds("copy-issue").unwrap();
+        ui.cx.simulate_click(copy.center(), Default::default());
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            Locale::Zh.get(Key::CredentialRejected)
+        );
+        ui.session(|s, _, _| s.local_error("请在设置中更新 API 密钥后重试。".repeat(20)));
+        let long = ui.cx.debug_bounds("global-toast").unwrap();
+        assert!(short.size.width < long.size.width);
+        assert!(long.size.width <= px(540.));
+        assert!(short.size.height < long.size.height);
+        let dismiss = ui.cx.debug_bounds("dismiss-error").unwrap();
+        assert!(dismiss.right() <= long.right());
+        ui.cx.simulate_click(dismiss.center(), Default::default());
+        assert!(ui.cx.debug_bounds("global-toast").is_none());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn copying_an_error_keeps_the_banner_and_actions_visible(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let details = "模拟错误详情\n".repeat(60);
@@ -499,6 +535,7 @@ fn copying_an_error_keeps_the_banner_and_actions_visible(cx: &mut TestAppContext
     assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), details);
     let feedback = ui.cx.debug_bounds("copied-toast").unwrap();
     let banner = ui.cx.debug_bounds("global-toast").unwrap();
+    assert!(banner.size.width < px(540.));
     assert!(feedback.bottom() <= banner.top());
     ui.advance_frame(1600);
     assert!(ui.cx.debug_bounds("copied-toast").is_none());

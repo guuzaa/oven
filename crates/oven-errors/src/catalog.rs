@@ -140,7 +140,7 @@ catalog! {
     InvalidConfig => CheckSettings, "无法加载配置，请检查配置文件的内容和格式","Can’t load settings. Check the configuration file and its format.","設定を読み込めません。設定ファイルの内容と形式を確認してください。","설정을 불러올 수 없습니다. 설정 파일의 내용과 형식을 확인하세요.";
     ModelUnavailable => CheckSettings, "模型不可用，请检查模型和服务商设置","Model unavailable. Check your model and provider settings.","モデルを利用できません。モデルとプロバイダの設定を確認してください。","모델을 사용할 수 없습니다. 모델과 제공업체 설정을 확인하세요.";
     ShortcutLoad => CheckSettings, "无法加载快捷键，请检查 keybindings.toml 文件","Cannot load shortcuts","ショートカットを読み込めません","단축키를 불러올 수 없습니다";
-    CredentialRejected => CheckCredentials, "服务商拒绝了请求，请检查 API 密钥、服务地址和访问权限","The provider rejected the request. Check your API key, endpoint and permissions.","認証に失敗しました。API キー、接続先、権限を確認してください。","인증에 실패했습니다. API 키, 주소 및 권한을 확인하세요.";
+    CredentialRejected => CheckCredentials, "认证失败，请检查 API 密钥是否过期，并核对服务地址和权限","Authentication failed. Check whether your API key has expired and verify the endpoint and permissions.","認証に失敗しました。API キーの有効期限、接続先、権限を確認してください。","인증에 실패했습니다. API 키의 만료 여부와 서비스 주소, 접근 권한을 확인하세요.";
     ServiceUnreachable => CheckConnection, "无法连接服务，请检查网络连接和服务地址","Can’t reach the service. Check your connection and endpoint.","接続できません。ネットワークと接続先を確認してください。","서비스에 연결할 수 없습니다. 네트워크와 서비스 주소를 확인하세요.";
     ConnectionLost => ReviewResults, "会话连接已断开，任务可能已中断。请重新打开会话，先检查执行结果再重试","Connection lost. Work may have stopped. Reopen the session and check results before retrying.","接続が切れ、処理が中断された可能性があります。セッションを開き直し、結果を確認してから再試行してください。","연결이 끊어져 작업이 중단되었을 수 있습니다. 세션을 다시 열어 결과를 확인한 후 다시 시도하세요.";
     SessionLocked => CloseOtherSession, "会话正由其他窗口或终端使用，请先在那里关闭会话再重试","Close the session in the other window or terminal and try again.","別のウィンドウまたは端末でセッションを閉じてから再試行してください。","다른 창이나 터미널에서 세션을 닫은 후 다시 시도하세요.";

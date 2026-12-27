@@ -219,7 +219,7 @@ impl Desktop {
             .child(
                 div()
                     .id(id)
-                    .flex_1()
+                    .flex_shrink(1.)
                     .min_w_0()
                     .scrollable()
                     .max_h(px(max_height))
@@ -240,7 +240,6 @@ impl Desktop {
         let message = self.error.as_ref()?;
         Some(
             self.error_bar("open-error", "copy-open-error", message, 60., cx)
-                .w_full()
                 .p_2()
                 .when(self.failed_open.is_some(), |b| {
                     b.child(
@@ -266,7 +265,6 @@ impl Desktop {
         let mut alert = if let Some(error) = c.error() {
             let height = if c.pending().is_some() { 34. } else { 64. };
             self.error_bar("issue", "copy-issue", error, height, cx)
-                .w_full()
         } else if restore {
             bar()
                 .bg(rgb(self.theme.page))
