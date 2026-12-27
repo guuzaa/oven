@@ -5335,6 +5335,8 @@ name = "oven-js"
 version = "0.4.3"
 dependencies = [
  "async-trait",
+ "futures",
+ "libc",
  "oven-host",
  "oven-plugin",
  "rquickjs",

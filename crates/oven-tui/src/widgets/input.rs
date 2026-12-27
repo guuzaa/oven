@@ -284,7 +284,7 @@ impl InputView {
         }
         if shell::is_active(&self.text()) {
             theme::shell()
-        } else if state.mode == AgentMode::Plan {
+        } else if matches!(state.mode, AgentMode::Plan | AgentMode::Ptc) {
             theme::mode()
         } else if state.mode == AgentMode::Ask {
             theme::ask_mode()

@@ -23,6 +23,7 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 /// Call before parsing arguments or starting the UI in executables that
 /// support re-launching themselves as an isolated plugin worker.
 pub fn init_plugin_processes() {
+    crate::ptc::init();
     if std::env::args_os().nth(1).is_some_and(|a| a == WORKER) {
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_time()

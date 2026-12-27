@@ -360,7 +360,7 @@ catalog! {
     ShortcutNavigation:"工作区与会话","Workspaces and sessions","ワークスペースとセッション","작업 공간 및 세션";
     General:"通用设置","General","一般設定","일반 설정";
     DefaultMode:"新会话的默认模式","Default session mode","新規セッションのモード","새 세션 모드";
-    DefaultModeHint:"Ask 逐条确认命令，Agent 和 Plan 可改文件","Ask prompts per command. Agent and Plan can edit.","Ask は都度確認。Agent と Plan は編集可","Ask는 명령별 확인, Agent와 Plan은 편집 가능";
+    DefaultModeHint:"Agent 直接读文件，PTC 用脚本批量读取","Agent reads directly. PTC batches reads in JS.","Agent は直接読み取り、PTC は JS で一括読み取り","Agent는 직접 읽고 PTC는 JS로 일괄 조회합니다.";
     AutoMode:"默认","Default","既定","기본";
     Appearance:"外观","Appearance","外観","테마";
     Light:"浅色","Light","ライト","라이트";
@@ -666,6 +666,7 @@ catalog! {
     NoSessionChanges:"本次会话暂无智能体文件操作","No agent edits in this session","このセッションでのエージェントの編集はありません","이 세션에 에이전트의 파일 수정이 없습니다";
     ChangesHint:"查看编辑器和终端对已跟踪文件的修改，请打开「Git 差异」。","Open Git diff to see changes to tracked files from the editor and terminal.","エディターやターミナルでの追跡ファイルの変更は「Git 差分」で確認できます。","편집기와 터미널에서 수정한 추적 파일은 Git 차이에서 확인하세요.";
     Start:"今天想在 {workspace} 中做什么？","What would you like to do in {workspace} today?","今日は {workspace} で何をしますか？","오늘 {workspace}에서 무엇을 할까요?";
+    PtcHelp:"用 JavaScript 批量检索和分析工作区，编辑和命令单独执行","Uses JavaScript for workspace reads and analysis. Edits and commands run separately.","JavaScript で検索・分析し、編集とコマンドは個別に実行します。","JavaScript로 작업 공간을 검색하고 분석합니다. 편집과 명령은 따로 실행합니다.";
     AgentHelp:"直接执行任务，可以修改文件、运行命令","Runs tasks directly. Can edit files and run commands.","すぐに作業を始めます。ファイルの編集やコマンドの実行ができます。","바로 작업을 시작합니다. 파일을 수정하고 명령을 실행할 수 있습니다.";
     PlanHelp:"先列步骤，再跟踪进度。可以修改文件、运行命令","Lists the steps and tracks progress. Can edit files and run commands.","手順を整理し、進捗を記録します。ファイルの編集やコマンドの実行もできます。","작업 순서를 정하고 진행 상황을 기록합니다. 파일 수정과 명령 실행도 가능합니다.";
     AskHelp:"可读取文件并回答问题。每次运行命令前都会请您确认","Reads the workspace to answer questions. Asks before running commands.","ワークスペースを調べて質問に答えます。コマンドの実行前に許可を求めます。","작업 공간을 살펴보고 질문에 답합니다. 명령을 실행하기 전에 허락을 구합니다.";

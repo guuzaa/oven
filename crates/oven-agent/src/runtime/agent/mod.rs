@@ -274,9 +274,14 @@ impl Agent {
         if self.todos.is_empty() && self.todo_misses == 0 {
             return Decision::default();
         }
+        let mode = self.mode();
         policy.evaluate(Checklist {
             phase,
-            mode: self.mode().label(),
+            mode: if self.selection.planning() {
+                "plan"
+            } else {
+                mode.label()
+            },
             misses: self.todo_misses,
             nonempty: !self.todos.is_empty(),
             finished: self.todos.is_finished(),

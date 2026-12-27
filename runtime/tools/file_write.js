@@ -16,7 +16,9 @@
     return view;
   },
   execute(a, ctx, { request, required }) {
-    const f = request("fs.write", { path: required("path"), content: required("content") });
+    const args = { path: required("path"), content: required("content") };
+    if (ctx.mode === "ptc") args.create_new = true;
+    const f = request("fs.write", args);
     return ["wrote " + f.bytes + " bytes to " + f.path];
   },
 });

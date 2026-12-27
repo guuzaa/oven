@@ -2,7 +2,7 @@ use super::bindings::pressed;
 use super::menu;
 use crate::desktop::preferences::GeneralControl;
 use crate::desktop::{
-    Desktop, Dropdown, Field, LocalSessionId, Locale, MODES, Panel, Section, Session, preferences,
+    Desktop, Dropdown, Field, LocalSessionId, Locale, Panel, Section, Session, preferences,
     runtime, sidebar,
 };
 use gpui::{App, Context, Entity, KeyDownEvent, Keystroke, ScrollStrategy, Window, px};
@@ -521,7 +521,7 @@ impl Desktop {
                 Some(Dropdown::Preset) => oven_ui::Preset::ALL.len(),
                 Some(Dropdown::Font) => self.font_options(cx).len(),
                 Some(Dropdown::Language) => Locale::ALL.len(),
-                Some(Dropdown::Mode) => MODES.len(),
+                Some(Dropdown::Mode) => self.preference_modes().len() + 1,
                 Some(Dropdown::Steps | Dropdown::Replies) => 2,
                 None => GeneralControl::ALL.len(),
             },

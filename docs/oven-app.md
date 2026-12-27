@@ -138,7 +138,7 @@ A frontend classifies with `App::classify` and submits the result, so a
 message is read once: `App::submit(input)` queues it for the driver and
 returns it, so a frontend can draw it the way the runtime will treat it.
 
-During a turn the runtime handles `/model`, `/agents` and `/exit` immediately.
+During a turn the runtime handles `/mode`, `/model`, `/agents`, `/exit` and explicit `/ask` or `/plan` changes immediately.
 Commands requiring exclusive access to the driver wait for the turn to end.
 
 `Submit` returns `Submitted(QueuedInput)` for immediate display.
@@ -396,7 +396,7 @@ anything that moves app state still comes back as an outcome.
 `cx.agent()` hands back the driver, or `AppError::AgentBusy` while a running turn
 holds it. That one call is what decides whether a command applies mid-turn or
 waits: `/agents` never asks, so it works while a subagent is being watched;
-`/clear`, `/compact`, `/memory`, `/plan` and `/setup` all ask, so they
+`/clear`, `/compact`, `/memory`, bare `/plan`, bare `/ask` and `/setup` all ask, so they
 queue. `SlashRegistry::run_shared` runs a command with no driver at all, and
 `Ok(None)` is how it says the command is one that needs it.
 
@@ -409,7 +409,9 @@ queue. `SlashRegistry::run_shared` runs a command with no driver at all, and
 | `/compact` | summarizes history into a fresh session file |
 | `/clear` | clears history, todos and session |
 | `/exit` | emits `goodbye` and `Exited` |
-| `/plan [on\|off]` | toggles plan mode; with no argument, reports the current mode and the todo summary |
+| `/mode [name]` | lists or selects a mode, including [PTC](ptc-mode.md) when available |
+| `/plan [on\|off]` | changes planning or reports the current mode, planning state and checklist |
+| `/ask [on\|off]` | changes or reports write restrictions and command approval |
 | `/agents [<name> \| stop <name\|all> \| forget <name>]` | lists subagents, or focuses, stops and drops one |
 | `/memory [show <ref> \| rm <ref>]` | lists memories, or shows or removes one. `<ref>` is `workspace/<id>`, `user/<id>`, or a bare id when it is unique |
 
@@ -486,7 +488,7 @@ subagents holding the old router finish their requests on it.
 
 [JavaScript declarations](../runtime/tools/) define the tools. The [runtime profile](runtime.md) selects the default set, roles, mode order and prompt sections. The builder attaches skill sources, memory after `load_memory`, and delegation when enabled. The public named constructors and `BUILTIN_TOOLS` in [js/compat.rs](../crates/oven-app/src/capabilities/js/compat.rs) offer access to the same JavaScript tools. Application startup resolves the JavaScript catalog directly.
 
-The execution adapter runs a JavaScript callback until it returns output or requests an operation. `oven-host::Workspace` asks the session to authorize the operation, then executes it or calls back into the session for live resources. Each process invocation in Ask mode carries the actual command to the approval channel. Workspace file edits use versioned snapshots and atomic publication.
+The execution adapter runs a JavaScript callback until it returns output or requests an operation. `oven-host::Workspace` asks the session to authorize the operation, then executes it or calls back into the session for live resources. Each process invocation with Ask enabled carries the actual command to the approval channel. Workspace file edits use versioned snapshots and atomic publication.
 
 `answer` is how the model asks the user something: it publishes a `Question`
 (optionally with the answers to choose from) on the turn's question channel and

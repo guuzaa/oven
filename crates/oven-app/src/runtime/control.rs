@@ -18,7 +18,7 @@ use super::lifecycle::Lifecycle;
 
 use super::mailbox::Envelope;
 use super::shared::queued_notice;
-use crate::commands::Model;
+use crate::commands::{CommandOutcome, Model};
 use crate::core::error::AppError;
 
 /// Mutable state owned exclusively by the conversation driver.
@@ -235,6 +235,20 @@ impl Control {
             self.shared.check_vision()?;
         }
         if self.lifecycle.phase().is_active() {
+            if let Input::Slash { name, args } = input {
+                if name == "mode" {
+                    return self.mode_command(args);
+                }
+                if matches!(name.as_str(), "ask" | "plan")
+                    && !args.trim().is_empty()
+                    && let Some(outcome) =
+                        self.shared
+                            .slash
+                            .run_shared(&self.shared.subagents, name, args)?
+                {
+                    return self.apply_policy(outcome);
+                }
+            }
             if let Input::Slash { name, args } = input
                 && name == Model::NAME
             {
@@ -278,6 +292,8 @@ impl Control {
         let (model, effort) = next.model();
         let window = context_window_of(&self.shared.router_snapshot(), model.as_str());
         let mode = next.mode();
+        let planning = next.planning();
+        let ask = next.ask();
         let changed = self.selection.send_if_modified(|current| {
             if *current == next {
                 return false;
@@ -292,6 +308,8 @@ impl Control {
                 return false;
             }
             levels.mode = mode;
+            levels.planning = planning;
+            levels.ask_restricted = ask;
             levels.model = model.to_string();
             levels.reasoning_effort = effort;
             levels.context_window = window;
@@ -299,15 +317,77 @@ impl Control {
         });
     }
 
-    pub(super) fn set_mode(&self, mode: AgentMode) -> Result<(), AppError> {
-        if !self.shared.state.borrow().modes.contains(&mode) {
-            return Err(AppError::Runtime(format!(
-                "unavailable mode {}",
-                mode.label()
-            )));
+    pub(super) fn mode_command(&self, args: &str) -> Result<(), AppError> {
+        let modes = self.shared.state.borrow().modes.clone();
+        let name = args.trim();
+        if name.is_empty() {
+            self.shared.notify(format!(
+                "Current mode: {} · {}",
+                self.selection().mode().label(),
+                modes
+                    .iter()
+                    .map(|m| m.label())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        } else {
+            let mode = modes
+                .iter()
+                .find(|m| m.label() == name)
+                .ok_or_else(|| AppError::Runtime(format!("unavailable mode {name}")))?;
+            self.set_mode(*mode)?;
+            self.shared
+                .notify(format!("mode switched to {}", mode.label()));
         }
+        Ok(())
+    }
+
+    pub(super) fn apply_policy(&self, outcome: CommandOutcome) -> Result<(), AppError> {
         let mut next = self.selection();
-        next.set_mode(mode);
+        let (name, on) = match outcome {
+            CommandOutcome::Planning(enabled) => {
+                next.set_planning(enabled).map_err(AppError::Runtime)?;
+                ("planning", enabled)
+            }
+            CommandOutcome::AskRestricted(enabled) => {
+                next.set_ask(enabled);
+                ("ask restrictions", enabled)
+            }
+            _ => return Err(AppError::Runtime("unexpected policy".into())),
+        };
+        self.update_selection(next, |_| false);
+        self.shared
+            .notify(format!("{name} {}", if on { "on" } else { "off" }));
+        Ok(())
+    }
+
+    pub(super) fn set_mode(&self, mode: AgentMode) -> Result<(), AppError> {
+        let mut next = self.selection();
+        if !self.shared.state.borrow().modes.contains(&mode) {
+            match mode {
+                AgentMode::Ask => next.set_ask(true),
+                AgentMode::Plan => next.set_planning(true).map_err(AppError::Runtime)?,
+                _ => {
+                    return Err(AppError::Runtime(format!(
+                        "unavailable mode {}",
+                        mode.label()
+                    )));
+                }
+            }
+        } else {
+            if mode == AgentMode::Ptc
+                && self
+                    .shared
+                    .router_snapshot()
+                    .resolve_model(&next.model().0)
+                    .is_some_and(|m| !m.capabilities.supports_tools)
+            {
+                return Err(AppError::Runtime(
+                    "PTC requires a model with tool support".into(),
+                ));
+            }
+            next.set_mode(mode);
+        }
         self.update_selection(next, |_| false);
         Ok(())
     }

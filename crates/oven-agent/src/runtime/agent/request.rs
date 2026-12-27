@@ -1,6 +1,8 @@
 //! How the agent's state becomes one provider request, and how the reply
 //! arrives: streamed when the model streams, as one shot otherwise.
 
+mod ptc;
+
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -41,14 +43,26 @@ impl Agent {
         if let Some(spec) = self.selection.mode_spec() {
             let mut base = self
                 .system
-                .clone()
-                .or_else(|| self.history.system_message().map(|s| s.to_string()));
+                .as_deref()
+                .map(|system| {
+                    if mode == AgentMode::Ptc {
+                        prompt_template::ptc_system(system)
+                    } else {
+                        system.to_owned()
+                    }
+                })
+                .or_else(|| self.history.system_message());
             if !spec.instructions.is_empty() {
                 prompt_template::append_section(
                     base.get_or_insert_default(),
                     "mode",
                     format_args!("{}", spec.instructions),
                 );
+            }
+            if self.selection.ask() && mode != AgentMode::Ask {
+                base = prompt_template::compose_system(base.as_deref(), AgentMode::Ask);
+            } else if self.selection.planning() && mode != AgentMode::Plan {
+                base = prompt_template::compose_system(base.as_deref(), AgentMode::Plan);
             }
             return base;
         }
@@ -83,11 +97,24 @@ impl Agent {
     }
 
     pub(crate) fn history_request(&self, context: &crate::StepOptions) -> (Request, Vec<usize>) {
+        let mut assistant = None;
         let messages = self
             .history
             .shared_messages()
             .filter(|message| message.role != Role::System)
-            .cloned()
+            .map(|message| {
+                match message.role {
+                    Role::Assistant => assistant = Some(message.as_ref()),
+                    Role::User => assistant = None,
+                    Role::Tool => {
+                        if let Some(compact) = assistant.and_then(|a| ptc::compact(a, message)) {
+                            return Arc::new(compact);
+                        }
+                    }
+                    _ => {}
+                }
+                Arc::clone(message)
+            })
             .collect();
         self.request_with_messages(context, messages)
     }

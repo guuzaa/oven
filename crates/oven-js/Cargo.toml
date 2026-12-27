@@ -15,6 +15,8 @@ tempfile = "3"
 
 [dependencies]
 oven-host.workspace = true
+futures.workspace = true
+libc.workspace = true
 toml.workspace = true
 serde.workspace = true
 async-trait.workspace = true
@@ -26,4 +28,8 @@ tokio-util.workspace = true
 
 [[test]]
 name = "isolated"
+harness = false
+
+[[test]]
+name = "ptc"
 harness = false

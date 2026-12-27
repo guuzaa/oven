@@ -82,7 +82,7 @@ impl Projection {
             change_source(&initial).as_ref(),
         );
         let frame = Frame {
-            modes: initial.modes,
+            modes: initial.primary_modes(),
             plugin_status: initial.plugin_status,
             plugins: initial.plugins,
             bundled_commands: initial.bundled_commands,
@@ -321,7 +321,7 @@ impl Projection {
         }
         self.plugin_notice = current.plugin_notice.clone();
         frame.plugin_status = current.plugin_status.clone();
-        frame.modes = current.modes.clone();
+        frame.modes = current.primary_modes();
         frame.plugins = current.plugins.clone();
         frame.bundled_commands = current.bundled_commands.clone();
         frame.plugin_review = current.plugin_review.clone();

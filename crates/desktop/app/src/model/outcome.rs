@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 #[derive(Debug)]
 pub enum Outcome {
+    Batch(Vec<(String, Outcome)>),
     Edit {
         added: usize,
         removed: usize,
@@ -55,6 +56,10 @@ impl Outcome {
             } => edits
                 .iter()
                 .map(|(a, b)| a.len() + b.len() + std::mem::size_of::<(String, String)>())
+                .sum(),
+            Self::Batch(files) => files
+                .iter()
+                .map(|(path, edit)| path.len() + edit.bytes())
                 .sum(),
             Self::Commits(rows) => rows.iter().map(String::len).sum(),
             Self::Findings(rows) => rows.iter().map(|r| r.path.as_os_str().len()).sum(),

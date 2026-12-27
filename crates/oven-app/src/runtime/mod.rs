@@ -236,29 +236,8 @@ impl Runtime {
             Input::Shell(command) if command.is_empty() => self.reject_empty_shell(),
             Input::Shell(command) => self.run_shell(command).await,
             Input::Slash { name, args } if name == "mode" => {
-                let modes = self.shared.state.borrow().modes.clone();
-                if args.trim().is_empty() {
-                    self.shared.notify(format!(
-                        "Current mode: {} · {}",
-                        self.control.selection().mode().label(),
-                        modes
-                            .iter()
-                            .map(|m| m.label())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
-                } else if let Some(mode) = modes.iter().find(|m| m.label() == args.trim()) {
-                    match self.control.set_mode(*mode) {
-                        Ok(()) => self
-                            .shared
-                            .notify(format!("mode switched to {}", mode.label())),
-                        Err(e) => self.emit_error(crate::errors::report(&e, Code::RequestFailed)),
-                    }
-                } else {
-                    self.emit_error(Report::new(
-                        Code::RequestFailed,
-                        format!("unavailable mode {}", args.trim()),
-                    ));
+                if let Err(error) = self.control.mode_command(&args) {
+                    self.emit_error(crate::errors::report(&error, Code::RequestFailed));
                 }
             }
             Input::Slash { name, args } if name == "plugins" => self.manage_plugins(&args).await,
@@ -476,13 +455,7 @@ impl Runtime {
         }
         self.sync_selection();
         let outcome = {
-            let extract = self.memory.is_some()
-                && matches!(
-                    self.agent
-                        .mode()
-                        .tool_access(oven_proto::ToolPermission::Write),
-                    oven_proto::ToolAccess::Allowed
-                );
+            let extract = self.memory.is_some() && !self.agent.selection().ask();
             let compact = self.agent.prepare_compaction(&cancel, extract);
             tokio::pin!(compact);
             loop {
@@ -530,6 +503,9 @@ impl Runtime {
         if let Some(store) = &self.memory {
             let source = self.session.as_deref().map(SessionStore::current_id);
             for candidate in candidates {
+                if self.control.selection().ask() {
+                    break;
+                }
                 if let Some(id) = self
                     .control
                     .drive(save_candidate(&self.root, store, candidate, source.clone()))
@@ -649,15 +625,10 @@ impl Runtime {
                 self.shared.notify(text);
             }
             CommandOutcome::ProviderChanged { provider } => self.set_provider(*provider).await,
-            CommandOutcome::ModeChanged { mode } => {
-                if let Err(e) = self.control.set_mode(mode) {
-                    self.emit_error(crate::errors::report(&e, Code::RequestFailed));
-                    return;
+            CommandOutcome::Planning(_) | CommandOutcome::AskRestricted(_) => {
+                if let Err(error) = self.control.apply_policy(outcome) {
+                    self.emit_error(crate::errors::report(&error, Code::RequestFailed));
                 }
-
-                self.emit(AppEventKind::Notification {
-                    text: format!("mode switched to {}", mode.label()),
-                });
             }
             CommandOutcome::Memory(action) => {
                 let text = match &self.memory {

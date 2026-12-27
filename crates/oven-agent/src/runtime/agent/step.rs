@@ -164,7 +164,11 @@ impl Agent {
         }
         self.acknowledge_request_notes();
 
-        if step.hooks.as_ref().is_some_and(|h| h.needs_read_tools()) {
+        let plugin_reads = step.hooks.as_ref().is_some_and(|h| h.needs_read_tools());
+        if step.mode() == oven_proto::AgentMode::Ptc || plugin_reads {
+            step.host_scope = context.tools.clone().map(Arc::new);
+        }
+        if plugin_reads {
             let tools = self.tools[..self.builtin_count]
                 .iter()
                 .filter(|t| {
@@ -172,7 +176,6 @@ impl Agent {
                 })
                 .cloned()
                 .collect();
-            step.host_scope = context.tools.clone().map(Arc::new);
             step.reads = Some(Arc::new(crate::core::turn::ReadTools(tools)));
         }
         let text = response.text();
@@ -665,16 +668,10 @@ async fn execute_tool(
             0,
         );
     }
-    let access = cx.mode().tool_access(tool.caps().permission);
+    let access = cx.tool_access(tool.caps().permission);
     if !tool.available()
         || (tool.name() != "tool_search" && !cx.allows(tool.name()))
-        || (tool.caps().plan_only
-            && !cx
-                .selection_snapshot()
-                .mode_spec()
-                .map_or(cx.mode() == oven_proto::AgentMode::Plan, |s| {
-                    s.offer_plan_tools
-                }))
+        || (tool.caps().plan_only && !cx.selection_snapshot().offer_plan_tools())
         || access == ToolAccess::Hidden
         || (access == ToolAccess::RequiresApproval && !approved && !tool.approval_at_host())
     {
@@ -699,6 +696,7 @@ async fn execute_tool(
             },
             detail,
         ),
+        Err(error) if error.is_cancelled() => (ToolResult::Cancelled, None),
         Err(_) if let Some(reason) = cx.rejection.as_ref().and_then(|r| r.get()) => (
             ToolResult::Rejected {
                 reason: reason.clone(),
@@ -777,11 +775,20 @@ async fn gate_call(call: &PlannedCall, ctx: &TurnContext) -> Gate {
         };
         return Gate::Refused(ToolResult::Rejected { reason });
     };
+    gate_tool(tool, call.call_id, &call.input, ctx).await
+}
+
+async fn gate_tool(
+    tool: Arc<dyn Tool>,
+    call_id: ToolCallId,
+    input: &serde_json::Value,
+    ctx: &TurnContext,
+) -> Gate {
     if let Some(hooks) = &ctx.hooks {
-        let hook = ctx.for_tool(call.call_id);
+        let hook = ctx.for_tool(call_id);
         let decision = hook
             .cancellation
-            .run_until_cancelled(hooks.before_tool(&hook, &call.name, &call.input))
+            .run_until_cancelled(hooks.before_tool(&hook, tool.name(), input))
             .await;
         match decision {
             Some(Ok(())) if !hook.cancellation.is_cancelled() => {}
@@ -793,17 +800,13 @@ async fn gate_call(call: &PlannedCall, ctx: &TurnContext) -> Gate {
             }
         }
     }
-    match ctx.mode().tool_access(tool.caps().permission) {
+    match ctx.tool_access(tool.caps().permission) {
         ToolAccess::Hidden => Gate::Refused(ToolResult::Rejected {
-            reason: format!("tool '{}' is unavailable in Ask mode", call.name),
+            reason: format!("tool '{}' is unavailable in Ask mode", tool.name()),
         }),
         ToolAccess::RequiresApproval if !tool.approval_at_host() => {
             match ctx
-                .approve(
-                    call.call_id,
-                    call.name.clone(),
-                    tool.request_view(&call.input),
-                )
+                .approve(call_id, tool.name().to_owned(), tool.request_view(input))
                 .await
             {
                 Some(ApprovalDecision::Approved) => Gate::Run {
@@ -917,6 +920,46 @@ async fn run_calls(
 }
 
 impl TurnContext {
+    /// Single runs inside the exclusive run_code slot. Only host-selected
+    /// built-ins may enter the normal gate and execution path here.
+    pub async fn dispatch_ptc(
+        &self,
+        tool: Arc<dyn Tool>,
+        input: &serde_json::Value,
+    ) -> Result<(String, Option<String>, u64), String> {
+        let name = tool.name().to_owned();
+        let required: &[&str] = match name.as_str() {
+            oven_proto::APPLY_EDITS => &[oven_proto::APPLY_EDITS, "file_read", "file_edit"],
+            "file_write" => &["file_write"],
+            "bash" => &["bash"],
+            _ => return Err("unsupported PTC operation".into()),
+        };
+        let id = ToolCallId::next();
+        let mut ctx = self.for_tool(id);
+        ctx.refresh().map_err(|e| e.message)?;
+        if tool.group() != "builtin"
+            || ctx.mode() != oven_proto::AgentMode::Ptc
+            || ctx.ptc_epoch() != self.ptc_epoch()
+            || !required.iter().all(|n| ctx.ptc_allows(n))
+        {
+            return Err(format!("PTC operation unavailable: {name}"));
+        }
+        let (result, detail, ms) = match gate_tool(tool, id, input, &ctx).await {
+            Gate::Refused(result) => return Err(result.output().to_owned()),
+            Gate::Run { tool, approved } => {
+                ctx.refresh().map_err(|e| e.message)?;
+                if ctx.ptc_epoch() != self.ptc_epoch() {
+                    return Err("PTC operation expired".into());
+                }
+                run_tool(&name, &tool, input, &mut ctx, approved).await
+            }
+        };
+        match result {
+            ToolResult::Success { output } => Ok((output, detail, ms)),
+            other => Err(other.output().to_owned()),
+        }
+    }
+
     /// Only mounted, explicitly opted-in reads from this step can be delegated.
     pub async fn call_read_tool(
         &self,

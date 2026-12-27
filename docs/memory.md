@@ -382,7 +382,7 @@ IDs changed during this run, and records the source session before switching
 sessions. Successful additions appear in the completion notice. A failed
 candidate never blocks compaction. The prompt excludes secrets, preferences,
 unverified claims and transient work. These content judgments depend on the
-model. Ask mode and `--amnesia` omit extraction.
+model. Ask restrictions and `--amnesia` omit extraction.
 
 ## Trust
 
@@ -527,7 +527,7 @@ Oven stores pins, recall counts and last read times in [`~/.oven/state.db`](stor
 Workspace data uses a hash of the workspace path. The first access imports
 `memory-stats/` and older `.stats/` files for that scope. Reads increment
 the stored count in a transaction. Without a home directory pins use the
-workspace and counts stay in memory. Explicit recalls outside Ask mode count
+workspace and counts stay in memory. Explicit recalls with Ask off count
 as reads.
 
 `oven mem stale` previews stable facts in both scopes. For OKF notes it

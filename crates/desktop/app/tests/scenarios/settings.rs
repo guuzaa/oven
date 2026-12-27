@@ -185,13 +185,16 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
         desktop.key(&key("enter"), w, cx);
         Some(())
     })?;
-    run.step("When choosing Ask", |desktop, _, _| {
+    run.step("When choosing Agent", |desktop, _, _| {
         assert_eq!(desktop.preferences.dropdown, Some(Dropdown::Mode));
         Some(())
     })?;
     #[cfg(debug_assertions)]
     {
-        let ask = run.app.debug_bounds("settings-choice-1").expect("Ask mode");
+        let ask = run
+            .app
+            .debug_bounds("settings-choice-1")
+            .expect("Agent mode");
         run.app.simulate_click(ask.center(), Default::default());
     }
     #[cfg(not(debug_assertions))]
@@ -202,7 +205,7 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
             assert!(desktop.preferences.dropdown.is_none());
             assert_eq!(
                 cx.global::<crate::runtime::preferences::General>().mode,
-                Some(AgentMode::Ask)
+                Some(AgentMode::Agent)
             );
             desktop.key(&key("enter"), w, cx);
             desktop.key(&key("up"), w, cx);
@@ -399,10 +402,18 @@ fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn preferred_mode() -> AgentMode {
+    if oven_app::PTC_SUPPORTED {
+        AgentMode::Ptc
+    } else {
+        AgentMode::Agent
+    }
+}
+
 fn default_mode(run: &mut Scenario) -> anyhow::Result<()> {
     fixture_home(".settings-test")?;
     run.step(
-        "Given a user who wants to plan before making changes",
+        "Given a user who wants to set a default mode",
         |d, _, cx| {
             assert_eq!(
                 cx.global::<crate::runtime::preferences::General>().mode,
@@ -415,20 +426,22 @@ fn default_mode(run: &mut Scenario) -> anyhow::Result<()> {
         },
     )?;
     run.step(
-        "When they choose Plan as the default and close settings",
+        "When they select a default mode and close settings",
         |d, w, cx| {
-            for name in ["down", "down", "enter"] {
-                d.key(&key(name), w, cx);
+            if oven_app::PTC_SUPPORTED {
+                d.key(&key("down"), w, cx);
             }
+            d.key(&key("down"), w, cx);
+            d.key(&key("enter"), w, cx);
             assert!(d.preferences.dropdown.is_none());
             d.close_settings(cx);
             Some(())
         },
     )?;
-    run.step("Then Plan is the default mode", |_, _, cx| {
+    run.step("Then the selected mode is saved", |_, _, cx| {
         assert_eq!(
             cx.global::<crate::runtime::preferences::General>().mode,
-            Some(AgentMode::Plan)
+            Some(preferred_mode())
         );
         Some(())
     })
@@ -436,7 +449,7 @@ fn default_mode(run: &mut Scenario) -> anyhow::Result<()> {
 
 fn after_restart(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
-        "Then a fresh chat starts in Plan after restarting Oven",
+        "Then a fresh chat starts in the selected mode after restarting Oven",
         |d, _, cx| {
             let session = &d.sessions[&d.active?];
             if !session.idle() {
@@ -444,10 +457,10 @@ fn after_restart(run: &mut Scenario) -> anyhow::Result<()> {
             }
             assert_eq!(
                 cx.global::<crate::runtime::preferences::General>().mode,
-                Some(AgentMode::Plan)
+                Some(preferred_mode())
             );
             assert!(session.show_empty_session());
-            assert_eq!(session.frame.levels.mode, AgentMode::Plan);
+            assert_eq!(session.frame.levels.mode, preferred_mode());
             Some(())
         },
     )

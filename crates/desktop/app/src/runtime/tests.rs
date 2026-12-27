@@ -326,10 +326,10 @@ fn startup() {
             .unwrap();
         let mut state = app.watch_state();
         let _events = app.subscribe_bounded();
-        let mode = if state.borrow().levels.mode == AgentMode::Plan {
+        let mode = if !oven_app::PTC_SUPPORTED || state.borrow().levels.mode == AgentMode::Ptc {
             AgentMode::Agent
         } else {
-            AgentMode::Plan
+            AgentMode::Ptc
         };
         app.apply(Command::SetMode { mode }).await.unwrap();
         assert_eq!(state.borrow_and_update().levels.mode, mode);

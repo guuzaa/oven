@@ -289,7 +289,7 @@ export default {
       "In **Add model**, select your provider and enter your API key. Check the model ID and base URL, then click **Save and use**.",
     setupCli:
       "Run `oven model add` and follow the prompts for your provider and API key. Then type `oven` to open a session.",
-    ask: "Choose **Ask** from the mode menu below the input and send this question.",
+    ask: "Send `/ask on`, then send the question below.",
     traceIntro:
       "How could another program read the file list from `tiny ls`? Play this Plan mode example to see Oven add a `--json` flag. Use the left and right arrow keys to go at your own pace.",
     pluginHost:
@@ -303,7 +303,7 @@ export default {
     parallel:
       "The two file edits take turns. The search and other checks can run at the same time. Run the example to compare the finish order with the order in the session history.",
     planIntro:
-      "The flag is in place. Did the tests run yet? Check the open items in **Plan**. In the terminal, switch with <kbd>Shift</kbd> + <kbd>Tab</kbd>. The change takes effect on the next step.",
+      "Use `/plan on` to track the remaining work. Once the flag is in place, check the list to see whether the tests ran.",
     subIntro:
       "Oven can give a subagent a focused job like finding the file that prints the list. It works in a separate session and brings back a report.",
     readOnlyBody:
@@ -337,7 +337,7 @@ export default {
     workspace: "For this workspace, like a test environment variable.",
     user: "Across workspaces, like your preferred commit format.",
     send: "send the prompt",
-    cycle: "cycle **agent** → **plan** → **ask** (read-only, shell needs approval)",
+    cycle: "cycle available modes, including **Agent** and **PTC** where supported",
     cancel: "cancel a running turn, or rewind the last exchange",
     mention: "mention a file",
     shell: "run a shell command yourself",
@@ -353,7 +353,7 @@ export default {
     memories: "list, show or remove memories",
     counts: "show live counts and the run ID",
     newSession: "start a new session",
-    planTitle: "Plan mode & the checklist",
+    planTitle: "Planning and the checklist",
     runTitle: "Run Oven in a terminal",
     inside: "Terminal shortcuts and commands",
     readDesign: "Read the design notes",
@@ -389,7 +389,7 @@ export default {
       '**The model decides.** A model with levels takes those levels, one with only a switch reads any level as "on", one with a fixed depth takes no field at all — and the switch says it out loud: `zhipu/glm-5.3 only has a reasoning switch; high will be treated as on`.',
     whole: "**One item at a time** A list holds up to 40 items. Only one can be in progress.",
     switches:
-      "**Changing modes** Oven can still see unfinished work. Switch back to Plan to update the list.",
+      "**Changing modes** keeps planning and Ask restrictions in place. Use `/ask off` to allow checklist updates again.",
     saved: "**Picking up later** Reopen the session to see the unfinished list.",
     wait: "**Give a clear brief** A subagent can’t ask you questions or request approval.",
     stop: "**Stop a task** Use `/agents stop`, cancel the turn or quit Oven.",
@@ -412,8 +412,6 @@ export default {
     runStep: "Run the step",
     allNotes: "All design notes",
     terminal: "Terminal",
-    askCli:
-      "Press <kbd>Shift</kbd> + <kbd>Tab</kbd> until you see **Ask**. Type the question below and press <kbd>Enter</kbd>.",
     expect:
       "Open the file Oven names and follow the function calls. If a step surprises you, ask “Why does this happen here?”",
     compare: "What would you like Oven to do next?",
@@ -426,9 +424,8 @@ export default {
       "Add a JSON output option. Find where the file list is printed, update the code and run the tests.",
     askEffect: "Oven can search and read files. Editing tools are off. Commands need your approval.",
     agentEffect:
-      "Oven can edit files and run commands directly. Look for the changes and test results in the session.",
-    planEffect:
-      "Oven tracks progress on a checklist. Like Agent, Plan can edit files and run commands directly.",
+      "/ask off · Oven can edit files and run commands directly. Look for the changes and test results in the session.",
+    planEffect: "Oven tracks progress in either mode. Use /ask off to allow edits again.",
     technical: "Events and source files",
     sample: "Show example code",
     settingsDetail: "Set reasoning effort",
@@ -566,7 +563,9 @@ export default {
       "Ask Oven to document the flag in the README. The finished checklist disappears, and Oven still knows which flag you mean.",
     agentMode:
       "Agent mode permits reads, writes and shell commands. Writes still show up as tool calls in the transcript.",
-    planMode: "Agent mode plus todo_write and the plan rules. task may only start read-only roles.",
+    ptcMode:
+      "Use /mode ptc to batch workspace reads with JavaScript in run_code. Edits and commands stay separate.",
+    planMode: "Enable todo_write in Agent or PTC. Delegation is limited to read-only roles.",
     askMode:
       "Read-only tools run; bash asks for approval; writers, task and MCP tools are not even sent to the model.",
     deepseek: "DeepSeek · the level channel",
@@ -585,8 +584,8 @@ export default {
     minimaxBody:
       "MiniMax-M3 has only a switch; MiniMax-M3.1-Flash thinks always and takes a level. Every request carries reasoning_split, so the thinking comes back as thinking and not as text.",
     agent: "agent mode",
-    agentBody: "Agent can edit code and run tests. Switch to Plan for a checklist.",
-    selectBody: "The checklist becomes available on the next step. When idle, you can also type /plan on.",
+    agentBody: "Agent can edit code and run tests. Use /plan on for a checklist.",
+    selectBody: "The checklist becomes available on the next step in Agent or PTC.",
     writeBody: "First up is finding the code that prints the list. The other two items are still waiting.",
     skip: "Search the code",
     skipBody:

@@ -721,11 +721,11 @@ fn native_actions_share_shortcuts_and_respect_overlays(cx: &mut TestAppContext) 
     ui.cx.simulate_keystrokes("escape");
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     ui.session(|c, _, _| c.tx = tx);
-    ui.cx.dispatch_action(commands::Mode(AgentMode::Plan));
+    ui.cx.dispatch_action(commands::Mode(AgentMode::Ptc));
     assert!(matches!(
         rx.try_recv(),
         Ok(Command::SetMode {
-            mode: AgentMode::Plan
+            mode: AgentMode::Ptc
         })
     ));
 }

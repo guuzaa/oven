@@ -4,7 +4,11 @@ use crate::{
     walk_dir_stream,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
+use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 impl Workspace {
     pub(super) async fn glob(
@@ -35,11 +39,9 @@ impl Workspace {
         }
 
         let mut hits = Vec::new();
+        let mut truncated = false;
         let mut entries = walk_dir_stream(&base);
         while let Some(entry) = entries.recv().await {
-            if hits.len() >= limit {
-                break;
-            }
             if cancel.is_cancelled() {
                 return Err("cancelled".into());
             }
@@ -48,11 +50,15 @@ impl Workspace {
                 && let Ok(rel) = entry.path().strip_prefix(&base)
                 && matcher.is_match(rel)
             {
+                if hits.len() == limit {
+                    truncated = true;
+                    break;
+                }
                 let full = entry.path().strip_prefix(&self.root).unwrap_or(rel);
                 hits.push(crate::display_path(full));
             }
         }
-        Ok(json!({"matches":hits,"limit":limit}))
+        Ok(json!({"matches":hits,"limit":limit,"truncated":truncated}))
     }
     pub(super) async fn grep(
         &self,
@@ -60,7 +66,12 @@ impl Workspace {
         cancel: &CancellationToken,
     ) -> Result<Value, String> {
         let limit = number(args, "limit")?;
-        let bounds = (limit, number(args, "line_bytes")?);
+        let bounds = (
+            limit,
+            number(args, "line_bytes")?,
+            self.scan_budget.as_deref(),
+            cancel,
+        );
         let pattern = field(args, "pattern")?;
         let re = compile_regex(
             pattern,
@@ -116,7 +127,9 @@ impl Workspace {
             }
         }
 
-        Ok(json!({"matches":out,"limit":limit}))
+        Ok(
+            json!({"matches":out,"limit":limit,"truncated":out.len()>=limit || out.iter().any(|h|h.clipped)}),
+        )
     }
 }
 fn number(args: &Value, key: &str) -> Result<usize, String> {
@@ -130,6 +143,8 @@ struct Hit {
     path: String,
     line: usize,
     text: String,
+    #[serde(skip)]
+    clipped: bool,
 }
 
 async fn scan_file(
@@ -138,7 +153,7 @@ async fn scan_file(
     re: &Regex,
     include: Option<&GlobMatcher>,
     out: &mut Vec<Hit>,
-    (limit, max_line_len): (usize, usize),
+    (limit, max_line_len, budget, cancel): (usize, usize, Option<&AtomicU64>, &CancellationToken),
 ) -> Result<(), String> {
     if let Some(m) = include
         && let Some(name) = full.file_name()
@@ -146,14 +161,41 @@ async fn scan_file(
     {
         return Ok(());
     }
-    let bytes = tokio::fs::read(full)
-        .await
-        .map_err(|e| format!("grep: read {}: {}", crate::display_path(full), e))?;
+    let error = |e| format!("grep: read {}: {}", crate::display_path(full), e);
+    let bytes = if let Some(remaining) = budget {
+        let meta = tokio::fs::metadata(full).await.map_err(error)?;
+        let len = meta.len();
+        if !meta.is_file()
+            || len > 8 * 1024 * 1024
+            || remaining
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(len))
+                .is_err()
+        {
+            return Err("PTC search file or scan limit exceeded".into());
+        }
+        let mut bytes = Vec::new();
+        tokio::fs::File::open(full)
+            .await
+            .map_err(error)?
+            .take(len + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(error)?;
+        if bytes.len() as u64 != len {
+            return Err("file changed during search".into());
+        }
+        bytes
+    } else {
+        tokio::fs::read(full).await.map_err(error)?
+    };
     if bytes.contains(&0) {
         return Ok(());
     }
     let content = String::from_utf8_lossy(&bytes);
     for (idx, line) in content.lines().enumerate() {
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
         if out.len() >= limit {
             return Ok(());
         }
@@ -168,6 +210,7 @@ async fn scan_file(
                 path: crate::display_path(rel),
                 line: idx + 1,
                 text: trimmed,
+                clipped: line.len() > max_line_len,
             });
         }
     }

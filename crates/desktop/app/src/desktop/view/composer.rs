@@ -19,6 +19,7 @@ const MODEL_CONTROLS: &str = "model-controls";
 
 pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
+        AgentMode::Ptc => ("PTC".into(), Icon::Agent, Key::PtcHelp),
         AgentMode::Agent => ("Agent".into(), Icon::Agent, Key::AgentHelp),
         AgentMode::Plan => ("Plan".into(), Icon::Plan, Key::PlanHelp),
         AgentMode::Custom(_) => (mode.label().to_owned(), Icon::Agent, Key::AgentHelp),
@@ -447,7 +448,14 @@ impl Desktop {
         let levels = &c.frame.levels;
         let phase = &levels.phase;
         let pending = c.pending();
-        let (mode, _, help) = mode_info(c.frame.levels.mode);
+        let (mut mode, _, mut help) = mode_info(levels.mode);
+        if levels.ask_restricted {
+            mode.push_str(" · Ask");
+            help = Key::AskHelp;
+        } else if levels.planning {
+            mode.push_str(" · Plan");
+            help = Key::PlanHelp;
+        }
         let open = c.mode_cursor.is_some();
         let mut controls = bar().w_full().gap_1();
         if pending.is_none() {

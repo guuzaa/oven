@@ -15,6 +15,12 @@ pub struct ToolOutcome {
     pub detail: Option<String>,
 }
 
+impl ToolOutcome {
+    /// Structured tools should fit serialized results within this limit
+    /// before the driver's fallback text truncation.
+    pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+}
+
 impl From<&str> for ToolOutcome {
     fn from(output: &str) -> Self {
         Self {

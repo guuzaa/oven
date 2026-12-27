@@ -288,7 +288,7 @@ export default {
       "**모델 추가**에서 제공업체를 선택하고 API 키를 입력하세요. 모델 ID와 기본 URL을 확인한 뒤 **저장 후 사용**을 누르세요.",
     setupCli:
       "`oven model add`를 실행하고 안내에 따라 제공업체와 API 키를 설정하세요. `oven`을 입력하면 세션이 열립니다.",
-    ask: "입력창 아래 모드 메뉴에서 **Ask**를 선택하고 다음 질문을 보내세요.",
+    ask: "먼저 `/ask on`을 보낸 뒤 아래 질문을 보내세요.",
     traceIntro:
       "다른 프로그램에서도 `tiny ls`의 출력값을 읽을 수 있도록 Plan 모드로 `--json` 옵션을 추가하는 예시입니다. 재생 버튼을 누르거나 좌우 방향키로 한 장면씩 넘겨 보세요.",
     pluginHost:
@@ -302,7 +302,7 @@ export default {
     parallel:
       "파일 두 개는 차례로 수정합니다. 그동안 검색과 검사는 동시에 진행할 수 있습니다. 예시를 실행해 작업이 끝난 순서와 세션에 기록된 순서를 비교해 보세요.",
     planIntro:
-      "`--json` 옵션을 추가한 뒤 테스트까지 마쳤는지 **Plan** 체크리스트에서 확인할 수 있습니다. 터미널에서 <kbd>Shift</kbd> + <kbd>Tab</kbd>을 누르면 다음 단계부터 모드가 바뀝니다.",
+      "`/plan on`으로 진행 상황을 기록하세요. `--json`을 추가한 뒤 목록에서 테스트를 실행했는지 확인하세요.",
     subIntro:
       "목록을 출력하는 파일을 찾는 일은 하위 에이전트에 맡길 수 있습니다. 별도 세션에서 조사한 뒤 결과를 기본 세션에 전달합니다.",
     readOnlyBody:
@@ -335,7 +335,7 @@ export default {
     workspace: "테스트에 필요한 환경 변수처럼 이 작업 공간에서만 쓰는 정보",
     user: "커밋 메시지 형식처럼 여러 작업 공간에서 공통으로 쓰는 설정",
     send: "프롬프트 보내기",
-    cycle: "**agent** → **plan** → **ask** 순환 전환(읽기 전용, 셸은 승인 필요)",
+    cycle: "사용 가능한 모드 전환. 지원 환경에서는 **Agent**와 **PTC**를 선택할 수 있습니다",
     cancel: "진행 중인 턴 취소 또는 직전 대화 되돌리기",
     mention: "파일 참조",
     shell: "직접 셸 명령 실행",
@@ -351,7 +351,7 @@ export default {
     memories: "메모리 목록 조회, 보기 및 삭제",
     counts: "실시간 통계와 실행 ID 표시",
     newSession: "새 세션 시작",
-    planTitle: "계획 모드 및 체크리스트",
+    planTitle: "계획 및 체크리스트",
     runTitle: "터미널에서 Oven 실행",
     inside: "터미널 단축키와 명령어",
     readDesign: "설계 노트 읽기",
@@ -386,7 +386,7 @@ export default {
     levels:
       "**모델에 따라 다릅니다.** 단계 지원 모델은 해당 값을 받고, 스위치만 있으면 모든 단계를 켜짐으로 처리하며, 깊이가 고정되면 필드를 보내지 않습니다. 전환 안내 예시: `zhipu/glm-5.3 only has a reasoning switch; high will be treated as on`.",
     whole: "**한 번에 하나씩** 최대 40개까지 등록할 수 있고 그중 하나만 진행 중으로 표시할 수 있습니다.",
-    switches: "**모드를 바꾸면** 남은 항목은 그대로 보입니다. 목록을 수정하려면 Plan으로 돌아오세요.",
+    switches: "**모드를 바꿔도** 계획과 Ask 제한은 유지됩니다. `/ask off`로 목록 업데이트를 다시 허용하세요.",
     saved: "**나중에 이어서 하려면** 같은 세션을 열면 끝내지 못한 목록이 다시 표시됩니다.",
     wait: "**구체적으로 요청하기** 하위 에이전트는 작업 도중 질문하거나 승인을 요청할 수 없습니다.",
     stop: "**작업 중단하기** `/agents stop`을 사용하세요. 이번 턴을 취소하거나 Oven을 종료해도 작업이 멈춥니다.",
@@ -409,8 +409,6 @@ export default {
     runStep: "단계 실행",
     allNotes: "전체 설계 노트",
     terminal: "터미널",
-    askCli:
-      "<kbd>Shift</kbd> + <kbd>Tab</kbd>으로 **Ask**를 선택한 뒤 아래 질문을 입력하고 <kbd>Enter</kbd>를 누르세요.",
     expect:
       "답변에 나온 파일을 열고 함수를 따라가 보세요. 궁금한 부분이 있으면 “왜 여기서 이 작업을 해?”라고 이어서 물어보세요.",
     compare: "다음에는 어떤 일을 맡길까요?",
@@ -423,9 +421,8 @@ export default {
       "파일 목록을 JSON으로도 출력할 수 있게 해 줘. 출력 위치를 찾고 코드를 고친 뒤 테스트를 실행해 줘.",
     askEffect: "파일을 검색하고 읽을 수 있습니다. 편집 도구는 꺼져 있고 명령 실행에는 승인이 필요합니다.",
     agentEffect:
-      "Oven이 파일을 직접 수정하고 명령을 실행할 수 있습니다. 세션에서 변경 사항과 테스트 결과를 확인하세요.",
-    planEffect:
-      "체크리스트로 진행 상황을 확인합니다. Plan도 Agent처럼 파일을 직접 수정하고 명령을 실행할 수 있습니다.",
+      "/ask off · Oven이 파일을 직접 수정하고 명령을 실행할 수 있습니다. 세션에서 변경 사항과 테스트 결과를 확인하세요.",
+    planEffect: "두 모드 모두 진행 상황을 기록합니다. /ask off로 편집을 다시 허용하세요.",
     technical: "이벤트와 소스",
     sample: "예제 코드 보기",
     settingsDetail: "추론 강도 설정",
@@ -557,7 +554,9 @@ export default {
     foldBody:
       "README에도 적어 달라고 해 보세요. 완료한 목록은 접히고 어떤 옵션인지 다시 설명할 필요가 없습니다.",
     agentMode: "Agent 모드는 읽기, 쓰기와 셸 실행을 허용합니다. 쓰기도 세션에 도구 호출로 표시됩니다.",
-    planMode: "Agent에 todo_write와 계획 규칙을 추가합니다. task는 읽기 전용 역할만 시작합니다.",
+    ptcMode:
+      "/mode ptc로 전환하면 run_code에서 JavaScript로 작업 공간을 일괄 조회합니다. 편집과 명령은 별도로 실행합니다.",
+    planMode: "Agent와 PTC에서 todo_write를 켭니다. 읽기 전용 역할에만 위임합니다.",
     askMode:
       "읽기 전용 도구는 실행하고 bash는 승인이 필요합니다. 쓰기, task, MCP 도구는 모델에 보내지 않습니다.",
     deepseek: "DeepSeek · 단계",
@@ -575,8 +574,8 @@ export default {
     minimaxBody:
       "MiniMax-M3는 스위치만 지원하고 MiniMax-M3.1-Flash는 항상 추론하며 단계를 받습니다. 매번 reasoning_split을 보내 추론을 thinking으로 받습니다.",
     agent: "agent 모드",
-    agentBody: "Agent에서 코드를 고치고 테스트를 실행할 수 있습니다. 체크리스트를 쓰려면 Plan으로 바꾸세요.",
-    selectBody: "다음 단계부터 체크리스트를 만들 수 있습니다. 대기 중에는 /plan on으로도 전환할 수 있습니다.",
+    agentBody: "Agent는 코드를 고치고 테스트를 실행할 수 있습니다. /plan on으로 목록을 켜세요.",
+    selectBody: "Agent와 PTC 모두 다음 단계부터 목록을 사용할 수 있습니다.",
     writeBody: "먼저 목록을 출력하는 코드를 찾습니다. 나머지 두 항목은 아직 시작하지 않았습니다.",
     skip: "코드 검색",
     skipBody:

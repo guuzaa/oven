@@ -50,6 +50,35 @@ async fn finish(root: &Path, before: Baseline) -> TurnChanges {
 }
 
 #[tokio::test]
+async fn batch_evidence_only_covers_published_paths() {
+    let (_slot, repo) = repository().await;
+    let root = repo.path();
+    git(root, &["init", "-q"]);
+    for path in ["a", "b"] {
+        fs::write(root.join(path), "old\n").unwrap();
+    }
+    save(root);
+    let before = Baseline::start(root, None).await.unwrap();
+    for path in ["a", "b"] {
+        fs::write(root.join(path), "new\n").unwrap();
+    }
+    let messages=[
+        Message::assistant(vec![ContentBlock::tool_use("id",oven_proto::APPLY_EDITS,serde_json::json!({"proposal":"edit_1"}))]),
+        Message::tool_result("id",serde_json::json!({"changes":[{"paths":["a"],"old_string":"old","new_string":"new"}],"failed":[{"path":"b"}]}).to_string(),false)
+    ];
+    let files = before
+        .complete(root, None, messages.iter())
+        .await
+        .inline
+        .unwrap();
+    assert_eq!(files.len(), 2);
+    for file in files.iter() {
+        assert_eq!(file.preview.is_some(), file.path == "a");
+        assert_eq!(file.undo_fingerprint.is_some(), file.path == "a");
+    }
+}
+
+#[tokio::test]
 async fn net_edits_ignore_existing_changes_and_index_only_operations() {
     let (_slot, repo) = repository().await;
     let root = repo.path();

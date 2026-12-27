@@ -5,6 +5,7 @@ mod search;
 use super::Agent;
 use crate::{StepOptions, Tool};
 use oven_llm::{Message, Request, Role, Tool as Declaration};
+use oven_proto::{APPLY_EDITS, PTC_TOOL};
 use oven_proto::{AgentMode, ToolAccess, TurnEvent};
 use search::{INVOKE, SEARCH, Search, gateways};
 use serde_json::Value;
@@ -53,7 +54,15 @@ impl Entry {
         if self.group == "builtin"
             && matches!(
                 self.tool.name.as_str(),
-                "file_read" | "file_write" | "file_edit" | "glob" | "grep" | "bash" | "shell"
+                PTC_TOOL
+                    | APPLY_EDITS
+                    | "file_read"
+                    | "file_write"
+                    | "file_edit"
+                    | "glob"
+                    | "grep"
+                    | "bash"
+                    | "shell"
             )
         {
             0
@@ -306,17 +315,13 @@ fn plan(
 
 impl Agent {
     pub(super) fn visible(&self, t: &dyn Tool, options: &StepOptions) -> bool {
-        let mode = self.mode();
-        !matches!(t.name(), SEARCH | INVOKE)
+        (self.selection.mode() != AgentMode::Ptc || t.name() == PTC_TOOL)
+            && !matches!(t.name(), SEARCH | INVOKE)
             && t.available()
             && self.selection.allows(t.name())
             && options.allows(t.name())
-            && (!t.caps().plan_only
-                || self
-                    .selection
-                    .mode_spec()
-                    .map_or(mode == AgentMode::Plan, |s| s.offer_plan_tools))
-            && mode.tool_access(t.caps().permission) != ToolAccess::Hidden
+            && (!t.caps().plan_only || self.selection.offer_plan_tools())
+            && self.selection.tool_access(t.caps().permission) != ToolAccess::Hidden
     }
 
     fn entries(&self, options: &StepOptions) -> Vec<Entry> {
@@ -358,7 +363,15 @@ impl Agent {
         } else {
             (context / 8).clamp(512, 8192)
         };
-        (budget, cap)
+        // A one-tool provider window also disables search/invoke gateways.
+        (
+            budget,
+            if self.selection.mode() == AgentMode::Ptc {
+                cap.min(1)
+            } else {
+                cap
+            },
+        )
     }
 
     // Preflight must not consume pending tool notices or freeze a discovery window.
@@ -627,10 +640,10 @@ impl Agent {
             }
         }
         let Some(current) = self.discovery.last.get(name) else {
-            if self.mode() == AgentMode::Ask
+            if self.selection.ask()
                 && self.tools.iter().any(|t| {
                     t.name() == name
-                        && self.mode().tool_access(t.caps().permission) == ToolAccess::Hidden
+                        && self.selection.tool_access(t.caps().permission) == ToolAccess::Hidden
                 })
             {
                 return Err(format!("{name} unavailable in Ask mode"));

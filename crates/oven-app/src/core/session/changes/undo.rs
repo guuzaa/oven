@@ -7,6 +7,40 @@ const MAX_EDITS: usize = 128;
 const MAX_BYTES: usize = 256 * 1024;
 pub type Edits = Arc<[(String, String)]>;
 
+/// Reconstruct only published paths from a successful apply_edits result.
+/// A corrupt or truncated history must not supply a partial undo batch.
+pub fn applied_edits(output: &str) -> Option<Vec<ToolUse>> {
+    #[derive(serde::Deserialize)]
+    struct Group {
+        paths: Vec<String>,
+        old_string: String,
+        new_string: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Result {
+        changes: Vec<Group>,
+    }
+    if output.len() > MAX_BYTES {
+        return None;
+    }
+    let result: Result = serde_json::from_str(output).ok()?;
+    let mut budget = MAX_BYTES;
+    let mut edits = Vec::new();
+    for group in result.changes {
+        for path in group.paths {
+            if edits.len() >= 100 || !super::valid_path(&path) || group.old_string.is_empty() {
+                return None;
+            }
+            budget =
+                budget.checked_sub(path.len() + group.old_string.len() + group.new_string.len())?;
+            edits.push(ToolUse::new("", "file_edit", serde_json::json!({
+                "path":path,"edit":[{"old_string":group.old_string,"new_string":group.new_string}]
+            })));
+        }
+    }
+    (!edits.is_empty()).then_some(edits)
+}
+
 pub fn edit_batch(call: &ToolUse) -> Option<Edits> {
     let edits = call.input()["edit"].as_array()?;
     if call.name() != "file_edit" || edits.is_empty() || edits.len() > MAX_EDITS {

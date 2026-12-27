@@ -1,7 +1,7 @@
 use super::snapshot::{Content, Eol, Files};
-use crate::session::changes::{Edits, edit_batch, reverse_edits, undo_fingerprint};
+use crate::session::changes::{Edits, applied_edits, edit_batch, reverse_edits, undo_fingerprint};
 use oven_llm::{ContentBlock, Message};
-use oven_proto::{ChangeKind, ChangedFile, Incomplete};
+use oven_proto::{APPLY_EDITS, ChangeKind, ChangedFile, Incomplete};
 use similar::{Algorithm, ChangeTag, TextDiff};
 use std::{
     collections::{HashMap, HashSet},
@@ -46,19 +46,32 @@ impl Evidence {
         for block in messages.flat_map(|m| &m.content) {
             match block {
                 ContentBlock::ToolUse(call)
-                    if matches!(call.name(), "file_edit" | "file_write") =>
+                    if matches!(
+                        call.name(),
+                        "file_edit" | "file_write" | APPLY_EDITS | oven_proto::PTC_TOOL
+                    ) =>
                 {
                     calls.insert(call.id(), call);
                 }
                 ContentBlock::ToolResult {
                     tool_use_id,
+                    content,
                     is_error: false,
                     ..
                 } => {
                     let Some(call) = calls.remove(tool_use_id.as_str()) else {
                         continue;
                     };
-                    evidence.record(root, call, &mut remaining);
+                    if !matches!(call.name(), APPLY_EDITS | oven_proto::PTC_TOOL) {
+                        evidence.record(root, call, &mut remaining);
+                        continue;
+                    }
+                    let [ContentBlock::Text { text }] = content.as_slice() else {
+                        continue;
+                    };
+                    for edit in applied_edits(text).unwrap_or_default() {
+                        evidence.record(root, &edit, &mut remaining);
+                    }
                 }
                 _ => {}
             }

@@ -626,7 +626,7 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
             session.update(session.frame.clone(), cx);
             if selector == "mode" {
                 assert!(session.mode_cursor.is_some());
-                session.select_mode(oven_app::AgentMode::Plan);
+                session.select_mode(oven_app::AgentMode::Ptc);
             } else {
                 assert!(session.model_menu);
                 session.select_model("openai/next".into());
@@ -636,7 +636,7 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
     assert!(matches!(
         rx.try_recv(),
         Ok(Command::SetMode {
-            mode: oven_app::AgentMode::Plan
+            mode: oven_app::AgentMode::Ptc
         })
     ));
     assert!(

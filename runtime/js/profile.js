@@ -18,6 +18,7 @@
       profile.prompt = prompt;
     },
     registerMode(spec) {
+      if (spec.name === "ptc") throw Error("ptc is reserved");
       upsert(profile.modes, spec);
     },
     registerAgent(spec) {
@@ -27,6 +28,7 @@
       profile.checklist = spec;
     },
     registerTool({ execute, render, ...spec }) {
+      if (["run_code", "apply_edits"].includes(spec.name)) throw Error(spec.name + " is reserved");
       const direct = aliases.get(execute) ?? execute;
       if (direct === "script") throw Error("expected an executor function");
       const script = typeof direct === "function";
@@ -110,7 +112,7 @@
       memory: prompts.memory,
     });
     oven.registerMode({ name: "agent" });
-    for (const name of ["plan", "ask"]) oven.registerMode({ name, instructions: prompts[name] });
+    profile.modes.push({ name: "ptc" });
     oven.registerAgent({
       name: "explore",
       description: "read-only search and reading; it cannot change anything",

@@ -146,10 +146,10 @@ When a turn ends, the registry records its result and `finished_at`. It either s
 
 | Role | Tool set | Purpose |
 |------|----------|---------|
-| `explore` | every tool with `permission == Read` | Read-only investigation; the **only** role Plan mode allows |
+| `explore` | every tool with `permission == Read` | Read-only investigation; the **only** role planning allows |
 | `general` | everything except `answer` / `todo_write` / `task` / `task_output` / `memory_write` / `memory_forget` | The default role |
 
-The tool subset is **partitioned by capability**, not listed by hand, so a new read-only tool lands in `explore` automatically. The exclusions are the tools that talk to the user, manage the driver's plan, would nest delegation, or would touch durable memory (`memory_write` / `memory_forget` stay with the driver, so a subagent cannot silently rewrite what is remembered). Everything else — including `file_write`, `file_edit`, and `bash` — is available to `general`, and a subagent's `TurnContext` carries no approval channel, so those writes run unapproved. Plan mode is what keeps a subagent read-only: `task` refuses a writing role outright, leaving `explore` the only role that may run.
+The tool subset is **partitioned by capability**, not listed by hand, so a new read-only tool lands in `explore` automatically. The exclusions are the tools that talk to the user, manage the driver's plan, would nest delegation, or would touch durable memory (`memory_write` / `memory_forget` stay with the driver, so a subagent cannot silently rewrite what is remembered). Everything else — including `file_write`, `file_edit`, and `bash` — is available to `general`, and a subagent's `TurnContext` carries no approval channel, so those writes run unapproved. With `/plan on`, `task` refuses a writing role outright, leaving `explore` the only role that may run.
 
 A subagent's system prompt = the driver's (same instructions / skills / env) + the `subagent.md` preamble (only the final answer comes back; it cannot ask questions; keep it short) + the role guidance.
 
@@ -275,7 +275,7 @@ impl<'a> CommandContext<'a> {
 When a slash command arrives mid-turn, the runtime first tries it with the "no driver" context (`SlashRegistry::run_shared` with `CommandContext::shared`):
 
 - The command never touched `cx.agent()` (`/agents`, `/exit`) → apply immediately;
-- The command asked for it (`/clear`, `/setup`, `/plan`, `/model`, `/compact`) → `AgentBusy` → deferred to `pending`, run when the turn ends.
+- The command asked for it (`/clear`, `/setup`, bare `/plan`, bare `/ask`, `/compact`) → `AgentBusy` → deferred to `pending`, run when the turn ends.
 
 So "which commands take effect mid-turn" is no longer a list to maintain; it is simply whether a command writes `cx.agent()?`. `/compact` deliberately does, because compaction rewrites the history the running turn is still appending to.
 
@@ -318,7 +318,7 @@ wake_on_finish = true  # a background subagent finishing starts a turn on an idl
 2. The driver's events carry the same `turn_id` as `phase.turn_id()`; subagent events carry their own `agent_id` / `turn_id`.
 3. Every turn, whoever's it is, emits exactly one `Started` and one `Completed | Cancelled | Failed`.
 4. Only the driver's events change app state (`Usage`, `TodosChanged`).
-5. While `Running` / `Cancelling`, the only immediately-effective commands are `Cancel`, `SetMode`, `/model`, `FollowUpSubagent`, `StopSubagent`, `StopSubagents`, the three reply commands, and `Shutdown`; the rest defer to `pending`.
+5. While `Running` / `Cancelling`, the only immediately-effective commands are `Cancel`, `SetMode`, `/mode`, `/model`, explicit `/plan` and `/ask` changes, `FollowUpSubagent`, `StopSubagent`, `StopSubagents`, the three reply commands, and `Shutdown`; the rest defer to `pending`.
 6. A subagent's events must reach the frontend even while the runtime is idle.
 7. The calls of one step run in parallel unless `exclusive`; all `Started` fire first, `Finished` in true completion order, but each call's `tool_result` in history must be in the response's `tool_use` order.
 
@@ -328,7 +328,7 @@ wake_on_finish = true  # a background subagent finishing starts a turn on an idl
 
 | Layer | Coverage |
 |-------|----------|
-| `oven-agent` | `task` foreground/background, unknown role, Plan mode rejecting a writing role, failure passthrough, report clamping; the `Step` and step-event sequence; tools reading the current mode/model via `cx`; two mutually-waiting calls both finishing while `exclusive` tools don't overlap; history still in request order |
+| `oven-agent` | `task` foreground/background, unknown role, planning rejecting a writing role, failure passthrough, report clamping; the `Step` and step-event sequence; tools reading the current mode/model via `cx`; two mutually-waiting calls both finishing while `exclusive` tools don't overlap; history still in request order |
 | `oven-app` | End to end: a scripted main provider returns a `task` call → the subagent runs its own turn → the report returns as the tool result; two foreground `task`s in one response must be running together (the child provider uses a join point, so a serial impl deadlocks); a subagent's usage doesn't pollute the driver's ctx; cancelling a turn also cancels its subagents; with `enabled=false` `task` is an unknown tool; `/agents` applies immediately mid-turn while `/clear` queues |
 | `oven-app` | `/agents` list/stop/forget/addressing; command list and descriptions |
 | `oven-tui` | Bar ordering and cap, row-to-click mapping, layout band, `Esc` ladder priority |

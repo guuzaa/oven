@@ -288,7 +288,7 @@ export default {
       "**モデルを追加**でプロバイダーを選び、API キーを入力します。モデル ID とベース URL を確認し、**保存して使用**をクリックします。",
     setupCli:
       "`oven model add` を実行し、案内に従ってプロバイダーと API キーを設定します。`oven` でセッションを開きます。",
-    ask: "入力欄の下にあるモードメニューで **Ask** を選び、次の質問を送ります。",
+    ask: "最初に `/ask on` を送信してから、次の質問を送ります。",
     traceIntro:
       "`tiny ls` の出力を別のプログラムで読み込めるように、Plan モードで `--json` オプションを追加します。再生ボタンで一連の流れを、左右の矢印キーで一場面ずつ確認できます。",
     pluginHost:
@@ -301,8 +301,7 @@ export default {
       '多数の JavaScript・MCP ツールを初回リクエストから省き、モデルは `tool_search` でスキーマを検索し `tool_invoke` で実行できます。モード制限、プラグインのフィルター、承認は有効です。`~/.oven/config.toml` の `[runtime]` にある `discovery` に `"auto"`（既定）、`"always"`、`"off"`（直接呼び出しのみ）を指定します。',
     parallel:
       "2 件のファイル編集は順番に進みます。その間にも検索やチェックは進みます。実行して、完了した順番と履歴に並ぶ順番を比べてみてください。",
-    planIntro:
-      "`--json` の追加が済んだら、次はテストです。**Plan** のチェックリストでどこまで進んだか確認できます。ターミナルで <kbd>Shift</kbd> + <kbd>Tab</kbd> を押すと、次のステップからモードが切り替わります。",
+    planIntro: "`/plan on` で進捗を記録します。`--json` を追加したら、テストが済んだかリストで確認できます。",
     subIntro:
       "「一覧を出力するファイルを探す」といった作業はサブエージェントに任せられます。別のセッションで調べ、結果をメインのセッションに持ち帰ります。",
     readOnlyBody:
@@ -335,7 +334,7 @@ export default {
     workspace: "このワークスペースだけで使う情報。テストに必要な環境変数など。",
     user: "コミットメッセージの書き方など、ほかのワークスペースでも使う好み。",
     send: "プロンプトを送信",
-    cycle: "**agent** → **plan** → **ask**（読み取り専用、シェルは要承認）の順に切り替え",
+    cycle: "利用可能なモードを切り替えます。対応環境では **Agent** と **PTC** を選べます",
     cancel: "ターンを中止、または直前のやり取りを取り消す",
     mention: "ファイルを参照",
     shell: "自分でシェルコマンドを実行",
@@ -351,7 +350,7 @@ export default {
     memories: "メモリの一覧、表示、削除",
     counts: "リアルタイム集計と実行 ID を表示",
     newSession: "新しいセッションを開始",
-    planTitle: "計画モードと\nチェックリスト",
+    planTitle: "計画とチェックリスト",
     runTitle: "ターミナルで\n Oven を実行",
     inside: "ターミナルのキー操作とコマンド",
     readDesign: "設計ノートを読む",
@@ -386,8 +385,7 @@ export default {
     levels:
       "**モデルによって異なります。** 段階に対応すればその値を使い、スイッチだけならどの段階もオン、深さが固定ならフィールドは省きます。切り替え時の例：`zhipu/glm-5.3 only has a reasoning switch; high will be treated as on`。",
     whole: "**進行中は 1 件まで** 最大 40 件のうち、進行中にできるのは 1 件です。",
-    switches:
-      "**モードを変えたら** 残りの作業は引き続き参照できます。リストを更新するときは Plan に戻します。",
+    switches: "**モード変更後**も計画と Ask の制限は維持されます。`/ask off` でリストの更新を再開できます。",
     saved: "**作業を再開するとき** 同じセッションを開くと、途中のリストが表示されます。",
     wait: "**依頼は具体的に** サブエージェントは途中で質問したり承認を求めたりできません。",
     stop: "**作業を止めるには** `/agents stop` を使います。ターンをキャンセルしたり Oven を終了したりしても止まります。",
@@ -409,8 +407,6 @@ export default {
     runStep: "ステップを実行",
     allNotes: "すべての設計ノート",
     terminal: "ターミナル",
-    askCli:
-      "<kbd>Shift</kbd> + <kbd>Tab</kbd> で **Ask** に切り替え、次の質問を入力して <kbd>Enter</kbd> を押します。",
     expect:
       "回答に出てきたファイルを開き、関数をたどってみましょう。気になる箇所があれば「なぜここでこの処理をするの？」と続けて聞けます。",
     compare: "次は何を頼みますか？",
@@ -423,9 +419,8 @@ export default {
       "ファイル一覧を JSON でも出力できるようにして。出力箇所を探し、コードを変更してテストを実行して。",
     askEffect: "ファイルの検索と読み取りができます。編集ツールは無効で、コマンドの実行には承認が必要です。",
     agentEffect:
-      "Oven が直接ファイルを編集し、コマンドを実行できます。変更内容とテスト結果はセッションで確認できます。",
-    planEffect:
-      "チェックリストで進み具合を確認できます。Plan でも Agent と同じく、直接ファイルを編集しコマンドを実行できます。",
+      "/ask off · Oven が直接ファイルを編集し、コマンドを実行できます。変更内容とテスト結果はセッションで確認できます。",
+    planEffect: "どちらのモードでも進捗を記録します。/ask off で編集を再開できます。",
     technical: "イベントとソース",
     sample: "コード例を見る",
     settingsDetail: "推論の強さを設定する",
@@ -555,7 +550,9 @@ export default {
     foldBody:
       "続けて README への追記を頼みます。完了したリストは閉じ、オプションの説明は繰り返さずに済みます。",
     agentMode: "Agent モードは読み書きとシェル実行を許可し、書き込みもツール呼び出しとして表示します。",
-    planMode: "Agent に todo_write と計画の規則を追加します。task は読み取り専用の役割に限ります。",
+    ptcMode:
+      "/mode ptc に切り替えると、run_code の JavaScript でまとめて読み取ります。編集とコマンドは個別に実行します。",
+    planMode: "Agent と PTC で todo_write を有効にします。委任先は読み取り専用の役割に限ります。",
     askMode: "読み取りは許可し、bash は承認が必要です。書き込み、task、MCP ツールはモデルに送りません。",
     deepseek: "DeepSeek · 段階指定",
     deepseekBody:
@@ -573,9 +570,8 @@ export default {
     minimaxBody:
       "MiniMax-M3 はスイッチのみ、MiniMax-M3.1-Flash は常に推論し段階を指定できます。毎回 reasoning_split を送り、推論を thinking として受け取ります。",
     agent: "agent モード",
-    agentBody:
-      "今は Agent モードです。編集やテストができます。チェックリストを使うには Plan に切り替えます。",
-    selectBody: "次のステップからリストを作れます。待機中なら /plan on でも切り替えられます。",
+    agentBody: "Agent はコードの編集とテストができます。/plan on でリストを有効にします。",
+    selectBody: "Agent でも PTC でも次のステップからリストを使えます。",
     writeBody: "まずは一覧の出力箇所を探します。残り 2 件はまだ未着手です。",
     skip: "コードを検索",
     skipBody:

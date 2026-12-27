@@ -29,6 +29,15 @@
       timeout_ms = a.timeout_secs * 1000;
     }
     const r = request("process.run", { command, timeout_ms });
+    if (ctx.mode === "ptc") {
+      const limit = 4096;
+      return [JSON.stringify({
+        exitCode: r.code,
+        stdout: r.stdout.slice(-limit),
+        stderr: r.stderr.slice(-limit),
+        truncated: r.stdout.length > limit || r.stderr.length > limit,
+      })];
+    }
     let text = r.stdout;
     if (r.stderr) text += (text ? "\n" : "") + "--- stderr ---\n" + r.stderr;
     if (r.code !== 0) text += "\n[exit code: " + r.code + "]";

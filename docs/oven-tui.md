@@ -272,7 +272,7 @@ the line it is editing (`/model <filter>`, then `/model <id> <effort>`) so the
 typed text stays in the input box; the setup wizard draws its own prompt in the
 box, and the popups leave the frozen line alone.
 
-Border colour encodes mode: shell (`!…`) > Plan > Ask > has text > idle.
+The status line shows the active mode and policies. Use `/mode ptc` for [programmatic reads](ptc-mode.md), `/plan on` for planning and `/ask on` for restricted access.
 
 Mouse wheel over the input scrolls a multi-line draft. It moves the cursor with
 `CursorMove` rather than `TextArea::scroll`, because the latter can scroll the

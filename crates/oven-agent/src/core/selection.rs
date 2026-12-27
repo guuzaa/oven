@@ -1,5 +1,5 @@
 use oven_llm::{ModelId, ReasoningEffort};
-use oven_proto::AgentMode;
+use oven_proto::{APPLY_EDITS, AgentMode, PTC_TOOL, ToolAccess, ToolPermission};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +16,10 @@ pub type ModelSelection = (ModelId, Option<ReasoningEffort>);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     mode: AgentMode,
+    ask: bool,
+    planning: bool,
+    can_plan: bool,
+    epoch: u64,
     modes: Option<Arc<Vec<ModeSpec>>>,
     model: ModelId,
     reasoning_effort: Option<ReasoningEffort>,
@@ -26,12 +30,24 @@ impl Selection {
         Self {
             mode,
             modes: None,
+            ask: false,
+            planning: false,
+            can_plan: false,
+            epoch: 0,
             model,
             reasoning_effort,
         }
     }
 
-    pub fn with_modes(mut self, modes: Vec<ModeSpec>) -> Self {
+    pub fn with_modes(mut self, mut modes: Vec<ModeSpec>) -> Self {
+        if let Some(first) = modes.first() {
+            self.ask |= first.mode == AgentMode::Ask;
+            self.planning |= first.mode == AgentMode::Plan;
+            if !modes.iter().any(|m| m.mode.is_primary()) {
+                modes[0].mode = AgentMode::Agent;
+            }
+        }
+        modes.retain(|m| m.mode.is_primary());
         self.mode = modes.first().map_or(AgentMode::Agent, |m| m.mode);
         self.modes = Some(Arc::new(modes));
         self
@@ -39,7 +55,7 @@ impl Selection {
 
     pub fn modes(&self) -> Vec<AgentMode> {
         self.modes.as_ref().map_or_else(
-            || vec![AgentMode::Agent, AgentMode::Plan, AgentMode::Ask],
+            || vec![AgentMode::Agent],
             |modes| modes.iter().map(|m| m.mode).collect(),
         )
     }
@@ -49,6 +65,16 @@ impl Selection {
     }
 
     pub(crate) fn allows(&self, name: &str) -> bool {
+        if matches!(name, PTC_TOOL | APPLY_EDITS) && self.mode != AgentMode::Ptc {
+            return false;
+        }
+        if self.mode == AgentMode::Ptc && matches!(name, "file_read" | "glob" | "grep") {
+            return false;
+        }
+        self.permits(name)
+    }
+
+    pub(crate) fn permits(&self, name: &str) -> bool {
         match self.mode_spec() {
             Some(mode) => mode
                 .tools
@@ -63,7 +89,47 @@ impl Selection {
     }
 
     pub fn set_mode(&mut self, mode: AgentMode) {
+        if self.mode != mode {
+            self.epoch += 1;
+        }
         self.mode = mode;
+    }
+
+    pub fn planning(&self) -> bool {
+        self.planning || self.mode == AgentMode::Plan
+    }
+    pub fn ask(&self) -> bool {
+        self.ask || self.mode == AgentMode::Ask
+    }
+    pub fn with_planning(mut self, available: bool) -> Self {
+        self.can_plan = available;
+        self
+    }
+    pub fn set_planning(&mut self, enabled: bool) -> Result<(), String> {
+        if enabled && self.modes.is_some() && !self.can_plan {
+            return Err("planning requires todo_write".into());
+        }
+        self.planning = enabled;
+        Ok(())
+    }
+    pub fn set_ask(&mut self, enabled: bool) {
+        if self.ask != enabled {
+            self.epoch += 1;
+        }
+        self.ask = enabled;
+    }
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    pub(crate) fn offer_plan_tools(&self) -> bool {
+        self.planning() || self.mode_spec().is_some_and(|s| s.offer_plan_tools)
+    }
+    pub(crate) fn tool_access(&self, permission: ToolPermission) -> ToolAccess {
+        if self.ask() {
+            AgentMode::Ask.tool_access(permission)
+        } else {
+            self.mode.tool_access(permission)
+        }
     }
 
     pub fn model(&self) -> ModelSelection {
@@ -87,6 +153,28 @@ impl Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_policies_stay_secondary_across_primary_switches() {
+        use AgentMode::{Agent, Ask, Plan, Ptc};
+        let specs = [Ask, Agent, Plan, Ptc].map(|mode| ModeSpec {
+            mode,
+            tools: None,
+            instructions: String::new(),
+            offer_plan_tools: false,
+        });
+        let mut selection = Selection::new(Agent, ModelId::new("a"), None)
+            .with_modes(specs.into())
+            .with_planning(true);
+        assert_eq!(selection.modes(), [Agent, Ptc]);
+        assert_eq!(selection.mode(), Agent);
+        assert!(selection.ask());
+        selection.set_planning(true).unwrap();
+        selection.set_mode(Ptc);
+        assert!(selection.planning() && selection.ask());
+        selection.set_ask(false);
+        assert!(selection.planning() && !selection.ask());
+    }
 
     #[test]
     fn in_flight_snapshot_is_independent() {

@@ -279,7 +279,7 @@ export default {
     setupDesktop:
       "选择服务商，填写 API 密钥并核对模型 ID 和服务地址。点击**验证并保存**，再打开您信任的工作区。验证可能产生少量费用。若已跳过向导，请先打开工作区，再点**添加模型**，填写配置后点**保存并使用**。",
     setupCli: "运行 `oven model add`，按提示选择服务商、填写 API 密钥。再输入 `oven` 打开会话。",
-    ask: "在输入框下方选 **Ask**，把下面这句话发给 Oven。",
+    ask: "先发送 `/ask on`，再发送下面的问题。",
     traceIntro:
       "想把 `tiny ls` 列出的文件交给另一个程序处理？点播放，看看 Oven 怎样在 Plan 模式下加上 `--json` 选项。也可以用左右方向键一步步看。",
     pluginHost:
@@ -291,8 +291,7 @@ export default {
       '运行时可省略首个请求中的大型 JavaScript 和 MCP 工具集。模型用 `tool_search` 查找匹配的定义，用 `tool_invoke` 调用。模式限制、插件过滤和批准规则仍生效。在 `~/.oven/config.toml` 的 `[runtime]` 下将 `discovery` 设为 `"auto"`（默认）、`"always"` 或 `"off"`（仅直接调用）。',
     parallel:
       "下面两次 `file_edit` 要排队，搜索和检查却可以同时跑。点一下运行，看看最先完成的调用，排在记录里的第几位。",
-    planIntro:
-      "`--json` 已经加上了，测试跑了吗？看看 **Plan** 的清单，哪项没做一目了然。在终端里按 <kbd>Shift</kbd> + <kbd>Tab</kbd> 切换模式，下一步生效。",
+    planIntro: "发送 `/plan on` 开启清单。加完 `--json` 后，看看清单就知道测试跑了没有。",
     subIntro:
       "查找“哪个文件负责打印列表”这样的独立任务，可以交给子智能体。它有自己的会话记录，查完后把结论带回主会话。",
     readOnlyBody: "能搜索代码、读文件并报告位置。**Plan** 只能把任务交给这个角色。",
@@ -319,7 +318,7 @@ export default {
     workspace: "工作区笔记，只在当前工作区里用。",
     user: "个人偏好，换个工作区也能用。",
     send: "发送消息",
-    cycle: "循环切换 **agent** → **plan** → **ask**（可读取文件，运行命令需逐次确认）",
+    cycle: "循环切换可用模式，支持 PTC 的平台默认提供 **Agent** 和 **PTC**",
     cancel: "取消当前轮次，或回退上一轮对话",
     mention: "引用文件",
     shell: "自行执行 shell 命令",
@@ -335,7 +334,7 @@ export default {
     memories: "列出、查看或删除记忆",
     counts: "显示实时统计和运行 ID",
     newSession: "开始新会话",
-    planTitle: "计划模式与清单",
+    planTitle: "计划与清单",
     runTitle: "在终端运行 Oven",
     inside: "终端快捷键和命令",
     readDesign: "阅读设计说明",
@@ -370,7 +369,7 @@ export default {
     levels:
       "**由模型决定。** 支持等级的模型接收相应等级，只有开关的模型将任意等级视为开启，固定深度的模型不接收该字段。切换时会提示：`zhipu/glm-5.3 only has a reasoning switch; high will be treated as on`。",
     whole: "**一次只标一项为“进行中”** 清单最多列 40 项，同时只能有一项标为“进行中”。",
-    switches: "**中途换模式** 切走后，Oven 仍能看到剩下的任务。要更新清单，切回 Plan 就行。",
+    switches: "**切换模式**会保留计划和 Ask 限制。用 `/ask off` 恢复清单更新。",
     saved: "**下次接着做** 重新打开这个会话，没做完的清单还在。",
     wait: "**分配任务** 子智能体无法向您提问或申请批准。请在分配任务时说明要查找的内容。",
     stop: "**怎样叫停** 用 `/agents stop` 停止子任务。取消这一轮或退出 Oven 也会让它停下。",
@@ -391,7 +390,6 @@ export default {
     runStep: "运行此步",
     allNotes: "所有设计说明",
     terminal: "终端",
-    askCli: "按 <kbd>Shift</kbd> + <kbd>Tab</kbd> 切换到 **Ask**，输入下面的问题，按 <kbd>Enter</kbd> 发送。",
     expect: "打开回答里提到的文件，顺着函数名读下去。遇到看不懂的地方，直接追问“这一步为什么要放在这里？”",
     compare: "接下来，想让 Oven 做什么？",
     askGoal: "读懂代码",
@@ -401,8 +399,8 @@ export default {
     agentExample: "把文件列表改成按名称排序，跑一下相关测试。",
     planExample: "给文件列表加一个 JSON 输出选项。先找输出位置，再改代码、跑测试。",
     askEffect: "Oven 可以查找和读取文件。编辑工具已关闭，每次运行命令前都会请您确认。",
-    agentEffect: "Oven 可以直接改文件、运行命令。您可以在会话中查看改动和测试结果。",
-    planEffect: "Oven 用清单跟踪进度。和 Agent 一样，Plan 也能直接改文件、运行命令。",
+    agentEffect: "/ask off · Oven 可以直接改文件、运行命令。您可以在会话中查看改动和测试结果。",
+    planEffect: "两种模式都能跟踪进度。用 /ask off 恢复编辑权限。",
     technical: "事件与源码",
     sample: "查看示例代码",
     settingsDetail: "推理强度怎么设置？",
@@ -526,7 +524,9 @@ export default {
     fold: "接着写 README",
     foldBody: "接着请 Oven 把新用法写进 README。上一轮的清单会自动收起，无需再次说明 --json 的用途。",
     agentMode: "Agent 模式允许读写和执行 shell 命令。写入仍会作为工具调用显示在会话中。",
-    planMode: "在 Agent 模式基础上增加 todo_write 和计划规则。task 仅能启动只读角色。",
+    ptcMode:
+      "用 /mode ptc 切换到 PTC。模型通过 run_code 用 JavaScript 批量读取工作区，编辑和命令仍单独调用。",
+    planMode: "在 Agent 或 PTC 下启用 todo_write，任务只能委派给只读角色。",
     askMode: "只读工具可运行，bash 需批准。写入、task 和 MCP 工具不会发送给模型。",
     deepseek: "DeepSeek · 等级",
     deepseekBody: "仅支持 none、low、high 和 max。不支持的等级按强度向下取最接近值，如 medium 降为 low。",
@@ -542,8 +542,8 @@ export default {
     minimaxBody:
       "MiniMax-M3 仅有开关，MiniMax-M3.1-Flash 始终推理并接受等级。每次请求都带 reasoning_split，推理单独以 thinking 返回。",
     agent: "agent 模式",
-    agentBody: "现在是 Agent 模式。能改代码、跑测试，想看待办清单就切到 Plan。",
-    selectBody: "下一步开始，Oven 就能列清单了。空闲时也可以输入 /plan on。",
+    agentBody: "Agent 可以改代码、跑测试。输入 /plan on 开启清单。",
+    selectBody: "Agent 和 PTC 从下一步开始都能使用清单。",
     writeBody: "第一项是找到打印列表的代码。后两项还没开始。",
     skip: "搜索代码",
     skipBody: "搜索还在进行，清单暂时不变。连续五步使用工具却没更新清单，Oven 才会提醒模型。",

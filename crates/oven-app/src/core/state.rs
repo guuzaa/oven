@@ -33,6 +33,8 @@ pub(crate) fn app_state(
             agent_id: agent.id(),
             subagents: Arc::new(Vec::new()),
             mode: agent.mode(),
+            planning: agent.selection().planning(),
+            ask_restricted: agent.selection().ask(),
             model: agent.model().to_string(),
             reasoning_effort: agent.reasoning_effort(),
             provider,

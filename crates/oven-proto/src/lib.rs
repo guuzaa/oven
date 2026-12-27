@@ -43,7 +43,7 @@ pub use input::{Delivery, Input, QueuedInput, QueuedInputView, read_attachment};
 pub use interaction::{
     AnswerResponse, ApprovalDecision, LoopLimitDecision, Question, QuestionOption, UserResponse,
 };
-pub use mode::{AgentMode, ToolAccess};
+pub use mode::{APPLY_EDITS, AgentMode, PTC_TOOL, ToolAccess};
 pub use oven_errors::{Code, Report};
 pub use permission::ToolPermission;
 pub use record::{

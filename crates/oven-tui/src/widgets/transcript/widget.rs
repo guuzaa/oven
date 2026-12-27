@@ -698,6 +698,23 @@ impl Transcript {
         self.rewrap_activity_tail(row, true);
     }
 
+    fn finish_tool(&mut self, id: &str, name: &str, result: &ToolResult, detail: Option<&str>) {
+        let (ok, output) = match result {
+            ToolResult::Success { output } => (true, output.as_str()),
+            ToolResult::Failed { output, error } => (false, output.as_deref().unwrap_or(error)),
+            ToolResult::Rejected { reason } => (false, reason.as_str()),
+            ToolResult::Cancelled => (false, "cancelled"),
+        };
+        let program;
+        let detail = if name == oven_app::PTC_TOOL && ok {
+            program = format!("{}\n\n{output}", detail.unwrap_or_default());
+            Some(program.as_str())
+        } else {
+            detail
+        };
+        self.note_tool_end(id, ok, output, detail);
+    }
+
     fn note_tool_end(&mut self, call_id: &str, ok: bool, output: &str, detail: Option<&str>) {
         if let Some(question) = self.pending_questions.remove(call_id) {
             // Keep subsequent thinking below the reply. A replayed parallel
@@ -1915,19 +1932,12 @@ impl Transcript {
                 }
                 AgentEvent::Tool(ToolEvent::Finished {
                     call_id,
+                    name,
                     result,
                     detail,
                     ..
                 }) => {
-                    let (ok, output) = match result {
-                        ToolResult::Success { output } => (true, output.as_str()),
-                        ToolResult::Failed { output, error } => {
-                            (false, output.as_deref().unwrap_or(error))
-                        }
-                        ToolResult::Rejected { reason } => (false, reason.as_str()),
-                        ToolResult::Cancelled => (false, "cancelled"),
-                    };
-                    self.note_tool_end(&call_id.0.to_string(), ok, output, detail.as_deref());
+                    self.finish_tool(&call_id.0.to_string(), name, result, detail.as_deref());
                 }
                 AgentEvent::Turn(TurnEvent::StepFinished {
                     stop: StepStop::ContinuationRequested,

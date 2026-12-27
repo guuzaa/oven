@@ -5,7 +5,7 @@ use oven_app::{AgentId, AgentMode, AppLevels, AppPhase, AppState};
 
 pub(super) fn state() -> AppState {
     AppState {
-        modes: Arc::new(vec![AgentMode::Agent, AgentMode::Ask, AgentMode::Plan]),
+        modes: Arc::new(vec![AgentMode::Agent, AgentMode::Ptc]),
         plugins: Default::default(),
         bundled_commands: Default::default(),
         plugin_review: None,
@@ -19,6 +19,8 @@ pub(super) fn state() -> AppState {
             agent_id: AgentId(1),
             subagents: Arc::default(),
             mode: AgentMode::Agent,
+            planning: false,
+            ask_restricted: false,
             model: "openai/example".into(),
             reasoning_effort: None,
             provider: Default::default(),

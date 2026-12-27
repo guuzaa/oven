@@ -207,7 +207,7 @@ impl TurnContext {
         permission: oven_proto::ToolPermission,
     ) -> Result<oven_proto::ToolAccess, String> {
         self.refresh().map_err(|e| e.message)?;
-        let access = self.mode().tool_access(permission);
+        let access = self.tool_access(permission);
         if !self.allows(name) || access == oven_proto::ToolAccess::Hidden {
             return Err(format!("mode no longer permits {name}"));
         }
@@ -372,6 +372,62 @@ impl TurnContext {
         self.selection.allows(name)
     }
 
+    pub fn planning(&self) -> bool {
+        self.selection.planning()
+    }
+    pub fn ask_restricted(&self) -> bool {
+        self.selection.ask()
+    }
+    pub(crate) fn tool_access(
+        &self,
+        permission: oven_proto::ToolPermission,
+    ) -> oven_proto::ToolAccess {
+        self.selection.tool_access(permission)
+    }
+
+    pub fn ptc_epoch(&self) -> u64 {
+        self.selection.epoch()
+    }
+
+    pub fn ptc_allows(&self, name: &str) -> bool {
+        self.mode() == AgentMode::Ptc
+            && (!self.ask_restricted()
+                || !matches!(name, "file_write" | "file_edit" | oven_proto::APPLY_EDITS))
+            && self.selection.permits(name)
+            && self
+                .host_scope
+                .as_ref()
+                .is_none_or(|scope| scope.iter().any(|n| n == name))
+    }
+
+    pub async fn ptc_cancelled(&self) {
+        let mut changes = self.updates.clone();
+        let changed = async {
+            let Some(rx) = changes.as_mut() else {
+                return std::future::pending().await;
+            };
+            let _ = rx.wait_for(|s| s.epoch() != self.selection.epoch()).await;
+        };
+        tokio::select! { _=changed=>{}, _=self.cancellation.cancelled()=>{} }
+    }
+
+    pub async fn authorize_ptc(&self, name: &str, args: &serde_json::Value) -> Result<(), String> {
+        let mut ctx = self.for_tool(ToolCallId::next());
+        let check = |ctx: &mut Self| {
+            ctx.refresh().map_err(|e| e.message)?;
+            if ctx.selection.epoch() != self.selection.epoch() || !ctx.ptc_allows(name) {
+                return Err(format!("PTC operation unavailable: {name}"));
+            }
+            Ok(())
+        };
+        check(&mut ctx)?;
+        if let Some(hooks) = &ctx.hooks {
+            hooks.before_tool(&ctx, name, args).await?;
+            check(&mut ctx)?;
+        }
+        Ok(())
+    }
+
     pub fn mode(&self) -> AgentMode {
         self.selection.mode()
     }
@@ -471,5 +527,43 @@ impl TurnOutput {
                 _ => None,
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod ptc_tests {
+    use super::{AgentMode, Arc, CancellationToken, Selection, TurnContext, TurnId, watch};
+    use oven_llm::ModelId;
+    use serde_json::json;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn program_reads_keep_the_step_scope_and_expire_on_a_round_trip() {
+        let selection = Selection::new(AgentMode::Ptc, ModelId::new("mock"), None);
+        let (tx, rx) = watch::channel(selection.clone());
+        let mut ctx = TurnContext::new(TurnId::next(), CancellationToken::new(), selection)
+            .with_selection_updates(rx);
+        ctx.host_scope = Some(Arc::new(vec!["grep".into(), "run_code".into()]));
+        assert!(!ctx.allows("grep"));
+        assert!(
+            ctx.authorize_ptc("grep", &json!({"pattern":"ok"}))
+                .await
+                .is_ok()
+        );
+        assert!(
+            ctx.authorize_ptc("file_read", &json!({"path":"x"}))
+                .await
+                .is_err()
+        );
+        tx.send_modify(|s| s.set_mode(AgentMode::Agent));
+        tx.send_modify(|s| s.set_mode(AgentMode::Ptc));
+        tokio::time::timeout(Duration::from_secs(1), ctx.ptc_cancelled())
+            .await
+            .unwrap();
+        assert!(
+            ctx.authorize_ptc("grep", &json!({"pattern":"ok"}))
+                .await
+                .is_err()
+        );
     }
 }

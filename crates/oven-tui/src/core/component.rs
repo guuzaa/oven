@@ -53,6 +53,8 @@ pub(crate) fn idle_levels() -> oven_app::AppLevels {
         agent_id: AgentId(1),
         subagents: Arc::default(),
         mode: AgentMode::default(),
+        planning: false,
+        ask_restricted: false,
         model: String::new(),
         reasoning_effort: None,
         provider: ProviderView::default(),

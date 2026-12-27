@@ -81,7 +81,7 @@ pub(super) async fn invoke(
             match op {
                 Operation::Recall => {
                     let note = store.read(scope, &id).await.map_err(|e| e.to_string())?;
-                    if cx.mode() != oven_proto::AgentMode::Ask {
+                    if !cx.ask_restricted() {
                         store.record_read(scope, &id).await;
                     }
                     let related: Vec<_> = note.related().iter().map(ToString::to_string).collect();

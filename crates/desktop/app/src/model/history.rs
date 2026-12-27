@@ -498,6 +498,59 @@ impl History {
             })
     }
 
+    fn append_change(
+        files: &mut Arc<Vec<FileChange>>,
+        path: &str,
+        detail: &str,
+        is_error: bool,
+    ) -> (usize, usize) {
+        let files = Arc::make_mut(files);
+        let index = files
+            .iter()
+            .position(|file| file.path == path)
+            .unwrap_or_else(|| {
+                files.push(FileChange {
+                    path: path.into(),
+                    ..Default::default()
+                });
+                files.len() - 1
+            });
+        let file = &mut files[index];
+        let (added, removed) = (file.added, file.removed);
+        file.append(detail, is_error);
+
+        (file.added - added, file.removed - removed)
+    }
+
+    fn append_batch(
+        files: &mut Arc<Vec<FileChange>>,
+        row: &mut Block,
+        edits: Vec<ToolUse>,
+        allow_undo: bool,
+    ) {
+        let mut batch = Vec::new();
+        let mut preview = row.detail.take().unwrap_or_default();
+        if !preview.is_empty() {
+            preview.push_str("\n\n");
+        }
+        for edit in edits {
+            let Some(path) = edit.input()["path"].as_str() else {
+                continue;
+            };
+            let Some(detail) = present_tool(edit.name(), edit.input()).detail else {
+                continue;
+            };
+            preview.push_str(&format!("{path}\n{detail}\n"));
+            let (added, removed) = Self::append_change(files, path, &detail, false);
+            batch.push((
+                path.to_owned(),
+                Outcome::edit(&edit, added, removed, allow_undo),
+            ));
+        }
+        row.outcome = Some(Arc::new(Outcome::Batch(batch)));
+        row.detail = Some(preview);
+    }
+
     fn apply_tool_result(
         &mut self,
         matched: Option<(&oven_llm::ToolUse, usize)>,
@@ -551,28 +604,15 @@ impl History {
                     row.detail.as_deref()
                 }
             {
-                let files = Arc::make_mut(&mut self.files);
-                let index = files
-                    .iter()
-                    .position(|file| file.path == path)
-                    .unwrap_or_else(|| {
-                        files.push(FileChange {
-                            path: path.into(),
-                            ..Default::default()
-                        });
-                        files.len() - 1
-                    });
-                let file = &mut files[index];
-                let (added, removed) = (file.added, file.removed);
-                file.append(detail, is_error);
+                let (added, removed) = Self::append_change(&mut self.files, path, detail, is_error);
                 if !is_error {
-                    row.outcome = Some(Arc::new(Outcome::edit(
-                        call,
-                        file.added - added,
-                        file.removed - removed,
-                        allow_undo,
-                    )));
+                    row.outcome = Some(Arc::new(Outcome::edit(call, added, removed, allow_undo)));
                 }
+            } else if !is_error
+                && matches!(call.name(), oven_app::APPLY_EDITS | oven_app::PTC_TOOL)
+                && let Some(edits) = oven_app::session::changes::applied_edits(&row.body)
+            {
+                Self::append_batch(&mut self.files, row, edits, allow_undo);
             }
         } else {
             let mut row = Block::new(BlockKind::Tool(String::new()), output);
@@ -607,7 +647,12 @@ impl History {
                     Some(start) => r.message_index.is_some_and(|index| index >= start),
                     None => r.kind != BlockKind::User,
                 })
-                .any(|r| matches!(r.outcome.as_deref(), Some(Outcome::Edit { .. })))
+                .any(|r| {
+                    matches!(
+                        r.outcome.as_deref(),
+                        Some(Outcome::Edit { .. } | Outcome::Batch(_))
+                    )
+                })
         {
             let mut row = Block::new(BlockKind::Stopped, "");
             row.workspace = Some(workspace);
@@ -884,6 +929,47 @@ mod tests {
             history.blocks[0].tool_status,
             Some(crate::i18n::Key::TraceRejected)
         );
+    }
+
+    #[test]
+    fn batch_results_restore_only_successful_edits() {
+        for (name, failed) in [
+            (oven_app::APPLY_EDITS, false),
+            (oven_app::PTC_TOOL, false),
+            (oven_app::PTC_TOOL, true),
+            (oven_app::APPLY_EDITS, true),
+        ] {
+            let messages = [
+                Arc::new(Message::assistant(vec![ContentBlock::tool_use("batch",name,serde_json::json!({"proposal":"edit_1","code":"return await applyEdits(p)"}))])),
+                Arc::new(Message::tool_result("batch",serde_json::json!({"changes":[{"paths":["a.rs","b.rs"],"old_string":"before","new_string":"after"}]}).to_string(),failed))
+            ];
+            let history = HistoryCache::default().project_test(&messages, &[]);
+            if failed {
+                assert!(history.files.is_empty());
+                continue;
+            }
+            assert_eq!(history.files.len(), 2);
+            assert_eq!(history.files[1].path, "b.rs");
+            if name == oven_app::PTC_TOOL {
+                assert!(
+                    history.blocks[0]
+                        .detail
+                        .as_deref()
+                        .unwrap()
+                        .contains("return await applyEdits(p)")
+                );
+            }
+            assert!(
+                history.blocks[0]
+                    .detail
+                    .as_deref()
+                    .unwrap()
+                    .contains("a.rs\n- before\n+ after")
+            );
+            assert!(
+                matches!(history.blocks[0].outcome.as_deref(),Some(Outcome::Batch(items)) if items.len()==2)
+            );
+        }
     }
 
     #[test]

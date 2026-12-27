@@ -535,10 +535,10 @@ impl Desktop {
             )
     }
 
-    fn dropdown<const N: usize>(
+    fn dropdown(
         &self,
         menu: Dropdown,
-        labels: [String; N],
+        labels: impl AsRef<[String]>,
         w: &Window,
         cx: &Context<Self>,
     ) -> Div {
@@ -547,9 +547,17 @@ impl Desktop {
         let p = &self.preferences;
         let open = p.dropdown == Some(menu);
         let g = cx.global::<General>();
-        let selected = menu.selected(self.lang, g, &p.fonts);
+        let selected = menu.selected(self, g);
+        let labels = labels.as_ref();
+        let legacy;
         let current = if menu == Dropdown::Font {
             g.font_family.as_ref().unwrap_or(&labels[0])
+        } else if menu == Dropdown::Mode
+            && selected == 0
+            && let Some(mode) = g.mode.filter(|m| m.is_primary())
+        {
+            legacy = super::composer::mode_info(mode).0;
+            &legacy
         } else {
             &labels[selected]
         };
@@ -615,7 +623,7 @@ impl Desktop {
             let indices = if font {
                 self.font_options(cx)
             } else {
-                (0..N).collect()
+                (0..labels.len()).collect()
             };
             if indices.is_empty() {
                 choices = choices.child(
@@ -625,10 +633,10 @@ impl Desktop {
                 );
             }
             for (i, index) in indices.into_iter().enumerate() {
-                let label = if index < N {
+                let label = if index < labels.len() {
                     &labels[index]
                 } else {
-                    &p.fonts[index - N]
+                    &p.fonts[index - labels.len()]
                 };
                 choices = choices.child(
                     t.menu_item(
@@ -759,12 +767,13 @@ impl Desktop {
             Setting::Menu(menu) => row.child(match menu {
                 Dropdown::Mode => self.dropdown(
                     menu,
-                    MODES.map(|mode| {
-                        mode.map_or_else(
-                            || self.t(Key::AutoMode).to_owned(),
-                            |m| super::composer::mode_info(m).0,
+                    std::iter::once(self.t(Key::AutoMode).to_owned())
+                        .chain(
+                            self.preference_modes()
+                                .iter()
+                                .map(|&m| super::composer::mode_info(m).0),
                         )
-                    }),
+                        .collect::<Vec<_>>(),
                     w,
                     cx,
                 ),

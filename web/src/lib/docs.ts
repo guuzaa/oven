@@ -27,7 +27,7 @@ const TRACE = [
     title: m.start(),
     text: m.startBody(),
     lanes: ["app", "mem", "host"],
-    events: ["AppState { levels: { phase: Idle, mode: Plan, … } }"],
+    events: ["AppState { levels: { phase: Idle, mode: Agent, planning: true, … } }"],
     where: ["runtime/js/profile.js", "crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
     log: [["d", m.introLog()]],
     status: m.planIdle(),
@@ -238,6 +238,7 @@ const TRACE = [
 ];
 
 const TOOLS = [
+  { name: "run_code", perm: "read", exclusive: true },
   { name: "file_read", perm: "read" },
   { name: "glob", perm: "read" },
   { name: "grep", perm: "read" },
@@ -259,9 +260,10 @@ const TOOLS = [
   { name: "mcp tools", perm: "external" },
 ];
 const MODES = {
-  agent: m.agentMode(),
-  plan: m.planMode(),
-  ask: m.askMode(),
+  Agent: m.agentMode(),
+  PTC: m.ptcMode(),
+  "/plan on": m.planMode(),
+  "/ask on": m.askMode(),
 };
 
 const VENDORS = {
@@ -325,7 +327,7 @@ const PLAN_STEPS = [
     todos: [],
   },
   {
-    label: "Shift+Tab → Plan",
+    label: "/plan on",
     text: m.selectBody(),
     layers: ["plan"],
     todos: [],
@@ -802,10 +804,12 @@ function initHookWalkthrough() {
 }
 
 function toolAccess(tool: (typeof TOOLS)[number], mode: keyof typeof MODES) {
-  if (tool.planOnly && mode !== "plan") {
+  if (tool.name === "run_code") return mode === "PTC" ? "ok" : "off";
+  if (mode === "PTC" && ["file_read", "grep", "glob"].includes(tool.name)) return "off";
+  if (tool.planOnly && mode !== "/plan on") {
     return "off";
   }
-  if (mode !== "ask" || tool.perm === "read") {
+  if (mode !== "/ask on" || tool.perm === "read") {
     return "ok";
   }
   return tool.perm === "execute" ? "ask" : "off";

@@ -11,6 +11,7 @@ mod updates;
 
 use super::{Desktop, Field, Key, LocalSessionId, Locale, Panel, runtime};
 use gpui::{Context, Entity};
+use oven_app::AgentMode;
 use runtime::preferences::{Appearance, General};
 use runtime::settings::{self, Values};
 use runtime::update::Update;
@@ -89,14 +90,18 @@ pub(super) enum Dropdown {
 }
 
 impl Dropdown {
-    pub fn selected(self, lang: Locale, g: &General, fonts: &[String]) -> usize {
+    pub fn selected(self, desktop: &Desktop, g: &General) -> usize {
         match self {
-            Self::Mode => MODES.iter().position(|&m| m == g.mode).unwrap_or_default(),
-            Self::Language => Locale::ALL.iter().position(|&l| l == lang).unwrap(),
+            Self::Mode => desktop
+                .preference_modes()
+                .iter()
+                .position(|&m| Some(m) == g.mode)
+                .map_or(0, |i| i + 1),
+            Self::Language => Locale::ALL.iter().position(|&l| l == desktop.lang).unwrap(),
             Self::Font => g
                 .font_family
                 .as_ref()
-                .and_then(|name| fonts.iter().position(|f| f == name))
+                .and_then(|name| desktop.preferences.fonts.iter().position(|f| f == name))
                 .map_or(0, |i| i + 1),
             Self::Preset => g.preset as usize,
             Self::Steps => usize::from(g.expand_steps),
@@ -138,12 +143,18 @@ impl GeneralControl {
     }
 }
 
-pub(super) const MODES: [Option<oven_app::AgentMode>; 4] = [
-    None,
-    Some(oven_app::AgentMode::Ask),
-    Some(oven_app::AgentMode::Plan),
-    Some(oven_app::AgentMode::Agent),
-];
+impl Desktop {
+    pub(super) fn preference_modes(&self) -> &[AgentMode] {
+        if let Some(session) = self.active_session() {
+            return &session.frame.modes;
+        }
+        if oven_app::PTC_SUPPORTED {
+            &[AgentMode::Agent, AgentMode::Ptc]
+        } else {
+            &[AgentMode::Agent]
+        }
+    }
+}
 
 pub(super) struct ConfigForm {
     pub fields: [Entity<Field>; settings::LABELS.len()],
@@ -253,7 +264,7 @@ impl Desktop {
             .detach();
             self.preferences.font_search = Some(field);
         }
-        let selected = dropdown.selected(self.lang, cx.global(), &self.preferences.fonts);
+        let selected = dropdown.selected(self, cx.global());
         self.preferences.cursor = Some(selected);
         if dropdown == Dropdown::Font {
             self.preferences.font_scroll.scroll_to_item(selected);
@@ -288,7 +299,16 @@ impl Desktop {
         let mut g = cx.global::<General>().clone();
         match menu {
             Dropdown::Language => return self.switch_language(Locale::ALL[index], cx),
-            Dropdown::Mode => g.mode = MODES[index],
+            Dropdown::Mode => {
+                g.mode = if index == 0 {
+                    None
+                } else {
+                    let Some(mode) = self.preference_modes().get(index - 1) else {
+                        return;
+                    };
+                    Some(*mode)
+                }
+            }
             Dropdown::Font => {
                 g.font_family = index
                     .checked_sub(1)

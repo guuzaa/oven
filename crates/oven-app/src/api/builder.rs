@@ -11,7 +11,7 @@ use oven_js::profile::{self, Profile};
 use oven_llm::Provider;
 use oven_llm::Router;
 use oven_mem::MemoryStore;
-use oven_proto::{AgentId, ToolPermission};
+use oven_proto::{APPLY_EDITS, AgentId, PTC_TOOL, ToolPermission};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
@@ -19,6 +19,7 @@ use crate::App;
 use crate::ToolRegistry;
 use crate::capabilities::mcp::McpRegistry;
 use crate::capabilities::mcp::client::{DefaultMcpConnector, McpConnector};
+use crate::capabilities::ptc::Program;
 use crate::capabilities::services::Resources;
 use crate::capabilities::skills::{Skill, SkillRegistry};
 use crate::capabilities::subagent::{Role as SubagentRole, SubagentParts, Subagents};
@@ -463,12 +464,16 @@ impl AppBuilder {
             resources.skills = Some(Arc::new(self.skills.sources().into_iter().collect()));
         }
         tools.extend(self.tools.driver_tools(&resources));
+        let ptc = self.mount_ptc(profile, &mut tools);
         let mut names = std::collections::HashSet::new();
         for tool in &tools {
             if matches!(tool.name(), "tool_search" | "tool_invoke") || !names.insert(tool.name()) {
                 return Err(AppError::Runtime(format!("duplicate tool {}", tool.name())));
             }
         }
+        let can_plan = tools
+            .iter()
+            .any(|t| t.name() == "todo_write" && t.caps().plan_only);
         let mut main = Agent::with_router(router, tools)
             .with_id(main_id)
             .with_discovery(self.config.runtime.discovery.unwrap_or_default())
@@ -479,36 +484,8 @@ impl AppBuilder {
         if !main_system.is_empty() {
             main = main.with_system(main_system);
         }
-        let mut modes = profile
-            .modes
-            .iter()
-            .map(|mode| {
-                Ok(ModeSpec {
-                    mode: mode.name.clone().try_into().map_err(AppError::Runtime)?,
-                    instructions: mode.instructions.clone(),
-                    offer_plan_tools: profile
-                        .checklist
-                        .as_ref()
-                        .is_some_and(|p| p.mode == mode.name)
-                        || mode.tools.as_ref().is_some_and(|names| {
-                            names
-                                .iter()
-                                .any(|n| DEFINITIONS.get(n).is_some_and(|d| d.plan_only))
-                        }),
-                    tools: mode.tools.clone(),
-                })
-            })
-            .collect::<Result<Vec<_>, AppError>>()?;
-        if modes.is_empty() {
-            // Only profiles with no mode declarations reach this fallback.
-            modes.push(ModeSpec {
-                mode: oven_proto::AgentMode::Agent,
-                instructions: String::new(),
-                offer_plan_tools: false,
-                tools: None,
-            });
-        }
-        main.set_selection(main.selection().with_modes(modes));
+        let modes = Self::mode_specs(profile, ptc)?;
+        main.set_selection(main.selection().with_modes(modes).with_planning(can_plan));
         if let Some(checklist) = &profile.checklist {
             main = main.with_checklist(checklist.clone());
         }
@@ -530,6 +507,61 @@ impl AppBuilder {
             memory: self.memory.clone(),
             session: sessions,
         })
+    }
+
+    fn mount_ptc(&self, profile: &Profile, tools: &mut Vec<Arc<dyn Tool>>) -> bool {
+        let disabled = |name: &str| self.config.runtime.disable_tools.iter().any(|n| n == name);
+        if disabled(PTC_TOOL) || !profile.modes.iter().any(|m| m.name == "ptc") {
+            return false;
+        }
+        let Some(program) = Program::new(&self.root, tools, !disabled(APPLY_EDITS)) else {
+            return false;
+        };
+        tools.push(Arc::new(program));
+        true
+    }
+
+    fn mode_specs(profile: &Profile, ptc: bool) -> Result<Vec<ModeSpec>, AppError> {
+        let mut modes = profile
+            .modes
+            .iter()
+            .filter(|mode| mode.name != "ptc" || ptc)
+            .map(|mode| {
+                Ok(ModeSpec {
+                    mode: mode.name.clone().try_into().map_err(AppError::Runtime)?,
+                    instructions: if mode.name == "ptc" {
+                        include_str!("../../../../runtime/prompts/ptc.md").into()
+                    } else {
+                        mode.instructions.clone()
+                    },
+                    offer_plan_tools: profile
+                        .checklist
+                        .as_ref()
+                        .is_some_and(|p| p.mode == mode.name)
+                        || mode.tools.as_ref().is_some_and(|names| {
+                            names
+                                .iter()
+                                .any(|n| DEFINITIONS.get(n).is_some_and(|d| d.plan_only))
+                        }),
+                    tools: mode.tools.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, AppError>>()?;
+        if modes.is_empty() && !profile.modes.is_empty() {
+            return Err(AppError::Runtime(
+                "no enabled modes: PTC requires sandbox support and workspace reads".into(),
+            ));
+        }
+        if modes.is_empty() {
+            // Only profiles with no mode declarations reach this fallback.
+            modes.push(ModeSpec {
+                mode: oven_proto::AgentMode::Agent,
+                instructions: String::new(),
+                offer_plan_tools: false,
+                tools: None,
+            });
+        }
+        Ok(modes)
     }
 
     fn build_roles(

@@ -111,7 +111,7 @@ impl JsTool {
     }
 
     async fn execute(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
-        let mut context = json!({"mode":cx.mode().label(),"roles":self.resources.roles});
+        let mut context = json!({"mode":cx.mode().label(),"planning":cx.planning(),"ask_restricted":cx.ask_restricted(),"roles":self.resources.roles});
         if let Some(timeout) = self.resources.timeout {
             context["timeout_ms"] = json!(timeout.as_millis());
         }

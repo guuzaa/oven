@@ -31,7 +31,7 @@ use crate::{
 };
 use commands::{app_menu, keyboard, menu};
 use gpui::{prelude::*, *};
-use preferences::{Dropdown, MODES, Section};
+use preferences::{Dropdown, Section};
 use session::{
     Session,
     activity::{self, Activity, Item},

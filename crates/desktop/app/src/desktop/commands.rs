@@ -178,6 +178,7 @@ impl Bar {
         let modes = self.modes.iter().map(|&mode| {
             let label = match mode {
                 AgentMode::Agent => "Agent",
+                AgentMode::Ptc => "PTC",
                 AgentMode::Plan => "Plan",
                 AgentMode::Ask => "Ask",
                 AgentMode::Custom(_) => mode.label(),

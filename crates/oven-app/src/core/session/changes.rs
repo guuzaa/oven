@@ -1,6 +1,6 @@
 //! Immutable per-turn files. Only a small reference travels with conversation history.
 mod undo;
-pub use undo::{Edits, edit_batch, reverse_edits, undo_fingerprint};
+pub use undo::{Edits, applied_edits, edit_batch, reverse_edits, undo_fingerprint};
 
 use super::{
     Session,

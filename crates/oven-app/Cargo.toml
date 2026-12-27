@@ -78,3 +78,7 @@ harness = false
 [[bench]]
 name = "profile_session"
 harness = false
+
+[[test]]
+name = "ptc"
+harness = false

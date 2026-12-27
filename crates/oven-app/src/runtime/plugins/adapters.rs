@@ -23,7 +23,7 @@ fn wants_reads(h: &Active) -> bool {
 }
 
 fn snapshot(ctx: &TurnContext) -> Value {
-    json!({"turn":{"id":ctx.turn_id.0},"mode":ctx.mode().label()})
+    json!({"turn":{"id":ctx.turn_id.0},"mode":ctx.mode().label(),"planning":ctx.planning(),"ask_restricted":ctx.ask_restricted()})
 }
 
 // The host checks the common shape. Plugins own domain-specific constraints.

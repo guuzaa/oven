@@ -91,7 +91,9 @@ impl Turn {
                 if !result.output().is_empty() {
                     row.body = result.output().into();
                 }
-                if row.detail.is_none() && detail.as_deref() != Some(row.body.as_str()) {
+                if (row.detail.is_none() || (name == oven_app::PTC_TOOL && detail.is_some()))
+                    && detail.as_deref() != Some(row.body.as_str())
+                {
                     row.detail = detail.clone();
                 }
             }

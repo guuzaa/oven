@@ -110,6 +110,10 @@ pub struct AppLevels {
     /// rather than a copy of every subagent.
     pub subagents: Arc<Vec<NodeInfo>>,
     pub mode: AgentMode,
+    #[serde(default)]
+    pub planning: bool,
+    #[serde(default)]
+    pub ask_restricted: bool,
     pub model: String,
     pub reasoning_effort: Option<ReasoningEffort>,
     /// The active provider, without its credentials.
@@ -208,6 +212,21 @@ impl ProviderView {
 }
 
 impl AppState {
+    /// Older servers may still include policy names in their mode list.
+    pub fn primary_modes(&self) -> Arc<Vec<AgentMode>> {
+        if self.modes.iter().all(|m| m.is_primary()) {
+            self.modes.clone()
+        } else {
+            Arc::new(
+                self.modes
+                    .iter()
+                    .copied()
+                    .filter(|m| m.is_primary())
+                    .collect(),
+            )
+        }
+    }
+
     pub fn has_bundled_command(&self, name: &str) -> bool {
         self.bundled_commands.iter().any(|(cmd, _)| cmd == name)
     }
@@ -351,7 +370,12 @@ mod tests {
     #[test]
     fn the_state_survives_the_wire() {
         let state = AppState {
-            modes: Default::default(),
+            modes: Arc::new(vec![
+                AgentMode::Agent,
+                AgentMode::Plan,
+                AgentMode::Ask,
+                AgentMode::Ptc,
+            ]),
             plugins: Default::default(),
             bundled_commands: Default::default(),
             plugin_review: None,
@@ -365,6 +389,8 @@ mod tests {
                 agent_id: AgentId(1),
                 subagents: Arc::new(Vec::new()),
                 mode: AgentMode::Agent,
+                planning: false,
+                ask_restricted: false,
                 model: "deepseek-chat".into(),
                 reasoning_effort: None,
                 provider: ProviderView::default(),
@@ -400,6 +426,10 @@ mod tests {
         assert_eq!(decoded.history.len(), 1);
         assert_eq!(decoded.history[0].timestamp, 1);
         assert_eq!(decoded.revision, 7);
+        assert_eq!(
+            decoded.primary_modes().as_slice(),
+            &[AgentMode::Agent, AgentMode::Ptc]
+        );
         assert!(Arc::ptr_eq(&state.history, &state.clone().history));
     }
 }

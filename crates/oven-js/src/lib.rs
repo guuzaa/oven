@@ -15,6 +15,7 @@ mod commands;
 mod package;
 mod plugin;
 pub mod profile;
+pub mod ptc;
 pub mod tools;
 
 pub use commands::command_source;

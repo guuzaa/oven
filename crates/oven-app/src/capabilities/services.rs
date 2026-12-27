@@ -12,7 +12,7 @@ use oven_agent::{
 use oven_host::{Operation, Services, Workspace};
 use oven_llm::{ModelId, ReasoningEffort};
 use oven_mem::MemoryStore;
-use oven_proto::{AgentError, AgentMode, TodoList, ToolAccess, ToolView};
+use oven_proto::{AgentError, TodoList, ToolAccess, ToolView};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -181,7 +181,7 @@ async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, S
         .as_array()
         .and_then(|roles| roles.iter().find(|role| role["name"] == args["role"]))
         .ok_or("unknown role")?;
-    if cx.mode() == AgentMode::Plan && role["read_only"] != true {
+    if cx.planning() && role["read_only"] != true {
         return Err("role not allowed in plan mode".into());
     }
     let (model, reasoning_effort) = cx.model();

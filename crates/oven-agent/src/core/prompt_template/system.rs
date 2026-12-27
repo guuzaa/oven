@@ -6,6 +6,23 @@ use super::instructions::InstructionDoc;
 const BASE_PROMPT: &str = include_str!("../../../../../runtime/prompts/system_prompt.md");
 pub const MEMORY_PROMPT: &str = include_str!("../../../../../runtime/prompts/memory.md");
 
+/// Swap only the bundled prefix. Project instructions, skills and custom
+/// prompts are user content and must survive a mode switch byte-for-byte.
+pub(crate) fn ptc_system(system: &str) -> String {
+    let base = system
+        .strip_prefix(super::TOP_LEVEL_PROMPT.trim())
+        .and_then(|s| s.strip_prefix("\n\n"))
+        .unwrap_or(system);
+    let Some(suffix) = base.strip_prefix(BASE_PROMPT.trim()) else {
+        return system.to_owned();
+    };
+    let Some((_, safety)) = BASE_PROMPT.trim().split_once("# Safety") else {
+        return system.to_owned();
+    };
+    let intro = include_str!("../../../../../runtime/prompts/ptc_base.md").trim();
+    format!("{intro}\n\n# Safety{safety}{suffix}")
+}
+
 /// Section identifiers stay in the host. Preserve the original prompt bytes.
 pub(crate) fn append_section(out: &mut String, id: &str, body: std::fmt::Arguments<'_>) {
     tracing::trace!(section = id, "system prompt section");
@@ -110,6 +127,23 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::core::prompt_template::instructions::{InstructionScope, load_instructions};
+
+    #[test]
+    fn ptc_replaces_only_bundled_tool_guidance() {
+        let suffix = "\n\n## Project Instructions\nKeep file_edit examples unchanged.\n\n## Available Skills\n- test";
+        let system = format!(
+            "{}\n\n{}{suffix}",
+            super::super::TOP_LEVEL_PROMPT.trim(),
+            BASE_PROMPT.trim()
+        );
+        let ptc = ptc_system(&system);
+        assert!(ptc.ends_with(suffix));
+        assert!(ptc.contains(BASE_PROMPT.trim().split_once("# Safety").unwrap().1));
+        assert!(!ptc.contains("Prefer `file_edit`"));
+        assert!(!ptc.contains("delegate broad"));
+        let custom = format!("User policy\n{system}");
+        assert_eq!(ptc_system(&custom), custom);
+    }
 
     #[test]
     fn system_prompt_includes_bundled_markdown() {

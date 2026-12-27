@@ -201,10 +201,10 @@ fn tail_visible(list: &gpui::ListState) -> Option<bool> {
 const PARAGRAPH: &str = "\n\n继续输出 **测试** `let n = 1;`";
 
 fn next_mode(current: AgentMode) -> AgentMode {
-    if current == AgentMode::Plan {
+    if !oven_app::PTC_SUPPORTED || current == AgentMode::Ptc {
         AgentMode::Agent
     } else {
-        AgentMode::Plan
+        AgentMode::Ptc
     }
 }
 

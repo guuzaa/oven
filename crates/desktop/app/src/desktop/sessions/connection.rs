@@ -2,6 +2,7 @@ use crate::desktop::{Desktop, Key, LocalSessionId, NOTICE_DURATION, Panel, Sessi
 use crate::i18n::error::describe;
 use crate::model::Frame;
 use gpui::{Context, Pixels, Point};
+use oven_app::AgentMode;
 use oven_client::TurnEnd;
 use oven_store::chat::Anchor;
 use std::{path::PathBuf, sync::Arc, time::SystemTime};
@@ -265,7 +266,8 @@ impl Desktop {
         session.rename = Some(conn.rename);
         if id.is_none()
             && let Some(mode) = cx.global::<runtime::preferences::General>().mode
-            && session.frame.modes.contains(&mode)
+            && (session.frame.modes.contains(&mode)
+                || matches!(mode, AgentMode::Ask | AgentMode::Plan))
         {
             session.select_mode(mode);
         }

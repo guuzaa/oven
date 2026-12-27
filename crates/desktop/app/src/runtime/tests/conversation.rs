@@ -139,7 +139,7 @@ async fn first_turn() -> (PathBuf, String) {
                 .unwrap();
             other
                 .frames
-                .wait_for(|f| f.levels.mode == AgentMode::Ask)
+                .wait_for(|f| f.levels.ask_restricted)
                 .await
                 .unwrap();
             assert!(other.frames.borrow().pending.is_none());
@@ -205,10 +205,7 @@ async fn first_turn() -> (PathBuf, String) {
             mode: AgentMode::Plan,
         })
         .unwrap();
-    conn.frames
-        .wait_for(|f| f.levels.mode == AgentMode::Plan)
-        .await
-        .unwrap();
+    conn.frames.wait_for(|f| f.levels.planning).await.unwrap();
     assert!(Arc::ptr_eq(&before, &conn.frames.borrow().history));
     let id = conn.frames.borrow().levels.session.id.clone().unwrap();
     let probe = std::process::Command::new(std::env::current_exe().unwrap())

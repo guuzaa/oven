@@ -463,6 +463,7 @@ async fn handle_exposes_slash_commands() {
             "model",
             "setup",
             "plan",
+            "ask",
             "agents",
             "memory",
             "trace",
@@ -493,10 +494,10 @@ async fn plan_slash_on_idle_switches() {
     assert!(status.contains("0 todos"));
 
     let _ = handle.prompt("/plan on").await.unwrap();
-    assert_eq!(handle.state().levels.mode, AgentMode::Plan);
+    assert!(handle.state().levels.planning);
 
     let status = handle.prompt("/plan").await.unwrap();
-    assert!(status.contains("current mode: plan"));
+    assert!(status.contains("current mode: agent · planning on"));
 
     handle.shutdown().await;
 }
@@ -1109,12 +1110,12 @@ async fn controls_are_served_during_setup_discovery() {
     })
     .await
     .expect("controls waited for discovery");
-    assert_eq!(handle.state().levels.mode, AgentMode::Plan);
+    assert!(handle.state().levels.planning);
     drop(socket);
     drop(listener);
     wait_settled(&mut events).await;
     assert_eq!(handle.model(), "fixture/local");
-    assert_eq!(handle.state().levels.mode, AgentMode::Plan);
+    assert!(handle.state().levels.planning);
     handle.shutdown().await;
 }
 
@@ -3670,7 +3671,7 @@ fn live_model_and_turn_progress_while_disk_writes_are_blocked() {
             release.send(()).unwrap();
             blocker.await.unwrap();
             handle.wait_until_idle().await;
-            assert_eq!(handle.state().levels.mode, AgentMode::Plan);
+            assert!(handle.state().levels.planning);
             assert_eq!(handle.state().levels.context_window, Some(SMALL_WINDOW));
             handle.shutdown().await;
             let saved = std::fs::read_to_string(path).unwrap();
@@ -3823,7 +3824,7 @@ async fn set_mode_applies_during_in_flight_turn() {
         state.levels.phase.is_active(),
         "set_mode did not wait for the turn"
     );
-    assert_eq!(state.levels.mode, AgentMode::Plan);
+    assert!(state.levels.planning);
     handle.set_mode(AgentMode::Ask).await.unwrap();
     drop(release_tx);
     wait_state(&handle, |state| state.levels.phase.is_idle()).await;
@@ -3840,7 +3841,7 @@ async fn set_mode_applies_during_in_flight_turn() {
     }
     assert!(rejection.unwrap().contains("unavailable in Ask mode"));
     assert!(!tmp.path().join("forbidden.txt").exists());
-    assert_eq!(handle.state().levels.mode, AgentMode::Ask);
+    assert!(handle.state().levels.ask_restricted);
     handle.shutdown().await;
 }
 
@@ -4713,7 +4714,7 @@ async fn ask_mode_bang_shell_runs_without_approval() {
     let out = handle.prompt("!echo hi").await.unwrap();
     assert!(out.contains("hi"), "{out}");
     assert!(handle.state().levels.phase.is_idle());
-    assert_eq!(handle.state().levels.mode, AgentMode::Ask);
+    assert!(handle.state().levels.ask_restricted);
     let parsed = LocalShell::try_parse(&user_texts(&history(&handle))[0]).expect("envelope");
     assert_eq!(parsed.command, "echo hi");
     assert_eq!(parsed.exit_code, Some(0));
@@ -5702,6 +5703,8 @@ async fn subagent_user_question_queues_behind_foreground_work_and_obeys_mode() {
     app.set_mode(AgentMode::Plan).await.unwrap();
     assert!(app.apply(command.clone()).await.is_err());
     app.set_mode(AgentMode::Agent).await.unwrap();
+    assert!(app.apply(command.clone()).await.is_err());
+    app.submit(app.classify("/plan off")).await.unwrap();
     app.apply(command).await.unwrap();
     assert_eq!(app.subagents()[0].dialog.queued, 1);
     gate.notify_one();

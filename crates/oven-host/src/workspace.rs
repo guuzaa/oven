@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::sync::{Arc, atomic::AtomicU64};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -51,6 +52,7 @@ pub trait Services: Sync {
 #[derive(Debug, Clone)]
 pub struct Workspace {
     pub(crate) root: PathBuf,
+    pub(crate) scan_budget: Option<Arc<AtomicU64>>,
 }
 
 pub(crate) fn field<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -64,7 +66,14 @@ fn version(bytes: &[u8]) -> String {
 }
 impl Workspace {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            scan_budget: None,
+        }
+    }
+    pub fn with_scan_budget(mut self, bytes: u64) -> Self {
+        self.scan_budget = Some(Arc::new(AtomicU64::new(bytes)));
+        self
     }
 
     // Reject dangling links and existing ancestors that lead outside the root,
@@ -163,6 +172,38 @@ impl Workspace {
         }
     }
 
+    fn list_entries(
+        &self,
+        mut entries: fs::ReadDir,
+        limit: usize,
+        cancel: &CancellationToken,
+    ) -> Result<Value, String> {
+        let mut items = Vec::new();
+        for item in entries.by_ref().take(limit) {
+            if cancel.is_cancelled() {
+                return Err("cancelled".into());
+            }
+            let entry = item.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let path = entry.path();
+            let relative = path.strip_prefix(&self.root).map_err(|e| e.to_string())?;
+            items.push(json!({
+                "name": entry.file_name().to_string_lossy(),
+                "path": crate::display_path(relative),
+                "is_file": kind.is_file(),
+                "is_dir": kind.is_dir(),
+                "is_symlink": kind.is_symlink(),
+            }));
+        }
+        items.sort_unstable_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        let truncated = entries
+            .next()
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .is_some();
+        Ok(json!({"entries":items, "truncated":truncated}))
+    }
+
     fn file(
         &self,
         op: Operation,
@@ -182,8 +223,12 @@ impl Workspace {
             }
             Operation::List => {
                 let mut entries = fs::read_dir(path).map_err(|e| e.to_string())?;
+                let limit = limit().unwrap_or(100);
+                if args["with_types"] == true {
+                    return self.list_entries(entries, limit, cancel);
+                }
                 let mut names = Vec::new();
-                while names.len() < limit().unwrap_or(100) {
+                while names.len() < limit {
                     let Some(entry) = entries.next().transpose().map_err(|e| e.to_string())? else {
                         break;
                     };
@@ -198,7 +243,17 @@ impl Workspace {
                     .get("expected_version")
                     .map(|v| v.as_str().ok_or("invalid expected_version"))
                     .transpose()?;
-                write_checked(&path, content, expected, cancel)?;
+                let identity = args["expected_identity"]
+                    .as_str()
+                    .zip(args["max_bytes"].as_u64());
+                write_checked(
+                    &path,
+                    content,
+                    expected,
+                    identity,
+                    args["create_new"] == true,
+                    cancel,
+                )?;
                 Ok(json!({"path":crate::display_path(&path),"bytes":content.len()}))
             }
             Operation::Read | Operation::Snapshot => {
@@ -207,6 +262,9 @@ impl Workspace {
                 }
                 let error = |e| format!("read {}: {e}", crate::display_path(&path));
                 if op == Operation::Snapshot {
+                    if let Some(max) = args["max_bytes"].as_u64() {
+                        return edit_snapshot(&path, max);
+                    }
                     let text = fs::read_to_string(&path).map_err(error)?;
                     return Ok(
                         json!({"path":crate::display_path(&path),"version":version(text.as_bytes()),"content":text}),
@@ -220,12 +278,43 @@ impl Workspace {
     }
 }
 
+fn edit_snapshot(path: &Path, max: u64) -> Result<Value, String> {
+    let rel = crate::display_path(path);
+    let error = |e| format!("read {rel}: {e}");
+    use std::io::Read;
+    let meta = fs::symlink_metadata(path).map_err(error)?;
+    if !meta.is_file() || meta.permissions().readonly() || meta.len() > max {
+        return Err(format!(
+            "expected a writable regular file up to {max} bytes: {rel}"
+        ));
+    }
+    let mut text = String::new();
+    fs::File::open(path)
+        .map_err(error)?
+        .take(max.saturating_add(1))
+        .read_to_string(&mut text)
+        .map_err(error)?;
+    if text.len() as u64 > max || text.contains('\0') {
+        return Err(format!("oversized or binary file: {rel}"));
+    }
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        format!("{}:{}", meta.dev(), meta.ino())
+    };
+    #[cfg(not(unix))]
+    let identity = crate::display_path(path.canonicalize().map_err(error)?);
+    Ok(json!({"version":version(text.as_bytes()),"identity":identity,"content":text}))
+}
+
 // Serialize the version check and publication across Oven sessions in this process.
 // A same-directory temporary file preserves the old contents on failed publication.
 fn write_checked(
     path: &Path,
     content: &str,
     expected: Option<&str>,
+    identity: Option<(&str, u64)>,
+    create_new: bool,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
     static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -236,7 +325,13 @@ fn write_checked(
     if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
-    let path = if path.is_symlink() {
+    if create_new && path.symlink_metadata().is_ok() {
+        return Err(format!(
+            "file already exists: {}",
+            crate::display_path(path)
+        ));
+    }
+    let path = if !create_new && identity.is_none() && path.is_symlink() {
         fs::canonicalize(path).map_err(error)?
     } else {
         path.to_owned()
@@ -264,9 +359,15 @@ fn write_checked(
     if let Some(permissions) = permissions {
         tmp.as_file().set_permissions(permissions).map_err(error)?;
     }
-    if let Some(expected) = expected
-        && version(&fs::read(&path).map_err(error)?) != expected
-    {
+    let stale = match (expected, identity) {
+        (Some(expected), Some((id, max))) => {
+            let snapshot = edit_snapshot(&path, max)?;
+            snapshot["identity"] != id || snapshot["version"] != expected
+        }
+        (Some(expected), None) => version(&fs::read(&path).map_err(error)?) != expected,
+        _ => false,
+    };
+    if stale {
         return Err(format!(
             "file changed since read: {}",
             crate::display_path(&path)
@@ -275,7 +376,11 @@ fn write_checked(
     if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
-    tmp.persist(&path).map_err(|e| error(e.error))?;
+    if create_new {
+        tmp.persist_noclobber(&path).map_err(|e| error(e.error))?;
+    } else {
+        tmp.persist(&path).map_err(|e| error(e.error))?;
+    }
     Ok(())
 }
 
@@ -318,9 +423,9 @@ fn atomic_write_respects_umask_and_preserves_existing_mode() {
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     fs::write(&ordinary, "reference").unwrap();
     let cancel = CancellationToken::new();
-    write_checked(&target, "first", None, &cancel).unwrap();
+    write_checked(&target, "first", None, None, false, &cancel).unwrap();
     assert_eq!(mode(&target), mode(&ordinary));
     fs::set_permissions(&target, fs::Permissions::from_mode(0o750)).unwrap();
-    write_checked(&target, "replacement", None, &cancel).unwrap();
+    write_checked(&target, "replacement", None, None, false, &cancel).unwrap();
     assert_eq!(mode(&target), 0o750);
 }

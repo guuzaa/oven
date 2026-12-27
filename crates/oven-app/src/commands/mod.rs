@@ -12,7 +12,7 @@ mod plan;
 mod setup;
 
 use oven_agent::Agent;
-use oven_proto::{AgentId, AgentMode};
+use oven_proto::AgentId;
 
 use crate::capabilities::subagent::Subagents;
 use crate::core::config::ProviderConfig;
@@ -79,9 +79,8 @@ pub enum CommandOutcome {
     ProviderChanged {
         provider: Box<ProviderConfig>,
     },
-    ModeChanged {
-        mode: AgentMode,
-    },
+    Planning(bool),
+    AskRestricted(bool),
     FocusSubagent {
         id: AgentId,
     },
@@ -128,6 +127,7 @@ impl SlashRegistry {
         r.register(Box::new(Model));
         r.register(Box::new(Setup));
         r.register(Box::new(Plan));
+        r.register(Box::new(plan::Ask));
         r.register(Box::new(Agents));
         r.register(Box::new(Memory));
         r.register(Box::new(Trace));
@@ -266,7 +266,8 @@ mod tests {
     fn commands_returns_names_and_descriptions() {
         let reg = SlashRegistry::with_builtin();
         let cmds = reg.commands();
-        assert_eq!(cmds.len(), 9);
+        assert_eq!(cmds.len(), 10);
+        assert!(cmds.iter().any(|(n, d)| n == "ask" && !d.is_empty()));
         assert!(cmds.iter().any(|(n, d)| n == "trace" && !d.is_empty()));
         assert!(cmds.iter().any(|(n, d)| n == "clear" && !d.is_empty()));
         assert!(cmds.iter().any(|(n, d)| n == "compact" && !d.is_empty()));

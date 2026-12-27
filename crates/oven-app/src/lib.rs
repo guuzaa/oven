@@ -49,18 +49,19 @@ pub use core::provider::{provider_catalog, provider_models, verify};
 pub use core::session;
 pub use core::{complete, config};
 pub use oven_agent::{CancellationToken, NOTICE_MARK, RoleSpec};
-pub use oven_js::init_plugin_processes;
+pub use oven_js::{init_plugin_processes, ptc::SUPPORTED as PTC_SUPPORTED};
 pub use oven_plugin as plugin;
 pub use oven_proto::{
-    AgentError, AgentEvent, AgentEventEnvelope, AgentId, AgentMode, AnswerResponse, AppEvent,
-    AppEventKind, AppId, AppLevels, AppPhase, AppState, ApprovalDecision, COMPACTION_CANCELLED,
-    CallOutcome, ChangeIndex, ChangeKind, ChangedFile, Command, CommandResult, CompactionEvent,
-    ContextArchive, Delivery, HistoryChangeReason, HistoryEntry, Incomplete, Input, InputId,
-    LoopLimitDecision, ModelChoice, ModelSettings, NodeInfo, NodeStatus, PluginInfo, PluginReview,
-    ProviderSettings, ProviderView, Question, QuestionOption, QueuedInput, QueuedInputView,
-    SessionState, ShellEvent, StepStop, StreamEvent, SubagentEvent, TodoItem, TodoList, TodoStatus,
-    ToolCallId, ToolEvent, ToolOutputStream, ToolResult, ToolView, TurnChanges, TurnEvent, TurnId,
-    UserRequestId, UserResponse, workflow_label,
+    APPLY_EDITS, AgentError, AgentEvent, AgentEventEnvelope, AgentId, AgentMode, AnswerResponse,
+    AppEvent, AppEventKind, AppId, AppLevels, AppPhase, AppState, ApprovalDecision,
+    COMPACTION_CANCELLED, CallOutcome, ChangeIndex, ChangeKind, ChangedFile, Command,
+    CommandResult, CompactionEvent, ContextArchive, Delivery, HistoryChangeReason, HistoryEntry,
+    Incomplete, Input, InputId, LoopLimitDecision, ModelChoice, ModelSettings, NodeInfo,
+    NodeStatus, PTC_TOOL, PluginInfo, PluginReview, ProviderSettings, ProviderView, Question,
+    QuestionOption, QueuedInput, QueuedInputView, SessionState, ShellEvent, StepStop, StreamEvent,
+    SubagentEvent, TodoItem, TodoList, TodoStatus, ToolCallId, ToolEvent, ToolOutputStream,
+    ToolResult, ToolView, TurnChanges, TurnEvent, TurnId, UserRequestId, UserResponse,
+    workflow_label,
 };
 pub use platform::shell::{LocalShell, ShellInput, display_shell_line};
 pub use platform::{dirs, log, trace};

@@ -107,7 +107,7 @@
       const names = (roles) => roles.map((r) => r.name).join(", ");
       check(selected, "task: unknown role '" + role + "'; available: " + names(ctx.roles));
       check(
-        ctx.mode !== "plan" || selected.read_only,
+        !ctx.planning || selected.read_only,
         "task: role '" +
           role +
           "' writes; plan mode allows only " +

@@ -36,6 +36,7 @@ pub struct StatusBar {
     usage: Usage,
     context_tokens: u32,
     context_window: Option<u32>,
+    policy: &'static str,
     compacting: bool,
     cancelling: bool,
     activity: Marquee,
@@ -55,6 +56,7 @@ impl StatusBar {
             usage,
             context_tokens: 0,
             context_window: None,
+            policy: "",
             compacting: false,
             cancelling: false,
             activity: Marquee::default(),
@@ -79,6 +81,13 @@ impl StatusBar {
     pub fn sync(&mut self, levels: &AppLevels) {
         self.cancelling = matches!(levels.phase, oven_app::AppPhase::Cancelling { .. });
         self.model.clone_from(&levels.model);
+        self.policy = if levels.ask_restricted {
+            " · Ask"
+        } else if levels.planning {
+            " · Plan"
+        } else {
+            ""
+        };
         self.effort = levels.reasoning_effort;
         self.effort_support = levels.effort_support();
         self.context_window = levels.context_window;
@@ -176,7 +185,18 @@ impl StatusBar {
         let gray = theme::dim();
         let mut segments = vec![
             (self.model_label(), theme::model()),
-            (mode.label().to_string(), mode_style(mode, gray)),
+            (
+                format!(
+                    "{}{}",
+                    if mode == AgentMode::Ptc {
+                        "PTC"
+                    } else {
+                        mode.label()
+                    },
+                    self.policy
+                ),
+                mode_style(mode, gray),
+            ),
             (self.root.clone(), theme::path()),
         ];
         segments.extend(self.context_segment(gray));
@@ -280,7 +300,7 @@ fn segments_width(segments: &[Segment]) -> usize {
 fn mode_style(mode: AgentMode, gray: Style) -> Style {
     match mode {
         AgentMode::Agent | AgentMode::Custom(_) => gray,
-        AgentMode::Plan => theme::mode(),
+        AgentMode::Ptc | AgentMode::Plan => theme::mode(),
         AgentMode::Ask => theme::ask_mode(),
     }
 }

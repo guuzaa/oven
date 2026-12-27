@@ -11,4 +11,4 @@ pub use top_level::TOP_LEVEL_PROMPT;
 
 pub(crate) use mode::compose_system;
 
-pub(crate) use system::{append_section, env_block};
+pub(crate) use system::{append_section, env_block, ptc_system};

@@ -8,7 +8,7 @@ use oven_proto::{AgentEvent, StreamEvent};
 /// Cap on a tool's output as it enters the conversation, keeping a single
 /// huge `file_read`/`bash` result from being carried (and re-encoded on
 /// every request) forever.
-pub(super) const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
+pub(super) const MAX_TOOL_OUTPUT_BYTES: usize = crate::ToolOutcome::MAX_OUTPUT_BYTES;
 
 #[derive(Default)]
 pub(super) struct ThinkingSpan {

@@ -450,7 +450,7 @@ font_size = 15       # 12–22 px
 expand_steps = false
 all_replies = false
 restore_window = true
-# mode = "ask"       # ask, plan, agent. Omit for the default mode.
+# mode = "ptc"       # agent or ptc where available. Omit for the default mode.
 sidebar_open = true
 # sidebar_width = 320.0 # Omit for automatic sizing.
 workspace_open = false
@@ -479,10 +479,14 @@ follow the selected language, including messages already on screen. When technic
 details are available, use **View error details** or **Copy full error** to inspect
 the original diagnostic.
 
-Pick **Agent**, **Plan** or **Ask** in a new session or open the mode
-menu beside the model. Use ↑/↓ and Enter to choose, or Esc to dismiss.
-Agent and Plan can edit files and run commands. Ask can read the workspace
-and requests confirmation for command execution.
+Open the mode menu beside the model to pick **Agent** or [**PTC**](ptc-mode.md)
+where available. Use ↑/↓ and Enter to choose, or Esc to dismiss.
+Plan and Ask are secondary settings and stay out of the mode menus,
+including the default mode picker in Settings.
+Use `/plan on` to track a checklist and `/ask on` to hide write and external
+tools and require command approval. Switching modes keeps both settings.
+Use `/plan off` and `/ask off` to clear them separately. Existing `plan` and
+`ask` preferences enable their respective settings with the default profile.
 
 ### Keyboard shortcuts
 

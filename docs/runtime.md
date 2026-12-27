@@ -1,8 +1,21 @@
 # Configure the Oven runtime
 
-[The default profile](../runtime/js/profile.js) ships inside the CLI and desktop executables. It selects tools, commands, mode order, agent roles, checklist rules and prompt sections. Each [built-in tool](../runtime/tools/) defines its schema, description, operation grants, preview and execution in one JavaScript file. A function can combine multiple host operations. Editing bundled files requires rebuilding. For local changes, edit `~/.oven/config.toml` and start a new session. Plugin reload only refreshes [plugins](plugins.md).
+[The default profile](../runtime/js/profile.js) ships inside the CLI and desktop executables. It selects tools, commands, mode order, agent roles, checklist rules and prompt sections. Each [bundled JavaScript tool](../runtime/tools/) defines its schema, description, operation grants, preview and execution in one JavaScript file. A function can combine multiple host operations. Editing bundled files requires rebuilding. For local changes, edit `~/.oven/config.toml` and start a new session. Plugin reload only refreshes [plugins](plugins.md).
 
 Only the user config accepts a `runtime.js` script. Oven rejects such scripts in a project's `.oven.toml`. If the user sets `runtime.defaults = false`, the project cannot re-enable defaults or replace the user's tool selection. To share JavaScript with a project, put a [plugin](plugins.md) in `.oven/plugins/` for each user to inspect and approve.
+
+The default modes are Agent and [PTC](ptc-mode.md) on supported platforms.
+Use `/mode ptc` for the single-tool workflow. The host reserves `ptc`, `run_code` and
+`apply_edits`. Only `run_code` is visible to the model in PTC.
+The default profile supports reads, literal replacements, new files and
+shell commands. Under `[tools]`, `disable = ["apply_edits"]` disables
+all literal replacement helpers in PTC. Disable `file_write` to remove
+`createFile` or `bash` to remove shell calls. Shell access can change
+files independently of the edit helpers.
+
+Use `/mode agent` for direct tools, checklist writes, delegation and plugins.
+`/plan on` and `/ask on` are independent settings outside the mode picker.
+Ask hides edit and creation helpers and requires approval for each command.
 
 ## Keep the defaults and remove individual entries
 
@@ -11,7 +24,7 @@ Only the user config accepts a `runtime.js` script. Oven rejects such scripts in
 disable = ["bash", "file_edit"]
 
 [modes]
-disable = ["plan"]
+disable = ["ptc"]
 ```
 
 A disabled operation is also unavailable through profile aliases. These filters apply to the profile. Manage external MCP servers and installed plugins separately. The older top-level `tools = ["file_read", "grep"]` format still selects the built-in tools. To combine that format with exclusions, use `disable_tools` under `[runtime]`.
@@ -64,7 +77,7 @@ oven.registerAgent({name:"auditor",description:"Inspect source files",read_only:
 
 - `oven.setTools` replaces the list of bundled tools. `oven.registerTool` adds a binding or overrides a description or formatter. With defaults enabled, use the same name and operation to customize an existing tool. Each registration replaces an earlier entry of the same name in its category.
 - Bindings use `oven.fs.read`, `oven.search.glob`, `oven.search.grep`, `oven.fs.write`, `oven.fs.edit` or `oven.process.run`. When used directly as the value of `execute`, each binding inherits its bundled schema, permissions, concurrency rules and approval preview. Only reads support user formatters. The formatter runs in a fresh restricted JavaScript state with the same script and receives the structured result. Keep declarations deterministic. Use a plugin for stateful callbacks.
-- A mode’s optional `tools` list restricts model requests and execution. An empty list allows no calls. Omitting it allows all mounted tools subject to host permissions. Custom modes have Agent permissions by default. The built-in Ask restrictions still apply to `ask`. A mode that permits `task` can delegate to available agents according to the host's role rules. Use `read_only:true` on roles meant for inspection.
+- A mode’s optional `tools` list restricts model requests and execution. An empty list allows no calls. Omitting it allows all mounted tools subject to host permissions. Custom modes have Agent permissions by default. Ask restrictions apply to every mode while enabled. A mode that permits `task` can delegate to available agents according to the host's role rules. Use `read_only:true` on roles meant for inspection.
 - Prompt fields include `system`, `main` (driver only), `memory` and `context` (workspace, instructions, skills and role preamble). The profile can use `prompts.system`, `prompts.main`, `prompts.ask`, `prompts.plan` and `prompts.memory`.
 - To offer `todo_write`, include it in the tool set and configure e.g. `oven.checklist({mode:"work", after:3, show_changes:true, dismiss_finished:true, reminder:"Update the plan."})`. The counter advances once per tool round with a nonempty list. A successful checklist write resets it. Zero disables reminders.
 - The user script is limited to 256 KiB and runs with an 8 MiB JavaScript heap. The two-second execution budget pauses during host operations and approval waits. Resuming a callback preserves the remaining time. The app retains path checks, process execution, approval, cancellation, scheduling and session persistence.
@@ -110,7 +123,7 @@ Use JSON objects, arrays and null. Calls such as `await oven.fs.read("note", {li
 | User profile | All entries in the operation table above | Declare each operation in the tool. A disabled underlying tool also blocks custom executors that declare its operations. |
 | Bundled definitions | Profile operations plus `ui.ask`, `todo.replace`, `memory.put`, `memory.forget` and `agent.spawn` | Per-tool declarations and host checks |
 
-A user tool that declares any memory, skill, model or report operation runs only on the main agent. The builder resolves its services after creating the child roles. Call `AppBuilder::load_memory()` when embedding Oven to enable memory. Report readers require enabled subagents and a declared role. A missing service leaves the dependent tool unmounted. Memory scopes are `workspace` and `user`. List pages accept 1–30 entries and searches accept 1–20. Reading a note outside Ask mode updates its usage history. In external plugins, `oven.skills` contains packaged skill text only.
+A user tool that declares any memory, skill, model or report operation runs only on the main agent. The builder resolves its services after creating the child roles. Call `AppBuilder::load_memory()` when embedding Oven to enable memory. Report readers require enabled subagents and a declared role. A missing service leaves the dependent tool unmounted. Memory scopes are `workspace` and `user`. List pages accept 1–30 entries and searches accept 1–20. Reading a note with Ask restrictions off updates its usage history. In external plugins, `oven.skills` contains packaged skill text only.
 
 Try [review-context.js](../examples/review-context.js) as a user executor. It combines a workspace memory search, a note read and a source excerpt in one tool call. Use [the offline fixture](../examples/js-tests/review.json) to try the same logic without access to a real project or memory store.
 

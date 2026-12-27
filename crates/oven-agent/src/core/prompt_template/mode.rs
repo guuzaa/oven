@@ -5,7 +5,7 @@ pub const ASK_MODE_PROMPT: &str = include_str!("../../../../../runtime/prompts/a
 
 pub fn compose_system(base: Option<&str>, mode: AgentMode) -> Option<String> {
     let (id, overlay) = match mode {
-        AgentMode::Agent | AgentMode::Custom(_) => return base.map(str::to_owned),
+        AgentMode::Agent | AgentMode::Ptc | AgentMode::Custom(_) => return base.map(str::to_owned),
         AgentMode::Plan => ("mode.plan", PLAN_MODE_PROMPT),
         AgentMode::Ask => ("mode.ask", ASK_MODE_PROMPT),
     };

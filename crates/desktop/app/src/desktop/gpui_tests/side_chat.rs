@@ -423,7 +423,7 @@ fn popup_mode_targets_focused_chat(cx: &mut TestAppContext) {
         )
     });
     ui.cx
-        .dispatch_action(crate::desktop::commands::Mode(oven_app::AgentMode::Plan));
+        .dispatch_action(crate::desktop::commands::Mode(oven_app::AgentMode::Ptc));
     let parent_mode = matches!(rx.try_recv(), Ok(Command::SetMode { .. }));
     let child_mode = matches!(child_rx.try_recv(), Ok(Command::SetMode { .. }));
     assert_eq!((parent_mode, child_mode), (false, true));

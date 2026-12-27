@@ -2,9 +2,22 @@
 //! replaying a saved session: the app's own tools and the built-in ones.
 
 use oven_proto::ToolView;
+use oven_proto::{APPLY_EDITS, PTC_TOOL};
 use serde_json::Value;
 
 pub fn present_tool(name: &str, input: &Value) -> ToolView {
+    if name == APPLY_EDITS {
+        return ToolView::named(format!(
+            "Apply edits · {}",
+            input["proposal"].as_str().unwrap_or_default()
+        ));
+    }
+    if name == PTC_TOOL {
+        return ToolView {
+            detail: input["code"].as_str().map(str::to_owned),
+            ..ToolView::named("PTC · JavaScript")
+        };
+    }
     super::js::present(name, input, false)
 }
 

@@ -63,9 +63,12 @@ pub async fn run_shell_command(
     let captured = Captured::start(&mut child);
 
     let waited = {
+        // Mode switches and cancelled nested calls can drop the future
+        // before the cancellation branch is polled.
+        let mut guard = KillOnDrop(Some(&tree));
         let wait = tokio::time::timeout(timeout, child.wait());
         tokio::pin!(wait);
-        if let Some(cancel) = cancel {
+        let result = if let Some(cancel) = cancel {
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => None,
@@ -73,7 +76,9 @@ pub async fn run_shell_command(
             }
         } else {
             Some(wait.await)
-        }
+        };
+        guard.0 = None;
+        result
     };
 
     let Some(waited) = waited else {
@@ -95,6 +100,15 @@ pub async fn run_shell_command(
             drop(child);
             let output = captured.finish(None).await;
             Err(CommandError::TimedOut { timeout, output })
+        }
+    }
+}
+
+struct KillOnDrop<'a>(Option<&'a ProcessTree>);
+impl Drop for KillOnDrop<'_> {
+    fn drop(&mut self) {
+        if let Some(tree) = self.0 {
+            tree.kill();
         }
     }
 }
@@ -318,6 +332,28 @@ mod tests {
             written,
             "the descendant survived the timeout"
         );
+    }
+
+    #[tokio::test]
+    async fn dropped_command_stops_the_spawned_tree() {
+        let dir = tempdir::TempDir::new("oven-host-drop").unwrap();
+        let heartbeat = dir.path().join(HEARTBEAT_FILE);
+        let command = heartbeat_command();
+        {
+            let future = run_shell_command(&command, dir.path(), Duration::from_secs(30), None);
+            tokio::pin!(future);
+            tokio::select! {
+                outcome = &mut future => panic!("unexpected exit: {outcome:?}"),
+                () = async {
+                    while file_size(&heartbeat) == 0 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                } => {}
+            }
+        }
+        let written = file_size(&heartbeat);
+        tokio::time::sleep(SETTLE).await;
+        assert_eq!(file_size(&heartbeat), written);
     }
 
     fn file_size(path: &Path) -> u64 {

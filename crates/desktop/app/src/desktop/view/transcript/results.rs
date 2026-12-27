@@ -96,6 +96,44 @@ impl Session {
             .unwrap_or(count <= EXPAND_FILES)
     }
 
+    fn add_edit<'a>(
+        &self,
+        files: &mut IndexMap<&'a str, FileRow>,
+        source: usize,
+        measured: bool,
+        path: &'a str,
+        result: &Outcome,
+    ) {
+        let Outcome::Edit {
+            added,
+            removed,
+            undo,
+        } = result
+        else {
+            return;
+        };
+        let file = if measured {
+            // Only the original tool batches may be previewed for undo.
+            // They never contribute to a measured count.
+            oven_app::session::changes::tool_path(&self.root, path)
+                .and_then(|key| files.get_mut(key.as_str()))
+        } else {
+            let file = files.entry(path).or_insert_with(|| FileRow {
+                source,
+                undo: Some(vec![]),
+                ..Default::default()
+            });
+            file.added += added;
+            file.removed += removed;
+            Some(file)
+        };
+        let Some(file) = file else { return };
+        match (&mut file.undo, undo) {
+            (Some(batches), Some(edits)) => batches.push(edits.clone()),
+            _ => file.undo = None,
+        }
+    }
+
     pub(super) fn results(
         &self,
         (index, position): (usize, usize),
@@ -135,37 +173,20 @@ impl Session {
                 continue;
             };
             let source = start + offset;
+            let mut add = |path, edit| {
+                if turn.files_from.is_some() && block.message_index.is_some() {
+                    self.add_edit(&mut files, source, workspace.is_some(), path, edit);
+                }
+            };
             match result {
-                Outcome::Edit {
-                    added,
-                    removed,
-                    undo,
-                } => {
-                    let Some((path, true)) = &block.file else {
-                        continue;
-                    };
-                    if turn.files_from.is_none() || block.message_index.is_none() {
-                        continue;
+                Outcome::Batch(items) => {
+                    for (path, edit) in items {
+                        add(path, edit);
                     }
-                    let file = if workspace.is_some() {
-                        // Only the original tool batches may be previewed for undo.
-                        // They never contribute to a measured count.
-                        oven_app::session::changes::tool_path(&self.root, path)
-                            .and_then(|key| files.get_mut(key.as_str()))
-                    } else {
-                        let file = files.entry(path).or_insert_with(|| FileRow {
-                            source,
-                            undo: Some(vec![]),
-                            ..Default::default()
-                        });
-                        file.added += added;
-                        file.removed += removed;
-                        Some(file)
-                    };
-                    let Some(file) = file else { continue };
-                    match (&mut file.undo, undo) {
-                        (Some(batches), Some(edits)) => batches.push(edits.clone()),
-                        _ => file.undo = None,
+                }
+                Outcome::Edit { .. } => {
+                    if let Some((path, true)) = &block.file {
+                        add(path, result);
                     }
                 }
                 _ if source <= turn.user => {}
@@ -525,7 +546,7 @@ fn result_group(
                 );
             }
         }
-        Outcome::Edit { .. } => unreachable!(),
+        Outcome::Edit { .. } | Outcome::Batch(_) => unreachable!(),
     }
     card
 }

@@ -61,8 +61,15 @@ oven model add --activate
 oven
 ```
 
-Press **Enter** to send a prompt, **Shift+Tab** to cycle through Agent, Plan
-and Ask modes, or **Esc** twice to cancel a running turn. **Ctrl+C** quits.
+Press **Enter** to send a prompt, **Shift+Tab** to cycle through available
+modes, or **Esc** twice to cancel a running turn. **Ctrl+C** quits.
+
+Agent is the default. Use [PTC](docs/ptc-mode.md) with `/mode ptc` to
+combine workspace reads, edits, file creation and test commands in one
+JavaScript program. The model sees only `run_code`. Switch back with
+`/mode agent` for delegation, plugins or checklist tools. Use `/plan on` for planning
+and `/ask on` to restrict writes and require command approval. Each setting
+stays active across mode changes until you turn it off.
 
 ```bash
 oven tui                              # Start the TUI (same as oven)

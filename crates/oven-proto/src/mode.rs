@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ToolPermission;
 
+pub const PTC_TOOL: &str = "run_code";
+pub const APPLY_EDITS: &str = "apply_edits";
+
 /// What a tool may do while the turn runs in a given mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +26,7 @@ pub struct ModeName([u8; 32]);
 pub enum AgentMode {
     #[default]
     Agent,
+    Ptc,
     Plan,
     Ask,
     Custom(ModeName),
@@ -32,6 +36,7 @@ impl TryFrom<String> for AgentMode {
     type Error = String;
     fn try_from(label: String) -> Result<Self, String> {
         match label.as_str() {
+            "ptc" => Ok(Self::Ptc),
             "agent" => Ok(Self::Agent),
             "ask" => Ok(Self::Ask),
             "plan" => Ok(Self::Plan),
@@ -55,17 +60,20 @@ impl From<AgentMode> for String {
 }
 
 impl AgentMode {
+    pub fn is_primary(self) -> bool {
+        !matches!(self, Self::Ask | Self::Plan)
+    }
+
     pub fn toggle(self) -> Self {
         match self {
-            Self::Agent => Self::Plan,
-            Self::Plan => Self::Ask,
-            Self::Ask | Self::Custom(_) => Self::Agent,
+            Self::Agent => Self::Ptc,
+            _ => Self::Agent,
         }
     }
 
     pub fn tool_access(self, permission: ToolPermission) -> ToolAccess {
         match self {
-            Self::Agent | Self::Plan | Self::Custom(_) => ToolAccess::Allowed,
+            Self::Agent | Self::Ptc | Self::Plan | Self::Custom(_) => ToolAccess::Allowed,
             Self::Ask => match permission {
                 ToolPermission::Read => ToolAccess::Allowed,
                 ToolPermission::Execute => ToolAccess::RequiresApproval,
@@ -77,6 +85,7 @@ impl AgentMode {
     pub fn label(&self) -> &str {
         match self {
             Self::Agent => "agent",
+            Self::Ptc => "ptc",
             Self::Plan => "plan",
             Self::Ask => "ask",
             Self::Custom(ModeName(bytes)) => std::str::from_utf8(bytes)
@@ -97,8 +106,8 @@ mod tests {
 
     #[test]
     fn toggle_cycles_all_modes() {
-        assert_eq!(AgentMode::Agent.toggle(), AgentMode::Plan);
-        assert_eq!(AgentMode::Plan.toggle(), AgentMode::Ask);
+        assert_eq!(AgentMode::Agent.toggle(), AgentMode::Ptc);
+        assert_eq!(AgentMode::Ptc.toggle(), AgentMode::Agent);
         assert_eq!(AgentMode::Ask.toggle(), AgentMode::Agent);
     }
 

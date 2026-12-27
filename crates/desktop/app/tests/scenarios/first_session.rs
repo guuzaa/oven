@@ -11,6 +11,11 @@ fn headless_first_session(cx: &mut TestAppContext) {
 }
 
 fn first_session(run: &mut Scenario) -> anyhow::Result<()> {
+    let mode = if oven_app::PTC_SUPPORTED {
+        AgentMode::Ptc
+    } else {
+        AgentMode::Agent
+    };
     let project = fixture_home(".first-chat-test")?
         .join("首次 对话")
         .canonicalize()?;
@@ -21,14 +26,14 @@ fn first_session(run: &mut Scenario) -> anyhow::Result<()> {
             let session = desktop.sessions.get_mut(&active)?;
             assert_eq!(session.root.canonicalize().unwrap(), project);
             assert!(open_first_setup(session, cx)?);
-            session.select_mode(AgentMode::Ask);
+            session.select_mode(mode);
             Some(())
         },
     )?;
     run.step("When setup submits a rejected key", |desktop, w, cx| {
         let active = desktop.active?;
         let session = desktop.sessions.get_mut(&active)?;
-        if !session.idle() || session.frame.levels.mode != AgentMode::Ask {
+        if !session.idle() || session.frame.levels.mode != mode {
             return None;
         }
         assert!(submit_first_setup(desktop, active, w, cx));
