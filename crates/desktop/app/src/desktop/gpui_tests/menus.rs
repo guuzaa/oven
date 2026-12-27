@@ -82,8 +82,12 @@ fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut Test
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
             ui.advance_frame(0);
+            let controls = ui.cx.debug_bounds("model-controls").unwrap();
+            let model = ui.cx.debug_bounds("model").unwrap();
             let button = ui.cx.debug_bounds("effort").unwrap();
-            assert!(button.is_contained_within(&ui.cx.debug_bounds("composer").unwrap()));
+            assert!(controls.is_contained_within(&ui.cx.debug_bounds("composer").unwrap()));
+            assert_eq!(model.union(&button), controls);
+            assert_eq!(button.left() - model.right(), px(1.));
             ui.cx.simulate_click(button.center(), Default::default());
             ui.advance_frame(160);
             let menu = ui.cx.debug_bounds("effort-menu").unwrap();
@@ -129,6 +133,10 @@ fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut Test
     });
     ui.advance_frame(0);
     assert!(ui.cx.debug_bounds("effort").is_none());
+    assert_eq!(
+        ui.cx.debug_bounds("model-controls").unwrap(),
+        ui.cx.debug_bounds("model").unwrap()
+    );
 }
 
 #[cfg(debug_assertions)]
@@ -151,27 +159,50 @@ fn composer_model_hides_vendor_until_hover(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn composer_pickers_always_show_their_arrow(cx: &mut TestAppContext) {
+fn composer_arrows_follow_the_hovered_group_without_moving_buttons(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    ui.session(|c, _, _| c.frame.levels.model = "deepseek/deepseek-v4-flash".into());
+    ui.advance_frame(0);
+    let mode = ui.cx.debug_bounds("mode").unwrap();
+    let model = ui.cx.debug_bounds("model").unwrap();
+    let effort = ui.cx.debug_bounds("effort").unwrap();
+    assert_eq!(mode.size.height, model.size.height);
+    assert_eq!(mode.center().y, model.center().y);
+    assert!(ui.cx.debug_bounds("mode-down").is_none());
+    assert!(ui.cx.debug_bounds("model-down").is_none());
+    assert!(ui.cx.debug_bounds("effort-down").is_none());
     for (id, down, up) in [
         ("mode", "mode-down", "mode-up"),
         ("model", "model-down", "model-up"),
+        ("effort", "effort-down", "effort-up"),
     ] {
         let button = ui.cx.debug_bounds(id).unwrap();
-        let arrow = ui.cx.debug_bounds(down).unwrap();
-        assert!(button.contains(&arrow.center()));
         ui.cx
             .simulate_mouse_move(button.center(), None, Default::default());
         ui.advance_frame(500);
-        assert_eq!(ui.cx.debug_bounds(down), Some(arrow));
+        let arrow = ui.cx.debug_bounds(down).unwrap();
+        assert!(button.contains(&arrow.center()));
+        assert_eq!(ui.cx.debug_bounds("mode-down").is_some(), id == "mode");
+        assert_eq!(ui.cx.debug_bounds("model-down").is_some(), id != "mode");
+        assert_eq!(ui.cx.debug_bounds("effort-down").is_some(), id != "mode");
+        assert_eq!(ui.cx.debug_bounds("mode"), Some(mode));
+        assert_eq!(ui.cx.debug_bounds("model"), Some(model));
+        assert_eq!(ui.cx.debug_bounds("effort"), Some(effort));
         ui.cx.simulate_click(arrow.center(), Default::default());
         ui.advance_frame(160);
         assert_eq!(ui.cx.debug_bounds(up), Some(arrow));
         assert_eq!(ui.cx.debug_bounds(id), Some(button));
         ui.cx.simulate_keystrokes("escape");
+        ui.cx
+            .simulate_mouse_move(button.center(), None, Default::default());
         ui.advance_frame(160);
         assert_eq!(ui.cx.debug_bounds(down), Some(arrow));
     }
+    ui.cx
+        .simulate_mouse_move(mode.center(), None, Default::default());
+    ui.advance_frame(160);
+    assert!(ui.cx.debug_bounds("model-down").is_none());
+    assert!(ui.cx.debug_bounds("effort-down").is_none());
 }
 
 #[cfg(debug_assertions)]

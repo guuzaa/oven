@@ -99,6 +99,7 @@ impl Desktop {
             button,
             open,
             theme: t,
+            hover_group: None,
         }
         .into_any_element()
     }

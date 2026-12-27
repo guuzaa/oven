@@ -14,6 +14,7 @@ const USAGE_HEIGHT: f32 = 21.;
 const FOOTER_FADE_HEIGHT: f32 = 96.;
 const TOOLBAR_HEIGHT: f32 = 45.;
 const ACTION_SIZE: f32 = 32.;
+const MODEL_CONTROLS: &str = "model-controls";
 
 pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
@@ -478,6 +479,15 @@ impl Desktop {
             }))
     }
 
+    fn picker_pill(&self, group: &'static str) -> Div {
+        let background = self.theme.faint;
+        bar()
+            .group(group)
+            .gap_0()
+            .rounded_full()
+            .hover(move |bar| bar.bg(rgb(background)))
+    }
+
     pub(super) fn composer_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
@@ -494,51 +504,58 @@ impl Desktop {
             );
         }
         if pending.is_none() {
+            let mode_picker = self.picker_pill("mode");
             controls = controls
-                .child(HoverMenu {
-                    open,
-                    theme: t,
-                    button: bar()
-                        .id("mode")
-                        .h(px(ui::CONTROL))
-                        .text_size(px(ui::LABEL))
-                        .debug_selector(|| "mode".into())
-                        .aria_label(mode.clone())
-                        .tooltip(ui::hint(t, format!("{mode} · {}", self.t(help))))
-                        .aria_expanded(open)
-                        .max_w(px(124.))
-                        .px_2()
-                        .gap_1()
-                        .text_color(rgb(t.muted))
-                        .child(div().min_w_0().truncate().child(t.marquee(mode)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |s, _, _, cx| {
-                                if open || s.active != session {
-                                    return;
-                                }
-                                let Some(i) = session else { return };
-                                let c = s.sessions.get_mut(&i).unwrap();
-                                if c.read_only() {
-                                    return;
-                                }
-                                if matches!(c.panel(), Panel::Files | Panel::Trace) {
-                                    c.switch_panel(Panel::Session);
-                                }
-                                c.mode_scroll = ScrollHandle::new();
-                                c.mode_cursor =
-                                    c.frame.modes.iter().position(|m| m == &c.frame.levels.mode);
-                                if let Some(index) = c.mode_cursor {
-                                    c.mode_scroll.scroll_to_item(index);
-                                }
-                                s.refocus = true;
-                                cx.notify()
-                            }),
-                        ),
-                })
+                .child(
+                    mode_picker.child(HoverMenu {
+                        open,
+                        theme: t,
+                        hover_group: Some("mode"),
+                        button: bar()
+                            .id("mode")
+                            .rounded_full()
+                            .h(px(ACTION_SIZE))
+                            .text_size(px(ui::LABEL))
+                            .debug_selector(|| "mode".into())
+                            .aria_label(mode.clone())
+                            .tooltip(ui::hint(t, format!("{mode} · {}", self.t(help))))
+                            .aria_expanded(open)
+                            .max_w(px(124.))
+                            .px_3()
+                            .gap_1()
+                            .text_color(rgb(t.muted))
+                            .child(div().min_w_0().truncate().child(t.marquee(mode)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, _, cx| {
+                                    if open || s.active != session {
+                                        return;
+                                    }
+                                    let Some(i) = session else { return };
+                                    let c = s.sessions.get_mut(&i).unwrap();
+                                    if c.read_only() {
+                                        return;
+                                    }
+                                    if matches!(c.panel(), Panel::Files | Panel::Trace) {
+                                        c.switch_panel(Panel::Session);
+                                    }
+                                    c.mode_scroll = ScrollHandle::new();
+                                    c.mode_cursor = c
+                                        .frame
+                                        .modes
+                                        .iter()
+                                        .position(|m| m == &c.frame.levels.mode);
+                                    if let Some(index) = c.mode_cursor {
+                                        c.mode_scroll.scroll_to_item(index);
+                                    }
+                                    s.refocus = true;
+                                    cx.notify()
+                                }),
+                            ),
+                    }),
+                )
                 .child(div().flex_1().min_w_0())
-                .child(self.model_trigger(c, cx))
-                .children(self.effort_trigger(c, cx));
+                .child(self.model_controls(c, cx));
         } else {
             controls = controls.child(div().flex_1());
         }

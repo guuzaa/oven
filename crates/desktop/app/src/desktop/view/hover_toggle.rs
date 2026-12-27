@@ -161,6 +161,7 @@ pub(super) struct HoverMenu {
     pub button: Stateful<Div>,
     pub open: bool,
     pub theme: Theme,
+    pub hover_group: Option<&'static str>,
 }
 
 impl RenderOnce for HoverMenu {
@@ -169,24 +170,26 @@ impl RenderOnce for HoverMenu {
         let hover = w.use_keyed_state(id.clone(), cx, |_, _| false);
         let highlighted = self.open || *hover.read(cx);
         let t = self.theme;
-        let slot = div().size(px(ui::LABEL)).flex_shrink_0().with_spring(
-            "menu-hover",
-            transition(highlighted),
-            move |slot, phase| {
-                let opacity = 0.6 + 0.4 * phase.clamp(0.0..=1.0).0;
-                slot.child(chevron(
-                    id.clone(),
-                    t.ink,
-                    ui::LABEL,
-                    Turn::Menu(self.open),
-                    opacity,
-                ))
-            },
-        );
+        let slot = div()
+            .size(px(ui::LABEL))
+            .flex_shrink_0()
+            .when_some(self.hover_group, |slot, group| {
+                slot.invisible().group_hover(group, |s| s.visible())
+            });
+        let slot = slot.with_spring("menu-hover", transition(highlighted), move |slot, phase| {
+            let opacity = 0.6 + 0.4 * phase.clamp(0.0..=1.0).0;
+            slot.child(chevron(
+                id.clone(),
+                t.ink,
+                ui::LABEL,
+                Turn::Menu(self.open),
+                opacity,
+            ))
+        });
         self.button
             .role(Role::Button)
             .cursor_pointer()
-            .rounded(px(ui::RADIUS))
+            .when(self.hover_group.is_none(), |b| b.rounded(px(ui::RADIUS)))
             .when(self.open, |b| b.bg(rgb(t.selected)))
             .hover(move |b| b.text_color(rgb(t.ink)))
             .active(|b| b.opacity(0.8))

@@ -99,10 +99,12 @@ impl Desktop {
             .debug_selector(|| "effort".into())
             .aria_label(format!("{} · {label}", self.t(Key::Effort)))
             .aria_expanded(open)
-            .h(px(ui::CONTROL))
+            .h(px(ACTION_SIZE))
+            .rounded_r_full()
             .text_size(px(ui::LABEL))
             .text_color(rgb(t.muted))
-            .px_2()
+            .pl_2()
+            .pr_3()
             .gap_1()
             .when(!open, |b| b.tooltip(ui::hint(t, self.t(hint))))
             .child(label)
@@ -140,6 +142,7 @@ impl Desktop {
                     button,
                     open,
                     theme: t,
+                    hover_group: Some(MODEL_CONTROLS),
                 }),
         )
     }

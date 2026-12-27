@@ -82,6 +82,7 @@ impl Desktop {
         .child(HoverMenu {
             open,
             theme: t,
+            hover_group: None,
             button: bar()
                 .id("session-title")
                 .debug_selector(|| "session-title".into())

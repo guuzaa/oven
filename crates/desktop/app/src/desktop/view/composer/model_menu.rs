@@ -2,8 +2,9 @@ use super::*;
 use oven_llm::ModelId;
 
 impl Desktop {
-    pub(super) fn model_trigger(&self, c: &Session, cx: &Context<Self>) -> HoverMenu {
+    pub(super) fn model_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let effort = self.effort_trigger(c, cx);
         let open = c.model_menu;
         let session = self.active.unwrap();
         let name = &c.frame.levels.model;
@@ -15,7 +16,9 @@ impl Desktop {
         let label = ModelId::from(full.as_str()).wire_id().to_owned();
         let button = bar()
             .id("model")
-            .h(px(ui::CONTROL))
+            .h(px(ACTION_SIZE))
+            .rounded_l_full()
+            .when(effort.is_none(), |b| b.rounded_r_full())
             .text_size(px(ui::LABEL))
             .debug_selector(|| "model".into())
             .aria_label(full.clone())
@@ -30,7 +33,9 @@ impl Desktop {
             .flex_shrink(1.)
             .min_w_0()
             .max_w(px(260.))
-            .px_2()
+            .pl_3()
+            .pr_2()
+            .gap_1()
             .text_color(rgb(t.muted))
             .on_mouse_down(
                 MouseButton::Left,
@@ -42,11 +47,28 @@ impl Desktop {
                     }
                 }),
             );
-        HoverMenu {
-            button,
-            open,
-            theme: t,
-        }
+        self.picker_pill(MODEL_CONTROLS)
+            .debug_selector(|| MODEL_CONTROLS.into())
+            .flex_shrink(1.)
+            .min_w_0()
+            .child(HoverMenu {
+                button,
+                open,
+                theme: t,
+                hover_group: Some(MODEL_CONTROLS),
+            })
+            .when_some(effort, |bar, effort| {
+                bar.child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(1.))
+                        .h(px(14.))
+                        .group_hover(MODEL_CONTROLS, move |line| {
+                            line.bg(rgb(t.muted).opacity(0.25))
+                        }),
+                )
+                .child(effort)
+            })
     }
 
     pub(super) fn model_menu(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {

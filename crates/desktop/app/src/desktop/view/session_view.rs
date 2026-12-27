@@ -296,6 +296,7 @@ impl Desktop {
         bar().w_full().child(HoverMenu {
             open: false,
             theme: t,
+            hover_group: None,
             button: bar()
                 .id("session-workspace")
                 .h(px(ui::CONTROL))
