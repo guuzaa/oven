@@ -550,8 +550,7 @@ export default {
     foldBody:
       "続けて README への追記を頼みます。完了したリストは閉じ、オプションの説明は繰り返さずに済みます。",
     agentMode: "Agent モードは読み書きとシェル実行を許可し、書き込みもツール呼び出しとして表示します。",
-    ptcMode:
-      "/mode ptc に切り替えると、run_code の JavaScript でまとめて読み取ります。編集とコマンドは個別に実行します。",
+    ptcMode: "/mode ptc で PTC に切り替えると、複数ファイルの検索、編集、検証をまとめて実行できます。",
     planMode: "Agent と PTC で todo_write を有効にします。委任先は読み取り専用の役割に限ります。",
     askMode: "読み取りは許可し、bash は承認が必要です。書き込み、task、MCP ツールはモデルに送りません。",
     deepseek: "DeepSeek · 段階指定",

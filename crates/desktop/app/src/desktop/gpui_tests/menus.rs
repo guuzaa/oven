@@ -90,6 +90,13 @@ fn composer_pickers_share_surface_and_selection(cx: &mut TestAppContext) {
                 ui.cx.simulate_click(button.center(), Default::default());
                 ui.advance_frame(160);
                 let bounds = ui.cx.debug_bounds(menu).unwrap();
+                if menu == "mode-menu" {
+                    let agent = ui.cx.debug_bounds("mode-option-agent").unwrap();
+                    let ptc = ui.cx.debug_bounds("mode-option-ptc").unwrap();
+                    assert!(agent.bottom() <= ptc.top() && ptc.bottom() <= bounds.bottom());
+                    assert!(ui.cx.debug_bounds("mode-option-plan").is_none());
+                    assert!(ui.cx.debug_bounds("mode-option-ask").is_none());
+                }
                 assert!(bounds.top() >= px(0.) && bounds.bottom() <= composer.top());
                 assert!(bounds.left() >= composer.left() && bounds.right() <= composer.right());
                 ui.step(|desktop, w, _| {

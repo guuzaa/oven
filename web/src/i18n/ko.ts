@@ -554,8 +554,7 @@ export default {
     foldBody:
       "README에도 적어 달라고 해 보세요. 완료한 목록은 접히고 어떤 옵션인지 다시 설명할 필요가 없습니다.",
     agentMode: "Agent 모드는 읽기, 쓰기와 셸 실행을 허용합니다. 쓰기도 세션에 도구 호출로 표시됩니다.",
-    ptcMode:
-      "/mode ptc로 전환하면 run_code에서 JavaScript로 작업 공간을 일괄 조회합니다. 편집과 명령은 별도로 실행합니다.",
+    ptcMode: "/mode ptc로 PTC 모드로 전환하면 여러 파일의 검색, 수정, 검증을 한 번에 처리할 수 있습니다.",
     planMode: "Agent와 PTC에서 todo_write를 켭니다. 읽기 전용 역할에만 위임합니다.",
     askMode:
       "읽기 전용 도구는 실행하고 bash는 승인이 필요합니다. 쓰기, task, MCP 도구는 모델에 보내지 않습니다.",

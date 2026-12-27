@@ -15,7 +15,7 @@ pub fn present_tool(name: &str, input: &Value) -> ToolView {
     if name == PTC_TOOL {
         return ToolView {
             detail: input["code"].as_str().map(str::to_owned),
-            ..ToolView::named("PTC · JavaScript")
+            ..ToolView::named("PTC")
         };
     }
     super::js::present(name, input, false)

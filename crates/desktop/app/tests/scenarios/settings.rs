@@ -191,11 +191,16 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
     })?;
     #[cfg(debug_assertions)]
     {
-        let ask = run
+        let agent = run
             .app
             .debug_bounds("settings-choice-1")
             .expect("Agent mode");
-        run.app.simulate_click(ask.center(), Default::default());
+        if oven_app::PTC_SUPPORTED {
+            let ptc = run.app.debug_bounds("settings-choice-2").expect("PTC mode");
+            assert!(agent.bottom() <= ptc.top());
+            assert!(run.app.debug_bounds("settings-choice-3").is_none());
+        }
+        run.app.simulate_click(agent.center(), Default::default());
     }
     #[cfg(not(debug_assertions))]
     run.app.simulate_keystrokes("down enter");

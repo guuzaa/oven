@@ -563,8 +563,7 @@ export default {
       "Ask Oven to document the flag in the README. The finished checklist disappears, and Oven still knows which flag you mean.",
     agentMode:
       "Agent mode permits reads, writes and shell commands. Writes still show up as tool calls in the transcript.",
-    ptcMode:
-      "Use /mode ptc to batch workspace reads with JavaScript in run_code. Edits and commands stay separate.",
+    ptcMode: "Use /mode ptc to search, edit and verify changes across files in one step.",
     planMode: "Enable todo_write in Agent or PTC. Delegation is limited to read-only roles.",
     askMode:
       "Read-only tools run; bash asks for approval; writers, task and MCP tools are not even sent to the model.",

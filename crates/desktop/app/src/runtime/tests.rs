@@ -418,6 +418,12 @@ fn shared_session_visibility_transfers_control_both_ways() {
             let (ready, rx) = tokio::sync::oneshot::channel();
             let desktop = tokio::spawn(connect_with(root.clone(), None, stop, ready, true));
             let mut connection = rx.await.unwrap().unwrap();
+            if oven_app::PTC_SUPPORTED {
+                assert_eq!(
+                    connection.frames.borrow().modes.as_slice(),
+                    &[AgentMode::Agent, AgentMode::Ptc]
+                );
+            }
             let id = connection
                 .frames
                 .borrow()

@@ -524,8 +524,7 @@ export default {
     fold: "接着写 README",
     foldBody: "接着请 Oven 把新用法写进 README。上一轮的清单会自动收起，无需再次说明 --json 的用途。",
     agentMode: "Agent 模式允许读写和执行 shell 命令。写入仍会作为工具调用显示在会话中。",
-    ptcMode:
-      "用 /mode ptc 切换到 PTC。模型通过 run_code 用 JavaScript 批量读取工作区，编辑和命令仍单独调用。",
+    ptcMode: "用 /mode ptc 切换到 PTC，可一次完成多个文件的查找、修改和验证。",
     planMode: "在 Agent 或 PTC 下启用 todo_write，任务只能委派给只读角色。",
     askMode: "只读工具可运行，bash 需批准。写入、task 和 MCP 工具不会发送给模型。",
     deepseek: "DeepSeek · 等级",

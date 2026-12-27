@@ -19,7 +19,7 @@ const MODEL_CONTROLS: &str = "model-controls";
 
 pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
-        AgentMode::Ptc => ("PTC".into(), Icon::Agent, Key::PtcHelp),
+        AgentMode::Ptc => ("PTC".into(), Icon::Layers, Key::PtcHelp),
         AgentMode::Agent => ("Agent".into(), Icon::Agent, Key::AgentHelp),
         AgentMode::Plan => ("Plan".into(), Icon::Plan, Key::PlanHelp),
         AgentMode::Custom(_) => (mode.label().to_owned(), Icon::Agent, Key::AgentHelp),
@@ -51,6 +51,7 @@ impl Desktop {
             let focused = c.mode_cursor == Some(i) && (!current || w.last_input_was_keyboard());
             rows = rows.child(
                 t.menu_item(("mode", i), current, focused)
+                    .debug_selector(move || format!("mode-option-{}", mode.label()))
                     .aria_label(name.clone())
                     .aria_description(self.t(help))
                     .h_auto()
