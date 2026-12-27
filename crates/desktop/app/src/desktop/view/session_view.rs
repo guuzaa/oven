@@ -164,7 +164,8 @@ impl Render for Transcript {
         // reserving the covered height as scroll padding so the last message clears it.
         canvas(
             move |bounds, w, cx| {
-                let overlap = (w.content_mask().bounds.bottom() - bounds.bottom()).max(px(0.));
+                let panel = w.content_mask().bounds;
+                let overlap = (panel.bottom() - bounds.bottom()).max(px(0.));
                 let size = size(bounds.size.width, bounds.size.height + overlap);
                 // Popups have no overlay header. Also discard a gap that fills
                 // the viewport before GPUI captures the anchor for native scroll.
@@ -179,7 +180,11 @@ impl Render for Transcript {
                 if !side {
                     track.origin.y += px(ui::HEADER);
                     track.size.height -= px(ui::HEADER);
-                    track.size.width -= px(layout::RESIZE_WIDTH);
+                    // The transcript column is centered, but its scrollbar belongs to the panel.
+                    track.size.width = panel.right() - track.left();
+                    if panel.right() < w.viewport_size().width {
+                        track.size.width -= px(layout::RESIZE_INSET);
+                    }
                 }
                 let scrollbar = ui::Scrollbar::list("transcript".into(), track, &state, w);
                 (messages, state, scrollbar)

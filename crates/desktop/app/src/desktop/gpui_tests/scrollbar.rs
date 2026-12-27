@@ -3,6 +3,16 @@ use crate::desktop::sample_history;
 use crate::runtime::preferences::{Appearance, General};
 use gpui::{Bounds, MouseButton, Pixels, ScrollDelta, ScrollEvent, size};
 
+fn session_area(ui: &mut Ui, list: &gpui::ListState) -> Bounds<Pixels> {
+    let mut area = list.viewport_bounds();
+    let right = ui.cx.debug_bounds("resize-workbench").map_or_else(
+        || ui.cx.update(|w, _| w.viewport_size().width),
+        |divider| divider.left(),
+    );
+    area.size.width = right - area.left();
+    area
+}
+
 fn scrollbar(ui: &mut Ui, area: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     ui.cx.update(|w, _| {
         w.painted_quads()
@@ -202,8 +212,7 @@ fn transcript_and_expanded_draft_show_independent_scrollbars(cx: &mut TestAppCon
             )
         });
         ui.cx.simulate_resize(size);
-        let mut viewport = list.viewport_bounds();
-        viewport.size.width -= px(10.);
+        let viewport = session_area(&mut ui, &list);
         scroll(&mut ui, viewport, -60.);
         let thumb = scrollbar(&mut ui, viewport).expect("transcript thumb");
         assert!(thumb.top() > viewport.top() + px(crate::ui::HEADER));
@@ -266,13 +275,53 @@ fn grab(ui: &mut Ui, area: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 #[gpui::test]
+fn transcript_scrollbar_tracks_the_panel_edge_and_clears_the_divider(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.cx.simulate_resize(size(px(1600.), px(860.)));
+    ui.session(|c, _, cx| sample_history::populate(c, cx));
+    let list = ui.session(|c, _, _| c.list.clone());
+    let left = MouseButton::Left;
+    let area = session_area(&mut ui, &list);
+    let thumb = grab(&mut ui, area);
+    assert_eq!(thumb.right(), px(1599.));
+    ui.cx
+        .simulate_mouse_up(thumb.center(), left, Default::default());
+
+    let toggle = ui.cx.debug_bounds("toggle-workbench").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    let divider = ui.cx.debug_bounds("resize-workbench").unwrap();
+    let area = session_area(&mut ui, &list);
+    let thumb = grab(&mut ui, area);
+    assert_eq!(thumb.right(), divider.left() - px(1.));
+    let top = point(thumb.center().x, area.top() + px(crate::ui::HEADER));
+    ui.cx.simulate_mouse_move(top, left, Default::default());
+    ui.cx.simulate_mouse_up(top, left, Default::default());
+    assert_eq!(list.logical_scroll_top(), gpui::ListOffset::default());
+    assert_eq!(ui.cx.debug_bounds("resize-workbench"), Some(divider));
+
+    let end = divider.center() - point(px(48.), px(0.));
+    ui.cx
+        .simulate_mouse_down(divider.center(), left, Default::default());
+    ui.cx.simulate_mouse_move(end, left, Default::default());
+    ui.cx.simulate_mouse_up(end, left, Default::default());
+    let resized = ui.cx.debug_bounds("resize-workbench").unwrap();
+    assert!(resized.left() < divider.left());
+    let area = session_area(&mut ui, &list);
+    let thumb = grab(&mut ui, area);
+    assert_eq!(thumb.right(), resized.left() - px(1.));
+    ui.cx
+        .simulate_mouse_up(thumb.center(), left, Default::default());
+}
+
+#[gpui::test]
 fn clicking_transcript_track_reaches_both_ends(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|_, _, cx| cx.set_reduce_motion(false));
     ui.session(|c, _, cx| sample_history::populate(c, cx));
     let list = ui.session(|c, _, _| c.list.clone());
-    let area = list.viewport_bounds();
-    let x = area.right() - ui.cx.debug_bounds("session-right").unwrap().size.width - px(5.);
+    let area = session_area(&mut ui, &list);
+    let x = area.right() - px(5.);
     let top = area.top() + px(crate::ui::HEADER + 1.);
     let bottom = ui.cx.debug_bounds("composer").unwrap().top() - px(9.);
     let initial = list.logical_scroll_top().item_ix;
@@ -363,11 +412,10 @@ fn drag_across_unmeasured_turns_and_resume_following(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|c, _, cx| sample_history::populate(c, cx));
     let list = ui.session(|c, _, _| c.list.clone());
-    let mut area = list.viewport_bounds();
+    let area = session_area(&mut ui, &list);
     let resize = ui.cx.debug_bounds("session-right").unwrap();
-    area.size.width -= resize.size.width;
     let thumb = grab(&mut ui, area);
-    assert!(thumb.right() < resize.left());
+    assert!(thumb.left() > resize.right());
     let left = MouseButton::Left;
     ui.cx
         .simulate_mouse_move(area.origin, left, Default::default());
@@ -459,8 +507,7 @@ fn drag_within_a_single_long_reply_accounts_for_the_composer(cx: &mut TestAppCon
         c.update(frame, cx);
         c.list.clone()
     });
-    let mut area = list.viewport_bounds();
-    area.size.width -= ui.cx.debug_bounds("session-right").unwrap().size.width;
+    let area = session_area(&mut ui, &list);
     let thumb = grab(&mut ui, area);
     let max = -list.scroll_px_offset_for_scrollbar().y;
     assert!(max > px(0.) && list.is_following_tail());

@@ -2,6 +2,7 @@ use super::*;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 pub(super) const RESIZE_WIDTH: f32 = 10.;
+pub(super) const RESIZE_INSET: f32 = RESIZE_WIDTH / 2.;
 const RAIL: f32 = 28.;
 const MARK: f32 = 17.5;
 const MARK_WIDTHS: [f32; 5] = [46., 35., 25., 18., 11.];
