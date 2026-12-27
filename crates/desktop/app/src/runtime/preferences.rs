@@ -228,6 +228,7 @@ impl General {
 #[serde(default)]
 pub struct Layout {
     pub sidebar_open: bool,
+    pub sidebar_width: Option<f32>,
     #[serde(rename = "workspace_open")]
     pub workbench_open: bool,
     #[serde(rename = "workspace_width")]
@@ -240,6 +241,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             sidebar_open: true,
+            sidebar_width: None,
             workbench_open: false,
             workbench_width: 400.,
             session_width: crate::ui::CONTENT,
@@ -337,6 +339,7 @@ pub fn load_desktop() -> ((Locale, General, Layout), Onboarding, WindowState) {
         .font_size
         .clamp(*General::SIZES.start(), *General::SIZES.end());
     let language = language.unwrap_or_else(default_language);
+    layout.sidebar_width = layout.sidebar_width.filter(|w| w.is_finite() && *w > 0.);
     if !layout.workbench_width.is_finite() || layout.workbench_width <= 0. {
         layout.workbench_width = Layout::default().workbench_width;
     }
@@ -413,6 +416,13 @@ pub async fn save_layout(previous: Layout, current: Layout) -> std::io::Result<(
     edit(move |table| {
         if previous.sidebar_open != current.sidebar_open {
             set(table, "sidebar_open", current.sidebar_open);
+        }
+        if previous.sidebar_width != current.sidebar_width {
+            if let Some(width) = current.sidebar_width {
+                set(table, "sidebar_width", f64::from(width));
+            } else {
+                table.remove("sidebar_width");
+            }
         }
         if previous.workbench_open != current.workbench_open {
             set(table, "workspace_open", current.workbench_open);

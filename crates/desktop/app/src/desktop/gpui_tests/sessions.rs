@@ -6,6 +6,108 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn panel_dividers_fade_and_keep_the_indicator_centered_while_dragging(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1600.), px(860.)));
+    ui.session(|c, _, cx| {
+        cx.set_reduce_motion(true);
+        c.dock.set_open(true);
+    });
+    ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    for (handle, indicator) in [
+        ("resize-sidebar", "sidebar-width-indicator"),
+        ("resize-workbench", "workbench-width-indicator"),
+    ] {
+        let start = ui.cx.debug_bounds(handle).unwrap().center();
+        assert!(ui.cx.debug_bounds(indicator).is_none());
+        ui.cx.simulate_mouse_move(start, None, Default::default());
+        ui.advance_frame(120);
+        let mark = ui.cx.debug_bounds(indicator).unwrap();
+        assert_eq!(mark.size, gpui::size(px(2.), px(56.)));
+        assert_eq!(mark.center(), start);
+        let end = start + point(px(32.), px(0.));
+        let button = gpui::MouseButton::Left;
+        ui.cx.simulate_mouse_down(start, button, Default::default());
+        ui.cx.simulate_mouse_move(end, button, Default::default());
+        ui.advance_frame(200);
+        assert_eq!(ui.cx.debug_bounds(indicator).unwrap().center(), end);
+        ui.cx.simulate_mouse_up(end, button, Default::default());
+        ui.advance_frame(200);
+        assert_eq!(ui.cx.debug_bounds(indicator).unwrap().center(), end);
+        ui.cx
+            .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+        ui.advance_frame(60);
+        assert!(ui.cx.debug_bounds(indicator).is_some());
+        ui.advance_frame(60);
+        assert!(ui.cx.debug_bounds(indicator).is_none());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn touching_sidebar_and_workbench_edges_can_resize_independently(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|c, w, cx| {
+        cx.set_reduce_motion(true);
+        c.dock.width = w.viewport_size().width;
+        c.dock.set_open(true);
+        cx.notify();
+    });
+    for offset in [-3., 3.] {
+        let sidebar = ui.cx.debug_bounds("sidebar").unwrap();
+        let dock = ui.cx.debug_bounds("workbench").unwrap();
+        assert_eq!(sidebar.right(), dock.left());
+        let start = point(sidebar.right() + px(offset), sidebar.center().y);
+        let end = start + point(px(32.), px(0.));
+        let button = gpui::MouseButton::Left;
+        ui.cx.simulate_mouse_down(start, button, Default::default());
+        ui.cx.simulate_mouse_move(end, button, Default::default());
+        ui.cx.simulate_mouse_up(end, button, Default::default());
+        let delta = if offset < 0. { px(32.) } else { px(0.) };
+        assert_eq!(
+            ui.cx.debug_bounds("sidebar").unwrap().right(),
+            sidebar.right() + delta
+        );
+        assert_eq!(
+            ui.cx.debug_bounds("workbench").unwrap().left(),
+            dock.left() + px(32.)
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn sidebar_divider_tracks_the_pointer_and_keeps_the_preferred_width(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let wide = gpui::size(px(1440.), px(860.));
+    ui.cx.simulate_resize(wide);
+    let width = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar").unwrap().size.width;
+    assert_eq!(width(&mut ui.cx), px(260.));
+    for (offset, delta, expected) in [(-3., -120., 208.), (3., 144., 352.)] {
+        let handle = ui.cx.debug_bounds("resize-sidebar").unwrap();
+        assert_eq!(handle.center().x, width(&mut ui.cx));
+        let start = handle.center() + point(px(offset), px(0.));
+        let end = start + point(px(delta), px(0.));
+        let button = gpui::MouseButton::Left;
+        ui.cx.simulate_mouse_down(start, button, Default::default());
+        ui.cx.simulate_mouse_move(end, button, Default::default());
+        assert_eq!(width(&mut ui.cx), px(expected));
+        ui.cx.simulate_mouse_up(end, button, Default::default());
+        assert_eq!(width(&mut ui.cx), px(expected));
+    }
+    ui.cx.simulate_keystrokes("secondary-b");
+    assert!(ui.cx.debug_bounds("resize-sidebar").is_none());
+    ui.cx.simulate_keystrokes("secondary-b");
+    assert_eq!(width(&mut ui.cx), px(352.));
+    ui.cx.simulate_resize(crate::minimum_size());
+    assert_eq!(width(&mut ui.cx), crate::minimum_size().width - px(504.));
+    ui.cx.simulate_resize(wide);
+    assert_eq!(width(&mut ui.cx), px(352.));
+}
+
 #[gpui::test]
 fn workspace_order_uses_latest_session_even_when_collapsed_or_filtered(cx: &mut TestAppContext) {
     let (desktop, mut cx) = desktop(cx);

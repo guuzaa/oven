@@ -288,7 +288,7 @@ impl Desktop {
                     .flex_1()
                     .min_h_0()
                     .debug_selector(|| "browser-viewport".into())
-                    .when(!c.dock.maximized, |v| v.ml(px(RESIZE_INSET)));
+                    .when(!c.dock.maximized, |v| v.ml(px(layout::RESIZE_INSET)));
                 #[cfg(any(target_os = "macos", windows))]
                 let viewport = viewport.p(px(3.)).when(b.controlling(), |v| {
                     let halo = div()

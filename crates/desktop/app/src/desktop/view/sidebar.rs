@@ -67,10 +67,6 @@ fn visible_sessions<T>(
     })
 }
 
-pub(super) fn width(w: &Window) -> Pixels {
-    ui::sidebar_width(w.viewport_size().width)
-}
-
 const TOGGLE_WIDTH: f32 = 32.;
 pub(super) const INSET: f32 = 16.;
 
@@ -141,7 +137,7 @@ impl Desktop {
     }
 
     pub(super) fn sidebar_frame(&self, w: &Window, visible: Pixels, cx: &Context<Self>) -> Div {
-        let full = width(w);
+        let full = self.sidebar_width(w);
         let content = self
             .regions
             .sidebar
@@ -168,7 +164,7 @@ impl Desktop {
 
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.sidebar_theme();
-        let mut side = ui::sidebar(width(w))
+        let mut side = ui::sidebar(self.sidebar_width(w))
             .when(cfg!(windows), |side| side.pt_2())
             .when(!cfg!(windows), |side| {
                 side.child(

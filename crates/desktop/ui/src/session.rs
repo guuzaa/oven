@@ -1,8 +1,11 @@
 use super::*;
 use crate::i18n::{Key, Locale};
 
-pub fn sidebar_width(width: Pixels) -> Pixels {
-    (width * 0.21).clamp(px(208.), px(260.))
+pub fn sidebar_width(viewport: Pixels, preferred: Option<Pixels>) -> Pixels {
+    let width = preferred.unwrap_or_else(|| (viewport * 0.21).min(px(260.)));
+    width
+        .max(px(208.))
+        .min((viewport - px(workbench::MIN_SESSION)).max(px(0.)))
 }
 
 pub fn sidebar(width: Pixels) -> Div {

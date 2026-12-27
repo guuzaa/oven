@@ -470,6 +470,7 @@ impl Render for Desktop {
                 root.children(self.settings_dialog(w, cx))
             } else {
                 root.children(self.resize_layer(cx))
+                    .children(self.sidebar_drag_layer(visible, cx))
                     .children(self.dock_drag_layer(w, cx))
                     .when(self.sidebar.filtering, |root| {
                         root.child(self.search_overlay(cx))

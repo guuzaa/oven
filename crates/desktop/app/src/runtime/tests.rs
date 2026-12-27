@@ -180,7 +180,7 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             assert!(!std::fs::read_to_string(&path).unwrap().contains("language"));
             std::fs::write(
                 &path,
-                "sidebar_open = false\nworkspace_width = nan\nchat_width = -12.0\n",
+                "sidebar_open = false\nsidebar_width = nan\nworkspace_width = nan\nchat_width = -12.0\n",
             )
             .unwrap();
             assert_eq!(

@@ -449,6 +449,7 @@ catalog! {
     DeletingDuringImport:"正在添加附件，请稍后再删除会话","Wait for attachments to finish importing before deleting sessions.","添付ファイルの追加が完了してから削除してください。","첨부 파일 추가가 끝난 후 세션을 삭제하세요.";
     DeletingDuringMemory:"正在处理工作区记忆，请稍后再删除会话","Wait for workspace notes to finish updating before deleting sessions.","メモの更新が完了してから削除してください。","작업 공간 메모 업데이트가 끝난 후 세션을 삭제하세요.";
     SessionBusy:"当前操作尚未完成，请稍后再删除会话","Wait for the current operation to finish before deleting sessions.","現在の操作が完了してからセッションを削除してください。","현재 작업이 끝난 후 세션을 삭제하세요.";
+    ResizeSidebar:"调整工作区侧栏宽度","Resize workspace sidebar","ワークスペースのサイドバーの幅を調整","작업 공간 사이드바 너비 조절";
     ShowSidebar:"展开工作区侧栏","Show workspace sidebar","ワークスペースのサイドバーを表示","작업 공간 사이드바 표시";
     HideSidebar:"收起工作区侧栏","Hide workspace sidebar","ワークスペースのサイドバーを隠す","작업 공간 사이드바 숨기기";
     ShowWorkbench:"展开工作台","Show workbench","ワークベンチを表示","작업대 표시";

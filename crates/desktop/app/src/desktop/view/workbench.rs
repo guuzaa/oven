@@ -8,7 +8,6 @@ use crate::desktop::workbench::Entry;
 
 use oven_host::display_path;
 use ui::workbench::geometry;
-const RESIZE_INSET: f32 = 5.;
 const MIN_TAB_WIDTH: f32 = 80.;
 // Three action buttons, four gaps, drag handle, right inset and divider.
 const TAB_HEADER_ACTIONS: f32 = 3. * 32. + 4. * 4. + 4. + sidebar::INSET + 1.;
@@ -131,47 +130,15 @@ impl Desktop {
         let id = self.active?;
         let dock = &self.visible_dock()?.dock;
         if dock.maximized
+            || self.session_layout.sidebar_drag_offset.is_some()
             || self.session_layout.maximize.fraction() > 0.
             || self.session_layout.dock.fraction() < 1.
         {
             return None;
         }
-        let Some(offset) = dock.drag_offset else {
-            let (width, _) = geometry(
-                w.viewport_size().width - self.visible_sidebar(w),
-                dock.width,
-                false,
-            );
-            let t = self.theme;
-            // Straddle the divider so both the session and browser sides can start a drag.
-            return Some(
-                div()
-                    .id("resize-workbench")
-                    .debug_selector(|| "resize-workbench".into())
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right(width - px(RESIZE_INSET))
-                    .w(px(2. * RESIZE_INSET))
-                    .occlude()
-                    .aria_label(self.t(Key::ResizeTool))
-                    .cursor_col_resize()
-                    .hover(move |b| b.bg(rgb(t.focus).opacity(0.16)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |s, e: &MouseDownEvent, w, cx| {
-                            if let Some(session) = s.sessions.get_mut(&id) {
-                                session.dock.drag_offset =
-                                    Some(e.position.x - (w.viewport_size().width - width));
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .into_any_element(),
-            );
-        };
-        Some(
+        let sidebar = self.visible_sidebar(w);
+        let (width, _) = geometry(w.viewport_size().width - sidebar, dock.width, false);
+        let overlay = dock.drag_offset.map(|offset| {
             layout::resize_overlay(
                 cx,
                 move |s, x, w, cx| {
@@ -191,8 +158,15 @@ impl Desktop {
                     }
                 },
             )
-            .into_any_element(),
-        )
+        });
+        // When the two edges meet, keep the sidebar half available for its own drag.
+        Some(self.panel_divider(
+            layout::Divider::Workbench(id),
+            w.viewport_size().width - width,
+            sidebar,
+            overlay,
+            cx,
+        ))
     }
 
     pub(in crate::desktop) fn can_show_browser(&self) -> bool {

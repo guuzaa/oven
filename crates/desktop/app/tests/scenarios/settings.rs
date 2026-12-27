@@ -3,6 +3,79 @@ use super::*;
 use crate::desktop::Dropdown;
 
 #[cfg(debug_assertions)]
+fn drag_divider(app: &mut VisualTestContext, handle: &'static str, delta: f32) {
+    app.update(|w, cx| w.simulate_next_frame(cx));
+    let start = app.debug_bounds(handle).expect(handle).center();
+    let end = start + gpui::point(px(delta), px(0.));
+    let button = gpui::MouseButton::Left;
+    app.simulate_mouse_down(start, button, Default::default());
+    app.simulate_mouse_move(end, button, Default::default());
+    app.simulate_mouse_up(end, button, Default::default());
+}
+
+#[cfg(debug_assertions)]
+fn double_click_divider(app: &mut VisualTestContext, handle: &'static str) {
+    let bounds = app.debug_bounds(handle).expect(handle);
+    let position = bounds.center();
+    app.simulate_click(position, Default::default());
+    assert_eq!(app.debug_bounds(handle), Some(bounds));
+    app.simulate_event(gpui::MouseDownEvent {
+        position,
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    app.simulate_mouse_up(position, gpui::MouseButton::Left, Default::default());
+    assert!(app.debug_bounds(handle).is_some());
+}
+
+#[cfg(debug_assertions)]
+fn session_width(app: &mut VisualTestContext) -> gpui::Pixels {
+    let left = app.debug_bounds("session-left").unwrap().left();
+    let right = app.debug_bounds("session-right").unwrap().right();
+    right - left
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn double_click_restores_each_panel_default_across_restart(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::restart, |run| {
+        run.step("Open workspace", |d, _, cx| {
+            cx.set_reduce_motion(true);
+            stability::conversation(d.sessions.get_mut(&d.active?)?, "Review", cx);
+            Some(())
+        })?;
+        let app = &mut run.app;
+        app.simulate_resize(gpui::size(px(1800.), px(900.)));
+        if !restarted() {
+            let toggle = app.debug_bounds("toggle-workbench").unwrap();
+            app.simulate_click(toggle.center(), Default::default());
+            drag_divider(app, "resize-sidebar", 60.);
+            drag_divider(app, "resize-workbench", -72.);
+            for (handle, delta) in [("session-left", 50.), ("session-right", -50.)] {
+                drag_divider(app, handle, delta);
+                assert_eq!(session_width(app), px(crate::ui::CONTENT - 100.));
+                double_click_divider(app, handle);
+                assert_eq!(session_width(app), px(crate::ui::CONTENT));
+            }
+            for (handle, panel, width) in [
+                ("resize-sidebar", "sidebar", 320.),
+                ("resize-workbench", "workbench", 472.),
+            ] {
+                assert_eq!(app.debug_bounds(panel).unwrap().size.width, px(width));
+                double_click_divider(app, handle);
+            }
+        }
+        assert_eq!(app.debug_bounds("sidebar").unwrap().size.width, px(260.));
+        assert_eq!(app.debug_bounds("workbench").unwrap().size.width, px(400.));
+        assert_eq!(session_width(app), px(crate::ui::CONTENT));
+        app.simulate_resize(gpui::size(px(1100.), px(760.)));
+        assert_eq!(app.debug_bounds("sidebar").unwrap().size.width, px(231.));
+        Ok(())
+    });
+}
+
+#[cfg(debug_assertions)]
 #[gpui::test]
 fn panel_layout_survives_restart_and_window_resize(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::restart, |run| {
@@ -15,26 +88,24 @@ fn panel_layout_survives_restart_and_window_resize(cx: &mut TestAppContext) {
             stability::conversation(d.sessions.get_mut(&d.active?)?, "Review", cx);
             Some(())
         })?;
-        run.app.simulate_resize(gpui::size(px(1600.), px(900.)));
+        run.app.simulate_resize(gpui::size(px(1800.), px(900.)));
         if !restarted() {
-            for selector in ["toggle-sidebar", "toggle-workbench"] {
-                run.app.update(|w, cx| w.simulate_next_frame(cx));
-                let button = run.app.debug_bounds(selector).expect(selector);
-                run.app.simulate_click(button.center(), Default::default());
+            run.app.update(|w, cx| w.simulate_next_frame(cx));
+            let toggle = run.app.debug_bounds("toggle-workbench").unwrap();
+            run.app.simulate_click(toggle.center(), Default::default());
+            for (handle, delta) in [
+                ("resize-sidebar", 60.),
+                ("resize-workbench", -72.),
+                ("session-right", -50.),
+            ] {
+                drag_divider(&mut run.app, handle, delta);
             }
-            for (handle, delta) in [("resize-workbench", -72.), ("session-right", -50.)] {
-                run.app.update(|w, cx| w.simulate_next_frame(cx));
-                let start = run.app.debug_bounds(handle).expect(handle).center();
-                let end = start + gpui::point(px(delta), px(0.));
-                let button = gpui::MouseButton::Left;
-                run.app
-                    .simulate_mouse_down(start, button, Default::default());
-                run.app.simulate_mouse_move(end, button, Default::default());
-                run.app.simulate_mouse_up(end, button, Default::default());
-            }
+            let toggle = run.app.debug_bounds("toggle-sidebar").unwrap();
+            run.app.simulate_click(toggle.center(), Default::default());
         }
         run.step("Preferred widths on a wide window", |d, _, cx| {
             let layout = cx.global::<crate::runtime::preferences::Layout>();
+            assert_eq!(layout.sidebar_width, Some(320.));
             assert_eq!(layout.workbench_width, 472.);
             assert_eq!(layout.session_width, crate::ui::CONTENT - 100.);
             assert_eq!(d.sessions[&d.active?].dock.width, px(472.));
@@ -45,9 +116,7 @@ fn panel_layout_survives_restart_and_window_resize(cx: &mut TestAppContext) {
             run.app.debug_bounds("workbench").unwrap().size.width,
             px(472.)
         );
-        let left = run.app.debug_bounds("session-left").unwrap().left();
-        let right = run.app.debug_bounds("session-right").unwrap().right();
-        assert_eq!(right - left, px(crate::ui::CONTENT - 100.));
+        assert_eq!(session_width(&mut run.app), px(crate::ui::CONTENT - 100.));
         if !restarted() {
             let max = run.app.debug_bounds("workbench-max").unwrap().center();
             run.app.simulate_click(max, Default::default());

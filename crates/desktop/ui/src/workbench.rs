@@ -47,7 +47,7 @@ impl Entry {
     }
 }
 pub const MIN_DOCK: f32 = 300.;
-const MIN_SESSION: f32 = 504.;
+pub(super) const MIN_SESSION: f32 = 504.;
 
 pub fn geometry(available: Pixels, preferred: Pixels, maximized: bool) -> (Pixels, bool) {
     if maximized {

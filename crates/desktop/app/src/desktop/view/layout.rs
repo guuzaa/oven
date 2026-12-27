@@ -7,9 +7,16 @@ const RAIL: f32 = 28.;
 const MARK: f32 = 17.5;
 const MARK_WIDTHS: [f32; 5] = [46., 35., 25., 18., 11.];
 
+pub(super) enum Divider {
+    Sidebar,
+    Workbench(LocalSessionId),
+}
+
 #[derive(Default)]
 pub(in crate::desktop) struct SessionLayout {
     sidebar: PanelMotion,
+    sidebar_width: Option<Pixels>,
+    pub(super) sidebar_drag_offset: Option<Pixels>,
     dock_session: Option<LocalSessionId>,
     pub(super) dock: PanelMotion,
     pub(super) maximize: PanelMotion,
@@ -32,6 +39,7 @@ impl SessionLayout {
     pub(in crate::desktop) fn new(layout: &runtime::preferences::Layout) -> Self {
         Self {
             sidebar: PanelMotion::new(layout.sidebar_open),
+            sidebar_width: layout.sidebar_width.map(px),
             width: px(layout.session_width),
             ..Default::default()
         }
@@ -48,6 +56,15 @@ struct Drag {
 fn constrain(width: Pixels, available: Pixels) -> Pixels {
     let max = (available - px(2. * RAIL)).max(px(0.));
     width.max(px(480.)).min(max)
+}
+
+fn resize_indicator(selector: &'static str, color: u32) -> Div {
+    div()
+        .debug_selector(move || selector.into())
+        .w(px(2.))
+        .h(px(56.))
+        .rounded_full()
+        .bg(rgb(color))
 }
 
 impl Drag {
@@ -149,6 +166,12 @@ impl Desktop {
         let editor = session.map(|c| c.composer_field().entity_id());
         let expanded = session.is_some_and(|c| c.composer.expanded && c.panel() == Panel::Session);
         let layout = &mut self.session_layout;
+        if (!show_sidebar || settings) && layout.sidebar_drag_offset.take().is_some() {
+            layout.sidebar_width = cx
+                .global::<runtime::preferences::Layout>()
+                .sidebar_width
+                .map(px);
+        }
         if new_session {
             if layout.drag.take().is_some() {
                 layout.width = px(cx.global::<runtime::preferences::Layout>().session_width);
@@ -173,13 +196,123 @@ impl Desktop {
         layout.maximize.advance(maximized, snap, now, w);
     }
 
+    pub(super) fn sidebar_width(&self, w: &Window) -> Pixels {
+        let preferred = if self.in_settings() {
+            None
+        } else {
+            self.session_layout.sidebar_width
+        };
+        ui::sidebar_width(w.viewport_size().width, preferred)
+    }
+
     pub(super) fn visible_sidebar(&self, w: &Window) -> Pixels {
-        let width = sidebar::width(w);
+        let width = self.sidebar_width(w);
         if self.in_settings() {
             width
         } else {
             width * self.session_layout.sidebar.fraction()
         }
+    }
+
+    pub(super) fn panel_divider(
+        &self,
+        divider: Divider,
+        edge: Pixels,
+        min_left: Pixels,
+        overlay: Option<Div>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (id, label, selector) = match divider {
+            Divider::Sidebar => (
+                "resize-sidebar",
+                Key::ResizeSidebar,
+                "sidebar-width-indicator",
+            ),
+            Divider::Workbench(_) => (
+                "resize-workbench",
+                Key::ResizeTool,
+                "workbench-width-indicator",
+            ),
+        };
+        let hover = hover::HoverGroup::default();
+        let indicator = resize_indicator(selector, self.theme.focus);
+        let left = (edge - px(RESIZE_INSET)).max(min_left);
+        let handle = div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(left)
+            .w(edge - left + px(RESIZE_INSET))
+            .occlude()
+            .aria_label(self.t(label))
+            .cursor_col_resize()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    let offset = e.position.x - edge;
+                    match divider {
+                        Divider::Sidebar if e.click_count == 2 => {
+                            s.session_layout.sidebar_width = None;
+                            s.remember_layout(cx, |layout| layout.sidebar_width = None);
+                        }
+                        Divider::Sidebar => s.session_layout.sidebar_drag_offset = Some(offset),
+                        Divider::Workbench(id) => {
+                            let Some(session) = s.sessions.get_mut(&id) else {
+                                return;
+                            };
+                            if e.click_count == 2 {
+                                let width = runtime::preferences::Layout::default().workbench_width;
+                                session.dock.width = px(width);
+                                s.remember_layout(cx, |layout| layout.workbench_width = width);
+                            } else {
+                                session.dock.drag_offset = Some(offset);
+                            }
+                        }
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
+        if let Some(overlay) = overlay {
+            overlay
+                .child(hover.row(handle.child(indicator)))
+                .into_any_element()
+        } else {
+            let handle = handle.child(hover.controls(div().child(indicator)));
+            hover.row(handle).into_any_element()
+        }
+    }
+
+    pub(super) fn sidebar_drag_layer(
+        &self,
+        visible: Pixels,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.session_layout.sidebar.fraction() < 1. {
+            return None;
+        }
+        let overlay = self.session_layout.sidebar_drag_offset.map(|offset| {
+            resize_overlay(
+                cx,
+                move |s, x, w, cx| {
+                    let width = ui::sidebar_width(w.viewport_size().width, Some(x - offset));
+                    s.session_layout.sidebar_width = Some(width);
+                    cx.notify();
+                },
+                |s, cx| {
+                    s.session_layout.sidebar_drag_offset = None;
+                    let width = s.session_layout.sidebar_width.map(f32::from);
+                    s.remember_layout(cx, |layout| layout.sidebar_width = width);
+                    cx.notify();
+                },
+            )
+        });
+        Some(self.panel_divider(Divider::Sidebar, visible, px(0.), overlay, cx))
     }
 
     fn available_width(&self, w: &Window) -> Pixels {
@@ -247,32 +380,34 @@ impl Desktop {
                     cx.notify();
                 }))
                 .when_some(opacity, |b, opacity| {
+                    let color = if active || self.session_layout.hovered_edge == Some(right) {
+                        t.focus
+                    } else {
+                        t.line
+                    };
                     b.child(
-                        div()
-                            .debug_selector(|| "session-width-indicator".into())
-                            .opacity(if active { 1. } else { opacity })
-                            .w(px(2.))
-                            .h(px(56.))
-                            .rounded_full()
-                            .bg(rgb(
-                                if active || self.session_layout.hovered_edge == Some(right) {
-                                    t.focus
-                                } else {
-                                    t.line
-                                },
-                            )),
+                        resize_indicator("session-width-indicator", color).opacity(if active {
+                            1.
+                        } else {
+                            opacity
+                        }),
                     )
                 })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if e.click_count == 2 {
+                            s.session_layout.width = px(ui::CONTENT);
+                            s.finish_session_resize(cx);
+                            return;
+                        }
                         s.session_layout.handles.set(true, cx);
                         s.session_layout.drag = Some(Drag {
                             start: e.position.x,
                             width,
                             right,
                         });
-                        cx.stop_propagation();
                         cx.notify();
                     }),
                 );

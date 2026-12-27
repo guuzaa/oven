@@ -110,8 +110,12 @@ to return to the draft. Opening the model picker hides an overlapping workbench.
 The workbench and sidebar use the same spring animation. Panels move
 immediately when reduced motion is enabled or a question needs an answer.
 
-Oven remembers whether you opened or closed the sidebar and workbench, along
-with the widths you chose for the session and workbench. These defaults apply
+Drag the right edge of the workspace sidebar to resize it. Double-click the
+sidebar divider to restore automatic sizing or the workbench divider to
+restore its default width of 400 pixels. Double-click either edge of the
+session column to restore its default width of 800 pixels. Oven remembers
+whether the sidebar and workbench were open and saves the widths you chose
+for the sidebar, session and workbench. These defaults apply
 on restart and to newly opened sessions. A narrow window can temporarily limit
 the widths. Opening search or the model picker leaves the saved layout alone.
 The welcome screen keeps the workspace sidebar visible until you open a workspace.
@@ -448,13 +452,14 @@ all_replies = false
 restore_window = true
 # mode = "ask"       # ask, plan, agent. Omit for the default mode.
 sidebar_open = true
+# sidebar_width = 320.0 # Omit for automatic sizing.
 workspace_open = false
 workspace_width = 400.0
 chat_width = 880.0
 ```
 
-The existing preference keys remain valid. `sidebar_open` controls the left
-sidebar. `workspace_open` and `workspace_width` control the right workbench,
+The existing preference keys remain valid. `sidebar_open` and `sidebar_width`
+control the left sidebar. `workspace_open` and `workspace_width` control the right workbench,
 and `chat_width` sets the width of the session. The recent workspace list
 and pinned chats live in `~/.oven/state.db`.
 
