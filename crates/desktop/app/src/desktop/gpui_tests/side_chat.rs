@@ -1,4 +1,7 @@
-use super::{questions::ask_question, *};
+use super::{
+    questions::{ask_question, request_approval},
+    *,
+};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 fn add_child(
@@ -64,26 +67,6 @@ fn long_question_fits_popup_and_supports_keyboard_selection(cx: &mut TestAppCont
     assert_eq!(selected, Some(0));
 }
 
-fn request_approval(ui: &mut Ui, child: LocalSessionId) -> UserRequestId {
-    let request = UserRequestId::next();
-    ui.step(|d, _, cx| {
-        let mut frame = d.sessions[&child].frame.clone();
-        frame.levels.phase = AppPhase::Awaiting {
-            turn_id: TurnId::next(),
-        };
-        frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
-            oven_app::ToolEvent::ApprovalRequested {
-                request_id: request,
-                call_id: oven_app::ToolCallId::next(),
-                name: "example".into(),
-                view: oven_app::ToolView::named("example"),
-            },
-        ));
-        d.apply_frame(child, frame, cx);
-    });
-    request
-}
-
 #[gpui::test]
 fn popup_approval_requires_an_explicit_keyboard_choice(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
@@ -96,6 +79,98 @@ fn popup_approval_requires_an_explicit_keyboard_choice(cx: &mut TestAppContext) 
         request_id,
         response: UserResponse::Approval(oven_app::ApprovalDecision::Rejected),
     }) if request_id == request));
+}
+
+#[gpui::test]
+fn simultaneous_approvals_follow_focus_from_side_chat_back_to_parent(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut side_rx) = show_popup(&mut ui, false);
+    let (tx, mut main_rx) = unbounded_channel();
+    let parent = ui.step(|d, _, _| {
+        d.active_session_mut().unwrap().tx = tx;
+        d.active.unwrap()
+    });
+    let side_request = request_approval(&mut ui, child);
+    ui.cx.simulate_keystrokes("down");
+    let main_request = request_approval(&mut ui, parent);
+    ui.step(|d, w, cx| {
+        assert!(
+            d.sessions[&child]
+                .prompt
+                .answer
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+        assert_eq!(d.sessions[&parent].prompt.selected, None);
+    });
+    assert!(main_rx.is_empty() && side_rx.is_empty());
+    ui.cx.simulate_keystrokes("enter");
+    assert!(matches!(side_rx.try_recv(), Ok(Command::Respond {
+        request_id,
+        response: UserResponse::Approval(oven_app::ApprovalDecision::Rejected),
+    }) if request_id == side_request));
+    assert!(main_rx.is_empty());
+    ui.cx.simulate_keystrokes("escape enter");
+    ui.step(|d, w, cx| {
+        assert!(d.side_id().is_none());
+        assert!(
+            d.sessions[&parent]
+                .prompt
+                .answer
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+    assert!(main_rx.is_empty());
+    ui.cx.simulate_keystrokes("up enter");
+    assert!(matches!(main_rx.try_recv(), Ok(Command::Respond {
+        request_id,
+        response: UserResponse::Approval(oven_app::ApprovalDecision::Approved),
+    }) if request_id == main_request));
+    assert!(main_rx.is_empty() && side_rx.is_empty());
+}
+
+#[gpui::test]
+fn usage_and_schedule_editor_leave_side_approval_for_explicit_review(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    let request = request_approval(&mut ui, child);
+    ui.cx.dispatch_action(crate::desktop::commands::Usage);
+    let period = ui.step(|d, _, _| d.usage.as_ref().unwrap().period);
+    ui.cx.simulate_keystrokes("left up enter");
+    ui.step(|d, _, _| {
+        assert_ne!(d.usage.as_ref().unwrap().period, period);
+        assert!(d.side_id().is_none());
+        assert_eq!(d.sessions[&child].prompt.selected, None);
+    });
+    assert!(rx.is_empty());
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, cx| d.show_side(child, point(px(400.), px(300.)), cx));
+    ui.cx
+        .dispatch_action(crate::desktop::commands::ScheduledTasks);
+    ui.cx
+        .simulate_keystrokes("n r e p o r t tab a down enter b");
+    ui.step(|d, _, cx| {
+        let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
+        assert_eq!(form.name.read(cx).text, "report");
+        assert_eq!(form.prompt.read(cx).text, "a\nb");
+        assert!(d.side_id().is_none());
+        assert_eq!(d.sessions[&child].prompt.selected, None);
+    });
+    ui.cx.simulate_keystrokes("escape escape");
+    assert!(rx.is_empty());
+    ui.step(|d, _, cx| {
+        assert!(d.schedules.is_none());
+        d.show_side(child, point(px(400.), px(300.)), cx);
+    });
+    ui.cx.simulate_keystrokes("up enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Respond {
+        request_id,
+        response: UserResponse::Approval(oven_app::ApprovalDecision::Approved),
+    }) if request_id == request));
+    assert!(rx.is_empty());
 }
 
 #[gpui::test]

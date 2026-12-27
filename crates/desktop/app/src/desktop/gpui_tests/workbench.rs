@@ -143,6 +143,77 @@ fn approval_only_receives_keys_after_leaving_the_document(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn approval_arriving_during_search_returns_focus_to_the_edited_file(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let _dir = open_file(&mut ui, "");
+    ui.cx.simulate_keystrokes("a secondary-f");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let id = ui.step(|d, _, _| {
+        d.active_session_mut().unwrap().tx = tx;
+        d.active.unwrap()
+    });
+    let request = super::questions::request_approval(&mut ui, id);
+    ui.cx.simulate_keystrokes("x y z");
+    ui.step(|d, w, cx| {
+        assert!(d.sidebar.filtering && d.sidebar.search.read(cx).focus.is_focused(w));
+        assert_eq!(d.sidebar.search.read(cx).text, "xyz");
+    });
+    ui.cx.simulate_keystrokes("escape b enter");
+    ui.session(|c, w, cx| {
+        let field = c.dock.docs[Path::new(DOCUMENT)].field.read(cx);
+        assert!(field.focus.is_focused(w));
+        assert_eq!(field.text, "ab\n");
+        assert_eq!(c.pending().unwrap().id, request);
+        assert_eq!(c.prompt.selected, None);
+    });
+    assert!(rx.is_empty());
+    ui.cx.simulate_keystrokes("secondary-shift-b down enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Respond {
+        request_id,
+        response: UserResponse::Approval(ApprovalDecision::Rejected),
+    }) if request_id == request));
+    assert!(rx.is_empty());
+}
+
+#[gpui::test]
+fn cancelled_quit_preserves_both_document_edits_and_an_unanswered_question(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::new(cx);
+    let (dir, rx) = request_while_editing(
+        &mut ui,
+        ToolEvent::QuestionAsked {
+            request_id: UserRequestId::next(),
+            question: oven_app::Question {
+                question: "name?".into(),
+                options: vec![],
+            },
+        },
+    );
+    ui.cx.simulate_keystrokes("secondary-shift-b");
+    ui.cx.simulate_input("private answer");
+    ui.cx.dispatch_action(crate::desktop::commands::Quit);
+    let (_, detail) = ui.cx.pending_prompt().unwrap();
+    assert!(detail.contains(DOCUMENT));
+    assert!(detail.contains(Locale::En.get(Key::UnsentMessage)));
+    assert!(!detail.contains("private answer"));
+    ui.cx.simulate_prompt_answer("Cancel");
+    ui.session(|c, w, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert!(doc.dirty(cx));
+        assert_eq!(doc.field.read(cx).text, "a");
+        assert_eq!(c.prompt.answer.read(cx).text, "private answer");
+        assert!(c.prompt.answer.read(cx).focus.is_focused(w));
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(DOCUMENT)).unwrap(),
+        ""
+    );
+    assert!(rx.is_empty());
+}
+
+#[gpui::test]
 fn temporary_panels_return_to_the_document_without_sending_the_draft(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = mpsc::unbounded_channel();

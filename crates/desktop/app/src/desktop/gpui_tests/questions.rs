@@ -24,6 +24,26 @@ pub(super) fn ask_question(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
     desktop.apply_frame(id, frame, cx);
 }
 
+pub(super) fn request_approval(ui: &mut Ui, session: LocalSessionId) -> UserRequestId {
+    let request = UserRequestId::next();
+    ui.step(|d, _, cx| {
+        let mut frame = d.sessions[&session].frame.clone();
+        frame.levels.phase = AppPhase::Awaiting {
+            turn_id: TurnId::next(),
+        };
+        frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
+            oven_app::ToolEvent::ApprovalRequested {
+                request_id: request,
+                call_id: oven_app::ToolCallId::next(),
+                name: "example".into(),
+                view: oven_app::ToolView::named("example"),
+            },
+        ));
+        d.apply_frame(session, frame, cx);
+    });
+    request
+}
+
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn sidebar_settles_immediately_for_pending_question(cx: &mut TestAppContext) {
@@ -353,6 +373,42 @@ fn ime_composition_and_repeated_enter_submit_one_answer(cx: &mut TestAppContext)
         assert_eq!(session.pending().unwrap().id, request);
         assert_eq!(answer.read(cx).text, "回答🦀中文");
     });
+}
+
+#[gpui::test]
+fn composing_a_search_never_submits_or_clears_the_pending_answer(cx: &mut TestAppContext) {
+    let (mut ui, request, mut rx) = question(cx);
+    ui.cx.simulate_keystrokes("secondary-f");
+    ui.step(|d, w, cx| {
+        let search = d.sidebar.search.clone();
+        assert!(search.read(cx).focus.is_focused(w));
+        search.update(cx, |f, cx| {
+            f.replace_and_mark_text_in_range(None, "ne", Some(2..2), w, cx);
+        });
+        // Enter would start a new session if the search handled the IME keys.
+        assert_eq!(d.search_actions(cx), [Key::New]);
+        for stroke in ["down", "enter", "escape"] {
+            d.key(&key(stroke), w, cx);
+            assert!(d.sidebar.filtering && search.read(cx).composing());
+            assert!(d.sidebar.search_target.is_none());
+        }
+        search.update(cx, |f, cx| f.replace_text_in_range(None, "呢", w, cx));
+        assert_eq!(search.read(cx).text, "呢");
+    });
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, w, cx| {
+        assert!(!d.sidebar.filtering);
+        let answer = d.active_session().unwrap().prompt.answer.read(cx);
+        assert!(answer.focus.is_focused(w));
+        assert_eq!(answer.text, "回答🦀");
+    });
+    assert!(rx.is_empty());
+    ui.cx.simulate_keystrokes("enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Respond {
+        request_id,
+        response: UserResponse::Answer(AnswerResponse::Answered { answer }),
+    }) if request_id == request && answer == "回答🦀"));
+    assert!(rx.is_empty());
 }
 
 #[gpui::test]

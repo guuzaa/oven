@@ -193,6 +193,73 @@ fn hidden_writer_blocks_deletion_without_losing_active_session(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn replacing_a_schedule_during_delete_confirmation_preserves_project_and_draft(
+    cx: &mut TestAppContext,
+) {
+    isolated(cx, module_path!(), common::project, |run| {
+        let workers = start_scheduler(run)?;
+        let root = std::env::current_dir()?.canonicalize()?;
+        let schedules = |op| workers.rt.block_on(oven_client::schedules(op));
+        let create = |name: &str| Operation::Save {
+            id: None,
+            task: Task {
+                root: root.clone(),
+                name: name.into(),
+                prompt: name.into(),
+                timing: Timing::Minutes(60),
+            },
+        };
+        let original = schedules(create("original"))?[0].id.clone();
+        run.step("open saved session", |d, _, cx| {
+            d.open(root.clone(), Some("upgrade-fixture".into()), cx);
+            Some(())
+        })?;
+        let (id, lang) = run.step("request workspace deletion", |d, w, cx| {
+            let id = d.active?;
+            d.sessions[&id]
+                .composer
+                .draft
+                .update(cx, |f, cx| f.set("keep me".into(), cx));
+            d.confirm_workspace(root.clone(), w, cx);
+            Some((id, d.lang))
+        })?;
+        wait_for_delete_prompt(run)?;
+        // The number shown in the prompt is unchanged, but the task is different.
+        let (_, detail) = run.app.pending_prompt().unwrap();
+        assert!(detail.contains(&lang.get(Key::PauseWorkspaceTasks).replace("{n}", "1")));
+        schedules(Operation::Delete(original.clone()))?;
+        let replacement = schedules(create("replacement"))?[0].id.clone();
+        assert_ne!(original, replacement);
+        run.app
+            .simulate_prompt_answer(lang.get(Key::DeleteWorkspace));
+        run.wait("restore session after stale confirmation", |d, _, cx| {
+            let error = d.error.as_ref()?;
+            assert!(
+                error
+                    .details()
+                    .is_some_and(|details| details.contains("Scheduled tasks changed")),
+                "{error:?}"
+            );
+            let session = d.sessions.get(&id)?;
+            if session.tx.is_closed() {
+                return None;
+            }
+            assert!(d.deleting.is_none() && d.sidebar.contains(&root));
+            assert_eq!(d.active, Some(id));
+            assert_eq!(session.saved_id(), Some("upgrade-fixture"));
+            assert_eq!(session.composer.draft.read(cx).text, "keep me");
+            assert!(!session.read_only());
+            Some(())
+        })?;
+        let tasks = schedules(Operation::List)?;
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, replacement);
+        assert!(tasks[0].next.is_some());
+        Ok(())
+    });
+}
+
+#[gpui::test]
 fn remove_an_old_project_without_deleting_source_files(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::remove_project, remove);
 }
