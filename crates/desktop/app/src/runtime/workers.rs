@@ -8,6 +8,8 @@ use tokio::{
 };
 
 pub enum Preference {
+    Flush,
+    Draft(super::drafts::Job),
     General(preferences::General),
     Layout {
         previous: preferences::Layout,
@@ -47,6 +49,8 @@ impl Workers {
         let writer = rt.spawn(async move {
             while let Some(Some((change, result))) = rx.recv().await {
                 let saved = match change {
+                    Preference::Flush => Ok(()),
+                    Preference::Draft(job) => job.run().await,
                     Preference::General(general) => preferences::save_general(general).await,
                     Preference::Layout { previous, current } => {
                         preferences::save_layout(previous, current).await
@@ -184,7 +188,10 @@ impl Workers {
         id: String,
         prior: Option<oneshot::Receiver<()>>,
     ) -> oneshot::Receiver<anyhow::Result<()>> {
+        // A draft already queued for writing must not reappear after deletion.
+        let flushed = self.save(Preference::Flush);
         self.background(async move {
+            flushed.await??;
             if let Some(done) = prior {
                 let _ = done.await;
             }
@@ -198,6 +205,7 @@ impl Workers {
     pub fn delete_workspace(
         &self,
         root: PathBuf,
+        enabled: Vec<String>,
         shutdown: Vec<oneshot::Receiver<()>>,
     ) -> oneshot::Receiver<anyhow::Result<Vec<String>>> {
         self.background(async move {
@@ -206,7 +214,17 @@ impl Workers {
             }
             let dir = oven_app::dirs::sessions_dir()
                 .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-            Ok(oven_app::session::delete_project(&dir, &root).await?)
+            let deletion = oven_app::session::lock_project_for_deletion(&dir, &root).await?;
+            // The scheduler serializes this with launches and persists all pauses together.
+            let project = tokio::fs::canonicalize(&root)
+                .await
+                .unwrap_or_else(|_| root.clone());
+            oven_client::schedules(oven_client::schedule::Operation::PauseWorkspace {
+                root: project,
+                enabled,
+            })
+            .await?;
+            Ok(deletion.delete().await?)
         })
     }
 

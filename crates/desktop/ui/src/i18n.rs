@@ -135,6 +135,11 @@ catalog! {
     SavingFile:"正在保存...","Saving…","保存中…","저장 중…";
     FileContents:"文件内容","File contents","ファイルの内容","파일 내용";
     DiscardEdits:"放弃更改","Discard edits","変更を破棄","변경 삭제";
+    UnsentMessage:"未发送的消息","Unsent message","未送信のメッセージ","보내지 않은 메시지";
+    UnsavedForm:"未保存的表单","Unsaved form","未保存のフォーム","저장하지 않은 양식";
+    DraftRecovered:"已恢复上次的草稿","Draft restored","下書きを復元しました","초안을 복원했습니다";
+    DraftSaveFailed:"未能保存草稿","Could not save draft","下書きを保存できませんでした","초안을 저장하지 못했습니다";
+    DraftLoadFailed:"未能恢复草稿","Could not restore draft","下書きを復元できませんでした","초안을 복원하지 못했습니다";
     UnsavedEdits:"有未保存的更改","Unsaved edits","未保存の変更","저장하지 않은 변경 사항";
     NoTasks:"暂无任务","No tasks yet","タスクはありません","작업 없음";
     NoTasksHint:"智能体创建清单后，可在这里查看本次会话的任务进度。","When the agent creates a checklist in this session, you can track its progress here.","このセッションでエージェントがタスク一覧を作成すると、ここで進捗を確認できます。","이 세션에서 에이전트가 작업 목록을 만들면 여기에서 진행 상황을 확인할 수 있습니다.";
@@ -222,6 +227,7 @@ catalog! {
     Paste:"粘贴","Paste","貼り付け","붙여넣기";
     Fork:"从这里创建分支","Branch from here","ここから分岐","여기서 분기";
     DeleteWorkspace:"删除此工作区的全部会话","Delete all workspace sessions","ワークスペースのすべてのセッションを削除","작업 공간 세션 삭제";
+    PauseWorkspaceTasks:"删除前将暂停 {n} 个定时任务，并保留任务配置。","Scheduled tasks to pause before deletion: {n}. Their settings will be kept.","削除前に定期タスク {n} 件を一時停止し、設定を保持します。","삭제 전에 예약 작업 {n}개를 일시 중지하고 설정을 유지합니다.";
     WorkspaceDeleteDetail:"将永久删除此工作区的全部会话、分支、草稿、会话附件和执行记录。此工作区将从“最近工作区”中移除，文件和记忆会保留。","All sessions, branches, drafts, attachments and traces will be permanently deleted. The workspace leaves Recents. Its files and memory will be kept.","全セッション、分岐、下書き、添付ファイル、実行記録を完全に削除し、最近の一覧から除きます。ファイルとメモは保持されます。","모든 세션, 분기, 초안, 첨부 파일과 실행 기록을 영구 삭제하고 최근 목록에서 제거합니다. 파일과 메모는 유지됩니다.";
     HiddenSessionsIncluded:"删除范围包括筛选后隐藏的会话。","This includes sessions hidden by the filter.","絞り込みで非表示のセッションも削除されます。","필터로 숨긴 세션도 삭제됩니다.";
     ConfirmWorkspace:"确定删除全部会话？","Delete all workspace sessions?","すべてのセッションを削除しますか？","모든 세션을 삭제할까요?";
@@ -765,6 +771,8 @@ catalog! {
     Failed:"失败","Failed","失敗","실패";
     Stopped:"已停止","Stopped","停止済み","중지됨";
     Tool:"工具结果","Tool result","ツール結果","도구 결과";
+    Attention:"待处理","Needs attention","要対応","확인 필요";
+    NoAttention:"没有待回答的问题或未读的失败通知","No sessions need input or have unread failures","回答待ちや未読の失敗はありません","입력을 기다리거나 읽지 않은 실패가 있는 세션이 없습니다";
     Waiting:"等待回答","Needs input","入力待ち","입력 대기 중";
 
     Retry:"重试","Retry","再試行","다시 시도";

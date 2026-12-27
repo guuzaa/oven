@@ -57,14 +57,17 @@ impl Desktop {
                     }
                     let c = s.sessions.get_mut(&session).unwrap();
                     if c.pending().is_some_and(|p| p.id == id) {
-                        c.respond(answer.clone());
-                        s.refocus = true;
+                        s.session_action(session, cx, |c, _| c.respond(answer.clone()));
                         cx.notify()
                     }
                 })),
             );
         }
         column()
+            // A choice-only prompt owns the keyboard even without a text input.
+            .when(!p.free, |card| {
+                card.track_focus(&c.prompt.answer.read(cx).focus)
+            })
             .rounded(px(13.))
             .border_1()
             .border_color(rgb(t.line))

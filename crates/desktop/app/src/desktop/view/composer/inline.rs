@@ -166,7 +166,7 @@ impl Desktop {
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |s, w, cx| {
-                if s.active != Some(id)
+                if (s.active != Some(id) && s.side_id() != Some(id))
                     || !s
                         .text_preview
                         .as_ref()
@@ -193,6 +193,9 @@ impl Desktop {
         match result {
             Ok(FileTarget::Editor(relative)) => {
                 self.text_preview = None;
+                if self.side_id() == Some(id) {
+                    self.activate(id, cx);
+                }
                 let already_open = self.sessions[&id].dock.docs.contains_key(&relative);
                 self.select_tool(Some(Tool::Document(relative.clone())), w, cx);
                 if already_open {
@@ -408,7 +411,7 @@ impl Desktop {
                     .into_owned();
                 let reveal = path.clone();
                 let retry = self
-                    .active
+                    .reading_id()
                     .filter(|_| status.is_some() && status != Some(Key::FileLoading.into()));
                 bar.child(Icon::Files.draw(16.))
                     .child(div().flex_1().min_w_0().truncate().child(name))

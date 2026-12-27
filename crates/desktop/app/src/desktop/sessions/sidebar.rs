@@ -123,6 +123,7 @@ pub(in crate::desktop) struct Sidebar {
     pins: Pins,
     groups: OnceCell<Vec<Group>>,
     results: OnceCell<Vec<Group>>,
+    attention: OnceCell<Vec<Group>>,
     pub scope: Key,
     session_limits: HashMap<PathBuf, usize>,
     pub search_target: Option<SearchTarget>,
@@ -170,6 +171,7 @@ impl Sidebar {
             },
             groups: Default::default(),
             results: Default::default(),
+            attention: Default::default(),
             scope: Key::NoteAll,
             session_limits: Default::default(),
             search_target: None,
@@ -180,6 +182,7 @@ impl Sidebar {
     pub fn invalidate(&mut self) {
         self.revision += 1;
         self.groups.take();
+        self.attention.take();
         self.results.take();
     }
     pub fn reset_results(&mut self) {
@@ -378,6 +381,7 @@ impl Sidebar {
 
     pub(super) fn workspace_draft(&self, session: &Session) -> bool {
         session.chat.origin.is_none()
+            && !session.orphaned_side_draft()
             && session.unsent_draft()
             && session.submission().is_none()
             && !session.frame.awaiting_turn
@@ -437,19 +441,32 @@ impl Sidebar {
             None
         }
     }
+    pub(in crate::desktop) fn session_status(
+        &self,
+        target: &Target,
+        live: &BTreeMap<LocalSessionId, Session>,
+    ) -> Option<Key> {
+        self.status(target, live)
+            .or_else(|| self.unread(target, live))
+    }
+
     pub(in crate::desktop) fn workspace_status(
         &self,
         root: &Path,
         live: &BTreeMap<LocalSessionId, Session>,
     ) -> Option<Key> {
-        let local = live
-            .iter()
-            .filter(|(_, s)| s.root == root && !s.detached())
-            .filter_map(|(&id, _)| self.status(&Target::Live(id), live));
+        // As in the expanded list, an attached session takes precedence
+        // over a directory snapshot that may still be waiting for a reply.
+        let attached = live.iter().filter(|(_, s)| s.root == root && !s.detached());
+        let ids: HashSet<_> = attached
+            .clone()
+            .filter_map(|(_, s)| s.frame.levels.session.id.as_deref())
+            .collect();
+        let local = attached.filter_map(|(&id, _)| self.session_status(&Target::Live(id), live));
         let remote = self
             .remote
             .iter()
-            .filter(|s| s.active && s.root == root)
+            .filter(|s| s.active && s.root == root && !ids.contains(s.id.as_str()))
             .map(|s| {
                 if s.waiting {
                     Key::Waiting
@@ -459,9 +476,13 @@ impl Sidebar {
             });
         let unread = self
             .unread
-            .values()
-            .filter(|s| s.root == root)
-            .map(|s| s.status);
+            .iter()
+            .filter(|(id, s)| {
+                s.root == root
+                    && !ids.contains(id.as_str())
+                    && self.remote_status(root, id).is_none()
+            })
+            .map(|(_, s)| s.status);
         local
             .chain(remote)
             .chain(unread)
@@ -727,6 +748,21 @@ impl Sidebar {
             .get_or_init(|| self.build_groups(live, lang, None))
     }
 
+    pub fn attention(&self, live: &BTreeMap<LocalSessionId, Session>, lang: Locale) -> &[Group] {
+        if self.loading_history {
+            return &[];
+        }
+        self.attention.get_or_init(|| {
+            if !self.remote.iter().any(|s| s.active && s.waiting)
+                && !self.unread.values().any(|s| s.status == Key::Failed)
+                && !live.values().any(|s| s.pending().is_some())
+            {
+                return Vec::new();
+            }
+            self.build_groups(live, lang, Some(("", Key::Attention)))
+        })
+    }
+
     pub fn results(
         &self,
         live: &BTreeMap<LocalSessionId, Session>,
@@ -736,9 +772,13 @@ impl Sidebar {
         if self.loading_history || self.scope == Key::QuickActions {
             return &[];
         }
+        let attention = self.scope == Key::Attention;
+        let query = self.search.read(cx).text.trim();
+        if attention && query.is_empty() {
+            return self.attention(live, lang);
+        }
         self.results.get_or_init(|| {
-            let query = self.search.read(cx).text.trim().to_lowercase();
-            self.build_groups(live, lang, Some(&query))
+            self.build_groups(live, lang, Some((&query.to_lowercase(), self.scope)))
         })
     }
 
@@ -799,10 +839,11 @@ impl Sidebar {
         &self,
         live: &BTreeMap<LocalSessionId, Session>,
         lang: Locale,
-        search: Option<&str>,
+        search: Option<(&str, Key)>,
     ) -> Vec<Group> {
-        let query = search.unwrap_or_default();
-        let titles_only = search.is_some() && self.scope == Key::MenuSession;
+        let (query, scope) = search.unwrap_or(("", Key::NoteAll));
+        let attention = scope == Key::Attention;
+        let titles_only = scope == Key::MenuSession;
         let mut counts = HashMap::new();
         let mut roots = Vec::with_capacity(self.recent.len());
         for path in self.recent.iter() {
@@ -870,7 +911,7 @@ impl Sidebar {
                 // Unread sessions may be older than the first page, especially
                 // when pinned sessions occupy every visible slot.
                 for (id, unread) in &self.unread {
-                    if limit.is_some()
+                    if (limit.is_some() || attention)
                         && &unread.root == root
                         && !self.removed.contains(id)
                         && let Some(item) = self.saved.get(root).and_then(|history| history.get(id))
@@ -882,6 +923,24 @@ impl Sidebar {
                             item.modified,
                         );
                     }
+                }
+                // All actionable rows are already present, including failures
+                // beyond the first page. Never scan the archive for a badge.
+                if attention {
+                    sessions.retain(|item| {
+                        matches!(
+                            self.session_status(&item.target, live),
+                            Some(Key::Waiting | Key::Failed)
+                        )
+                    });
+                    if sessions.is_empty() {
+                        return None;
+                    }
+                    sort_sessions(sessions, |id| live[&id].saved_id());
+                    sessions.sort_by_key(|item| {
+                        self.session_status(&item.target, live) != Some(Key::Waiting)
+                    });
+                    return Some(group);
                 }
                 let saved = self.saved.get(root).into_iter().flat_map(|history| {
                     saved_rows(history, &self.pins, &live_ids, &self.removed, limit)

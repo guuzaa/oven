@@ -341,10 +341,18 @@ impl Desktop {
             .parents
             .retain(|child, parent| child != key && parent != key);
         for session in self.sessions.values_mut() {
-            let chat = &mut session.chat;
-            if chat.origin.as_ref().is_some_and(|a| a.session == key) {
-                chat.origin = None;
+            if session
+                .chat
+                .origin
+                .as_ref()
+                .is_some_and(|a| a.session == key)
+            {
+                session.chat.origin = None;
+                if session.orphaned_side_draft() {
+                    session.discard_draft(&self.workers);
+                }
             }
+            let chat = &mut session.chat;
             Arc::make_mut(&mut chat.links)
                 .retain(|link| link.target != key && link.anchor.session != key);
             chat.projected = Weak::new();

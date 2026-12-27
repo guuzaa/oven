@@ -103,6 +103,7 @@ pub(super) struct Composer {
     submission: Option<u64>,
 }
 pub(super) struct Session {
+    pub(super) backup: Option<super::drafts::Backup>,
     pub(super) chat: Chat,
     pub(super) child: Option<AgentId>,
     pub(super) children_folded: bool,
@@ -194,6 +195,7 @@ impl Session {
         })
         .detach();
         Self {
+            backup: None,
             chat: Chat::default(),
             child: None,
             children_folded: false,
@@ -335,8 +337,24 @@ impl Session {
         session.id.as_deref().filter(|_| session.persisted)
     }
 
+    pub(super) fn unsaved_input(&self, cx: &App) -> bool {
+        let draft = self.composer.draft.read(cx);
+        draft.importing()
+            || draft.composing()
+            || self.draft_unsaved(cx)
+            || self.composer.edit.is_some()
+            || !self.composer.sent.is_empty()
+            || self.child_submission.is_some()
+            || self
+                .child_drafts
+                .values()
+                .any(|f| !f.read(cx).text.is_empty())
+            || (self.pending().is_some() && !self.prompt.answer.read(cx).text.is_empty())
+    }
+
     pub(super) fn can_drop_local_state(&self, cx: &App) -> bool {
-        self.dock.terminal.is_none()
+        !self.draft_unsaved(cx)
+            && self.dock.terminal.is_none()
             && !self.dock.unsaved(cx)
             && self
                 .child_drafts

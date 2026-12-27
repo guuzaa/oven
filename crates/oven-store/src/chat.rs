@@ -86,7 +86,10 @@ fn check(deadline: Option<Instant>) -> Result<()> {
 
 // A concurrent WAL open can briefly return SQLITE_BUSY even for readers.
 // Drop the failed connection before backing off. Never renew the UI's deadline.
-fn read_snapshot<T>(deadline: Option<Instant>, mut read: impl FnMut() -> Result<T>) -> Result<T> {
+pub(crate) fn read_snapshot<T>(
+    deadline: Option<Instant>,
+    mut read: impl FnMut() -> Result<T>,
+) -> Result<T> {
     const BACKOFF_MS: [u64; 3] = [1, 2, 4];
     check(deadline)?;
     let Some(end) = deadline else { return read() };

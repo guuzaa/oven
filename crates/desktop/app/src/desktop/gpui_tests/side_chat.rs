@@ -64,10 +64,7 @@ fn long_question_fits_popup_and_supports_keyboard_selection(cx: &mut TestAppCont
     assert_eq!(selected, Some(0));
 }
 
-#[gpui::test]
-fn popup_approval_requires_an_explicit_keyboard_choice(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    let (child, mut rx) = show_popup(&mut ui, false);
+fn request_approval(ui: &mut Ui, child: LocalSessionId) -> UserRequestId {
     let request = UserRequestId::next();
     ui.step(|d, _, cx| {
         let mut frame = d.sessions[&child].frame.clone();
@@ -84,6 +81,14 @@ fn popup_approval_requires_an_explicit_keyboard_choice(cx: &mut TestAppContext) 
         ));
         d.apply_frame(child, frame, cx);
     });
+    request
+}
+
+#[gpui::test]
+fn popup_approval_requires_an_explicit_keyboard_choice(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    let request = request_approval(&mut ui, child);
     ui.cx.simulate_keystrokes("enter");
     assert!(rx.try_recv().is_err());
     ui.cx.simulate_keystrokes("down enter");
@@ -208,4 +213,241 @@ fn attachment_picker_in_popup_only_updates_the_child(cx: &mut TestAppContext) {
         let get = |id: LocalSessionId| d.sessions[&id].composer.draft.read(cx).items.len();
         assert_eq!((get(d.active.unwrap()), get(child)), (0, 1));
     });
+}
+
+#[gpui::test]
+fn popup_stop_targets_focused_chat(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut child_rx) = show_popup(&mut ui, false);
+    let (tx, mut rx) = unbounded_channel();
+    ui.step(|d, _, cx| {
+        let c = d.active_session_mut().unwrap();
+        c.tx = tx;
+        c.frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        d.sessions.get_mut(&child).unwrap().frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        cx.notify();
+    });
+    ui.step(|d, w, cx| {
+        assert!(
+            d.sessions[&child]
+                .composer_field()
+                .read(cx)
+                .focus
+                .is_focused(w)
+        )
+    });
+    ui.cx.dispatch_action(crate::desktop::commands::Stop);
+    let parent_cancel = matches!(rx.try_recv(), Ok(Command::Cancel { .. }));
+    let child_cancel = matches!(child_rx.try_recv(), Ok(Command::Cancel { .. }));
+    assert_eq!((parent_cancel, child_cancel), (false, true));
+}
+
+#[gpui::test]
+fn popup_mode_targets_focused_chat(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut child_rx) = show_popup(&mut ui, false);
+    let (tx, mut rx) = unbounded_channel();
+    ui.session(|c, _, cx| {
+        c.tx = tx;
+        cx.notify();
+    });
+    ui.step(|d, w, cx| {
+        assert!(
+            d.sessions[&child]
+                .composer_field()
+                .read(cx)
+                .focus
+                .is_focused(w)
+        )
+    });
+    ui.cx
+        .dispatch_action(crate::desktop::commands::Mode(oven_app::AgentMode::Plan));
+    let parent_mode = matches!(rx.try_recv(), Ok(Command::SetMode { .. }));
+    let child_mode = matches!(child_rx.try_recv(), Ok(Command::SetMode { .. }));
+    assert_eq!((parent_mode, child_mode), (false, true));
+}
+
+#[gpui::test]
+fn popup_file_opens_editor(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, _rx) = show_popup(&mut ui, false);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("doc.txt");
+    std::fs::write(&path, "hello").unwrap();
+    ui.step(|d, _, cx| {
+        for s in d.sessions.values_mut() {
+            s.root = dir.path().to_owned();
+        }
+        d.attach_paths(vec![path], cx)
+    });
+    ui.cx.run_until_parked();
+    let tile = ui.cx.debug_bounds("attachment-file-0").unwrap();
+    ui.cx.simulate_click(tile.center(), Default::default());
+    ui.cx.run_until_parked();
+    ui.step(|d, _, _| {
+        assert_eq!(d.active, Some(child));
+        assert!(d.text_preview.is_none() && d.side_id().is_none());
+        assert_eq!(
+            d.sessions[&child].dock.docs[std::path::Path::new("doc.txt")]
+                .original
+                .as_deref(),
+            Some("hello")
+        );
+    });
+}
+
+#[gpui::test]
+fn search_dismisses_popup(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (_child, _rx) = show_popup(&mut ui, false);
+    ui.cx.dispatch_action(crate::desktop::commands::Find);
+    ui.step(|d, w, cx| {
+        assert!(d.sidebar.filtering && d.sidebar.search.read(cx).focus.is_focused(w));
+        assert!(d.side_id().is_none(), "side popover still above search");
+    });
+}
+
+#[gpui::test]
+fn settings_take_focus_away_from_side_approvals(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    request_approval(&mut ui, child);
+    ui.cx.dispatch_action(crate::desktop::commands::Settings);
+    ui.step(|d, _, _| {
+        assert!(d.preferences.open);
+        assert!(d.side_id().is_none());
+    });
+    ui.cx.simulate_keystrokes("down down enter");
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
+fn search_must_not_approve_tools(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    request_approval(&mut ui, child);
+    ui.cx.simulate_keystrokes("secondary-f");
+    ui.step(|d, w, cx| {
+        assert!(d.sidebar.filtering && d.sidebar.search.read(cx).focus.is_focused(w));
+    });
+    ui.cx.simulate_keystrokes("down down enter");
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
+fn unfocused_approval_ignores_navigation_and_enter(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    request_approval(&mut ui, child);
+    ui.step(|d, w, cx| d.focus.focus(w, cx));
+    ui.cx.simulate_keystrokes("down down enter");
+    ui.step(|d, _, _| assert_eq!(d.sessions[&child].prompt.selected, None));
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
+fn quit_checks_hidden_side_input_without_showing_its_contents(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, _rx) = show_popup(&mut ui, false);
+    ui.step(|d, _, cx| {
+        d.sessions[&child]
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set("private draft".into(), cx));
+        d.close_side(cx);
+    });
+    ui.cx.dispatch_action(crate::desktop::commands::Quit);
+    let (_, detail) = ui.cx.pending_prompt().unwrap();
+    assert!(detail.contains(Locale::En.get(Key::SideChat)));
+    assert!(!detail.contains("private draft"));
+    ui.cx.simulate_prompt_answer("Cancel");
+    ui.step(|d, _, cx| {
+        assert_eq!(
+            d.sessions[&child].composer.draft.read(cx).text,
+            "private draft"
+        )
+    });
+}
+
+#[gpui::test]
+fn escape_closes_preview_then_popup_and_restores_each_input(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    ui.step(|d, _, cx| {
+        d.sessions[&child].composer.draft.update(cx, |f, cx| {
+            f.set("question".into(), cx);
+            f.insert_item(
+                crate::ui::input::inline::Item::Paste {
+                    text: "excerpt".into(),
+                    lines: 1,
+                },
+                cx,
+            );
+        });
+    });
+    let paste = ui.cx.debug_bounds("paste-0").unwrap();
+    ui.cx.simulate_click(paste.center(), Default::default());
+    ui.step(|d, _, _| assert!(d.text_preview.is_some()));
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, w, cx| {
+        assert!(d.text_preview.is_none());
+        assert_eq!(d.side_id(), Some(child));
+        assert!(
+            d.sessions[&child]
+                .composer_field()
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, w, cx| {
+        assert!(d.side_id().is_none());
+        assert_eq!(
+            d.sessions[&child].composer.draft.read(cx).text,
+            "question\u{fffc}"
+        );
+        assert!(
+            d.active_session()
+                .unwrap()
+                .composer_field()
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
+fn escape_clears_side_selection_before_closing_the_popup(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    ui.step(|d, _, cx| {
+        let mut frame = d.sessions[&child].frame.clone();
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "select this"))];
+        d.apply_frame(child, frame, cx);
+    });
+    let position = ui.cx.debug_bounds("text-0-0-0").unwrap().origin + point(px(2.), px(6.));
+    ui.cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    ui.cx
+        .simulate_mouse_up(position, gpui::MouseButton::Left, Default::default());
+    ui.step(|d, _, _| assert!(d.sessions[&child].reading.has_selection()));
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, _| {
+        assert_eq!(d.side_id(), Some(child));
+        assert!(!d.sessions[&child].reading.has_selection());
+    });
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, _| assert!(d.side_id().is_none()));
+    assert!(rx.try_recv().is_err());
 }

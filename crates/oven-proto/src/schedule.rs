@@ -56,6 +56,7 @@ pub enum Operation {
     Enable(String, bool),
     Run(String),
     Delete(String),
+    PauseWorkspace { root: PathBuf, enabled: Vec<String> },
 }
 
 pub type Response = Result<Vec<Schedule>, String>;

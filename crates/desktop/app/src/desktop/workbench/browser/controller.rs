@@ -379,9 +379,10 @@ impl Desktop {
             "Browser already busy"
         );
         if !self.browser_unobscured() {
+            ensure!(self.can_show_browser(), "Browser is obscured");
             self.select_tool(Some(Tool::Browser), w, cx);
+            ensure!(self.browser_unobscured(), "Browser is obscured");
         }
-        ensure!(self.browser_unobscured(), "Browser is obscured");
         let token = CancellationToken::new();
         self.sessions.get_mut(&id).unwrap().dock.browser.running = Some(token.clone());
         cx.notify();

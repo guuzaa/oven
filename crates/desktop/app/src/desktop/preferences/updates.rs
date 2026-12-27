@@ -118,7 +118,7 @@ impl Desktop {
         if w.has_active_prompt() {
             return;
         }
-        if !self.unsaved_paths(cx).is_empty() {
+        if !self.unsaved_changes(cx).is_empty() {
             drop(w.prompt(
                 gpui::PromptLevel::Info,
                 self.lang.get(Key::UpdateReady),
@@ -139,7 +139,7 @@ impl Desktop {
             w,
             cx,
             |s, _, cx| {
-                if !s.unsaved_paths(cx).is_empty()
+                if !s.unsaved_changes(cx).is_empty()
                     || !matches!(s.preferences.update, Update::Ready(_))
                 {
                     return;
@@ -153,7 +153,8 @@ impl Desktop {
                 let job = s.workers.read(ready.prepare());
                 Self::on_result(job, cx, |s, result, cx| {
                     // Preparation can take several seconds. Don't quit over new edits.
-                    if s.unsaved_paths(cx).is_empty() && result.and_then(|start| start()).is_ok() {
+                    if s.unsaved_changes(cx).is_empty() && result.and_then(|start| start()).is_ok()
+                    {
                         s.quit(cx);
                         return;
                     }

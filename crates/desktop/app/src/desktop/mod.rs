@@ -1,5 +1,6 @@
 //! Window controller. Session actions submit commands, views consume snapshots.
 pub(crate) mod commands;
+mod drafts;
 mod onboarding;
 mod preferences;
 mod schedules;
@@ -101,8 +102,9 @@ impl Desktop {
             return;
         };
         let previous = session.submission();
+        let pending = session.pending().is_some();
         action(session, cx);
-        if previous != session.submission() {
+        if previous != session.submission() || pending != session.pending().is_some() {
             self.sidebar.invalidate();
         }
         self.refocus = true;

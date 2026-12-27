@@ -73,6 +73,9 @@ pub fn projects(home: &Path, change: Option<(PathBuf, bool)>) -> Result<Vec<Path
         };
         if first || change.is_some() {
             if let Some((root, remember)) = change {
+                if !remember {
+                    crate::drafts::forget(tx, &root)?;
+                }
                 roots.retain(|p| p != &root);
                 if remember {
                     roots.insert(0, root);

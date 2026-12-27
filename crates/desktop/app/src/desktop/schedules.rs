@@ -139,11 +139,8 @@ impl Form {
 
 impl Desktop {
     pub(super) fn show_schedules(&mut self, cx: &mut Context<Self>) {
-        self.menu = None;
+        self.dismiss_transient_controls();
         self.clear_search(cx);
-        if let Some(session) = self.active_session_mut() {
-            session.close_pickers()
-        }
         let refresh = cx.spawn(async move |view, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;

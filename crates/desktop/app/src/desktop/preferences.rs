@@ -467,6 +467,7 @@ impl Desktop {
     }
 
     pub(super) fn show_settings(&mut self, cx: &mut Context<Self>) {
+        self.dismiss_transient_controls();
         if self.preferences.search.is_none() {
             let field = Field::new(Key::SearchSettings, false, cx);
             let mut previous = String::new();
@@ -483,7 +484,6 @@ impl Desktop {
             self.preferences.search = Some(field);
             self.preferences.default_language = Some(runtime::preferences::default_language());
         }
-        self.menu = None;
         self.navigation.cancel();
         self.clear_search(cx);
         if self.preferences.open {
@@ -510,9 +510,6 @@ impl Desktop {
             .set_offset(Default::default());
         self.preferences.expanded_provider = None;
         self.refocus = true;
-        if let Some(session) = self.active_session_mut() {
-            session.close_pickers()
-        }
         // A new dialog reads fresh values on first use. Section changes
         // within this dialog keep the same fields and any unsaved edits.
         if !self.preferences.busy {

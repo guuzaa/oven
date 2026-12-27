@@ -951,6 +951,14 @@ async fn background_schedule(root: &std::path::Path) {
     assert!(schedules(Operation::Run(id.clone())).await.is_err());
     assert!(schedules(Operation::Delete(id.clone())).await.is_err());
     assert!(
+        schedules(Operation::PauseWorkspace {
+            root: rows[0].task.root.clone(),
+            enabled: vec![]
+        })
+        .await
+        .is_err()
+    );
+    assert!(
         app.respond(
             request_id,
             UserResponse::Answer(AnswerResponse::Answered {
@@ -996,5 +1004,30 @@ async fn background_schedule(root: &std::path::Path) {
         .await
         .unwrap();
     assert!(rows[0].next.is_some());
+    let project = rows[0].task.root.clone();
+    let rows = schedules(Operation::PauseWorkspace {
+        root: project.join("other"),
+        enabled: vec![],
+    })
+    .await
+    .unwrap();
+    assert!(rows[0].next.is_some());
+    assert!(
+        schedules(Operation::PauseWorkspace {
+            root: project.clone(),
+            enabled: vec![]
+        })
+        .await
+        .is_err()
+    );
+    assert!(schedules(Operation::List).await.unwrap()[0].next.is_some());
+    let rows = schedules(Operation::PauseWorkspace {
+        root: project,
+        enabled: vec![id.clone()],
+    })
+    .await
+    .unwrap();
+    assert_eq!(rows[0].next, None);
+    assert_eq!(rows[0].last.as_ref().unwrap().outcome, Outcome::Completed);
     assert!(schedules(Operation::Delete(id)).await.unwrap().is_empty());
 }

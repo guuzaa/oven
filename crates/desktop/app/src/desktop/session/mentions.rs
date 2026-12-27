@@ -335,6 +335,7 @@ impl Desktop {
         let field = c.composer.draft.read(cx);
         let k = &e.keystroke;
         if self.preferences.open
+            || self.sidebar.filtering
             || self.menu.is_some()
             || c.panel() != Panel::Session
             || c.pending().is_some()

@@ -266,11 +266,21 @@ impl Desktop {
             Err(e) => s.error = Some(describe(Key::HistoryFailed, e)),
         });
     }
-    pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.remember_workbench_focus(w, cx);
+    // A new overlay replaces transient controls, but may itself be opened
+    // from search (e.g. renaming a result should return to the same query).
+    pub(super) fn dismiss_transient_controls(&mut self) {
+        self.app_menu = None;
+        self.menu = None;
+        self.dismiss_side(None);
         if let Some(session) = self.active_session_mut() {
             session.close_pickers();
+            session.reading.hide_popup();
         }
+    }
+
+    pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_transient_controls();
+        self.remember_workbench_focus(w, cx);
         self.navigation.cancel();
         self.sidebar.filtering = true;
         self.sidebar.open = true;
@@ -309,7 +319,7 @@ impl Desktop {
         [Key::New, Key::Open]
             .into_iter()
             .filter(|key| {
-                self.sidebar.scope != Key::MenuSession
+                matches!(self.sidebar.scope, Key::NoteAll | Key::QuickActions)
                     && (*key != Key::New || self.active.is_some())
                     && self.lang.get(*key).to_lowercase().contains(&query)
             })

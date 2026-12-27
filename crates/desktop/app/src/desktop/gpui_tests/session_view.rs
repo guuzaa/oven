@@ -1536,3 +1536,78 @@ fn check_draft_recovery(ui: &mut Ui, restore: bool) {
     }
     assert!(ui.cx.debug_bounds("restore-draft").is_none());
 }
+
+#[gpui::test]
+fn quit_and_update_guard_draft_message_edit_and_secret(cx: &mut TestAppContext) {
+    let (mut ui, _rx) = editable_message(cx);
+    ui.cx.dispatch_action(crate::desktop::commands::Quit);
+    assert!(ui.cx.has_pending_prompt());
+    ui.cx.simulate_prompt_answer("Cancel");
+    ui.step(|d, w, cx| {
+        let c = d.active_session().unwrap();
+        assert_eq!(c.composer.draft.read(cx).text, "draft");
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set(String::new(), cx));
+        assert!(d.unsaved_changes(cx).is_empty());
+        d.message_action(0, Key::Edit, w, cx);
+        assert!(!d.unsaved_changes(cx).is_empty());
+    });
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, cx| {
+        assert!(d.unsaved_changes(cx).is_empty());
+        d.active_session()
+            .unwrap()
+            .setup
+            .key
+            .update(cx, |f, cx| f.set("private credential".into(), cx));
+        assert_eq!(d.unsaved_changes(cx), vec![d.lang.get(Key::UnsavedForm)]);
+    });
+}
+
+#[gpui::test]
+fn update_refuses_pending_attachment_and_rechecks_after_confirmation(cx: &mut TestAppContext) {
+    use runtime::update::{Update, tests::sample};
+    let mut ui = Ui::new(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let ready = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(sample(dir.path(), "abc"))
+        .unwrap();
+    ui.step(|d, w, cx| {
+        d.preferences.update = Update::Ready(ready);
+        d.active_session()
+            .unwrap()
+            .composer
+            .draft
+            .update(cx, |f, _| f.begin_import(None));
+        d.activate_update(w, cx);
+    });
+    let (_, detail) = ui.cx.pending_prompt().unwrap();
+    assert_eq!(detail, Locale::En.get(Key::SaveBeforeUpdate));
+    ui.cx.simulate_prompt_answer("Cancel");
+    ui.step(|d, w, cx| {
+        d.active_session()
+            .unwrap()
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set(String::new(), cx));
+        d.activate_update(w, cx);
+        d.active_session()
+            .unwrap()
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set("late input".into(), cx));
+    });
+    ui.cx
+        .simulate_prompt_answer(Locale::En.get(Key::RestartUpdate));
+    ui.step(|d, _, cx| {
+        assert!(matches!(d.preferences.update, Update::Ready(_)));
+        assert_eq!(
+            d.active_session().unwrap().composer.draft.read(cx).text,
+            "late input"
+        );
+    });
+}

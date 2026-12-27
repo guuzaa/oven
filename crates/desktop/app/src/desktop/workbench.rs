@@ -157,17 +157,50 @@ impl Desktop {
         }
     }
 
-    pub(super) fn unsaved_paths(&self, cx: &Context<Self>) -> Vec<String> {
-        self.sessions
-            .values()
-            .flat_map(|c| {
-                c.dock
-                    .docs
-                    .iter()
-                    .filter(|(_, doc)| doc.dirty(cx) || doc.saving)
-                    .map(|(path, _)| oven_host::display_path(c.root.join(path)))
-            })
-            .collect()
+    pub(super) fn unsaved_changes(&self, cx: &Context<Self>) -> Vec<String> {
+        let mut changes = Vec::new();
+        let mut forms = self.editor.is_some()
+            || self
+                .guide
+                .as_ref()
+                .is_some_and(|g| g.step == onboarding::Step::Setup && g.form.unsaved(cx))
+            || self.schedules.as_ref().is_some_and(|p| p.form.is_some())
+            || self
+                .preferences
+                .config
+                .as_ref()
+                .is_some_and(|form| form.dirty(cx))
+            || self
+                .preferences
+                .extension
+                .as_ref()
+                .is_some_and(|ext| ext.editing);
+        for session in self.sessions.values() {
+            for (path, doc) in &session.dock.docs {
+                if doc.dirty(cx) || doc.saving {
+                    changes.push(oven_host::display_path(session.root.join(path)));
+                }
+            }
+            if session.unsaved_input(cx) {
+                let label = if session.chat.origin.is_some() {
+                    Key::SideChat
+                } else {
+                    Key::UnsentMessage
+                };
+                changes.push(format!(
+                    "{} · {}",
+                    self.lang.get(label),
+                    oven_host::display_path(&session.root)
+                ));
+            }
+            forms |= session.notes.editing
+                || !session.setup.key.read(cx).text.is_empty()
+                || (session.panel() == Panel::Setup && session.setup.unsaved(cx));
+        }
+        if forms {
+            changes.push(self.lang.get(Key::UnsavedForm).to_owned());
+        }
+        changes
     }
 
     pub(super) fn quit(&self, cx: &mut Context<Self>) {
@@ -187,13 +220,13 @@ impl Desktop {
     }
 
     pub(super) fn confirm_quit(&self, w: &mut Window, cx: &mut Context<Self>) {
-        let paths = self.unsaved_paths(cx);
-        if paths.is_empty() {
+        let changes = self.unsaved_changes(cx);
+        if changes.is_empty() {
             return self.quit(cx);
         }
         self.confirm_warning(
             Key::UnsavedEdits,
-            &paths.join("\n"),
+            &changes.join("\n"),
             Key::DiscardEdits,
             w,
             cx,

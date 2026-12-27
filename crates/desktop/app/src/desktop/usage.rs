@@ -11,11 +11,8 @@ pub(super) struct UsagePanel {
 
 impl Desktop {
     pub(super) fn show_usage(&mut self, cx: &mut Context<Self>) {
-        self.menu = None;
+        self.dismiss_transient_controls();
         self.clear_search(cx);
-        if let Some(id) = self.active {
-            self.sessions.get_mut(&id).unwrap().close_pickers();
-        }
         let period = self.usage.as_ref().map_or(3, |panel| panel.period);
         let job = self.workers.read(usage_summaries());
         let load = cx.spawn(async move |view, cx| {

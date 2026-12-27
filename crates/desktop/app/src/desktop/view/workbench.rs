@@ -79,6 +79,8 @@ impl Desktop {
     pub(super) fn sync_workbench_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.visible_dock() else { return };
         if self.in_settings()
+            || self.sidebar.filtering
+            || self.navigation.popup.is_some()
             || self.preview.is_some()
             || self.text_preview.is_some()
             || self.schedules.is_some()
@@ -193,15 +195,18 @@ impl Desktop {
         )
     }
 
-    pub(in crate::desktop) fn browser_unobscured(&self) -> bool {
+    pub(in crate::desktop) fn can_show_browser(&self) -> bool {
         !self.in_settings()
-            && self.preview.is_none()
-            && self.schedules.is_none()
-            && self.usage.is_none()
+            && !self.sidebar.filtering
+            && self.menus_available()
+            && self.navigation.popup.is_none()
             && self.menu.is_none()
-            && self.editor.is_none()
             && self.app_menu.is_none()
             && self.deleting.is_none()
+    }
+
+    pub(in crate::desktop) fn browser_unobscured(&self) -> bool {
+        self.can_show_browser()
             && self
                 .visible_dock()
                 .is_some_and(|c| c.dock.active == Some(Tool::Browser))

@@ -166,6 +166,23 @@ impl Scheduler {
                 let item = find(&mut tasks, &id)?;
                 item.next = enabled.then(|| next(&item.task.timing, now)).transpose()?;
             }
+            Operation::PauseWorkspace { root, enabled } => {
+                // A confirmation covers only the enabled tasks that the user saw.
+                let mut paused = Vec::new();
+                for row in tasks.iter_mut().filter(|row| row.task.root == root) {
+                    ensure!(!row.running(), "Task is running");
+                    if row.next.take().is_some() {
+                        paused.push(row.id.clone());
+                    }
+                }
+                ensure!(
+                    paused == enabled,
+                    "Scheduled tasks changed. Review the workspace again."
+                );
+                if paused.is_empty() {
+                    return Ok(());
+                }
+            }
             Operation::Delete(id) => {
                 ensure!(!find(&mut tasks, &id)?.running(), "Task is running");
                 tasks.retain(|s| s.id != id);

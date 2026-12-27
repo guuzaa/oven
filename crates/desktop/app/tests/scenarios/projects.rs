@@ -1,5 +1,33 @@
 use super::*;
 use crate::desktop::menu::Subject;
+use oven_client::schedule::{Operation, Task, Timing};
+
+fn start_scheduler(run: &mut Scenario) -> anyhow::Result<std::sync::Arc<crate::runtime::Workers>> {
+    let workers = run.step("start scheduler", |d, _, _| Some(d.workers.clone()))?;
+    workers.rt.spawn(oven_server::serve());
+    run.wait("scheduler started", |_, _, _| {
+        oven_client::wire::directory()
+            .ok()?
+            .join("pid")
+            .exists()
+            .then_some(())
+    })?;
+    workers.rt.block_on(async {
+        oven_client::DesktopConnection::connect()
+            .await?
+            .register()
+            .await
+    })?;
+    Ok(workers)
+}
+
+fn wait_for_delete_prompt(run: &mut Scenario) -> anyhow::Result<()> {
+    while !run.app.has_pending_prompt() {
+        run.step("workspace schedule check", |_, _, _| Some(()))?;
+        std::thread::yield_now();
+    }
+    Ok(())
+}
 
 #[gpui::test]
 fn restart_restores_window_and_selected_session_independently_of_tui(cx: &mut TestAppContext) {
@@ -12,10 +40,8 @@ fn restart_restores_window_and_selected_session_independently_of_tui(cx: &mut Te
                 sessions.join("upgrade-fixture.jsonl"),
                 sessions.join("newer.jsonl"),
             )?;
-            std::fs::write(
-                sessions.join("cwd_latest.json"),
-                serde_json::to_vec(&serde_json::json!({(root.to_string_lossy()): "newer"}))?,
-            )?;
+            // Startup may already have migrated cwd_latest.json to SQLite.
+            oven_store::sessions::record(&sessions, &root.to_string_lossy(), "newer")?;
             run.step("select older chat", |d, _, cx| {
                 d.open(root.clone(), Some("upgrade-fixture".into()), cx);
                 Some(())
@@ -61,6 +87,7 @@ fn restart_restores_window_and_selected_session_independently_of_tui(cx: &mut Te
 #[gpui::test]
 fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, |run| {
+        start_scheduler(run)?;
         let home = fixture_home(".settings-test")?;
         let writer = std::fs::File::create(home.join(".oven/sessions/upgrade-fixture.lock"))?;
         writer.try_lock()?;
@@ -78,6 +105,7 @@ fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestApp
             d.confirm_workspace(root.clone(), w, cx);
             Some(d.lang)
         })?;
+        wait_for_delete_prompt(run)?;
         run.app
             .simulate_prompt_answer(lang.get(Key::DeleteWorkspace));
         run.wait("busy rejection", |d, _, cx| {
@@ -97,6 +125,7 @@ fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestApp
 #[gpui::test]
 fn hidden_writer_blocks_deletion_without_losing_active_session(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, |run| {
+        let workers = start_scheduler(run)?;
         let sessions = fixture_home(".settings-test")?.join(".oven/sessions");
         std::fs::copy(
             sessions.join("upgrade-fixture.jsonl"),
@@ -105,6 +134,15 @@ fn hidden_writer_blocks_deletion_without_losing_active_session(cx: &mut TestAppC
         let writer = std::fs::File::create(sessions.join("other.lock"))?;
         writer.try_lock()?;
         let root = std::env::current_dir()?.canonicalize()?;
+        let task = Task {
+            root: root.clone(),
+            name: "active".into(),
+            prompt: "active".into(),
+            timing: Timing::Minutes(60),
+        };
+        workers
+            .rt
+            .block_on(oven_client::schedules(Operation::Save { id: None, task }))?;
         run.step("open writable chat", |d, _, cx| {
             d.open(root.clone(), Some("upgrade-fixture".into()), cx);
             Some(())
@@ -128,6 +166,7 @@ fn hidden_writer_blocks_deletion_without_losing_active_session(cx: &mut TestAppC
             d.confirm_workspace(root.clone(), w, cx);
             Some((id, d.lang))
         })?;
+        wait_for_delete_prompt(run)?;
         run.app
             .simulate_prompt_answer(lang.get(Key::DeleteWorkspace));
         run.wait("reconnect after writer conflict", |d, _, cx| {
@@ -141,7 +180,15 @@ fn hidden_writer_blocks_deletion_without_losing_active_session(cx: &mut TestAppC
             assert_eq!(session.composer.draft.read(cx).images().count(), 1);
             assert!(session.idle() && !session.read_only());
             Some(())
-        })
+        })?;
+        assert!(
+            workers
+                .rt
+                .block_on(oven_client::schedules(Operation::List))?[0]
+                .next
+                .is_some()
+        );
+        Ok(())
     });
 }
 
@@ -204,6 +251,16 @@ fn deleting_the_last_session_starts_a_new_session_in_the_same_project(cx: &mut T
 
 fn remove(run: &mut Scenario) -> anyhow::Result<()> {
     let (original, archive) = open_archive(run)?;
+    let workers = start_scheduler(run)?;
+    let task = Task {
+        root: archive.clone(),
+        name: "report".into(),
+        prompt: "report".into(),
+        timing: Timing::Minutes(60),
+    };
+    workers
+        .rt
+        .block_on(oven_client::schedules(Operation::Save { id: None, task }))?;
     for confirm in [false, true] {
         let action = if confirm {
             "When confirming Delete Project"
@@ -226,14 +283,16 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
                 d.menu_key(&key("enter"), w, cx);
                 Some(d.lang)
             })?;
+        wait_for_delete_prompt(run)?;
         assert_eq!(
             run.app.pending_prompt(),
             Some((
                 lang.get(Key::ConfirmWorkspace).into(),
                 format!(
-                    "{}\n{}",
+                    "{}\n{}\n{}",
                     oven_host::display_path(&archive),
-                    lang.get(Key::WorkspaceDeleteDetail)
+                    lang.get(Key::WorkspaceDeleteDetail),
+                    lang.get(Key::PauseWorkspaceTasks).replace("{n}", "1")
                 )
             ))
         );
@@ -243,6 +302,13 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
             Key::CancelDelete
         }));
         if !confirm {
+            assert!(
+                workers
+                    .rt
+                    .block_on(oven_client::schedules(Operation::List))?[0]
+                    .next
+                    .is_some()
+            );
             run.step(
                 "Then the old project and its saved conversation are still available",
                 |d, _, _| {
@@ -267,7 +333,13 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
             assert!(d.sessions.values().all(|c| c.root != archive));
             Some(())
         },
-    )
+    )?;
+    let tasks = workers
+        .rt
+        .block_on(oven_client::schedules(Operation::List))?;
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].next, None);
+    Ok(())
 }
 
 #[gpui::test]
@@ -279,5 +351,105 @@ fn invalid_project_fails_to_open(cx: &mut TestAppContext) {
             assert!(d.active.is_none());
             Some(())
         })
+    });
+}
+
+#[gpui::test]
+fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContext) {
+    use crate::{desktop::session::links::message_key, ui::input::inline::Item};
+    use std::sync::Arc;
+    isolated(cx, module_path!(), common::restart, |run| {
+        let root = std::env::current_dir()?.canonicalize()?;
+        if !restarted() {
+            run.step("edit fresh workspace", |d, _, cx| {
+                d.active_session()?
+                    .composer
+                    .draft
+                    .update(cx, |f, cx| f.set("workspace".into(), cx));
+                Some(())
+            })?;
+        }
+        run.step("open saved parent", |d, _, cx| {
+            d.open(root.clone(), Some("upgrade-fixture".into()), cx);
+            Some(())
+        })?;
+        run.step(
+            "recover parent and open unsent side question",
+            |d, _, cx| {
+                let c = d.active_session()?;
+                if !c.chat.ready() {
+                    return None;
+                }
+                let blocks = &c.frame.history.blocks;
+                let index = blocks
+                    .iter()
+                    .position(|b| b.body.contains("保留的回答"))
+                    .unwrap();
+                let anchor = Arc::new(oven_store::chat::Anchor {
+                    session: "upgrade-fixture".into(),
+                    message: message_key(blocks, index).unwrap(),
+                    start: 0,
+                    text: "保留的回答".into(),
+                });
+                if restarted() {
+                    assert_eq!(c.composer.draft.read(cx).text, "parent");
+                    assert!(c.draft_recovered());
+                    assert_eq!(c.reading.recovered_sides[0].anchor.as_ref(), Some(&anchor));
+                } else {
+                    c.composer
+                        .draft
+                        .update(cx, |f, cx| f.set("parent".into(), cx));
+                }
+                d.open_side_chat(None, anchor, gpui::point(px(400.), px(400.)), cx);
+                Some(())
+            },
+        )?;
+        run.step("side draft with image and file",|d,_,cx| {
+            let c=&d.sessions[&d.side_id()?];
+            if restarted() {
+                let f=c.composer.draft.read(cx);
+                assert_eq!(f.text,"侧问\u{fffc}\u{fffc}");
+                assert!(matches!(&f.items[0].item,Item::File {path,bytes:Some(17)} if path.to_str()==Some("文档.md")));
+                let image = oven_app::images::from_bytes(include_bytes!("button.png")).unwrap();
+                assert_eq!(f.images().next().unwrap().read().unwrap(),image.read().unwrap());
+                assert!(c.draft_recovered());
+                c.composer.draft.update(cx,|f,cx| f.set(String::new(),cx));
+            } else {
+                c.composer.draft.update(cx,|f,cx| {
+                    f.set("侧问".into(),cx);
+                    f.insert_item(Item::File{path:"文档.md".into(),bytes:Some(17)},cx);
+                    f.insert_item(Item::Image(oven_app::images::from_bytes(include_bytes!("button.png")).unwrap()),cx);
+                });
+            }
+            d.close_side(cx);
+            Some(())
+        })?;
+        run.step("writes acknowledged", |d, _, cx| {
+            d.unsaved_changes(cx).is_empty().then_some(())
+        })?;
+        if restarted() {
+            run.step("reopen fresh workspace", |d, _, cx| {
+                d.open(root.clone(), None, cx);
+                Some(())
+            })?;
+            run.step("original workspace draft", |d, _, cx| {
+                assert_eq!(
+                    d.active_session()?.composer.draft.read(cx).text,
+                    "workspace"
+                );
+                Some(())
+            })?;
+            let key = oven_store::drafts::Key {
+                root,
+                session: Some("upgrade-fixture".into()),
+                origin: None,
+            };
+            assert!(
+                key.load(&fixture_home(".settings-test")?.join(".oven"))?
+                    .sides
+                    .is_empty()
+            );
+        }
+        Ok(())
     });
 }

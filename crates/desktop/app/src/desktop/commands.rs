@@ -102,17 +102,30 @@ pub(crate) fn install(cx: &mut App) {
             cx,
         );
     }
-    cx.on_action(|_: &Quit, cx| cx.quit())
-        .on_action(|_: &Hide, cx| cx.hide())
-        .on_action(|_: &HideOthers, cx| cx.hide_other_apps())
-        .on_action(|_: &ShowAll, cx| cx.unhide_other_apps())
-        .on_action(|url: &Link, cx| cx.open_url(url.0))
-        .on_action(|_: &Front, cx| {
-            cx.activate(true);
-            for window in cx.windows() {
-                let _ = window.update(cx, |_, w, _| w.activate_window());
-            }
-        });
+    cx.on_action(|_: &Quit, cx| {
+        // A hidden window has no focused dispatch path, but still owns edits.
+        if let Some(window) = cx.windows().iter().find_map(|w| w.downcast::<Desktop>()) {
+            let _ = window.update(cx, |s, w, cx| {
+                if !s.unsaved_changes(cx).is_empty() {
+                    cx.activate(true);
+                    w.activate_window();
+                }
+                s.confirm_quit(w, cx);
+            });
+        } else {
+            cx.quit();
+        }
+    })
+    .on_action(|_: &Hide, cx| cx.hide())
+    .on_action(|_: &HideOthers, cx| cx.hide_other_apps())
+    .on_action(|_: &ShowAll, cx| cx.unhide_other_apps())
+    .on_action(|url: &Link, cx| cx.open_url(url.0))
+    .on_action(|_: &Front, cx| {
+        cx.activate(true);
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, w, _| w.activate_window());
+        }
+    });
 }
 
 #[derive(PartialEq)]
@@ -342,7 +355,7 @@ impl Desktop {
     }
 
     pub(super) fn menu_bar(&mut self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
-        let session = self.active.map(|id| &self.sessions[&id]);
+        let session = self.reading_id().map(|id| &self.sessions[&id]);
         let bar = Bar {
             lang: self.lang,
             recent: self.sidebar.recent.clone(),
@@ -353,7 +366,7 @@ impl Desktop {
             modes: session.map(|c| c.frame.modes.clone()).unwrap_or_default(),
             mode: session.map(|c| c.frame.levels.mode),
             pinned: self
-                .active
+                .reading_id()
                 .is_some_and(|id| self.sidebar.pinned(id, &self.sessions[&id])),
         };
         if self.bar.as_ref() != Some(&bar) {
@@ -364,7 +377,8 @@ impl Desktop {
         let free = self.menus_available();
         let main_view = free && !self.in_settings() && !self.branching && self.deleting.is_none();
         let workspace = main_view && session.is_some() && !self.navigation.loading();
-        let composer = workspace && session.is_some_and(|c| c.showing_draft());
+        let session_actions = workspace && !self.sidebar.filtering;
+        let composer = session_actions && session.is_some_and(|c| c.showing_draft());
         let root = root
             .on_action(|_: &Close, w, cx| Self::hide_window(w, cx))
             .on_action(cx.listener(|s, _: &Quit, w, cx| s.confirm_quit(w, cx)))
@@ -408,12 +422,14 @@ impl Desktop {
             })
             .when(workspace, |r| {
                 r.on_action(cx.listener(|s, _: &Sidebar, w, cx| s.toggle_sidebar(w, cx)))
-                    .on_action(cx.listener(|s, _: &ToggleWorkbench, w, cx| s.toggle_dock(w, cx)))
                     .on_action(cx.listener(|s, _: &NewSession, _, cx| {
                         if let Some(i) = s.active {
                             s.open(s.sessions[&i].root.clone(), None, cx);
                         }
                     }))
+            })
+            .when(session_actions, |r| {
+                r.on_action(cx.listener(|s, _: &ToggleWorkbench, w, cx| s.toggle_dock(w, cx)))
                     .on_action(cx.listener(|s, _: &Reveal, _, cx| {
                         if let Some(i) = s.active {
                             cx.reveal_path(&s.sessions[&i].root);
@@ -421,17 +437,21 @@ impl Desktop {
                     }))
                     .on_action(cx.listener(|s, _: &Terminal, _, cx| s.open_terminal(cx)))
                     .on_action(cx.listener(|s, _: &Pin, _, cx| {
-                        if let Some(i) = s.active {
+                        if let Some(i) = s.reading_id() {
                             s.toggle_pin(&sessions::Target::Live(i), cx);
                         }
                     }))
             })
             .when(
-                workspace && session.is_some_and(|c| !c.read_only() && c.saved_id().is_some()),
+                session_actions
+                    && session.is_some_and(|c| !c.read_only() && c.saved_id().is_some()),
                 |r| r.on_action(cx.listener(|s, _: &Rename, w, cx| s.rename_session(w, cx))),
             )
             .when(composer && session.is_some_and(|c| !c.read_only()), |r| {
                 r.on_action(cx.listener(|s, _: &Model, _, cx| {
+                    if let Some(id) = s.side_id() {
+                        s.activate(id, cx);
+                    }
                     if let Some(session) = s.active_session_mut() {
                         session.open_model_menu(cx);
                         s.refocus = true;
@@ -439,7 +459,8 @@ impl Desktop {
                     }
                 }))
                 .on_action(cx.listener(|s, a: &Mode, _, cx| {
-                    if let Some(session) = s.active_session_mut()
+                    if let Some(id) = s.reading_id()
+                        && let Some(session) = s.sessions.get_mut(&id)
                         && session.frame.modes.contains(&a.0)
                     {
                         session.close_pickers();
@@ -450,18 +471,14 @@ impl Desktop {
                 }))
             })
             .when(
-                workspace
-                    && self.reading_id().is_some_and(|id| {
-                        let c = &self.sessions[&id];
-                        c.showing_draft() && c.panel() == Panel::Session
-                    }),
+                composer && session.is_some_and(|c| c.panel() == Panel::Session),
                 |r| r.on_action(cx.listener(|s, _: &Attach, _, cx| s.choose_attachments(cx))),
             )
             .when(
-                workspace && session.is_some_and(|c| c.frame.levels.phase.is_active()),
+                session_actions && session.is_some_and(|c| c.frame.levels.phase.is_active()),
                 |r| {
                     r.on_action(cx.listener(|s, _: &Stop, _, cx| {
-                        if let Some(i) = s.active {
+                        if let Some(i) = s.reading_id() {
                             s.session_action(i, cx, |c, _| c.cancel());
                             cx.notify();
                         }
@@ -472,7 +489,7 @@ impl Desktop {
             let n = &self.sessions[&i].notes;
             n.selected.is_some() && !n.editing
         });
-        let reading = workspace && self.reading_focused(w);
+        let reading = session_actions && self.reading_focused(w);
         let root = root.when(reading && self.reading_mut().has_anchor(), |r| {
             r.on_action(cx.listener(|s, _: &SelectAll, _, cx| s.select_reading(cx)))
         });

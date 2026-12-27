@@ -79,12 +79,12 @@ impl Desktop {
             return;
         }
         if let Some(id) = self.side_id() {
-            let c = &self.sessions[&id];
-            if c.pending().is_some_and(|p| !p.free) {
-                self.focus.focus(w, cx);
-            } else {
-                c.composer_field().read(cx).focus.clone().focus(w, cx);
-            }
+            self.sessions[&id]
+                .composer_field()
+                .read(cx)
+                .focus
+                .clone()
+                .focus(w, cx);
             return;
         }
         let Some(c) = self.active_session() else {
@@ -126,11 +126,7 @@ impl Desktop {
             Panel::Providers => Some(&c.provider_filter),
             Panel::Files | Panel::Patch | Panel::Trace => None,
             Panel::Session if c.picker_open() => None,
-            Panel::Session => match c.pending() {
-                Some(p) if p.free => Some(&c.prompt.answer),
-                Some(_) => None,
-                None => Some(c.composer_field()),
-            },
+            Panel::Session => Some(c.composer_field()),
         };
         input
             .map(|e| e.read(cx).focus.clone())

@@ -16,6 +16,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_transient_controls();
         self.remember_workbench_focus(w, cx);
         let field = Field::new(Key::RenameSession, false, cx);
         field.update(cx, |f, cx| {
@@ -41,7 +42,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn rename_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.active_session() else {
+        let Some(session) = self.reading_id().and_then(|id| self.sessions.get(&id)) else {
             return;
         };
         let Some(id) = session.saved_id().map(str::to_owned) else {

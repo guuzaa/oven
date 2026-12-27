@@ -29,8 +29,16 @@ impl Desktop {
 
     pub(in crate::desktop) fn sync_saved_sessions(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
+        let mut promoted = Vec::new();
         for (&id, session) in &mut self.sessions {
+            let was_draft = session.saved_id().is_none();
             changed |= self.sidebar.promote(id, session);
+            if was_draft && session.saved_id().is_some() {
+                promoted.push(id);
+            }
+        }
+        for id in promoted {
+            self.backup_draft(id, cx);
         }
         if changed {
             self.save_pins(cx);
@@ -115,7 +123,10 @@ impl Desktop {
             if self.side_id() == Some(i) {
                 self.close_side(cx);
             }
-            let session = self.sessions.remove(&i).unwrap();
+            let mut session = self.sessions.remove(&i).unwrap();
+            if saved.is_none() {
+                session.discard_draft(&self.workers);
+            }
             if let Some(id) = session.frame.levels.session.id.as_deref() {
                 self.sidebar.mark_read(id, cx);
             }
@@ -161,6 +172,46 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let project = root.clone();
+        let check = self.workers.read(async move {
+            let project = tokio::fs::canonicalize(&project).await.unwrap_or(project);
+            let tasks = oven_client::schedules(oven_client::schedule::Operation::List).await?;
+            let mut enabled = Vec::new();
+            for task in tasks.iter().filter(|t| t.task.root == project) {
+                if task.running() {
+                    return Err(Localized(Key::SessionBusy).into());
+                }
+                if task.next.is_some() {
+                    enabled.push(task.id.clone());
+                }
+            }
+            Ok::<_, anyhow::Error>(enabled)
+        });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = check.await.map_err(anyhow::Error::from).and_then(|r| r);
+            let _ = view.update_in(cx, |s, w, cx| {
+                if !s.sidebar.contains(&root) || w.has_active_prompt() {
+                    return;
+                }
+                match result {
+                    Ok(enabled) => s.confirm_workspace_removal(root, enabled, w, cx),
+                    Err(e) => {
+                        s.error = Some(describe(Key::WorkspaceDeleteFailed, e));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_workspace_removal(
+        &self,
+        root: PathBuf,
+        enabled: Vec<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut detail = format!(
             "{}\n{}",
             oven_host::display_path(&root),
@@ -169,6 +220,15 @@ impl Desktop {
         if !self.sidebar.search.read(cx).text.trim().is_empty() {
             detail.push('\n');
             detail.push_str(self.lang.get(Key::HiddenSessionsIncluded));
+        }
+        if !enabled.is_empty() {
+            detail.push('\n');
+            detail.push_str(
+                &self
+                    .lang
+                    .get(Key::PauseWorkspaceTasks)
+                    .replace("{n}", &enabled.len().to_string()),
+            );
         }
         self.confirm_warning(
             Key::ConfirmWorkspace,
@@ -184,14 +244,14 @@ impl Desktop {
                     Ok::<_, anyhow::Error>(())
                 });
                 Self::on_result(check, cx, move |s, result, cx| match result {
-                    Ok(()) => s.delete_workspace(root, cx),
+                    Ok(()) => s.delete_workspace(root, enabled, cx),
                     Err(error) => s.error = Some(describe(Key::WorkspaceDeleteFailed, error)),
                 });
             },
         );
     }
 
-    fn delete_workspace(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+    fn delete_workspace(&mut self, root: PathBuf, enabled: Vec<String>, cx: &mut Context<Self>) {
         if !self.sidebar.contains(&root) {
             return;
         }
@@ -265,7 +325,9 @@ impl Desktop {
         self.sidebar.invalidate();
         let fallback = self.active;
         cx.notify();
-        let task = self.workers.delete_workspace(root.clone(), shutdown);
+        let task = self
+            .workers
+            .delete_workspace(root.clone(), enabled, shutdown);
         Self::on_result(task, cx, move |s, result, cx| {
             s.deleting = None;
             match result {

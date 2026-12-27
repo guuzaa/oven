@@ -123,6 +123,10 @@ impl ProviderForm {
         self.scroll.set_offset(Default::default());
     }
 
+    pub fn unsaved(&self, cx: &App) -> bool {
+        !self.key.read(cx).text.is_empty() || self.fields().iter().any(|f| f.read(cx).edited())
+    }
+
     pub fn fields(&self) -> Vec<&Entity<Field>> {
         let mut fields = Vec::new();
         if self.preset.is_none() {

@@ -229,6 +229,10 @@ impl Field {
             history: Default::default(),
         })
     }
+    pub fn edited(&self) -> bool {
+        self.composing() || self.history.can_restore(false)
+    }
+
     pub fn composing(&self) -> bool {
         self.marked.is_some()
     }

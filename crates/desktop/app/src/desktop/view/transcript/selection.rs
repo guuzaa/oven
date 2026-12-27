@@ -173,6 +173,16 @@ impl Desktop {
             self.show_side(*child, at, cx);
             return;
         }
+        if let Some(anchor) = c
+            .reading
+            .recovered_sides
+            .iter()
+            .find(|q| matches(q))
+            .and_then(|q| q.anchor.clone())
+        {
+            self.open_side_chat(None, anchor, at, cx);
+            return;
+        }
         let Some(anchor) = c
             .reading
             .marks
@@ -384,7 +394,18 @@ impl Reading {
         anchor: Arc<Anchor>,
         owner: gpui::EntityId,
     ) {
-        if self.has_selection() && !self.side_drafts.iter().any(|(id, _)| *id == child) {
+        if self.side_drafts.iter().any(|(id, _)| *id == child) {
+            return;
+        }
+        if let Some(index) = self
+            .recovered_sides
+            .iter()
+            .position(|q| q.anchor.as_ref() == Some(&anchor))
+        {
+            self.side_drafts
+                .push((child, self.recovered_sides.remove(index)));
+            self.revision += 1;
+        } else if self.has_selection() {
             let mut quote = self.quote(owner);
             if quote.text == anchor.text {
                 quote.anchor = Some(anchor);
@@ -399,6 +420,7 @@ impl Reading {
             self.marks
                 .side
                 .iter()
+                .chain(&self.recovered_sides)
                 .chain(self.side_drafts.iter().map(|(_, q)| q)),
             id,
             body,
@@ -460,7 +482,11 @@ impl super::Session {
             })
     }
 
-    fn resolve_anchor(&self, anchor: &Arc<Anchor>, theme: Theme) -> Option<Quote> {
+    pub(in crate::desktop) fn resolve_anchor(
+        &self,
+        anchor: &Arc<Anchor>,
+        theme: Theme,
+    ) -> Option<Quote> {
         if let Some(quote) = self
             .reading
             .marks
@@ -718,6 +744,9 @@ fn file_links(
                 }
                 let path = path.to_owned();
                 session.reading.clear_selection();
+                if app.side_id() == Some(style.session) {
+                    app.activate(style.session, cx);
+                }
                 app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
                 cx.stop_propagation();
             });

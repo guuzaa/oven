@@ -255,6 +255,9 @@ impl Desktop {
             .when(c.read_only(), |b| {
                 b.child(t.muted(self.t(Key::ReadOnlySession)))
             })
+            .when(c.showing_draft() && c.draft_recovered(), |b| {
+                b.child(t.muted(self.t(Key::DraftRecovered)))
+            })
             .when_some(c.error(), |b, error| {
                 b.child(
                     div()

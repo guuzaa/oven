@@ -923,3 +923,74 @@ fn marquee_reverts_to_full_title_hint_with_reduced_motion(cx: &mut TestAppContex
     ui.advance_frame(160);
     assert!(ui.cx.debug_bounds("hint").is_none());
 }
+
+#[gpui::test]
+fn search_owns_keys_and_hides_background_session_actions(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, _| d.show_header_menu(Default::default()));
+    ui.cx.dispatch_action(commands::Find);
+    ui.step(|d, w, cx| {
+        assert!(d.menu.is_none(), "old menu still captures arrows");
+        assert!(d.sidebar.search.read(cx).focus.is_focused(w));
+        assert!(w.is_action_available(&commands::NewSession, cx));
+        assert!(!w.is_action_available(&commands::Attach, cx));
+        assert!(!w.is_action_available(&commands::Pin, cx));
+        assert!(!w.is_action_available(&commands::ToggleWorkbench, cx));
+    });
+    ui.cx.simulate_keystrokes("secondary-l down");
+    ui.step(|d, w, cx| {
+        assert!(!d.active_session().unwrap().picker_open());
+        assert!(d.sidebar.search.read(cx).focus.is_focused(w));
+        assert!(matches!(
+            d.sidebar.search_target,
+            Some(crate::desktop::sidebar::SearchTarget::Action(Key::New))
+        ));
+    });
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, w, cx| {
+        assert!(!d.sidebar.filtering);
+        assert!(
+            d.active_session()
+                .unwrap()
+                .composer_field()
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+}
+
+#[gpui::test]
+fn search_escape_wins_even_when_workbench_gains_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, w, cx| {
+        d.toggle_dock(w, cx);
+        d.show_search(w, cx);
+        d.active_session().unwrap().dock.focus.focus(w, cx);
+    });
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, _| {
+        assert!(!d.sidebar.filtering);
+        assert!(d.active_session().unwrap().dock.open);
+    });
+}
+
+#[gpui::test]
+fn search_does_not_send_a_hidden_draft_after_focus_loss(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.step(|d, w, cx| {
+        let session = d.active_session_mut().unwrap();
+        session.tx = tx;
+        session.frame.levels.provider.has_api_key = true;
+        session
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set("keep this draft".into(), cx));
+        d.show_search(w, cx);
+        d.focus.focus(w, cx);
+    });
+    ui.cx.simulate_keystrokes("enter");
+    assert!(rx.try_recv().is_err());
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "keep this draft"));
+}

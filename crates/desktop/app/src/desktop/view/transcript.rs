@@ -166,6 +166,7 @@ pub struct Reading {
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<selection::Selection>,
     quotes: Vec<Quote>,
+    pub(in crate::desktop) recovered_sides: Vec<Quote>,
     side_drafts: Vec<(crate::desktop::LocalSessionId, Quote)>,
     marks: Marks,
     reveal: Option<(BlockId, usize)>,

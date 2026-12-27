@@ -1547,3 +1547,48 @@ fn turn_files_expand_all_paths_independently(cx: &mut TestAppContext) {
     click(&mut ui, "turn-toggle-13");
     assert!(ui.cx.debug_bounds("turn-file-12").is_none());
 }
+
+#[gpui::test]
+fn browser_is_obscured_while_search_is_open(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, w, cx| {
+        d.select_tool(Some(Tool::Browser), w, cx);
+        assert!(d.browser_unobscured());
+        d.show_search(w, cx);
+        assert!(!d.browser_unobscured());
+    });
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, _| assert!(d.browser_unobscured()));
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[gpui::test]
+fn background_browser_request_cannot_replace_document_under_search(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let _dir = open_file(&mut ui, "draft");
+    let (tx, requests) = mpsc::channel(1);
+    let (enabled, _watch) = tokio::sync::watch::channel(false);
+    ui.step(|d, w, cx| {
+        d.listen_browser(
+            d.active.unwrap(),
+            runtime::BrowserConnection { requests, enabled },
+            cx,
+        );
+        d.show_search(w, cx);
+    });
+    let (reply, mut result) = oneshot::channel();
+    tx.try_send(oven_client::BrowserRequest {
+        action: oven_app::browser::BrowserAction::Snapshot,
+        reply,
+    })
+    .unwrap();
+    ui.cx.run_until_parked();
+    assert!(matches!(result.try_recv(), Ok(Err(e)) if e.contains("obscured")));
+    ui.step(|d, w, cx| {
+        assert_eq!(
+            d.active_session().unwrap().dock.active,
+            Some(Tool::Document(DOCUMENT.into()))
+        );
+        assert!(d.sidebar.search.read(cx).focus.is_focused(w));
+    });
+}

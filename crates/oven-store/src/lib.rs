@@ -2,6 +2,7 @@
 pub mod chat;
 mod database;
 pub mod desktop;
+pub mod drafts;
 pub mod index;
 pub mod memory;
 pub mod plugin;

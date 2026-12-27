@@ -735,6 +735,9 @@ impl Desktop {
                         card.on_drop(cx.listener(move |s, paths, w, cx| {
                             s.drop_attachments(session, paths, w, cx)
                         }))
+                        .when(c.draft_recovered(), |card| {
+                            card.child(t.muted(self.t(Key::DraftRecovered)))
+                        })
                         .when(c.composer.draft.read(cx).importing(), |card| {
                             card.child(self.t(Key::Importing))
                         })

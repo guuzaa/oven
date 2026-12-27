@@ -1239,3 +1239,179 @@ fn subagent_tree_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut TestA
     });
     assert!(commands.try_recv().is_err());
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn attention_shows_waiting_and_failed_sessions_across_collapsed_projects(cx: &mut TestAppContext) {
+    use oven_client::Summary;
+    let mut ui = Ui::new(cx);
+    let root = std::path::PathBuf::from("parallel");
+    let other = std::path::PathBuf::from("second");
+    let summary = |root: &std::path::Path, id: &str, waiting| Summary {
+        id: id.into(),
+        root: root.into(),
+        title: Some(id.into()),
+        active: true,
+        waiting,
+        persisted: true,
+        end: None,
+        message_count: 1,
+    };
+    ui.step(|d, _, cx| {
+        let history = (0..14)
+            .map(|i| {
+                let title = format!("session-{i}");
+                (
+                    title.clone(),
+                    runtime::SavedSession {
+                        title,
+                        custom_title: None,
+                        modified: SystemTime::UNIX_EPOCH,
+                    },
+                )
+            })
+            .collect();
+        d.sidebar
+            .finish_startup_history(Ok([(root.clone(), history)].into()))
+            .unwrap();
+        d.apply_directory(
+            vec![
+                summary(&root, "session-9", true),
+                summary(&root, "session-7", false),
+                summary(&other, "review", true),
+            ],
+            cx,
+        );
+        d.sidebar.restore_scheduled_results(
+            vec![("session-12".into(), true), ("session-13".into(), false)],
+            None,
+        );
+        let tasks = d.sidebar.attention(&d.sessions, d.lang);
+        assert_eq!(tasks.len(), 2);
+        let rows = &tasks.iter().find(|g| g.root == root).unwrap().sessions;
+        assert_eq!(
+            rows.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+            ["session-9", "session-12"]
+        );
+        assert_eq!(tasks.iter().map(|g| g.sessions.len()).sum::<usize>(), 3);
+    });
+    assert!(ui.cx.debug_bounds("status-waiting").is_some());
+    let button = ui.cx.debug_bounds("attention-nav").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+    ui.step(|d, w, cx| {
+        assert_eq!(d.sidebar.scope, Key::Attention);
+        assert!(d.sidebar.search.read(cx).focus.is_focused(w));
+        assert!(d.search_actions(cx).is_empty());
+    });
+    assert!(ui.cx.debug_bounds("status-failed").is_some());
+    ui.cx.simulate_keystrokes("p a r a");
+    ui.step(|d, _, cx| {
+        let groups = d.sidebar.results(&d.sessions, d.lang, cx);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].sessions.len(), 2);
+        assert_eq!(groups[0].root, root);
+    });
+    ui.cx.simulate_keystrokes("secondary-a 1 2");
+    ui.step(|d, _, cx| {
+        let groups = d.sidebar.results(&d.sessions, d.lang, cx);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].sessions.len(), 1);
+        assert_eq!(groups[0].sessions[0].title.as_str(), "session-12");
+    });
+    ui.cx.simulate_keystrokes("escape secondary-f");
+    ui.step(|d, _, cx| {
+        assert_eq!(d.sidebar.scope, Key::NoteAll);
+        assert!(d.sidebar.search.read(cx).text.is_empty());
+        assert!(!d.search_actions(cx).is_empty());
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn attention_updates_without_selecting_a_replacement_or_sending_an_answer(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (first, second) = ui.step(|d, _, cx| {
+        let ask = |d: &mut Desktop, name: &str, cx: &mut Context<Desktop>| {
+            let c = d.active_session_mut().unwrap();
+            c.tx = tx.clone();
+            c.frame.levels.session.id = Some(name.into());
+            c.frame.levels.session.persisted = true;
+            c.frame.levels.session.title = Some(format!("review {name}"));
+            super::questions::ask_question(d, cx);
+        };
+        let first = d.active.unwrap();
+        ask(d, "one", cx);
+        let second = fixture::add_session(d, cx);
+        ask(d, "two", cx);
+        let c = &d.sessions[&first];
+        d.apply_directory(
+            vec![oven_client::Summary {
+                root: c.root.clone(),
+                id: c.saved_id().unwrap().into(),
+                title: None,
+                active: true,
+                waiting: true,
+                persisted: true,
+                end: None,
+                message_count: 1,
+            }],
+            cx,
+        );
+        assert_eq!(
+            d.sidebar.attention(&d.sessions, d.lang)[0].sessions.len(),
+            2
+        );
+        (first, second)
+    });
+    ui.cx.simulate_keystrokes("secondary-f");
+    let scope = ui.cx.debug_bounds("search-scope-3").unwrap();
+    ui.cx.simulate_click(scope.center(), Default::default());
+    ui.cx.simulate_keystrokes("r e v down");
+    let remaining = ui.step(|d, _, cx| {
+        let Some(crate::desktop::sidebar::SearchTarget::Session(Target::Live(selected))) =
+            d.sidebar.search_target
+        else {
+            panic!("expected selection")
+        };
+        let mut frame = d.sessions[&selected].frame.clone();
+        frame.pending = None;
+        frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        d.apply_frame(selected, frame, cx);
+        assert_eq!(
+            d.sidebar.results(&d.sessions, d.lang, cx)[0].sessions.len(),
+            1
+        );
+        if selected == first { second } else { first }
+    });
+    ui.cx.simulate_keystrokes("enter");
+    ui.step(|d, _, _| assert!(d.sidebar.filtering));
+    ui.cx.simulate_keystrokes("down enter");
+    ui.step(|d, w, cx| {
+        assert_eq!(d.active, Some(remaining));
+        assert!(!d.sidebar.filtering);
+        assert!(
+            d.sessions[&remaining]
+                .prompt
+                .answer
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+    assert!(rx.try_recv().is_err());
+    ui.cx.simulate_keystrokes("down enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Respond { .. })));
+    ui.step(|d, _, _| {
+        assert!(d.sidebar.attention(&d.sessions, d.lang).is_empty());
+        // The directory still reports the first session as waiting.
+        assert_eq!(
+            d.sidebar
+                .workspace_status(&d.sessions[&remaining].root, &d.sessions),
+            Some(Key::Running)
+        );
+    });
+    assert!(ui.cx.debug_bounds("attention-nav").is_none());
+}

@@ -183,38 +183,53 @@ impl Desktop {
         &mut self,
         i: LocalSessionId,
         request: OpenRequest,
-        mut rx: oneshot::Receiver<anyhow::Result<runtime::Connection>>,
+        rx: oneshot::Receiver<anyhow::Result<runtime::Connection>>,
         done: oneshot::Receiver<()>,
         cx: &mut Context<Self>,
     ) {
-        let apply = move |s: &mut Self,
-                          result: anyhow::Result<runtime::Connection>,
-                          cx: &mut Context<Self>| {
-            if !s.navigation.finish(i, request.id.as_deref()) {
-                if result.is_ok() {
-                    drop(result);
-                    s.navigation.track_shutdown(request.id, done);
-                }
-                return;
-            }
-
-            let conn = match result {
-                Ok(c) => c,
-                Err(e) => {
-                    s.navigation.popup = None;
-                    s.error = Some(describe(Key::SessionOpenFailed, e));
-                    s.failed_open = Some(request);
+        // Read through the same queue as writes so a quick reopen never sees
+        // a deleted draft. Finish before the field accepts user input.
+        let key = oven_store::drafts::Key {
+            root: request.root.clone(),
+            session: request.id.clone(),
+            origin: request.origin.clone().filter(|_| request.id.is_none()),
+        };
+        let (send, load) = oneshot::channel();
+        drop(
+            self.workers
+                .save(runtime::Preference::Draft(runtime::drafts::Job::Load(
+                    key.clone(),
+                    send,
+                ))),
+        );
+        Self::on_task(
+            async move { (rx.await, load.await) },
+            cx,
+            move |s, (connection, recovery), cx| {
+                let result = connection.map_err(anyhow::Error::from).and_then(|r| r);
+                if !s.navigation.finish(i, request.id.as_deref()) {
+                    if result.is_ok() {
+                        drop(result);
+                        s.navigation.track_shutdown(request.id, done);
+                    }
                     return;
                 }
-            };
 
-            s.attach_session(i, request, conn, done, cx);
-        };
-        if let Ok(result) = rx.try_recv() {
-            apply(self, result, cx);
-        } else {
-            Self::on_result(rx, cx, apply);
-        }
+                let conn = match result {
+                    Ok(c) => c,
+                    Err(e) => {
+                        s.navigation.popup = None;
+                        s.error = Some(describe(Key::SessionOpenFailed, e));
+                        s.failed_open = Some(request);
+                        return;
+                    }
+                };
+
+                s.attach_session(i, request, conn, done, cx);
+                let session = s.sessions.get_mut(&i).unwrap();
+                session.restore_draft(key, recovery.ok().and_then(Result::ok), s.theme, cx);
+            },
+        );
     }
     fn attach_session(
         &mut self,
@@ -305,6 +320,7 @@ impl Desktop {
     pub(in crate::desktop) fn observe_composer(&self, i: LocalSessionId, cx: &mut Context<Self>) {
         self.observe_attachments(i, &self.sessions[&i].composer.draft, cx);
         cx.observe(&self.sessions[&i].composer.draft, move |s, _, cx| {
+            s.backup_draft(i, cx);
             s.refresh_mentions(i, cx);
             cx.notify();
         })
@@ -386,7 +402,7 @@ impl Desktop {
             self.preview = None;
             self.pictures.clear(cx);
         }
-        let first_save = session.saved_id().is_none() && frame.levels.session.persisted;
+        let was_draft = session.saved_id().is_none();
         let was_running = session.frame.levels.phase.is_active();
         let old = session.panel();
         let configuring = session.setup.configuring;
@@ -437,6 +453,9 @@ impl Desktop {
         let pending_changed = pending != session.pending().map(|p| p.id);
         let status_changed =
             was_running != session.frame.levels.phase.is_active() || pending_changed;
+        if status_changed {
+            self.sidebar.invalidate();
+        }
         if (self.active == Some(i) || popup)
             && !self.preferences.open
             && self.editor.is_none()
@@ -448,10 +467,15 @@ impl Desktop {
         {
             self.refocus = true
         }
-        if self.sidebar.promote(i, session) {
+        let pin_changed = self.sidebar.promote(i, session);
+        let first_save = was_draft && session.saved_id().is_some();
+        if pin_changed {
             self.save_pins(cx);
         }
         self.save_links(links, cx);
+        if changed || first_save {
+            self.backup_draft(i, cx);
+        }
         if changed {
             self.load_links(i, cx);
         }

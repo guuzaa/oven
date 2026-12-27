@@ -764,17 +764,36 @@ async fn project_sessions(dir: &Path, root: &Path) -> Result<Vec<SessionSummary>
 /// Acquire all project writers before removing anything. A session in use by
 /// another client must leave the rest of the project intact.
 pub async fn delete_project(dir: &Path, root: &Path) -> Result<Vec<String>, SessionError> {
+    lock_project_for_deletion(dir, root).await?.delete().await
+}
+
+/// Keep all writer locks while Desktop verifies and pauses the workspace's tasks.
+pub struct ProjectDeletion<'a> {
+    dir: &'a Path,
+    locked: Vec<Session>,
+}
+
+pub async fn lock_project_for_deletion<'a>(
+    dir: &'a Path,
+    root: &Path,
+) -> Result<ProjectDeletion<'a>, SessionError> {
     let entries = project_sessions(dir, root).await?;
     let mut locked = Vec::new();
     for entry in entries {
         locked.push(lock_for_update(dir, &entry.id).await?);
     }
-    let mut removed = Vec::new();
-    for session in locked {
-        removed.push(session.id.clone());
-        delete_locked(dir, session).await?;
+    Ok(ProjectDeletion { dir, locked })
+}
+
+impl ProjectDeletion<'_> {
+    pub async fn delete(self) -> Result<Vec<String>, SessionError> {
+        let mut removed = Vec::new();
+        for session in self.locked {
+            removed.push(session.id.clone());
+            delete_locked(self.dir, session).await?;
+        }
+        Ok(removed)
     }
-    Ok(removed)
 }
 
 async fn delete_locked(dir: &Path, session: Session) -> Result<(), SessionError> {

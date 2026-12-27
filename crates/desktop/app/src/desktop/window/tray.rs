@@ -287,7 +287,7 @@ fn dispatch(
 ) {
     let kind = action.as_any();
     if kind.is::<Quit>() {
-        if !desktop.unsaved_paths(cx).is_empty() {
+        if !desktop.unsaved_changes(cx).is_empty() {
             desktop.reopen(None, w, cx);
         }
         desktop.confirm_quit(w, cx);

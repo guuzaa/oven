@@ -100,29 +100,29 @@ impl Desktop {
             return;
         }
         if k.key == "escape" {
-            self.close_side(cx);
+            if self.side_id().is_some() && self.dismiss_selection(w) {
+                self.refocus = true;
+                cx.notify();
+            } else {
+                self.close_side(cx);
+            }
             cx.stop_propagation();
             return;
         }
         let Some(id) = self.side_id() else { return };
+        let Some(field) = field.filter(|f| f.read(cx).focus.is_focused(w)) else {
+            return;
+        };
         let c = self.sessions.get_mut(&id).unwrap();
         if !k.modifiers.platform && !k.modifiers.control && c.navigate_prompt(k) {
             cx.stop_propagation();
             cx.notify();
             return;
         }
-        if c.pending().is_some_and(|p| !p.free) && pressed(cx, k, S::CompactSend) {
-            self.submit_side(id, false, cx);
-            cx.stop_propagation();
-            return;
-        }
-        let Some(field) = field.filter(|f| f.read(cx).focus.is_focused(w)) else {
-            return;
-        };
         if pressed(cx, k, S::CompactSend) {
             self.submit_side(id, false, cx);
             cx.stop_propagation();
-        } else if pressed(cx, k, S::CompactBreak) {
+        } else if c.pending().is_none_or(|p| p.free) && pressed(cx, k, S::CompactBreak) {
             field.update(cx, |f, cx| f.draft_newline(true, w, cx));
             cx.stop_propagation();
         }
@@ -175,9 +175,21 @@ impl Desktop {
         } else {
             k.modifiers.control
         };
-        if self.sidebar.search.read(cx).focus.is_focused(w)
-            && self.sidebar.search.read(cx).composing()
-        {
+        // A modal search can temporarily lose focus to a native menu. Never
+        // redirect its navigation or submission to the covered session.
+        if self.sidebar.filtering {
+            let search = self.sidebar.search.read(cx);
+            if search.focus.is_focused(w) && search.composing() {
+                return;
+            }
+            if k.key == "escape" {
+                self.dismiss_search(w, cx);
+                cx.stop_propagation();
+            } else if cmd {
+                self.workspace_shortcut(k, w, cx);
+            } else if search.focus.is_focused(w) {
+                self.search_key(k, w, cx);
+            }
             return;
         }
         if k.key == "escape" && !cmd && self.dismiss_selection(w) {
@@ -208,15 +220,6 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.sidebar.filtering && k.key == "escape" && !self.preferences.open {
-            self.dismiss_search(w, cx);
-            cx.stop_propagation();
-            return;
-        }
-        if self.sidebar.search.read(cx).focus.is_focused(w) && !cmd {
-            self.search_key(k, w, cx);
-            return;
-        }
         if self.preferences.open && self.settings_search_key(k, w, cx) {
             return;
         }
@@ -228,14 +231,7 @@ impl Desktop {
             self.preferences_key(k, w, cx);
             return;
         }
-        if pressed(cx, k, S::Usage) && !self.in_settings() {
-            self.show_usage(cx);
-            cx.stop_propagation();
-            return;
-        }
-        if pressed(cx, k, S::Settings) {
-            self.show_settings(cx);
-            cx.stop_propagation();
+        if self.workspace_shortcut(k, w, cx) {
             return;
         }
         if !cmd && self.picker_key(k, cx) {
@@ -246,17 +242,37 @@ impl Desktop {
         if self.in_settings() && (cmd || !matches!(k.key.as_str(), "escape" | "tab" | "enter")) {
             return;
         }
-        if pressed(cx, k, S::Find) {
-            self.show_search(w, cx);
-            cx.stop_propagation();
-            return;
-        }
-        if pressed(cx, k, S::Open) {
-            self.choose(cx);
-            cx.stop_propagation();
-            return;
-        }
         self.session_key(k, cmd, e.is_held, w, cx);
+    }
+
+    // These commands are also available from the menu while searching.
+    fn workspace_shortcut(
+        &mut self,
+        k: &Keystroke,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if pressed(cx, k, S::Settings) {
+            self.show_settings(cx);
+        } else if self.in_settings() {
+            return false;
+        } else if pressed(cx, k, S::Usage) {
+            self.show_usage(cx);
+        } else if pressed(cx, k, S::Find) {
+            self.show_search(w, cx);
+        } else if pressed(cx, k, S::Open) {
+            self.choose(cx);
+        } else if self.active.is_some() && pressed(cx, k, S::Sidebar) {
+            self.toggle_sidebar(w, cx);
+        } else if let Some(c) = self.active_session()
+            && pressed(cx, k, S::New)
+        {
+            self.open(c.root.clone(), None, cx);
+        } else {
+            return false;
+        }
+        cx.stop_propagation();
+        true
     }
 
     fn memory_key(
@@ -344,7 +360,12 @@ impl Desktop {
             count += group.result_count();
         }
         let index = if matches!(k.key.as_str(), "enter" | "f10") {
-            if current.is_none() && self.sidebar.search.read(cx).text.trim().is_empty() {
+            // A background response can remove the highlighted session. Don't
+            // silently run the same keypress on the next matching result.
+            if current.is_none()
+                && (self.sidebar.search_target.is_some()
+                    || self.sidebar.search.read(cx).text.trim().is_empty())
+            {
                 return;
             }
             current.unwrap_or(0)
@@ -596,6 +617,15 @@ impl Desktop {
     ) {
         let Some(i) = self.active else { return };
         let c = self.sessions.get_mut(&i).unwrap();
+        if c.child.is_none()
+            && c.panel() == Panel::Session
+            && !c.picker_open()
+            && c.pending().is_some_and(|p| !p.free)
+            && !c.prompt.answer.read(cx).focus.is_focused(w)
+            && matches!(k.key.as_str(), "up" | "down" | "enter")
+        {
+            return;
+        }
         if c.child.is_some()
             && c.panel() == Panel::Session
             && (!cmd || pressed(cx, k, S::CompactSend))
@@ -650,19 +680,11 @@ impl Desktop {
             }
         }
         if cmd {
-            match k.key.as_str() {
-                _ if pressed(cx, k, S::New) => {
-                    let root = c.root.clone();
-                    self.open(root, None, cx)
-                }
-                _ if pressed(cx, k, S::Sidebar) => self.toggle_sidebar(w, cx),
-                "c" if self.reading_focused(w) => {
-                    self.copy_reading(None, cx);
-                }
-                _ => return,
+            if k.key == "c" && self.reading_focused(w) {
+                self.copy_reading(None, cx);
+                cx.stop_propagation();
+                cx.notify();
             }
-            cx.stop_propagation();
-            cx.notify();
             return;
         }
         if let Some(index) = c.mode_cursor {

@@ -13,19 +13,28 @@ enum SessionRow {
     Side { last: bool },
 }
 
-fn status_dot(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
+fn status_badge(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
     let color = match status {
         Key::Waiting => t.update_dot(),
         Key::Failed => t.bad,
         _ => t.good,
     };
-    div()
-        .id("status-dot")
+    let badge = bar()
+        .id("session-status")
         .flex_shrink_0()
-        .size(px(6.))
-        .rounded_full()
-        .bg(rgb(color))
-        .tooltip(ui::hint(t, label))
+        .text_color(rgb(color))
+        .tooltip(ui::hint(t, label));
+    match status {
+        Key::Waiting => badge
+            .child(Icon::Ask.draw(16.))
+            .debug_selector(|| "status-waiting".into()),
+        Key::Unread => badge
+            .child(Icon::Check.draw(15.))
+            .debug_selector(|| "status-unread".into()),
+        _ => badge
+            .child(t.muted(label).text_color(rgb(color)))
+            .debug_selector(|| "status-failed".into()),
+    }
 }
 
 fn session_branch(t: Theme, selected: bool, last: bool) -> Div {
@@ -171,6 +180,12 @@ impl Desktop {
         if self.in_settings() {
             return side.child(self.settings_navigation(w, cx));
         }
+        let count: usize = self
+            .sidebar
+            .attention(&self.sessions, self.lang)
+            .iter()
+            .map(|g| g.sessions.len())
+            .sum();
         let shortcuts = column()
             .flex_shrink_0()
             .child(
@@ -190,7 +205,29 @@ impl Desktop {
                     .debug_selector(|| "schedules-nav".into())
                     .h(px(32.))
                     .on_click(cx.listener(|s, _, _, cx| s.show_schedules(cx))),
-            );
+            )
+            .when(count > 0, |nav| {
+                let label = self.t(Key::Attention);
+                nav.child(
+                    t.nav("attention", Icon::ListTodo, label)
+                        .debug_selector(|| "attention-nav".into())
+                        .aria_label(format!("{label} · {count}"))
+                        .h(px(32.))
+                        .child(
+                            t.muted(count.to_string())
+                                .text_color(rgb(t.ink))
+                                .bg(rgb(t.selected))
+                                .rounded_full()
+                                .px_2()
+                                .flex_shrink_0(),
+                        )
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.show_search(w, cx);
+                            s.sidebar.scope = Key::Attention;
+                            s.sidebar.reset_results();
+                        })),
+                )
+            });
         side = side
             .child(shortcuts.mb_2())
             .child(
@@ -301,14 +338,10 @@ impl Desktop {
                 let badge = bar()
                     .flex_shrink_0()
                     .debug_selector(move || format!("workspace-status-{i}"));
-                row.child(match key {
-                    Key::Running => badge.child(self.answer_spinner()),
-                    Key::Waiting | Key::Unread => badge.child(status_dot(t, key, self.t(key))),
-                    _ => badge.child(t.muted(self.t(key)).text_color(rgb(if key == Key::Failed {
-                        t.bad
-                    } else {
-                        t.accent
-                    }))),
+                row.child(if key == Key::Running {
+                    badge.child(self.answer_spinner())
+                } else {
+                    badge.child(status_badge(t, key, self.t(key)))
                 })
             })
             .child(hover.controls(actions));
@@ -366,15 +399,27 @@ impl Desktop {
                 );
             }
         } else if groups.is_empty() {
-            body = body.child(t.muted(self.t(Key::NoMatch)).p_4());
+            let empty = if self.sidebar.scope == Key::Attention
+                && self.sidebar.search.read(cx).text.trim().is_empty()
+            {
+                Key::NoAttention
+            } else {
+                Key::NoMatch
+            };
+            body = body.child(t.muted(self.t(empty)).p_4());
         }
         if !groups.is_empty() {
             body = body.child(self.search_results(groups, cx));
         }
         let mut footer = bar().border_t_1().border_color(rgb(t.line)).p_1().gap_1();
-        for (i, key) in [Key::NoteAll, Key::MenuSession, Key::QuickActions]
-            .into_iter()
-            .enumerate()
+        for (i, key) in [
+            Key::NoteAll,
+            Key::MenuSession,
+            Key::QuickActions,
+            Key::Attention,
+        ]
+        .into_iter()
+        .enumerate()
         {
             let selected = self.sidebar.scope == key;
             footer = footer.child(
@@ -444,7 +489,7 @@ impl Desktop {
                         .child(t.marquee(group.name.clone())),
                 )
                 .when(highlighted, |b| b.bg(rgb(t.selected)))
-                .when(self.sidebar.scope != Key::MenuSession, |row| {
+                .when(self.sidebar.scope == Key::NoteAll, |row| {
                     row.child(
                         t.button("search-new-session", self.t(Key::New), false)
                             .on_click(
@@ -501,8 +546,10 @@ impl Desktop {
         let limit = self.sidebar.session_limit(&group.root);
         let visible = visible_sessions(&group.sessions, limit, |item| {
             matches!(item.target, Target::Live(id) if self.active == Some(id))
-                || self.sidebar.status(&item.target, &self.sessions).is_some()
-                || self.sidebar.unread(&item.target, &self.sessions).is_some()
+                || self
+                    .sidebar
+                    .session_status(&item.target, &self.sessions)
+                    .is_some()
         });
         let indices: HashMap<_, _> = group
             .sessions
@@ -613,13 +660,7 @@ impl Desktop {
         };
         let selected = !search_result
             && matches!(item.target, Target::Live(id) if self.active == Some(id) && self.sessions[&id].child.is_none() && !self.in_settings());
-        let status = self
-            .sidebar
-            .status(&item.target, &self.sessions)
-            .or_else(|| self.sidebar.unread(&item.target, &self.sessions));
-        let dot = status.filter(|key| matches!(key, Key::Waiting | Key::Unread | Key::Failed));
-        let caption =
-            status.filter(|key| !matches!(key, Key::Running | Key::Unread | Key::Waiting));
+        let status = self.sidebar.session_status(&item.target, &self.sessions);
         let highlighted = search_result
             && self
                 .sidebar
@@ -712,9 +753,13 @@ impl Desktop {
             .when(matches!(status, Some(Key::Running)), |b| {
                 b.child(self.answer_spinner())
             })
-            .when_some(dot, |b, key| b.child(status_dot(t, key, self.t(key))))
-            .when_some(caption, |b, key| {
-                b.child(t.muted(self.t(key)).flex_shrink_0().text_color(rgb(t.bad)))
+            .when_some(status.filter(|key| *key != Key::Running), |b, key| {
+                let badge = status_badge(t, key, self.t(key));
+                if search_result && key == Key::Waiting {
+                    b.child(badge.gap_1().child(t.muted(self.t(key))))
+                } else {
+                    b.child(badge)
+                }
             })
             .when(!remote_draft, |b| {
                 let actions = t
