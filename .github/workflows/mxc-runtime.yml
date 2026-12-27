@@ -33,6 +33,7 @@ jobs:
       - name: Windows build
         if: runner.os == 'Windows'
         run: |
+          "Session ID: $((Get-Process -Id $PID).SessionId)"
           Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' |
             Select-Object ProductName, DisplayVersion, CurrentBuild, UBR | Format-List
       - name: Linux prerequisites
@@ -44,12 +45,19 @@ jobs:
             sudo apt-get install -y bubblewrap
           fi
           bwrap --version
-      - run: cargo build --release --locked --bins
+      - id: build
+        run: cargo build --release --locked --bins
       - name: Execute controls, probes and paired benchmarks
         shell: bash
         run: |
           set -o pipefail
           ./target/release/oven-mxc-poc 2>&1 | tee result.txt
+      - name: Windows compatibility with container-isolated UI
+        if: always() && runner.os == 'Windows' && steps.build.outcome == 'success'
+        shell: bash
+        run: |
+          set -o pipefail
+          ./target/release/oven-mxc-poc --container-ui 2>&1 | tee -a result.txt
       - name: Summary
         if: always()
         shell: bash

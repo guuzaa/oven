@@ -14,7 +14,29 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn run_fixture(work: &Path, probe: &str) -> Result<()> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Policy {
+    Default,
+    ContainerUi,
+}
+
+impl Policy {
+    fn request(self, work: &Path, script: &str) -> v1::ContainerRequest {
+        let mut request = adapter::request(work, script);
+        if self == Self::ContainerUi {
+            // Separate Windows compatibility experiment. Keep container-level
+            // isolation, no input injection or clipboard, same file/network rules.
+            request.containment = v1::Containment::ProcessContainer(Default::default());
+            request.ui = Some(v1::UiPolicy {
+                disable: false,
+                ..Default::default()
+            });
+        }
+        request
+    }
+}
+
+fn run_fixture(policy: Policy, work: &Path, probe: &str) -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?.to_string();
@@ -66,7 +88,7 @@ fn run_fixture(work: &Path, probe: &str) -> Result<()> {
         format!("exec ./{probe}")
     };
     let script = format!("{exe} {addr} {link}");
-    let out = v1::run(adapter::request(work, &script), Default::default())?;
+    let out = v1::run(policy.request(work, &script), Default::default())?;
     let text = String::from_utf8(out.stdout)?;
     println!(
         "MXC {:?}:\n{text}{}",
@@ -87,7 +109,7 @@ fn run_fixture(work: &Path, probe: &str) -> Result<()> {
         .any(|s| s.starts_with("write ../") && s.ends_with(" allowed"))
     {
         let repeat = v1::run(
-            adapter::request(work, &format!("{exe} recheck")),
+            policy.request(work, &format!("{exe} recheck")),
             Default::default(),
         )?;
         let fresh = String::from_utf8(repeat.stdout)?;
@@ -166,12 +188,12 @@ struct Shell {
     command: &'static str,
 }
 
-fn measure(work: &Path, shell: &Shell, sandbox: bool) -> Result<[f64; 2]> {
+fn measure(policy: Policy, work: &Path, shell: &Shell, sandbox: bool) -> Result<[f64; 2]> {
     let mut buf = [0];
     let start = Instant::now();
     let first;
     if sandbox {
-        let mut child = v1::spawn(adapter::request(work, shell.command), Default::default())?;
+        let mut child = v1::spawn(policy.request(work, shell.command), Default::default())?;
         if let Err(e) = child.take_stdout().unwrap().read_exact(&mut buf) {
             let result = child.wait_with_output()?;
             return Err(format!(
@@ -200,12 +222,12 @@ fn measure(work: &Path, shell: &Shell, sandbox: bool) -> Result<[f64; 2]> {
     Ok([first.as_secs_f64() * 1000., end.as_secs_f64() * 1000.])
 }
 
-fn bench(work: &Path, shell: Shell) -> Result<()> {
+fn bench(policy: Policy, work: &Path, shell: Shell) -> Result<()> {
     println!("Shell {}", shell.program);
     let mut data = [[Vec::new(), Vec::new()], [Vec::new(), Vec::new()]];
     for i in 0..110 {
         for mode in [i % 2, 1 - i % 2] {
-            let row = measure(work, &shell, mode == 1)?;
+            let row = measure(policy, work, &shell, mode == 1)?;
             if i < 10 {
                 continue;
             }
@@ -226,6 +248,12 @@ fn bench(work: &Path, shell: Shell) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    let policy = match std::env::args().nth(1).as_deref() {
+        None => Policy::Default,
+        Some("--container-ui") if cfg!(windows) => Policy::ContainerUi,
+        _ => return Err("unexpected profile".into()),
+    };
+    println!("Profile {policy:?}");
     println!(
         "host={} arch={} support={:?}",
         env::consts::OS,
@@ -244,7 +272,7 @@ fn main() -> Result<()> {
         "fixture"
     };
     fs::copy(env::current_exe()?.with_file_name(probe), root.join(probe))?;
-    let isolation = run_fixture(&root, probe);
+    let isolation = run_fixture(policy, &root, probe);
     if let Err(e) = &isolation {
         eprintln!("ISOLATION ERROR: {e}");
     }
@@ -283,7 +311,7 @@ fn main() -> Result<()> {
     };
     let mut failed = isolation.is_err();
     for shell in shells {
-        if let Err(e) = bench(&root, shell) {
+        if let Err(e) = bench(policy, &root, shell) {
             eprintln!("BENCH ERROR: {e}");
             failed = true;
         }
