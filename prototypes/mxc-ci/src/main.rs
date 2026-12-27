@@ -311,6 +311,30 @@ fn main() -> Result<()> {
     };
     let mut failed = isolation.is_err();
     for shell in shells {
+        // Track the known headless startup result explicitly. Never count it
+        // as a timing or a denial. CI separately requires PowerShell to finish
+        // all 100 pairs with an isolated container UI.
+        if policy == Policy::Default && shell.program == "powershell.exe" {
+            let control = Command::new(shell.program)
+                .args(shell.args)
+                .current_dir(&root)
+                .output()?;
+            assert!(control.status.success() && control.stdout == b"x");
+            let check = v1::run(policy.request(&root, shell.command), Default::default())?;
+            if matches!(check.outcome, WaitResult::Exited(code) if code as u32 == 0xc0000142)
+                && check.stdout.is_empty()
+            {
+                println!(
+                    "::warning::Default MXC PowerShell unavailable (0xC0000142). No timing for this profile."
+                );
+                continue;
+            }
+            if !matches!(check.outcome, WaitResult::Exited(0)) || check.stdout != b"x" {
+                return Err(
+                    format!("unexpected PowerShell startup result: {:?}", check.outcome).into(),
+                );
+            }
+        }
         if let Err(e) = bench(policy, &root, shell) {
             eprintln!("BENCH ERROR: {e}");
             failed = true;
