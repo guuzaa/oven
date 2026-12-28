@@ -98,7 +98,7 @@ cargo clippy --workspace --tests --locked --offline -- -D warnings
 
 ### 阶段 D 跨平台验收
 
-[阶段 D 工作流](../.github/workflows/mxc-stage-d.yml)分别记录原生探测、隔离测试和应用层回归。只有原生测试实际执行并通过，才能确认该配置下的进程隔离。已知不兼容的环境必须拒绝执行，不能退回宿主 Shell。
+[阶段 D 工作流](https://github.com/guuzaa/oven/blob/99cd79f8/.github/workflows/mxc-stage-d.yml)分别记录原生探测、隔离测试和应用层回归。只有原生测试实际执行并通过，才能确认该配置下的进程隔离。已知不兼容的环境必须拒绝执行，不能退回宿主 Shell。
 
 [首轮](https://github.com/guuzaa/oven/actions/runs/52302239122)在四个镜像上验证了项目配置降权、MCP 和插件启动限制、隐式上下文、图片和补全、HTTP 授权、CLI 单次查询、审批可见性、共享会话及定时任务。HTTP 测试使用可控 DNS 候选和本地回环服务，未连接公网。模型返回由夹具生成，文件工具和可用的 MXC 后端实际执行。
 

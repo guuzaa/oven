@@ -1,9 +1,13 @@
-name: MXC Stage D
+name: MXC Stage E
 on:
   push:
     branches: [feat/mxc-permissions-ab]
     paths:
-      - .github/workflows/mxc-stage-d.yml
+      - .github/workflows/mxc-stage-e.yml
+      - .github/workflows/desktop-smoke.yml
+      - crates/desktop/**
+      - crates/oven-server/src/session.rs
+      - crates/oven-proto/src/local.rs
       - crates/oven-sandbox/**
       - crates/oven-host/**
       - crates/oven-app/**
@@ -18,6 +22,13 @@ permissions:
   contents: read
 
 jobs:
+  desktop:
+    uses: ./.github/workflows/desktop-smoke.yml
+    with:
+      platforms: '["ubuntu-22.04","ubuntu-24.04","windows-11-arm","windows-2025"]'
+      bench: false
+      permission_regression: true
+
   sandbox:
     strategy:
       fail-fast: false
@@ -91,6 +102,10 @@ jobs:
           OVEN_MXC_CI_EXPECT_READY: ${{ matrix.os == 'windows-11-arm' && 'true' || steps.probe.outputs.ready }}
         run: >-
           cargo test --locked -p oven-app --lib --
+          workspace_default_preserves_old_config_without_loading_ambient_access
+          desktop_permission_controls_use_live_policy_and_one_time_confirmation
+          full_access_requires_fresh_local_confirmation_and_is_revocable
+          full_access_allows_only_explicit_controller_turns
           workspace_subagent_and_followup_use_parent_boundary
           read_only_allows_only_an_investigation_role
           permissions_headless_does_not_prompt_or_run_a_host_exception
@@ -115,7 +130,7 @@ jobs:
           grep -Fxq MXC_PTC_BATCH_VERIFIED ptc.log
       - name: Check CLI restricted query
         if: "!cancelled() && steps.probe.outcome == 'success'"
-        run: cargo test --locked -p oven-cli --test launch query_uses_restricted_startup
+        run: cargo test --locked -p oven-cli --test launch -- query_uses_restricted_startup terminal_modes_do_not_attempt_desktop_discovery
       - name: Check shared session, controller and unattended schedule
         shell: bash
         if: "!cancelled() && steps.probe.outcome == 'success'"
