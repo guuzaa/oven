@@ -132,6 +132,12 @@ impl Desktop {
     }
 
     fn refresh_timestamps(&mut self, cx: &mut Context<Self>) {
+        // The transcript is cached independently of the sidebar.
+        for id in [self.active, self.side_id()].into_iter().flatten() {
+            if let Some(session) = self.sessions.get(&id) {
+                session.transcript.update(cx, |_, cx| cx.notify());
+            }
+        }
         if self.sidebar.timestamps_visible() {
             self.sidebar.revision += 1;
             cx.notify();

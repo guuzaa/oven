@@ -44,6 +44,8 @@ impl Session {
 
 pub(super) struct Dock {
     pub open: bool,
+    // Only a tab that opened a hidden workbench can close it again.
+    opened_for: Option<Tool>,
     pub maximized: bool,
     pub width: Pixels,
     /// Distance from the divider to the initial pointer, while resizing.
@@ -67,6 +69,7 @@ impl Dock {
         let layout = cx.global::<runtime::preferences::Layout>();
         Self {
             open: layout.workbench_open,
+            opened_for: None,
             maximized: false,
             width: px(layout.workbench_width),
             drag_offset: None,
@@ -101,6 +104,7 @@ impl Dock {
     pub(super) fn set_open(&mut self, open: bool) {
         if !open {
             self.cancel_discard();
+            self.opened_for = None;
         }
         self.open = open;
         self.drag_offset = None;
@@ -108,6 +112,9 @@ impl Dock {
     }
 
     pub fn select(&mut self, tool: Option<Tool>) {
+        if !self.open {
+            self.opened_for = tool.clone();
+        }
         if self.active != tool {
             self.cancel_discard();
         }
@@ -384,8 +391,16 @@ impl Desktop {
             _ => {}
         }
         dock.tabs.remove(index);
-        if dock.active.as_ref() == Some(&tool) {
+        let auto_close = dock.opened_for.as_ref() == Some(&tool);
+        let was_active = dock.active.as_ref() == Some(&tool);
+        if was_active {
             dock.select(dock.tabs.get(index).or_else(|| dock.tabs.last()).cloned());
+        }
+        if auto_close {
+            self.toggle_dock(w, cx);
+            return;
+        }
+        if was_active {
             dock.target(cx).focus(w, cx);
             if dock.active == Some(Tool::Patch) {
                 self.refresh_patch(self.active.unwrap(), cx);

@@ -378,6 +378,28 @@ fn click(ui: &mut Ui, selector: &'static str) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn only_the_session_opened_tab_hides_the_workbench(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let _dir = open_file(&mut ui, "hello");
+    ui.step(|s, w, cx| s.select_tool(Some(Tool::Tasks), w, cx));
+    click(&mut ui, "workbench-close-1");
+    ui.session(|c, _, _| assert!(c.dock.open));
+    click(&mut ui, "workbench-close-0");
+    ui.session(|c, w, cx| {
+        assert!(!c.dock.open && c.dock.tabs.is_empty());
+        assert!(!cx.global::<runtime::preferences::Layout>().workbench_open);
+        assert!(c.composer.draft.read(cx).focus.is_focused(w));
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-b");
+    ui.step(|s, w, cx| s.select_tool(Some(Tool::Document(DOCUMENT.into())), w, cx));
+    ui.cx.run_until_parked();
+    click(&mut ui, "workbench-close-0");
+    ui.session(|c, _, _| assert!(c.dock.open && c.dock.tabs.is_empty()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn workbench_focus_tabs_resize_and_restore(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
@@ -599,9 +621,9 @@ fn workbench_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
         assert!(!doc.confirm);
     });
     ui.step(|s, w, cx| s.close_tool(tool.clone(), false, w, cx));
-    ui.session(|c, _, _| assert!(c.dock.docs[&path].confirm));
+    ui.session(|c, _, _| assert!(c.dock.open && c.dock.docs[&path].confirm));
     ui.step(|s, w, cx| s.close_tool(tool, true, w, cx));
-    ui.session(|c, _, _| assert!(c.dock.docs.is_empty()));
+    ui.session(|c, _, _| assert!(!c.dock.open && c.dock.docs.is_empty()));
 }
 
 #[gpui::test]

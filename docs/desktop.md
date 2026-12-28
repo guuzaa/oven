@@ -132,7 +132,10 @@ Select **+** for the launcher. Use ↑/↓ and Enter or press a letter while the
 launcher has focus. Typing in the session, editor or terminal stays in that tool.
 With the workbench focused, Ctrl+Tab and Ctrl+Shift+Tab cycle through open tabs.
 When space is tight, inactive tools shrink to icons. Hover to see their names.
-Closing the last tab returns to the launcher.
+When a link or tool in the session opens a hidden workbench, closing that
+tab hides the workbench again. Other tabs remain available when you reopen
+it. If you opened the workbench first, closing the last tab returns to the
+launcher.
 
 | Key | Tool | What opens |
 | --- | --- | --- |
@@ -728,7 +731,13 @@ Hold Shift to scroll the options independently.
 
 ### Read and export answers
 
-Hover over a completed answer for its actions. Answers with at least 12
+Completed answers show their age for 24 hours, then the local weekday and
+time for the rest of the first week, then the date and time. Hover over
+the time for the full timestamp. Hover over the answer for actions such
+as **Copy** and **Fork**. The **⋯** menu offers additional actions such
+as **Export Markdown**. Right-click for the full menu.
+
+Answers with at least 12
 lines or more than 600 characters can collapse to a three-line preview
 that keeps the Markdown formatting. Expand
 the answer to read it again. **Export Markdown** saves the full original

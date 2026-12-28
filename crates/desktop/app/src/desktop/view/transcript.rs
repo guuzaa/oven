@@ -3,7 +3,7 @@ use super::{
     Activity, Block, BlockKind, Icon, Key, Session, Theme, TranscriptContext, bar, column,
 };
 use super::{branch_arrow, hover::HoverGroup, menu_arrow};
-use crate::{desktop::session::activity::RenderSlice, ui};
+use crate::{desktop::session::activity::RenderSlice, i18n::Locale, ui};
 mod answers;
 mod comparison;
 mod files;
@@ -41,6 +41,70 @@ fn message_details(index: usize, row: &Block, t: Theme) -> Option<Div> {
     )
 }
 
+fn answer_time_label(
+    date: chrono::DateTime<chrono::Local>,
+    now: chrono::DateTime<chrono::Local>,
+    lang: Locale,
+) -> String {
+    use chrono::Datelike;
+    let seconds = (now - date).num_seconds().max(0) as u64;
+    if seconds < 86_400 {
+        return lang.age(seconds);
+    }
+    if seconds < 7 * 86_400 {
+        let days = match lang {
+            Locale::Zh => [
+                "星期一",
+                "星期二",
+                "星期三",
+                "星期四",
+                "星期五",
+                "星期六",
+                "星期日",
+            ],
+            Locale::En => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            Locale::Ja => [
+                "月曜日",
+                "火曜日",
+                "水曜日",
+                "木曜日",
+                "金曜日",
+                "土曜日",
+                "日曜日",
+            ],
+            Locale::Ko => [
+                "월요일",
+                "화요일",
+                "수요일",
+                "목요일",
+                "금요일",
+                "토요일",
+                "일요일",
+            ],
+        };
+        let day = days[date.weekday().num_days_from_monday() as usize];
+        return format!("{day} {}", date.format("%H:%M"));
+    }
+    date.format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn answer_time(index: usize, row: &Block, style: TranscriptContext) -> Option<Stateful<Div>> {
+    let date = super::local_datetime(row.timestamp_ms?)?;
+    let label = answer_time_label(date, chrono::Local::now(), style.lang);
+    let exact = date.format("%Y-%m-%d %H:%M:%S").to_string();
+    Some(
+        style
+            .theme
+            .muted(label)
+            .id(("answer-time", index))
+            .debug_selector(move || format!("message-time-{index}"))
+            .min_w_0()
+            .truncate()
+            .mr_2()
+            .tooltip(ui::hint(style.theme, exact)),
+    )
+}
+
 fn message_menu(
     index: usize,
     row: &Block,
@@ -49,12 +113,6 @@ fn message_menu(
 ) -> Stateful<Div> {
     let TranscriptContext { theme: t, lang, .. } = style;
     let mut label = lang.get(Key::MessageActions).to_string();
-    if let Some(time) = row
-        .timestamp_ms
-        .and_then(|ms| super::local_timestamp(ms, "%Y-%m-%d %H:%M:%S"))
-    {
-        label.push_str(&format!(" · {time}"));
-    }
     if let Some(model) = row.model.as_deref() {
         label.push_str(&format!(" · {model}"));
     }
@@ -68,7 +126,7 @@ fn message_menu(
                 if style.current(app).is_some() {
                     app.show_menu(
                         w.mouse_position(),
-                        crate::desktop::menu::Subject::Message(index),
+                        crate::desktop::menu::Subject::MessageMore(index),
                     );
                     cx.notify();
                 }
@@ -274,17 +332,21 @@ impl Session {
                 })
             }
             BlockKind::Assistant | BlockKind::Stopped | BlockKind::Question(_) => {
-                let fold = self
-                    .activity
-                    .is_final_reply(index)
-                    .then(|| self.answer_fold(index, view.clone(), style))
-                    .flatten();
-                let more = message_menu(index, row, view.clone(), style);
-                let actions = bar().gap_0().child(copy).child(actions).child(more);
+                let final_reply = self.activity.is_final_reply(index);
+                let actions = bar()
+                    .gap_0()
+                    .child(copy)
+                    .child(actions)
+                    .when(final_reply, |b| {
+                        b.child(message_menu(index, row, view.clone(), style))
+                    });
                 let actions = bar()
                     .gap_0()
                     .min_w_0()
-                    .children(fold)
+                    .when(final_reply, |b| {
+                        b.children(answer_time(index, row, style))
+                            .children(self.answer_fold(index, view.clone(), style))
+                    })
                     .children(self.retry_stopped(index, can_branch, style, view.clone()))
                     .child(hover.controls(actions));
                 if self.activity.collapsed(index) {
@@ -789,6 +851,21 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::{RenderBlock, diff, markdown};
+
+    #[test]
+    fn reply_times_switch_from_age_to_local_weekday_then_date() {
+        use super::{Locale, answer_time_label};
+        use chrono::{Local, TimeDelta, TimeZone};
+        let date = Local.with_ymd_and_hms(2026, 1, 5, 13, 45, 0).unwrap();
+        let label =
+            |seconds| answer_time_label(date, date + TimeDelta::seconds(seconds), Locale::Zh);
+        assert_eq!(label(0), "刚刚");
+        assert_eq!(label(60), "1 分钟前");
+        assert_eq!(label(86_399), "23 小时前");
+        assert_eq!(label(86_400), "星期一 13:45");
+        assert_eq!(label(7 * 86_400 - 1), "星期一 13:45");
+        assert_eq!(label(7 * 86_400), "2026-01-05 13:45");
+    }
 
     #[test]
     fn missing_and_invalid_message_times_stay_hidden() {

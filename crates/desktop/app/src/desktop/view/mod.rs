@@ -75,17 +75,17 @@ fn tree_guide(
         })
 }
 
-fn local_timestamp(ms: u64, format: &str) -> Option<String> {
+fn local_datetime(ms: u64) -> Option<chrono::DateTime<chrono::Local>> {
     // Legacy history entries use zero when the timestamp is unknown.
     if ms == 0 {
         return None;
     }
     let date = chrono::DateTime::from_timestamp_millis(ms.try_into().ok()?)?;
-    Some(
-        date.with_timezone(&chrono::Local)
-            .format(format)
-            .to_string(),
-    )
+    Some(date.with_timezone(&chrono::Local))
+}
+
+fn local_timestamp(ms: u64, format: &str) -> Option<String> {
+    Some(local_datetime(ms)?.format(format).to_string())
 }
 
 #[derive(Clone, Copy, PartialEq)]

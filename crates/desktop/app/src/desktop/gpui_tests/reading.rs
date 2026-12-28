@@ -179,7 +179,7 @@ fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppContext) {
+fn reply_time_stays_visible_while_user_time_follows_hover_without_reflow(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|session, _, cx| {
         let mut frame = session.frame.clone();
@@ -194,7 +194,9 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
     let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
     let code = ui.cx.debug_bounds("code-block-1-0").unwrap();
     assert!(ui.cx.debug_bounds("message-time-0").is_none());
-    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+    let time = ui.cx.debug_bounds("message-time-1").unwrap();
+    assert!(time.top() >= code.bottom());
+    assert!(ui.cx.debug_bounds("message-more-1").is_none());
 
     ui.cx
         .simulate_mouse_move(bubble.center(), None, Default::default());
@@ -204,7 +206,7 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
     assert_eq!(user_time.right(), bubble.right());
     assert!(ui.cx.debug_bounds("reply-model-0").is_none());
     assert!(ui.cx.debug_bounds("reply-model-1").is_none());
-    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+    assert_eq!(ui.cx.debug_bounds("message-time-1"), Some(time));
 
     ui.cx
         .simulate_mouse_move(code.center(), None, Default::default());
@@ -213,13 +215,14 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
     ui.advance_frame(60);
     assert!(ui.cx.debug_bounds("message-time-0").is_none());
     let more = ui.cx.debug_bounds("message-more-1").unwrap();
+    assert!(time.right() <= more.left());
     assert!(more.top() >= code.bottom() && more.right() <= code.right());
-    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+    assert_eq!(ui.cx.debug_bounds("message-time-1"), Some(time));
     ui.cx
         .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
     ui.advance_frame(120);
     assert!(ui.cx.debug_bounds("reply-model-1").is_none());
-    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+    assert_eq!(ui.cx.debug_bounds("message-time-1"), Some(time));
     assert_eq!(ui.cx.debug_bounds("user-bubble-0"), Some(bubble));
     assert_eq!(ui.cx.debug_bounds("code-block-1-0"), Some(code));
 }
@@ -273,7 +276,11 @@ fn only_the_final_reply_reserves_space_for_hover_actions(cx: &mut TestAppContext
     ui.cx
         .simulate_mouse_move(reply.center(), None, Default::default());
     assert!(ui.cx.debug_bounds("branch-4").is_some());
-    assert!(ui.cx.debug_bounds("message-more-4").is_some());
+    let more = ui.cx.debug_bounds("message-more-4").unwrap();
+    ui.cx.simulate_click(more.center(), Default::default());
+    ui.cx.simulate_keystrokes("down");
+    ui.step(|s, _, _| assert_eq!(s.menu.as_ref().unwrap().selected, Some(Key::ExportAnswer)));
+    ui.cx.simulate_keystrokes("escape");
 }
 
 #[cfg(debug_assertions)]
@@ -323,6 +330,7 @@ fn reply_copy_and_time_wait_for_turn_completion(cx: &mut TestAppContext) {
     });
     hover(&mut ui);
     let copy = ui.cx.debug_bounds("message-copy-1").unwrap();
+    assert!(ui.cx.debug_bounds("message-time-1").is_some());
     assert!(ui.cx.debug_bounds("message-more-1").is_some());
     ui.cx.simulate_click(copy.center(), Default::default());
     assert_eq!(

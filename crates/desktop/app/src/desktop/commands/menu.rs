@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 pub(in crate::desktop) enum Subject {
     Message(usize),
+    MessageMore(usize),
     Session(Rc<sessions::Item>),
     Workspace(PathBuf),
 }
@@ -58,12 +59,13 @@ impl Desktop {
     fn menu_items(&self, subject: &Subject) -> Vec<(Key, Icon)> {
         let mut items = vec![];
         match subject {
-            Subject::Message(index) => {
+            Subject::Message(index) | Subject::MessageMore(index) => {
+                let more = matches!(subject, Subject::MessageMore(_));
                 let Some(session) = self.reading_id().and_then(|id| self.sessions.get(&id)) else {
                     return items;
                 };
                 let row = Activity::block(&session.frame, *index);
-                if row.is_some() || session.pending().is_some() {
+                if !more && (row.is_some() || session.pending().is_some()) {
                     items.push((Key::Copy, Icon::Copy));
                 }
                 if self.active == self.reading_id() && session.can_ask_side(*index) {
@@ -72,7 +74,8 @@ impl Desktop {
                 if session.quotable(*index) {
                     items.push((Key::Quote, Icon::Quote));
                 }
-                if self.active == self.reading_id()
+                if !more
+                    && self.active == self.reading_id()
                     && self.can_branch(session)
                     && let Some(action) = row.and_then(|r| r.branch_action())
                     && (action != Key::Edit || session.idle())
@@ -120,7 +123,7 @@ impl Desktop {
             return;
         }
         match menu.subject {
-            Subject::Message(index) => self.message_action(
+            Subject::Message(index) | Subject::MessageMore(index) => self.message_action(
                 index,
                 if action == Key::EditSend {
                     Key::Edit
