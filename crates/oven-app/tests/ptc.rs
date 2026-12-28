@@ -22,6 +22,7 @@ fn main() {
                 batch(false).await;
                 if oven_host::probe_mxc().await.is_ok() {
                     batch(true).await;
+                    println!("MXC_PTC_BATCH_VERIFIED");
                 }
                 single().await;
             });

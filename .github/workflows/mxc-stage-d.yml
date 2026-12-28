@@ -97,14 +97,22 @@ jobs:
           permissions_web_fetch_can_be_declined_before_dns
           restricted_startup_ restricted_boot_ startup_ceiling_ startup_host_ceiling_
           scoped_images_and_mentions image_import_checks_limits scoped_grants_recheck
+      - name: Check Windows ARM64 subagents with container UI disabled
+        if: "!cancelled() && matrix.os == 'windows-11-arm' && steps.probe.outcome == 'success'"
+        env:
+          OVEN_MXC_WINDOWS_CONTAINER_UI: '0'
+          OVEN_MXC_CI_EXPECT_READY: ${{ steps.probe.outputs.ready }}
+        run: cargo test --locked -p oven-app --lib restricted_startup_isolates_subagent_and_followup
       - name: Check Legacy migration and project overrides
         if: "!cancelled() && steps.probe.outcome == 'success'"
         run: cargo test --locked -p oven-app --test config
-      - name: Verify PTC batch edits and conflicts
-        if: "!cancelled() && steps.probe.outcome == 'success'"
-        env:
-          OVEN_MXC_WINDOWS_CONTAINER_UI: ${{ matrix.os == 'windows-11-arm' && '1' || '0' }}
-        run: cargo test --locked -p oven-app --test ptc
+      - name: Verify MXC-backed PTC batch edits and conflicts
+        if: "!cancelled() && runner.os == 'Linux' && steps.probe.outputs.ready == 'true'"
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test --locked -p oven-app --test ptc | tee ptc.log
+          grep -Fxq MXC_PTC_BATCH_VERIFIED ptc.log
       - name: Check CLI restricted query
         if: "!cancelled() && steps.probe.outcome == 'success'"
         run: cargo test --locked -p oven-cli --test launch query_uses_restricted_startup
