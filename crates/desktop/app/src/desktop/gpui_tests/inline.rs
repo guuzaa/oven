@@ -114,10 +114,9 @@ fn inline_cut_paste_undo_and_ime(cx: &mut TestAppContext) {
     ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).items.len(), 2));
 }
 
-#[gpui::test]
-fn wheel_scroll_after_expanding_a_long_reply_crosses_the_header_inset(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
+fn long_reply_at_tail(ui: &mut Ui) -> gpui::ListState {
     ui.session(|session, _, cx| {
+        cx.set_reduce_motion(false);
         let mut frame = session.frame.clone();
         Arc::make_mut(&mut frame.history).blocks = vec![
             Arc::new(Block::new(BlockKind::User, "Question")),
@@ -128,10 +127,16 @@ fn wheel_scroll_after_expanding_a_long_reply_crosses_the_header_inset(cx: &mut T
         ];
         session.update(frame, cx);
         session.list.scroll_to_end();
-    });
+        session.list.clone()
+    })
+}
+
+#[gpui::test]
+fn wheel_scroll_after_expanding_a_long_reply_crosses_the_header_inset(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let list = long_reply_at_tail(&mut ui);
     click(&mut ui, "fold-answer-1");
     click(&mut ui, "fold-answer-1");
-    let list = ui.session(|session, _, _| session.list.clone());
     let top = || list.bounds_for_item(1).unwrap().top();
     let start = top();
     assert_eq!(start, list.viewport_bounds().top() + px(crate::ui::HEADER));
@@ -146,6 +151,79 @@ fn wheel_scroll_after_expanding_a_long_reply_crosses_the_header_inset(cx: &mut T
     ui.advance_frame(400);
     assert!((start - top() - px(80.)).abs() < px(0.1));
     assert!(!list.is_following_tail());
+}
+
+fn scroll_from_header_inset(ui: &mut Ui, list: &gpui::ListState, item: usize, step: usize) {
+    use gpui::ScrollDelta::{Lines, Pixels};
+
+    let anchor = list.logical_scroll_top();
+    assert_eq!(anchor.item_ix, item, "step {step}");
+    assert_eq!(anchor.offset_in_item, -px(crate::ui::HEADER), "step {step}");
+    let top = || list.bounds_for_item(item).unwrap().top();
+    let start = top();
+    // A small first step still ends above the row start. Passing that negative
+    // offset directly to GPUI's forward seek used to panic.
+    let (delta, ms) = match step % 4 {
+        0 => (Lines(point(0., -1.)), 16),
+        1 => (Pixels(point(px(0.), px(-6.))), 8),
+        2 => (Lines(point(0., -1.)), 1),
+        _ => (Lines(point(0., 1.)), 16),
+    };
+    ui.cx.simulate_event(gpui::ScrollEvent {
+        position: list.viewport_bounds().center(),
+        delta,
+        ..Default::default()
+    });
+    ui.advance_frame(ms);
+    let moved = start - top();
+    assert!(
+        moved.abs() < px(crate::ui::HEADER),
+        "step {step}: {moved:?}"
+    );
+    match delta {
+        Pixels(amount) => assert!((moved + amount.y).abs() < px(0.1), "step {step}: {moved:?}"),
+        Lines(lines) => assert!(moved * lines.y < px(0.), "step {step}: {moved:?}"),
+    }
+}
+
+#[gpui::test]
+fn immediate_scroll_after_repeated_long_reply_expansion(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let list = long_reply_at_tail(&mut ui);
+    for step in 0..24 {
+        ui.session(|session, _, _| session.list.scroll_to_end());
+        click(&mut ui, "fold-answer-1");
+        assert!(ui.cx.debug_bounds("folded-answer-1").is_some());
+        click(&mut ui, "fold-answer-1");
+        scroll_from_header_inset(&mut ui, &list, 1, step);
+        ui.advance_frame(400);
+    }
+}
+
+#[gpui::test]
+fn immediate_scroll_after_repeated_outline_jumps(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1500.), px(900.)));
+    let (list, targets) = ui.session(|session, _, cx| {
+        cx.set_reduce_motion(false);
+        crate::desktop::sample_history::populate(session, cx);
+        let targets = [
+            ("turn-marker-201", 201),
+            ("turn-marker-198", 198),
+            ("turn-marker-205", 205),
+            ("turn-marker-199", 199),
+            ("turn-marker-203", 203),
+            ("turn-marker-200", 200),
+        ]
+        .map(|(marker, turn)| (marker, session.activity.turns[turn].item));
+        (session.list.clone(), targets)
+    });
+    // Jump again before the previous wheel animation can settle.
+    for (step, (marker, item)) in targets.into_iter().cycle().take(120).enumerate() {
+        click(&mut ui, marker);
+        scroll_from_header_inset(&mut ui, &list, item, step);
+    }
+    ui.advance_frame(400);
 }
 
 #[gpui::test]
