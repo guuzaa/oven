@@ -148,8 +148,6 @@ impl Visibility {
             0.68
         } else if visible || hovered {
             0.43
-        } else if bar.axis == Axis::Horizontal {
-            0.28
         } else {
             0.
         };

@@ -214,13 +214,16 @@ async fn horizontal_thumb_scrolls_masked_text_without_moving_the_caret(cx: &mut 
     cx.simulate_resize(gpui::size(px(280.), px(100.)));
     let area = field.read_with(&cx, |f, _| f.bounds());
     let thumb = |cx: &mut VisualTestContext| field_thumb(&field, cx);
+    let edge = point(area.center().x, area.bottom() - px(2.));
     cx.simulate_input("short");
+    cx.simulate_mouse_move(edge, None, Default::default());
     assert!(thumb(&mut cx).is_none());
     cx.simulate_input(&"0123456789".repeat(100));
     cx.update(|w, _| w.refresh());
+    cx.simulate_mouse_move(edge, None, Default::default());
     let end = thumb(&mut cx).expect("scrollbar at the bottom of a long credential");
     assert!(end.left() > area.center().x);
-    assert_eq!(end.size.height, px(2.));
+    assert_eq!(end.size.height, px(4.));
     let start = point(area.left(), end.center().y);
     cx.simulate_mouse_down(end.center(), MouseButton::Left, Default::default());
     cx.simulate_mouse_move(start, MouseButton::Left, Default::default());
@@ -258,37 +261,57 @@ fn field_thumb(
 #[gpui::test]
 async fn horizontal_thumb_follows_the_wheel_and_disappears_when_text_fits(cx: &mut TestAppContext) {
     let (field, mut cx) = field(cx, false).await;
+    cx.update(|_, cx| cx.set_reduce_motion(false));
     cx.simulate_resize(gpui::size(px(220.), px(100.)));
     field.update(&mut cx, |f, cx| {
         f.hint = Key::Search;
         f.set("abcdef".repeat(10), cx);
     });
     cx.simulate_keystrokes("home");
-    let advance = |cx: &mut VisualTestContext| {
+    let advance = |cx: &mut VisualTestContext, ms| {
         cx.executor()
-            .advance_clock(std::time::Duration::from_millis(250));
+            .advance_clock(std::time::Duration::from_millis(ms));
         cx.update(|w, cx| w.simulate_next_frame(cx));
     };
-    advance(&mut cx);
-    let first = field_thumb(&field, &mut cx).unwrap();
-    let position = field.read_with(&cx, |f, _| f.bounds().center());
+    let area = field.read_with(&cx, |f, _| f.bounds());
+    let position = area.center();
+    let edge = point(position.x, area.bottom() - px(2.));
+    cx.simulate_mouse_move(position, None, Default::default());
+    advance(&mut cx, 1000);
+    advance(&mut cx, 120);
+    assert!(field_thumb(&field, &mut cx).is_none());
+    cx.simulate_mouse_move(edge, None, Default::default());
+    advance(&mut cx, 120);
+    let mut previous = field_thumb(&field, &mut cx).unwrap();
+    assert_eq!(previous.size.height, px(4.));
+    cx.simulate_mouse_move(position, None, Default::default());
+    advance(&mut cx, 120);
+    assert!(field_thumb(&field, &mut cx).is_none());
     for delta in [
         gpui::ScrollDelta::Lines(point(-2., 0.)),
         gpui::ScrollDelta::Pixels(point(px(-30.), px(0.))),
     ] {
-        let before = field_thumb(&field, &mut cx).unwrap();
         cx.simulate_event(gpui::ScrollEvent {
             position,
             delta,
             ..Default::default()
         });
-        advance(&mut cx);
+        advance(&mut cx, 250);
+        advance(&mut cx, 120);
         let after = field_thumb(&field, &mut cx).unwrap();
-        assert!(after.left() > before.left());
-        assert_eq!(after.size, first.size);
+        assert!(after.left() > previous.left());
+        assert_eq!(after.size.width, previous.size.width);
+        assert_eq!(after.size.height, px(2.));
+        previous = after;
     }
+    advance(&mut cx, 1000);
+    advance(&mut cx, 120);
+    assert!(field_thumb(&field, &mut cx).is_none());
+    cx.simulate_mouse_move(edge, None, Default::default());
+    advance(&mut cx, 120);
+    assert!(field_thumb(&field, &mut cx).is_some());
     cx.simulate_resize(gpui::size(px(1200.), px(100.)));
-    advance(&mut cx);
+    advance(&mut cx, 120);
     assert!(field_thumb(&field, &mut cx).is_none());
     field.read_with(&cx, |f, _| assert_eq!(f.caret(), Some(0)));
 }
