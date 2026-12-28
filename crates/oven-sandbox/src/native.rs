@@ -37,6 +37,12 @@ fn shell(script: &str) -> String {
 #[cfg(windows)]
 fn powershell_args(script: &str) -> String {
     use base64::Engine;
+    // The PowerShell provider location and the OS working directory can
+    // differ in a container. Resolve relative cmdlet paths in the same
+    // private directory as native executables and System.IO.
+    let script = format!(
+        "Set-Location -LiteralPath ([Environment]::CurrentDirectory) -ErrorAction Stop\n{script}"
+    );
     let bytes: Vec<_> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     format!(
         "-NoLogo -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand {}",
@@ -108,6 +114,10 @@ fn request(stage: &Stage, script: &str, timeout: Duration) -> Result<ContainerRe
         env.push(("WINDIR".into(), r"C:\Windows".into()));
         env.push(("ComSpec".into(), r"C:\Windows\System32\cmd.exe".into()));
         env.push(("PATHEXT".into(), ".COM;.EXE;.BAT;.CMD".into()));
+        env.push((
+            "PSModulePath".into(),
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules".into(),
+        ));
         env.push((
             "PATH".into(),
             r"C:\Windows\System32;C:\Windows\System32\WindowsPowerShell\v1.0".into(),
@@ -282,7 +292,8 @@ printf stderr >&2"#
     let script = format!(
         r#"$ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-[IO.File]::WriteAllText('result','ok')
+Set-Content -LiteralPath result -Value ok -Encoding ascii -NoNewline
+if (!(Test-Path -LiteralPath result)) {{ exit 48 }}
 if ([IO.File]::ReadAllText('readonly') -ne 'visible') {{ exit 47 }}
 try {{ [IO.File]::WriteAllText('readonly','bad'); exit 46 }} catch {{}}
 try {{ [IO.File]::ReadAllText('secret'); exit 41 }} catch {{}}
@@ -342,6 +353,29 @@ try {{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires Windows MXC with PowerShell"]
+    fn powershell_relative_paths_match_native_cwd() {
+        let stage = Stage::empty().unwrap();
+        let timeout = Duration::from_secs(12);
+        let script = r#"$ErrorActionPreference='Stop'
+Set-Content -Path approved.txt -Value approved -Encoding ascii -NoNewline
+if (!(Test-Path .env)) { [IO.File]::WriteAllText('proof','isolated') }
+if (![IO.File]::Exists('approved.txt') -or !(Test-Path proof)) { exit 49 }"#;
+        let req = request(&stage, script, timeout).unwrap();
+        let out = execute(req, timeout, &CancellationToken::new()).unwrap();
+        assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(
+            fs::read(stage.work.path().join("approved.txt")).unwrap(),
+            b"approved"
+        );
+        assert_eq!(
+            fs::read(stage.work.path().join("proof")).unwrap(),
+            b"isolated"
+        );
+    }
 
     #[cfg(unix)]
     #[test]

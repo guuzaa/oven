@@ -135,6 +135,8 @@ async fn offline_powershell() {
     let script = r#"$ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 if ($env:OPENAI_API_KEY -or $env:SSH_AUTH_SOCK -or !$env:LOCALAPPDATA) { exit 40 }
+if (!(Test-Path data) -or (Test-Path .env)) { exit 44 }
+Set-Content -Path approved.txt -Value approved -Encoding ascii -NoNewline
 foreach ($file in '.env','hard','.git/HEAD','__OUTSIDE__','__HOST_ENV__') {
     try { [IO.File]::ReadAllText($file); exit 41 } catch {}
 }
@@ -185,6 +187,7 @@ exit 7"#
     );
     assert_eq!(fs::read_to_string(project.join("created")).unwrap(), "汉字");
     assert_eq!(fs::read(project.join("data")).unwrap(), b"after");
+    assert_eq!(fs::read(project.join("approved.txt")).unwrap(), b"approved");
     assert_eq!(fs::read(outside).unwrap(), b"secret");
     let result = run(
         root.clone(),

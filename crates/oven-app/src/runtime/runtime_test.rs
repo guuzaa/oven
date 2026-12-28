@@ -10455,7 +10455,9 @@ async fn permissions_headless_does_not_prompt_or_run_a_host_exception() {
     // Headless may run the offline plan. It never approves fallback to the host.
     assert_eq!(
         tmp.path().join(APPROVED_FILE).exists(),
-        oven_host::probe_mxc().await.is_ok()
+        oven_host::probe_mxc().await.is_ok(),
+        "headless tool result: {:?}",
+        app.state().history
     );
     app.shutdown().await;
 }
@@ -10569,8 +10571,10 @@ async fn workspace_subagent_and_followup_use_parent_boundary() {
     assert!(!tmp.path().join(".oven.toml").exists());
     if oven_host::probe_mxc().await.is_ok() {
         assert_eq!(
-            std::fs::read(tmp.path().join("proof")).unwrap(),
-            b"isolated"
+            std::fs::read(tmp.path().join("proof")).unwrap_or_default(),
+            b"isolated",
+            "child tool result: {:?}",
+            app.subagents()[0].dialog
         );
     } else {
         assert!(!tmp.path().join("proof").exists());
