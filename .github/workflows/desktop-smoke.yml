@@ -94,6 +94,9 @@ jobs:
 
       - name: Test desktop scenarios
         if: matrix.task == 'test' && !inputs.permission_regression
+        # Each scenario launches its own GPUI process and worker pool.
+        env:
+          RUST_TEST_THREADS: 1
         run: cargo xtask ci desktop
 
       - name: Compile the native render benchmark without opening a window

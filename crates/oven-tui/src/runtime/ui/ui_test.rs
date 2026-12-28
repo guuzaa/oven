@@ -1592,9 +1592,18 @@ async fn customized_shortcuts_follow_input_scope_and_keep_prompt_enter() {
         )
         .unwrap(),
     );
-    let mode = ui.state.mode;
+    use oven_app::AgentMode::{Agent, Ask, Plan, Ptc};
+    // A host may only offer Agent, and older servers also list policies.
+    let (tx, rx) = tokio::sync::watch::channel(ui.app.state());
+    ui.state_rx = rx;
+    tx.send_modify(|s| s.modes = Arc::new(vec![Agent, Ask, Plan]));
+    ui.handle_key(key(KeyCode::F(6), KeyModifiers::NONE));
+    assert_eq!(ui.state.mode, Agent);
+    assert!(ui.outbox.is_empty());
+
+    tx.send_modify(|s| s.modes = Arc::new(vec![Agent, Ask, Plan, Ptc]));
     ui.handle_key(key(KeyCode::BackTab, KeyModifiers::NONE));
-    assert_eq!(ui.state.mode, mode);
+    assert_eq!(ui.state.mode, Agent);
     let mut terminal = Terminal::new(TestBackend::new(88, 8)).unwrap();
     terminal.draw(|f| ui.draw(f)).unwrap();
     let screen = buffer_text(terminal.backend().buffer());
@@ -1603,7 +1612,7 @@ async fn customized_shortcuts_follow_input_scope_and_keep_prompt_enter() {
         "{screen}"
     );
     ui.handle_key(key(KeyCode::F(6), KeyModifiers::NONE));
-    assert_ne!(ui.state.mode, mode);
+    assert_eq!(ui.state.mode, Ptc);
     ui.input.set_text("hello");
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!ui.input.is_blank());

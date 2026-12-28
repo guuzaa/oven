@@ -214,6 +214,9 @@ impl Ui {
                     let Some(first) = modes.first() else {
                         return false;
                     };
+                    if modes.as_slice() == [self.state.mode] {
+                        return false;
+                    }
                     self.state.mode = modes
                         .iter()
                         .position(|m| *m == self.state.mode)

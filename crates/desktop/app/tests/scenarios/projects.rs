@@ -444,6 +444,7 @@ fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContex
             "recover parent and open unsent side question",
             |d, _, cx| {
                 let c = d.active_session()?;
+                assert!(!c.chat.unavailable(), "parent link snapshot unavailable");
                 if !c.chat.ready() {
                     return None;
                 }

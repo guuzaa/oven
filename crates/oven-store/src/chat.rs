@@ -90,7 +90,7 @@ pub(crate) fn read_snapshot<T>(
     deadline: Option<Instant>,
     mut read: impl FnMut() -> Result<T>,
 ) -> Result<T> {
-    const BACKOFF_MS: [u64; 3] = [1, 2, 4];
+    const BACKOFF_MS: [u64; 6] = [1, 2, 4, 8, 16, 32];
     check(deadline)?;
     let Some(end) = deadline else { return read() };
     for delay in BACKOFF_MS {
@@ -187,7 +187,7 @@ mod tests {
         let result = super::read_snapshot(deadline, || {
             attempts += 1;
             match attempts {
-                1 | 2 => Err(rusqlite::Error::SqliteFailure(
+                1..=4 => Err(rusqlite::Error::SqliteFailure(
                     rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
                     None,
                 )
@@ -196,14 +196,14 @@ mod tests {
             }
         });
         assert_eq!(result.unwrap(), 42);
-        assert_eq!(attempts, 3);
+        assert_eq!(attempts, 5);
 
         let bad = super::read_snapshot::<()>(deadline, || {
             attempts += 1;
             Err(crate::Error::Version(9))
         });
         assert!(matches!(bad, Err(crate::Error::Version(9))));
-        assert_eq!(attempts, 4);
+        assert_eq!(attempts, 6);
         assert!(super::read_snapshot::<()>(Some(Instant::now()), || panic!("expired")).is_err());
     }
 

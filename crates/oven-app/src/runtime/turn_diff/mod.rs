@@ -17,13 +17,12 @@ use std::{
 use tokio::time::timeout;
 
 const MAX_PATHS: usize = 5000;
-const TIME_LIMIT: Duration = Duration::from_millis(500);
-// Windows Git process startup and opening hundreds of files for rename
-// detection can exceed the pre-turn budget. Keep first-token latency bounded.
-const FINISH_LIMIT: Duration = if cfg!(windows) {
+// Git startup and directory enumeration for case checks can dominate
+// both scans on Windows, even when most paths are ignored.
+const TIME_LIMIT: Duration = if cfg!(windows) {
     Duration::from_secs(2)
 } else {
-    TIME_LIMIT
+    Duration::from_millis(500)
 };
 
 pub(super) struct Baseline {
@@ -127,16 +126,12 @@ impl Baseline {
         let now = Instant::now();
         let message_count = messages.len();
         let evidence = Evidence::collect(root, messages);
-        let (files, incomplete) = match timeout(
-            FINISH_LIMIT,
-            self.finish(root, evidence, now + FINISH_LIMIT),
-        )
-        .await
-        {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => (vec![], Some(Incomplete::ScanFailed)),
-            Err(_) => (vec![], Some(Incomplete::Limit)),
-        };
+        let (files, incomplete) =
+            match timeout(TIME_LIMIT, self.finish(root, evidence, now + TIME_LIMIT)).await {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => (vec![], Some(Incomplete::ScanFailed)),
+                Err(_) => (vec![], Some(Incomplete::Limit)),
+            };
         let mut changes = TurnChanges {
             id: uuid::Uuid::now_v7().to_string(),
             message_count,
