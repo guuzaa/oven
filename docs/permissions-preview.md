@@ -23,7 +23,7 @@ allow_full_access = false
 - `profile = "read_only"` 禁止模型写入、命令和工具联网。无人值守时不能申请额外权限。`approval = "never"` 拒绝一切需要审批的操作，仍允许档位内免审的操作。
 - 项目只能降至 Read Only、强制 Never、禁止宿主访问、追加禁用工具或模式、关闭子 Agent。启动时的限制不能由对话命令放宽。删除权限表仍会回到 Workspace。`legacy` 和 `full_access` 都不是可保存的启动档位。
 - 不可用的后端不会自动切换到宿主 Shell。保留安全设置并使用受控文件工具，或切到 Read Only。使用 `oven usage` 和 `oven mem` 可显式管理本机数据。已停用的旧扩展命令不能继续依赖，未注册的斜杠文本可能作为普通消息发给模型。
-- [阶段 D 的 Windows 和 Linux 实测](#阶段-d-跨平台验收)只代表对应运行镜像。此处没有将其作为阶段 E 的远端复测结果。
+- 参见[阶段 E 的 Windows 和 Linux 实测](#阶段-e-跨平台验收)。各项结果仅适用于测试时的系统镜像和配置。
 
 ## 在 Desktop 中管理权限
 
@@ -95,6 +95,21 @@ cargo clippy --workspace --tests --locked --offline -- -D warnings
 ```
 
 第二条命令要求本机允许启动 MXC 和绑定临时回环监听器。它会对不可用的后端显式报错。macOS ARM64 已在开发机验证 Seatbelt 和离线 Rust 夹具。Windows GNU、Linux musl 和其他不支持的目标保留文件工具并返回后端不可用。
+
+### 阶段 E 跨平台验收
+
+[首轮](https://github.com/guuzaa/oven/actions/runs/52315034904)覆盖默认权限、旧配置和 Desktop 权限管理。[复测](https://github.com/guuzaa/oven/actions/runs/52315903364)使用提交 `ff3eda14`。主 Agent 和子 Agent 均从没有权限表的工作区直接启动，不预先发送权限切换命令。主 Agent 的命令启动后先写入标记，只有普通文件可见且敏感文件不可见时才写入成功结果。环境不支持隔离执行时，测试要求该标记文件不存在。
+
+| 运行环境 | 工作区命令 | Desktop 权限与输入框回归 |
+| --- | --- | --- |
+| Ubuntu 22.04 x64 | [默认配置通过真实隔离](https://github.com/guuzaa/oven/actions/runs/52315903364/job/161797968243)，覆盖子进程清理、离线构建和 PTC 批量编辑 | [20 项通过](https://github.com/guuzaa/oven/actions/runs/52315903364/job/161797968924) |
+| Ubuntu 24.04 x64 | [系统限制导致启动前拒绝](https://github.com/guuzaa/oven/actions/runs/52315903364/job/161797969009)，未验证进程内隔离 | [20 项通过](https://github.com/guuzaa/oven/actions/runs/52315903364/job/161797969126) |
+| Windows Server 2025 x64 | [系统能力不可用，启动前拒绝](https://github.com/guuzaa/oven/actions/runs/52315903364/job/161797968718)，未验证进程内隔离 | [23 项通过](https://github.com/guuzaa/oven/actions/runs/52315903364/job/161797968925) |
+| Windows 11 ARM64 | [默认拒绝，显式启用兼容选项后通过真实隔离](https://github.com/guuzaa/oven/actions/runs/52315903364/job/161797968766)，两种配置分别验证首次命令、子 Agent 和单次审批 | [23 项通过](https://github.com/guuzaa/oven/actions/runs/52315903364/job/161797969143) |
+
+四个环境均通过配置迁移、权限上限、完全访问二次确认与撤销、共享会话和无人值守调度检查。无法启动时保留文件工具，不自动转为本机执行。在无法启动的环境中，另行启用单次本机执行申请，验证二次确认及票据不可复用。测试未放宽系统安全设置。
+
+Desktop 使用 GPUI 测试窗口和临时配置，覆盖模式与权限菜单、只读限制、完全访问确认与取消、控制权变更、逐项和全部撤销、配置保存冲突、四种界面语言的窄窗口布局、模型与思考强度的间距和独立点击。统计采用外层测试汇总，子进程重复打印的测试不重复计数。未启动安装包进行人工验收。
 
 ### 阶段 D 跨平台验收
 
