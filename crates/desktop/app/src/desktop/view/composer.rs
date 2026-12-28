@@ -498,7 +498,7 @@ impl Desktop {
         }
     }
 
-    fn edit_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
+    fn edit_controls(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
         let cancel = t
@@ -548,7 +548,7 @@ impl Desktop {
             .gap_1()
             .child(status)
             .child(div().flex_1().min_w_0())
-            .child(self.model_controls(c, cx))
+            .child(self.model_controls(c, self.compact_controls(w), cx))
             .child(confirm)
     }
 
@@ -658,7 +658,7 @@ impl Desktop {
         let expanded = progress > 0.;
         let editing = c.composer.edit.is_some() && pending.is_none();
         let controls = if editing {
-            self.edit_controls(c, cx).into_any_element()
+            self.edit_controls(w, c, cx).into_any_element()
         } else if expanded || c.composer.expanded || c.picker_open() || pending.is_some() {
             self.composer_controls(w, c, cx).into_any_element()
         } else {

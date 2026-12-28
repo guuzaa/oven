@@ -1285,6 +1285,31 @@ fn edit_long_paste_in_history_preserves_the_original_draft(cx: &mut TestAppConte
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn editing_uses_the_same_compact_effort_control_as_the_draft(cx: &mut TestAppContext) {
+    let (mut ui, _rx) = editable_message(cx);
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.step(|d, _, cx| {
+        cx.set_global(Locale::En);
+        d.lang = Locale::En;
+        let levels = &mut d.active_session_mut().unwrap().frame.levels;
+        levels.provider.has_api_key = true;
+        levels.model = "deepseek/deepseek-v4-flash".into();
+        levels.reasoning_effort = Some(oven_llm::ReasoningEffort::High);
+    });
+    ui.advance_frame(16);
+    let effort = ui.cx.debug_bounds("effort").unwrap();
+    let send = ui.cx.debug_bounds("send").unwrap();
+    assert!(ui.cx.debug_bounds("effort-label").is_none());
+    ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    ui.advance_frame(16);
+    assert_eq!(ui.cx.debug_bounds("confirm-message-edit"), Some(send));
+    assert_eq!(ui.cx.debug_bounds("effort"), Some(effort));
+    assert!(ui.cx.debug_bounds("effort-label").is_none());
+    assert!(effort.right() <= ui.cx.debug_bounds("confirm-message-edit").unwrap().left());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppContext) {
     let (mut ui, mut rx) = editable_message(cx);
     ui.cx.simulate_resize(crate::minimum_size());
