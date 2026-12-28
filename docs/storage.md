@@ -118,6 +118,10 @@ logical file lengths, so compression, hard links and filesystem allocation
 can make free-space changes differ. Linked directories and files are skipped.
 Workspace files outside this directory are excluded.
 
+**Configuration** counts `config.toml`, `desktop-layout.toml` and
+`keybindings.toml` at the root of `~/.oven`. **Command-line tools** counts
+files under `~/.oven/bin/`. Cleanup preserves both categories.
+
 Choose **Clean up** beside the model catalog cache and rotated logs, or
 separately beside completed temporary runs. Review the size and confirm.
 Deleting temporary runs also removes their contributions to future usage

@@ -16,22 +16,27 @@ pub enum Category {
     Extensions,
     Cache,
     Logs,
+    Config,
+    Cli,
     Other,
 }
 
 impl Category {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Sessions,
         Self::Traces,
         Self::Databases,
         Self::Extensions,
         Self::Cache,
         Self::Logs,
+        Self::Config,
+        Self::Cli,
         Self::Other,
     ];
 
     fn of(relative: &Path) -> Self {
-        match relative.iter().next().and_then(|name| name.to_str()) {
+        let mut parts = relative.iter();
+        match parts.next().and_then(|name| name.to_str()) {
             Some("sessions") => Self::Sessions,
             Some("traces") => Self::Traces,
             Some(
@@ -49,6 +54,12 @@ impl Category {
             ) => Self::Extensions,
             Some("cache") => Self::Cache,
             Some("logs") => Self::Logs,
+            Some("config.toml" | "desktop-layout.toml" | "keybindings.toml")
+                if parts.next().is_none() =>
+            {
+                Self::Config
+            }
+            Some("bin") if parts.next().is_some() => Self::Cli,
             _ => Self::Other,
         }
     }
@@ -220,7 +231,25 @@ pub async fn inspect(clean: Option<Plan>) -> io::Result<Report> {
 mod tests {
     use super::{Category, Cleanup, Report};
     use std::fs;
+    use std::path::Path;
     use tempfile::tempdir;
+
+    #[test]
+    fn storage_recognizes_only_root_settings_and_installed_tools() {
+        for (path, expected) in [
+            ("config.toml", Category::Config),
+            ("desktop-layout.toml", Category::Config),
+            ("keybindings.toml", Category::Config),
+            ("bin/oven.exe", Category::Cli),
+            ("bin/oven", Category::Cli),
+            ("plugins/demo/config.toml", Category::Extensions),
+            ("sessions/id/bin/oven", Category::Sessions),
+            ("custom.toml", Category::Other),
+            ("run/config.toml", Category::Other),
+        ] {
+            assert_eq!(Category::of(Path::new(path)), expected, "{path}");
+        }
+    }
 
     #[test]
     fn storage_counts_files_and_only_removes_the_confirmed_group() {
@@ -249,24 +278,32 @@ mod tests {
             "logs/oven-server.log.1",
             "logs/custom.log.1",
             "config.toml",
+            "desktop-layout.toml",
+            "keybindings.toml",
+            "bin/oven",
+            "bin/tools/oven.exe",
+            ".DS_Store",
         ] {
             let file = home.join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(file, b"x").unwrap();
         }
         let report = Report::scan(&home, None).unwrap();
-        assert_eq!(report.sizes, [2, 3, 2, 2, 3, 4, 1]);
+        assert_eq!(report.sizes, [2, 3, 2, 2, 3, 4, 3, 2, 1]);
         assert!(!report.partial);
         let [cache, runs] = report.plans;
         assert_eq!((cache.bytes, runs.bytes), (3, 1));
         let report = Report::scan(&home, Some(cache)).unwrap();
         assert_eq!(report.removed, Some(3));
-        assert_eq!(report.sizes, [2, 3, 2, 2, 2, 2, 1]);
+        assert_eq!(report.sizes, [2, 3, 2, 2, 2, 2, 3, 2, 1]);
         assert!(home.join("cache/updates/1.0.0/oven.zip").exists());
         assert!(home.join("logs/oven.log").exists());
         let report = Report::scan(&home, Some(runs)).unwrap();
         assert_eq!(report.removed, Some(1));
         assert_eq!(report.sizes[Category::Traces as usize], 2);
+        assert_eq!(report.sizes[Category::Config as usize], 3);
+        assert_eq!(report.sizes[Category::Cli as usize], 2);
+        assert_eq!(report.sizes[Category::Other as usize], 1);
         assert!(home.join("traces/id.jsonl").exists());
         assert!(home.join("traces/runs/custom.jsonl").exists());
         assert!(!report.skipped);

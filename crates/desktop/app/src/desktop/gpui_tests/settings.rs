@@ -315,7 +315,7 @@ fn storage_chart_and_cleanup_fit_in_all_languages(cx: &mut TestAppContext) {
         let state = &mut d.preferences.storage;
         state.pending = None;
         state.report = Some(Box::new(Report {
-            sizes: [600, 300, 20, 20, 20, 20, 20],
+            sizes: [600, 300, 10, 10, 10, 10, 10, 40, 10],
             ..Report::default()
         }));
         cx.notify();
@@ -354,6 +354,7 @@ fn storage_chart_and_cleanup_fit_in_all_languages(cx: &mut TestAppContext) {
                 let sessions = width("storage-bar-Sessions");
                 assert!(sessions > px(0.));
                 assert!((sessions - width("storage-bar-Traces") * 2.).abs() <= px(2.));
+                assert!(width("storage-bar-Cli") > width("storage-bar-Config"));
             }
         }
     }
@@ -373,18 +374,18 @@ fn storage_accessibility_tracks_categories_across_reordering(cx: &mut TestAppCon
     view.update(&mut window, |d, cx| d.show_section(Section::Storage, cx));
     window.simulate_accessibility_activation();
     let mut previous = None;
-    for (sizes, expected) in [
-        ([0; 7], "0 B · 0%"),
-        ([600, 400, 0, 0, 0, 0, 0], "600 B · 60.0%"),
-        ([400, 600, 0, 0, 0, 0, 0], "400 B · 40.0%"),
+    for (sessions, cli, expected) in [
+        (0, 0, "0 B · 0%"),
+        (600, 400, "600 B · 60.0%"),
+        (400, 600, "400 B · 40.0%"),
     ] {
         view.update(&mut window, |d, cx| {
             let state = &mut d.preferences.storage;
             state.pending = None;
-            state.report = Some(Box::new(Report {
-                sizes,
-                ..Report::default()
-            }));
+            let mut report = Report::default();
+            report.sizes[Category::Sessions as usize] = sessions;
+            report.sizes[Category::Cli as usize] = cli;
+            state.report = Some(Box::new(report));
             cx.notify();
         });
         let tree: Value = window.update(|w, cx| {
@@ -404,6 +405,9 @@ fn storage_accessibility_tracks_categories_across_reordering(cx: &mut TestAppCon
             })
             .collect::<BTreeMap<_, _>>();
         assert_eq!(meters.len(), Category::ALL.len());
+        for key in [Key::StorageConfig, Key::StorageCli] {
+            assert!(meters.contains_key(super::Locale::En.get(key)));
+        }
         let label = super::Locale::En.get(Key::StorageSessions);
         assert!(
             tree["nodes"].as_object().unwrap().values().any(|node| {

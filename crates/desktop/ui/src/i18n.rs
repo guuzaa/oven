@@ -323,6 +323,8 @@ catalog! {
     StorageExtensions:"记忆和扩展","Memory & extensions","メモと拡張機能","메모 및 확장 기능";
     StorageCache:"缓存","Cache","キャッシュ","캐시";
     StorageLogs:"日志","Logs","ログ","로그";
+    StorageConfig:"配置","Configuration","設定","설정";
+    StorageCli:"命令行工具","Command-line tools","コマンドラインツール","명령줄 도구";
     StorageDisposable:"模型目录缓存和旧日志","Model catalog cache & old logs","モデル一覧のキャッシュと古いログ","모델 목록 캐시 및 이전 로그";
     StorageRuns:"已结束的临时执行记录","Completed temporary runs","終了した一時実行の履歴","완료된 임시 실행 기록";
     StorageCacheWarning:"将删除模型目录缓存和已轮转的日志。当前日志、更新包和会话将保留。","Delete the cached model catalog and rotated logs? Current logs, updates and chats will be kept.","モデル一覧のキャッシュと古いログを削除しますか？ 現在のログ、更新ファイル、会話は残ります。","모델 목록 캐시와 이전 로그를 삭제할까요? 현재 로그, 업데이트 및 대화는 유지됩니다.";

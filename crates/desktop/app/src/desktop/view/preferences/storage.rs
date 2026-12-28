@@ -13,6 +13,8 @@ impl Category {
             Self::Extensions => Key::StorageExtensions,
             Self::Cache => Key::StorageCache,
             Self::Logs => Key::StorageLogs,
+            Self::Config => Key::StorageConfig,
+            Self::Cli => Key::StorageCli,
             Self::Other => Key::TraceOther,
         }
     }
