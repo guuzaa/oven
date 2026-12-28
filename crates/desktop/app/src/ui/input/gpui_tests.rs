@@ -208,6 +208,92 @@ async fn single_line_fields_scroll_long_values_to_the_caret(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+async fn horizontal_thumb_scrolls_masked_text_without_moving_the_caret(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, true).await;
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(gpui::size(px(280.), px(100.)));
+    let area = field.read_with(&cx, |f, _| f.bounds());
+    let thumb = |cx: &mut VisualTestContext| field_thumb(&field, cx);
+    cx.simulate_input("short");
+    assert!(thumb(&mut cx).is_none());
+    cx.simulate_input(&"0123456789".repeat(100));
+    cx.update(|w, _| w.refresh());
+    let end = thumb(&mut cx).expect("scrollbar at the bottom of a long credential");
+    assert!(end.left() > area.center().x);
+    assert_eq!(end.size.height, px(2.));
+    let start = point(area.left(), end.center().y);
+    cx.simulate_mouse_down(end.center(), MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(start, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(start, MouseButton::Left, Default::default());
+    assert!(thumb(&mut cx).unwrap().right() < area.center().x);
+    field.read_with(&cx, |f, _| {
+        assert_eq!(f.scroll.offset().x, px(0.));
+        assert_eq!(f.caret(), Some(f.text.len()));
+        assert_eq!(f.bounds(), area);
+    });
+    cx.simulate_click(point(area.center().x, end.center().y), Default::default());
+    assert!((thumb(&mut cx).unwrap().center().x - area.center().x).abs() <= px(1.));
+    cx.simulate_keystrokes("secondary-a backspace");
+    assert!(thumb(&mut cx).is_none());
+}
+
+fn field_thumb(
+    field: &Entity<Field>,
+    cx: &mut VisualTestContext,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let area = field.read_with(cx, |f, _| f.bounds());
+    cx.update(|w, _| {
+        w.painted_quads()
+            .into_iter()
+            .map(|q| q.bounds.map(|v| px(v.as_f32() / w.scale_factor())))
+            .find(|rect| {
+                rect.bottom() == area.bottom()
+                    && rect.size.height <= px(4.)
+                    && rect.size.width >= px(24.)
+                    && rect.size.width < area.size.width
+            })
+    })
+}
+
+#[gpui::test]
+async fn horizontal_thumb_follows_the_wheel_and_disappears_when_text_fits(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_resize(gpui::size(px(220.), px(100.)));
+    field.update(&mut cx, |f, cx| {
+        f.hint = Key::Search;
+        f.set("abcdef".repeat(10), cx);
+    });
+    cx.simulate_keystrokes("home");
+    let advance = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        cx.update(|w, cx| w.simulate_next_frame(cx));
+    };
+    advance(&mut cx);
+    let first = field_thumb(&field, &mut cx).unwrap();
+    let position = field.read_with(&cx, |f, _| f.bounds().center());
+    for delta in [
+        gpui::ScrollDelta::Lines(point(-2., 0.)),
+        gpui::ScrollDelta::Pixels(point(px(-30.), px(0.))),
+    ] {
+        let before = field_thumb(&field, &mut cx).unwrap();
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta,
+            ..Default::default()
+        });
+        advance(&mut cx);
+        let after = field_thumb(&field, &mut cx).unwrap();
+        assert!(after.left() > before.left());
+        assert_eq!(after.size, first.size);
+    }
+    cx.simulate_resize(gpui::size(px(1200.), px(100.)));
+    advance(&mut cx);
+    assert!(field_thumb(&field, &mut cx).is_none());
+    field.read_with(&cx, |f, _| assert_eq!(f.caret(), Some(0)));
+}
+
+#[gpui::test]
 async fn multiline_draft_scrolls_to_follow_the_caret(cx: &mut TestAppContext) {
     let (field, mut cx) = field(cx, false).await;
     // Given a draft taller than its viewport.

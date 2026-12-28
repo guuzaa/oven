@@ -1,7 +1,7 @@
 use super::Drag;
 use gpui::{
-    App, DispatchPhase, HitboxId, KeyDownEvent, Pixels, ScrollDelta, ScrollEvent, Window,
-    ease_in_out, px,
+    Along, App, Axis, DispatchPhase, HitboxId, KeyDownEvent, Pixels, ScrollDelta, ScrollEvent,
+    Window, ease_in_out, px,
 };
 use std::{
     cell::Cell,
@@ -16,7 +16,7 @@ const EASE_SECONDS: f32 = 0.055;
 pub(super) enum Motion {
     Jump {
         start: Instant,
-        press_y: Pixels,
+        press: Pixels,
         from: f32,
         target: f32,
     },
@@ -45,6 +45,7 @@ impl Interaction {
     pub fn listen(
         self: &Rc<Self>,
         viewport: HitboxId,
+        axis: Axis,
         offset: Pixels,
         max: Pixels,
         line_height: Pixels,
@@ -62,14 +63,15 @@ impl Interaction {
             let ScrollDelta::Lines(lines) = e.delta else {
                 return;
             };
-            if cx.reduce_motion() || lines.y == 0. || lines.x.abs() > lines.y.abs() {
+            let delta = lines.along(axis);
+            if cx.reduce_motion() || delta == 0. || lines.along(axis.invert()).abs() > delta.abs() {
                 return;
             }
             cx.stop_propagation();
             if state.drag.get().is_some() {
                 return;
             }
-            let distance = line_height * -lines.y;
+            let distance = line_height * -delta;
             let now = cx.background_executor().now();
             let (last, position, pending) = match previous {
                 Some(Motion::Wheel {

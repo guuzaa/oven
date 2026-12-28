@@ -1,8 +1,9 @@
 use super::Scrollbar;
 use gpui::{
-    AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement, Interactivity, LayoutId, List, ListState, Pixels, ScrollHandle, Stateful,
-    StyleRefinement, UniformList, UniformListScrollHandle, Window, point, prelude::*,
+    Along, AnyElement, App, Axis, Bounds, Div, Element, ElementId, GlobalElementId,
+    InspectorElementId, InteractiveElement, Interactivity, LayoutId, List, ListState, Pixels,
+    ScrollHandle, Stateful, StyleRefinement, UniformList, UniformListScrollHandle, Window,
+    prelude::*,
 };
 use std::panic::Location;
 
@@ -90,14 +91,23 @@ impl<E: Scrollable> RenderOnce for ScrollArea<E> {
         Overlay {
             id,
             element: content.into_any_element(),
-            source: Source::Scroll(scroll),
+            source: Source::Scroll(scroll, Axis::Vertical),
         }
     }
 }
 
 enum Source {
-    Scroll(ScrollHandle),
+    Scroll(ScrollHandle, Axis),
     List(ListState),
+}
+
+/// Overlay the bottom edge of an existing horizontally scrolling field.
+pub fn horizontal_scrollbar(content: Stateful<Div>, scroll: &ScrollHandle) -> impl IntoElement {
+    Overlay {
+        id: Element::id(&content).expect("scroll area requires an element id"),
+        element: content.into_any_element(),
+        source: Source::Scroll(scroll.clone(), Axis::Horizontal),
+    }
 }
 
 pub fn list_with_scrollbar(id: &'static str, list: List, state: ListState) -> impl IntoElement {
@@ -147,11 +157,12 @@ impl Element for Overlay {
     ) -> Scrollbar {
         self.element.prepaint(w, cx);
         match &self.source {
-            Source::Scroll(scroll) => Scrollbar::new(
+            Source::Scroll(scroll, axis) => Scrollbar::for_axis(
                 self.id.clone(),
                 bounds,
-                -scroll.offset().y,
-                scroll.max_offset().y,
+                *axis,
+                -scroll.offset().along(*axis),
+                scroll.max_offset().along(*axis),
                 w,
             ),
             Source::List(list) => Scrollbar::list(self.id.clone(), bounds, list, w),
@@ -170,10 +181,12 @@ impl Element for Overlay {
     ) {
         self.element.paint(w, cx);
         match &self.source {
-            Source::Scroll(scroll) => {
+            Source::Scroll(scroll, axis) => {
+                let axis = *axis;
                 let scroll = scroll.clone();
                 scrollbar.paint(w, cx, w.line_height(), move |fraction, _| {
-                    scroll.set_offset(point(scroll.offset().x, -scroll.max_offset().y * fraction));
+                    let offset = -scroll.max_offset().along(axis) * fraction;
+                    scroll.set_offset(scroll.offset().apply_along(axis, |_| offset));
                 });
             }
             Source::List(list) => scrollbar.paint_list(list.clone(), w, cx, |_| {}),

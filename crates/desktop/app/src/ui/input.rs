@@ -1124,10 +1124,12 @@ impl Render for Field {
                 .absolute()
                 .inset_0(),
             );
-        if self.single_line() {
+        if !self.single_line() {
+            field.scrollable_with(&self.scroll).into_any_element()
+        } else if empty {
             field.into_any_element()
         } else {
-            field.scrollable_with(&self.scroll).into_any_element()
+            super::horizontal_scrollbar(field, &self.scroll).into_any_element()
         }
     }
 }

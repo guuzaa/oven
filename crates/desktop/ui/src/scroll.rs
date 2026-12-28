@@ -1,13 +1,13 @@
 //! Overlay scroll indicators leave the content's layout and row indices intact.
 mod area;
 mod motion;
-pub use area::{ScrollArea, Scrollable, list_with_scrollbar};
+pub use area::{ScrollArea, Scrollable, horizontal_scrollbar, list_with_scrollbar};
 use motion::{Interaction, Motion, Step};
 
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, ElementId, Hitbox, HitboxBehavior, HitboxId,
-    ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Task,
-    Window, ease_in_out, fill, point, px, size,
+    Along, App, Axis, Bounds, CursorStyle, DispatchPhase, ElementId, Hitbox, HitboxBehavior,
+    HitboxId, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Task, Window, ease_in_out, fill, point, px, size,
 };
 use std::{
     rc::Rc,
@@ -18,38 +18,55 @@ const WIDTH: f32 = 4.;
 const INSET: f32 = 3.;
 const HIT_WIDTH: f32 = WIDTH + 2. * INSET;
 const TRACK_PADDING: f32 = 1.;
-const MIN_HEIGHT: f32 = 24.;
+const MIN_LENGTH: f32 = 24.;
 const HOLD: Duration = Duration::from_millis(800);
 const TRANSITION: Duration = Duration::from_millis(120);
 const LIST_LINE_HEIGHT: f32 = 20.;
 const DRAG_THRESHOLD: f32 = 2.;
 
-fn thumb(bounds: Bounds<Pixels>, offset: Pixels, max: Pixels) -> Option<Bounds<Pixels>> {
-    let track = bounds.size.height - px(2. * INSET);
-    if max <= px(0.) || track <= px(WIDTH) || bounds.size.width < px(WIDTH + INSET) {
+// Single-line fields have 2 px below the text. Widen upward only on hover.
+const FIELD_THICKNESS: f32 = 2.;
+const FIELD_HIT_HEIGHT: f32 = 4.;
+
+fn thumb(
+    bounds: Bounds<Pixels>,
+    axis: Axis,
+    offset: Pixels,
+    max: Pixels,
+) -> Option<Bounds<Pixels>> {
+    let viewport = bounds.size.along(axis);
+    let track = viewport - px(2. * INSET);
+    if max <= px(0.) || track <= px(WIDTH) || bounds.size.along(axis.invert()) < px(WIDTH + INSET) {
         return None;
     }
-    let fraction = bounds.size.height / (bounds.size.height + max);
-    let height = (track * fraction).max(px(MIN_HEIGHT).min(track * 0.8));
-    let y = bounds.top() + px(INSET) + (track - height) * (offset / max).clamp(0., 1.);
-    Some(Bounds::new(
-        point(bounds.right() - px(INSET + WIDTH), y),
-        size(px(WIDTH), height),
-    ))
+    let fraction = viewport / (viewport + max);
+    let length = (track * fraction).max(px(MIN_LENGTH).min(track * 0.8));
+    let start =
+        bounds.origin.along(axis) + px(INSET) + (track - length) * (offset / max).clamp(0., 1.);
+    Some(match axis {
+        Axis::Vertical => Bounds::new(
+            point(bounds.right() - px(INSET + WIDTH), start),
+            size(px(WIDTH), length),
+        ),
+        Axis::Horizontal => Bounds::new(
+            point(start, bounds.bottom() - px(FIELD_THICKNESS)),
+            size(length, px(FIELD_THICKNESS)),
+        ),
+    })
 }
 
 #[derive(Clone, Copy)]
 struct Drag {
     grab: Pixels,
-    height: Pixels,
+    length: Pixels,
     fraction: f32,
 }
 
 impl Drag {
-    fn move_to(&mut self, y: Pixels, length: Pixels) {
-        let travel = length - self.height;
+    fn move_to(&mut self, position: Pixels, track_length: Pixels) {
+        let travel = track_length - self.length;
         if travel > px(0.) {
-            self.fraction = ((y - self.grab) / travel).clamp(0., 1.);
+            self.fraction = ((position - self.grab) / travel).clamp(0., 1.);
         }
     }
 }
@@ -131,6 +148,8 @@ impl Visibility {
             0.68
         } else if visible || hovered {
             0.43
+        } else if bar.axis == Axis::Horizontal {
+            0.28
         } else {
             0.
         };
@@ -220,6 +239,7 @@ fn list_range(list: &ListState, bottom: Pixels) -> (Pixels, Pixels, Option<Pixel
 
 pub struct Scrollbar {
     id: ElementId,
+    axis: Axis,
     bounds: Bounds<Pixels>,
     offset: Pixels,
     max: Pixels,
@@ -235,10 +255,29 @@ impl Scrollbar {
         max: Pixels,
         w: &mut Window,
     ) -> Self {
-        let track = thumb(bounds, offset, max).map(|rect| {
+        Self::for_axis(id, bounds, Axis::Vertical, offset, max, w)
+    }
+
+    fn for_axis(
+        id: ElementId,
+        bounds: Bounds<Pixels>,
+        axis: Axis,
+        offset: Pixels,
+        max: Pixels,
+        w: &mut Window,
+    ) -> Self {
+        let track = thumb(bounds, axis, offset, max).map(|rect| {
             let mut track = bounds;
-            track.size.width = track.size.width.min(px(HIT_WIDTH));
-            track.origin.x = bounds.right() - track.size.width;
+            match axis {
+                Axis::Vertical => {
+                    track.size.width = track.size.width.min(px(HIT_WIDTH));
+                    track.origin.x = bounds.right() - track.size.width;
+                }
+                Axis::Horizontal => {
+                    track.size.height = px(FIELD_HIT_HEIGHT);
+                    track.origin.y = bounds.bottom() - track.size.height;
+                }
+            }
             let viewport = w.insert_hitbox(bounds, HitboxBehavior::Normal);
             (
                 w.insert_hitbox(track, HitboxBehavior::Normal),
@@ -248,6 +287,7 @@ impl Scrollbar {
         });
         Self {
             id,
+            axis,
             bounds,
             offset,
             max,
@@ -335,9 +375,10 @@ impl Scrollbar {
         };
         let (offset, max) = (self.offset, self.max);
         let hovered = track.is_hovered(w);
+        let axis = self.axis;
         let hit = Bounds::new(
-            point(track.left(), rect.top()),
-            size(track.size.width, rect.size.height),
+            track.origin.apply_along(axis, |_| rect.origin.along(axis)),
+            track.size.apply_along(axis, |_| rect.size.along(axis)),
         );
         let over_thumb = hovered && hit.contains(&w.mouse_position());
         let (expansion, opacity, interaction) = w.with_global_id(self.id.clone(), |id, w| {
@@ -348,11 +389,14 @@ impl Scrollbar {
             })
         });
         // Keep the grabbed point under the pointer while virtual rows are measured.
-        let length = track.size.height - px(2. * INSET);
-        let top = track.top() + px(INSET);
+        let length = track.size.along(axis) - px(2. * INSET);
+        let origin = track.origin.along(axis) + px(INSET);
         if let Some(d) = interaction.drag.get() {
-            rect.size.height = d.height.min(length);
-            rect.origin.y = top + (length - rect.size.height) * d.fraction;
+            let thumb_length = d.length.min(length);
+            rect.size = rect.size.apply_along(axis, |_| thumb_length);
+            rect.origin = rect
+                .origin
+                .apply_along(axis, |_| origin + (length - thumb_length) * d.fraction);
             w.set_window_cursor_style(CursorStyle::ClosedHand);
         } else if over_thumb {
             w.set_cursor_style(CursorStyle::OpenHand, &track);
@@ -361,19 +405,31 @@ impl Scrollbar {
         }
         let color = w.text_style().color;
         if expansion > 0. {
+            let cross = axis.invert();
             w.paint_quad(
                 fill(track.bounds, color.opacity(0.12 * expansion))
-                    .corner_radii(track.size.width * 0.5),
+                    .corner_radii(track.size.along(cross) * 0.5),
             );
-            let wide = track.size.width - px(2. * TRACK_PADDING);
-            rect.size.width += (wide - rect.size.width) * expansion;
-            rect.origin.x = track.center().x - rect.size.width * 0.5;
+            match axis {
+                Axis::Vertical => {
+                    let wide = track.size.width - px(2. * TRACK_PADDING);
+                    rect.size.width += (wide - rect.size.width) * expansion;
+                    rect.origin.x = track.center().x - rect.size.width * 0.5;
+                }
+                Axis::Horizontal => {
+                    rect.size.height += (track.size.height - rect.size.height) * expansion;
+                    rect.origin.y = track.bottom() - rect.size.height;
+                }
+            }
         }
         if opacity > 0. {
-            w.paint_quad(fill(rect, color.opacity(opacity)).corner_radii(rect.size.width * 0.5));
+            w.paint_quad(
+                fill(rect, color.opacity(opacity))
+                    .corner_radii(rect.size.along(axis.invert()) * 0.5),
+            );
         }
         let view = w.current_view();
-        interaction.listen(viewport, offset, max, line_height, w);
+        interaction.listen(viewport, axis, offset, max, line_height, w);
         if interaction.motion.get().is_some() {
             interaction.animate(w, seek.clone());
         }
@@ -394,22 +450,22 @@ impl Scrollbar {
             }
             let from = (offset / max).clamp(0., 1.);
             let mut d = Drag {
-                grab: e.position.y - rect.top(),
-                height: rect.size.height,
+                grab: e.position.along(axis) - rect.origin.along(axis),
+                length: rect.size.along(axis),
                 fraction: from,
             };
             if !hit.contains(&e.position) {
-                let y = e.position.y - top;
-                d.grab = d.height * 0.5;
-                d.move_to(y, length);
+                let position = e.position.along(axis) - origin;
+                d.grab = d.length * 0.5;
+                d.move_to(position, length);
                 // At either end the thumb cannot center on the pointer.
-                d.grab = y - d.fraction * (length - d.height);
+                d.grab = position - d.fraction * (length - d.length);
                 if cx.reduce_motion() || d.fraction == from {
                     jump(Step::Seek(d.fraction), cx);
                 } else {
                     start.motion.set(Some(Motion::Jump {
                         start: cx.background_executor().now(),
-                        press_y: e.position.y,
+                        press: e.position.along(axis),
                         from,
                         target: d.fraction,
                     }));
@@ -440,13 +496,13 @@ impl Scrollbar {
                 return;
             }
             cx.stop_propagation();
-            if let Some(Motion::Jump { press_y, .. }) = moving.motion.get()
-                && (e.position.y - press_y).abs() <= px(DRAG_THRESHOLD)
+            if let Some(Motion::Jump { press, .. }) = moving.motion.get()
+                && (e.position.along(axis) - press).abs() <= px(DRAG_THRESHOLD)
             {
                 return;
             }
             moving.motion.set(None);
-            d.move_to(e.position.y - top, length);
+            d.move_to(e.position.along(axis) - origin, length);
             moving.drag.set(Some(d));
             seek(Step::Seek(d.fraction), cx);
             cx.notify(view);
@@ -465,22 +521,22 @@ impl Scrollbar {
 
 #[cfg(test)]
 mod tests {
-    use super::{INSET, MIN_HEIGHT, WIDTH, thumb};
-    use gpui::{Bounds, point, px, size};
+    use super::{INSET, MIN_LENGTH, WIDTH, thumb};
+    use gpui::{Axis, Bounds, point, px, size};
 
     #[test]
     fn scrollbar_fits_the_viewport_and_tracks_both_ends() {
         let area = Bounds::new(point(px(10.), px(25.)), size(px(250.), px(200.)));
-        assert!(thumb(area, px(0.), px(0.)).is_none());
-        let top = thumb(area, px(-1.), px(200.)).unwrap();
+        assert!(thumb(area, Axis::Vertical, px(0.), px(0.)).is_none());
+        let top = thumb(area, Axis::Vertical, px(-1.), px(200.)).unwrap();
         assert_eq!(top.top(), area.top() + px(INSET));
         assert_eq!(top.right(), area.right() - px(INSET));
         assert_eq!(top.size.width, px(WIDTH));
         assert_eq!(top.size.height, area.size.height * 0.5 - px(INSET));
-        let middle = thumb(area, px(100.), px(200.)).unwrap();
+        let middle = thumb(area, Axis::Vertical, px(100.), px(200.)).unwrap();
         assert_eq!(middle.center().y, area.center().y);
-        let bottom = thumb(area, px(50_001.), px(50_000.)).unwrap();
-        assert_eq!(bottom.size.height, px(MIN_HEIGHT));
+        let bottom = thumb(area, Axis::Vertical, px(50_001.), px(50_000.)).unwrap();
+        assert_eq!(bottom.size.height, px(MIN_LENGTH));
         assert_eq!(bottom.bottom(), area.bottom() - px(INSET));
     }
 }
