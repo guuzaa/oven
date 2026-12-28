@@ -177,6 +177,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn active_trace_is_excluded_before_staging_even_with_a_live_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root::new(dir.path()).unwrap();
+        let token = CancellationToken::new();
+        let traces = dir.path().join("traces/runs");
+        fs::create_dir_all(&traces).unwrap();
+        let marker = fs::File::create(traces.join("012345abcdef.lock")).unwrap();
+        marker.lock().unwrap();
+        fs::write(traces.join("012345abcdef.jsonl"), "private").unwrap();
+        fs::write(dir.path().join("Cargo.lock"), "ordinary").unwrap();
+        let stage = Stage::prepare(&root, &token).unwrap();
+        let work = stage.work.path();
+        assert_eq!(fs::read(work.join("Cargo.lock")).unwrap(), b"ordinary");
+        assert!(
+            !work
+                .join("traces/runs/012345abcdef.lock")
+                .try_exists()
+                .unwrap()
+        );
+        assert!(
+            !work
+                .join("traces/runs/012345abcdef.jsonl")
+                .try_exists()
+                .unwrap()
+        );
+        fs::write(work.join("proof"), "ok").unwrap();
+        stage.publish(&root, &token).unwrap();
+        assert_eq!(fs::read(dir.path().join("proof")).unwrap(), b"ok");
+    }
+
+    #[test]
     fn concurrent_changes_and_deletions_fail_before_publication() {
         let dir = tempfile::tempdir().unwrap();
         let root = Root::new(dir.path()).unwrap();

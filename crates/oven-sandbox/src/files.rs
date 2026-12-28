@@ -22,7 +22,17 @@ pub fn protected(name: &OsStr) -> bool {
         return true;
     };
     let n = name.to_lowercase();
-    n.contains(['\\', ':'])
+    // Oven can store traces in a custom directory inside the project.
+    // Match the writer's run IDs, including the pending file and locked
+    // marker, before opening anything. Keep ordinary project lockfiles.
+    let trace = n.rsplit_once('.').is_some_and(|(id, ext)| {
+        matches!(ext, "jsonl" | "lock" | "pending")
+            && id.len() == 12
+            && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+    });
+    trace
+        || n == ".prune.lock"
+        || n.contains(['\\', ':'])
         || n.ends_with(['.', ' '])
         || n.contains('~')
         || matches!(
