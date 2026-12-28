@@ -1,83 +1,101 @@
-//! Keep a densely marked plain paragraph as a single shaping run. GPUI
-//! otherwise asks CoreText to shape each change of background separately.
+//! Paint text backgrounds without splitting the text into extra shaping runs.
 use super::Styles;
 use gpui::{
-    Bounds, IntoElement, Styled, TextAlign, TextLayout, Window, canvas, fill, point, px, size,
+    Bounds, Hsla, IntoElement, PaintQuad, Pixels, Styled, TextAlign, TextLayout, Window, canvas,
+    fill, point, px, size,
 };
+use std::ops::Range;
 
 pub(super) fn behind_text(layout: TextLayout, marks: Styles) -> impl IntoElement {
-    canvas(|_, _, _| (), move |_, _, w, _| paint(&layout, &marks, w))
-        .absolute()
-        .size_full()
+    canvas(
+        |_, _, _| (),
+        move |_, _, w, _| {
+            let ranges = marks
+                .iter()
+                .filter_map(|(range, style)| Some((range, style.background_color?)));
+            paint_ranges(&layout, ranges, w, fill);
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
-fn paint(layout: &TextLayout, marks: &Styles, w: &mut Window) {
+// Ranges are sorted and disjoint. At a soft wrap GPUI maps the shared byte
+// index to the preceding row's end. Intersect with each half-open row first
+// so a span starting there paints only on the next row.
+pub(super) fn paint_ranges<'a>(
+    layout: &TextLayout,
+    ranges: impl Iterator<Item = (&'a Range<usize>, Hsla)>,
+    w: &mut Window,
+    quad: impl Fn(Bounds<Pixels>, Hsla) -> PaintQuad,
+) {
     let bounds = layout.bounds();
     let clip = w.content_mask().bounds.intersect(&bounds);
     if clip.is_empty() {
         return;
     }
     let height = layout.line_height();
-    let lines = layout.line_layouts();
-    let Some(line) = lines.first() else { return };
-    let mut y = bounds.top();
-    let mut start = 0;
-    let mut next = 0;
     let align = w.text_style().text_align;
-    let ends = line
-        .wrap_boundaries()
-        .iter()
-        .map(|b| line.runs()[b.run_ix].glyphs[b.glyph_ix].index)
-        .chain([line.len()]);
-    for end in ends {
-        if y >= clip.bottom() || next == marks.len() {
-            break;
-        }
-        if y + height <= clip.top() {
-            y += height;
-            start = end;
-            continue;
-        }
-        // At a soft wrap GPUI returns the end of the preceding row.
-        let x = |i| {
-            if i == start {
-                px(0.)
-            } else {
-                line.position_for_index(i, height).map_or(px(0.), |p| p.x)
+    let mut ranges = ranges.peekable();
+    let mut y = bounds.top();
+    let mut base = 0;
+    for line in layout.line_layouts() {
+        let mut start = base;
+        let mut start_x = px(0.);
+        let ends = line
+            .wrap_boundaries()
+            .iter()
+            .map(|b| {
+                let glyph = &line.runs()[b.run_ix].glyphs[b.glyph_ix];
+                (base + glyph.index, glyph.position.x)
+            })
+            .chain([(base + line.len(), line.unwrapped_layout.width)]);
+        for (end, end_x) in ends {
+            if y >= clip.bottom() || ranges.peek().is_none() {
+                return;
             }
-        };
-        let left = bounds.left()
-            + match align {
-                TextAlign::Left => px(0.),
-                TextAlign::Center => (bounds.size.width - x(end)) * 0.5,
-                TextAlign::Right => bounds.size.width - x(end),
-            };
-        while let Some((range, style)) = marks.get(next) {
-            if range.start >= end {
-                break;
-            }
-            if range.end > start
-                && let Some(color) = style.background_color
-            {
-                let from = x(start.max(range.start));
-                let to = x(end.min(range.end));
-                if from < to {
-                    w.paint_quad(fill(
-                        Bounds {
-                            origin: point(left + from, y),
-                            size: size(to - from, height),
-                        },
-                        color,
-                    ));
+            let width = end_x - start_x;
+            let left = bounds.left()
+                + match align {
+                    TextAlign::Left => px(0.),
+                    TextAlign::Center => (bounds.size.width - width) * 0.5,
+                    TextAlign::Right => bounds.size.width - width,
+                };
+            let x = |i| {
+                if i <= start {
+                    px(0.)
+                } else if i >= end {
+                    width
+                } else {
+                    line.unwrapped_layout.x_for_index(i - base) - start_x
                 }
+            };
+            while y + height > clip.top()
+                && let Some(&(range, color)) = ranges.peek()
+            {
+                if range.start >= end {
+                    break;
+                }
+                let from = x(range.start);
+                let to = x(range.end);
+                if from < to {
+                    let rect = Bounds {
+                        origin: point(left + from, y),
+                        size: size(to - from, height),
+                    };
+                    w.paint_quad(quad(rect, color));
+                }
+                if range.end > end {
+                    break;
+                }
+                ranges.next();
             }
-            if range.end > end {
-                break;
-            }
-            next += 1;
+            start = end;
+            start_x = end_x;
+            y += height;
         }
-        y += height;
-        start = end;
+        // GPUI splits the text at each explicit newline, excluding its byte.
+        base += line.len() + 1;
     }
 }
 

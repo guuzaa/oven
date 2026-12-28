@@ -656,33 +656,19 @@ fn inline_code(
     };
     let styled =
         styled.with_font_family_overrides(inline.iter().map(|r| (r.clone(), family.into())));
-    let paint = layout;
     let bg = gpui::canvas(
         |_, _, _| (),
         move |_, _, w, _| {
-            let bounds = paint.bounds();
-            let height = paint.line_height();
-            for range in &inline {
-                let (Some(start), Some(end)) = (
-                    paint.position_for_index(range.start),
-                    paint.position_for_index(range.end),
-                ) else {
-                    continue;
-                };
-                let mut y = start.y;
-                while y <= end.y && y < bounds.bottom() {
-                    let left = if y == start.y { start.x } else { bounds.left() };
-                    let right = if y == end.y { end.x } else { bounds.right() };
-                    if right > left {
-                        let rect = gpui::Bounds::from_corners(
-                            gpui::point(left - px(2.), y + px(2.)),
-                            gpui::point(right + px(2.), y + height - px(2.)),
-                        );
-                        w.paint_quad(gpui::fill(rect, rgb(t.faint)).corner_radii(px(5.)));
-                    }
-                    y += height;
-                }
-            }
+            let color = rgb(t.faint).into();
+            let ranges = inline.iter().map(|range| (range, color));
+            super::marker_layer::paint_ranges(&layout, ranges, w, |bounds, color| {
+                let inset = gpui::point(px(2.), -px(2.));
+                let rect = gpui::Bounds::from_corners(
+                    bounds.origin - inset,
+                    bounds.bottom_right() + inset,
+                );
+                gpui::fill(rect, color).corner_radii(px(5.))
+            });
         },
     )
     .absolute()
@@ -1191,6 +1177,87 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{HighlightStyle, Styles, background, markers_background, rgb};
+
+    #[gpui::test]
+    fn inline_code_background_follows_wrapped_glyphs(cx: &mut gpui::TestAppContext) {
+        use super::super::{RenderBlock, markdown};
+        use super::{StyledText, Theme, inline_code};
+        use gpui::{Background, VisualTestContext, WindowAppearance, div, prelude::*, px, size};
+
+        struct Sample {
+            text: &'static str,
+            theme: Theme,
+        }
+        impl Render for Sample {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+                let Some(RenderBlock::Text(body)) = markdown(self.text, self.theme).pop() else {
+                    panic!("expected a paragraph")
+                };
+                let (text, block) = inline_code(
+                    StyledText::new(body.text),
+                    div().w_full().text_size(px(16.)).line_height(px(24.)),
+                    body.inline,
+                    self.theme,
+                );
+                block.child(text.with_highlights(body.styles))
+            }
+        }
+
+        for (text, appearance, fragments) in [
+            (
+                "串 `[:0]`、裸指针重建切片、`std.mem.splitSequence`",
+                WindowAppearance::Light,
+                1,
+            ),
+            (
+                "切片 `[:0]`<br>裸指针重建切片、`std.mem.splitSequence`",
+                WindowAppearance::Dark,
+                1,
+            ),
+            (
+                "切片 `[:0]`<br>`splitSequence splitSequence`",
+                WindowAppearance::Dark,
+                2,
+            ),
+        ] {
+            let theme = Theme::new(appearance);
+            let wide = size(px(780.), px(120.));
+            let window = cx.open_window(wide, |_, _| Sample { text, theme });
+            let mut ui = VisualTestContext::from_window(window.into(), cx);
+            let backgrounds = |ui: &mut VisualTestContext| {
+                ui.update(|w, _| {
+                    let mut rects = w
+                        .painted_quads()
+                        .into_iter()
+                        .filter(|q| q.background == Background::from(rgb(theme.faint)))
+                        .map(|q| q.bounds.map(|v| px(v.as_f32() / w.scale_factor())))
+                        .collect::<Vec<_>>();
+                    rects.sort_by_key(|rect| (rect.top(), rect.left()));
+                    rects.dedup();
+                    rects
+                })
+            };
+            let before = backgrounds(&mut ui);
+            assert_eq!(before.len(), 2, "{before:?}");
+            // Force a break before the last word independently of platform font metrics.
+            ui.simulate_resize(size(before[1].right() - px(16.), wide.height));
+            let wrapped = backgrounds(&mut ui);
+            assert_eq!(wrapped.len(), 1 + fragments, "{wrapped:?}");
+            assert_eq!(wrapped[0], before[0]);
+            assert!(wrapped[fragments].top() > before[1].bottom());
+            // Each fragment includes 2 px of padding at both ends.
+            let width: f32 = wrapped[1..]
+                .iter()
+                .map(|b| f32::from(b.size.width) - 4.)
+                .sum();
+            assert!(
+                (width - (f32::from(before[1].size.width) - 4.)).abs() <= 2.,
+                "{wrapped:?}"
+            );
+            ui.simulate_resize(wide);
+            assert_eq!(backgrounds(&mut ui), before);
+        }
+    }
 
     #[test]
     fn batched_markers_preserve_overlap_precedence_and_inline_styles() {
