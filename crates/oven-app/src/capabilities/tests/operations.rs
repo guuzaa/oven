@@ -7,7 +7,7 @@ async fn profile_can_compose_versioned_writes_without_builtin_tools() {
     let root = dir.path();
     std::fs::write(root.join("a"), "before").unwrap();
     let cfg = toml::from_str(include_str!("../../../../../examples/runtime.toml")).unwrap();
-    let app = AppBuilder::new(root).with_config(cfg).await;
+    let app = AppBuilder::legacy_fixture(root).with_config(cfg).await;
     assert_eq!(app.tools().names(), ["append"]);
     let tool = app.tools().merged_tools().remove(0);
     assert!(tool.caps().exclusive);
@@ -50,7 +50,9 @@ disable=["file_write"]
 "#,
     )
     .unwrap();
-    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let app = AppBuilder::legacy_fixture(dir.path())
+        .with_config(cfg)
+        .await;
     assert_eq!(app.tools().names(), ["bad"]);
     let tool = app.tools().merged_tools().remove(0);
     let error = tool.run(&json!({}), &test_context()).await.unwrap_err();
@@ -82,7 +84,9 @@ oven.registerTool({
 "#,
     )
     .unwrap();
-    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let app = AppBuilder::legacy_fixture(dir.path())
+        .with_config(cfg)
+        .await;
     std::fs::write(dir.path().join("a"), "original").unwrap();
     let tool = app.tools().merged_tools().remove(0);
     let error = tool.run(&json!({}), &test_context()).await.unwrap_err();
@@ -130,7 +134,9 @@ oven.registerTool({
 "#,
     )
     .unwrap();
-    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let app = AppBuilder::legacy_fixture(dir.path())
+        .with_config(cfg)
+        .await;
     let tools = app.tools().merged_tools();
     let tool = tools.iter().find(|t| t.name() == "file_read").unwrap();
     assert_eq!(tool.description(), "First line");
@@ -182,7 +188,9 @@ async fn profile_errors_and_request_budget_stop_before_later_side_effects() {
                 return "unexpected"
             }})
     "#.into());
-    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let app = AppBuilder::legacy_fixture(dir.path())
+        .with_config(cfg)
+        .await;
     let tool = app.tools().merged_tools().remove(0);
     for (args, message) in [
         (json!({"missing":true}), "not a file"),
@@ -207,7 +215,9 @@ async fn cancelling_a_suspended_executor_does_not_resume_or_publish() {
                 return "unexpected"
             }})
     "#.into());
-    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let app = AppBuilder::legacy_fixture(dir.path())
+        .with_config(cfg)
+        .await;
     let tool = app.tools().merged_tools().remove(0);
     let command = if cfg!(windows) {
         "Start-Sleep -Seconds 10"
@@ -256,7 +266,9 @@ async fn js_profile_checks_operations_and_renders_direct_reads() {
         .into(),
     );
     cfg.runtime.disable_tools.push("file_write".into());
-    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let app = AppBuilder::legacy_fixture(dir.path())
+        .with_config(cfg)
+        .await;
     assert_eq!(app.tools().names(), ["bad", "read"]);
     let tools = app.tools().merged_tools();
     let error = tools[0].run(&json!({}), &test_context()).await.unwrap_err();

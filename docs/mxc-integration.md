@@ -1,6 +1,6 @@
 # Oven 接入 MXC 的权限与审批设计
 
-**状态**　设计提案，基于 Oven `bcea8776` 和 [MXC 1.3.0 跨平台实验](https://github.com/guuzaa/oven/blob/ef80e253/prototypes/mxc-ci/README.md)。本文记录目标设计。A 至 D 阶段已提供[权限与审批预览](permissions-preview.md)，实际可用的命令、兼容行为和限制以预览说明为准。当前默认仍为 Legacy。可在用户配置的 `[permissions]` 表中选择受限启动。进入 Workspace 后，模型命令会先探测 MXC，成功后才在过滤过的临时工作副本中离线执行。
+**状态**　基于 Oven `bcea8776` 和 [MXC 1.3.0 跨平台实验](https://github.com/guuzaa/oven/blob/ef80e253/prototypes/mxc-ci/README.md) 的目标设计。阶段 E 已切换到 Workspace 默认启动，实际能力、手动提权条件和旧配置处理见[权限与升级指南](permissions-preview.md)。Windows 和 Linux 远端结果对应阶段 D 的提交。未通过后端探测时关闭进程执行，保留受控文件工具。
 
 ## 1. 用户打开 Oven 后会发生什么
 

@@ -124,7 +124,7 @@ impl Desktop {
             return;
         };
         let remote = remote_url(&source);
-        if remote.is_some() && session.frame.levels.permissions.settings.restricted() {
+        if remote.is_some() && session.frame.levels.permissions.settings.guard_context() {
             if manual {
                 session.local_error(Key::WorkspaceImageOnly);
                 cx.notify();

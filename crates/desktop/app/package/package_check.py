@@ -38,8 +38,8 @@ def check_cli(executable, home):
             return subprocess.check_output([executable, "-Q", text], cwd=project, env=env,
                                            timeout=30, encoding="utf-8").strip()
 
-        if REVIEW_NOTE not in query("/plugins inspect review") or "Last 7 days" not in query("/usage week"):
-            raise RuntimeError("Local commands should work before provider setup")
+        if "Workspace" not in query("/permissions"):
+            raise RuntimeError("Missing default Workspace protection")
         config = home / ".oven/config.toml"
         config.write_text(
             'active = "fixture"\n[providers.fixture]\nmodel = "second"\napi_key = "corrected"\n'
@@ -49,54 +49,19 @@ def check_cli(executable, home):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            review = query("/plugins inspect review")
-            approval = review.splitlines()[-1]
-            if REVIEW_NOTE not in review or not approval.startswith("/plugins enable review "):
-                raise RuntimeError("Missing plugin review")
-            if "review [enabled]" not in query(approval):
-                raise RuntimeError("Failed to enable review")
-            skipped = subprocess.run([executable, "-Q", "/plugins"], cwd=project,
-                                     env=dict(env, OVEN_NO_PLUGINS="1"),
-                                     capture_output=True, encoding="utf-8", timeout=30)
-            if not skipped.returncode or "plugins disabled" not in skipped.stderr:
-                raise RuntimeError("The safe startup switch did not skip plugins")
-            if "流式回复" not in query("/review 首次对话测试") or server.turns != 1:
-                raise RuntimeError("Review did not run exactly once")
-            changed = home / "other project"
-            review_fixture(changed)
-            other = subprocess.check_output([executable, "-Q", "/plugins"], cwd=changed,
-                                            env=env, timeout=30, encoding="utf-8")
-            if "review [disabled]" not in other:
-                raise RuntimeError("Approval escaped the reviewed project")
-            original = plugin.read_bytes()
-            plugin.write_bytes(original + b"\n// edited\n")
-            if "review [disabled]" not in query("/plugins"):
-                raise RuntimeError("Changed plugin was started without approval")
-            plugin.write_bytes(original)
-            if "review [disabled]" not in query("/plugins disable review"):
-                raise RuntimeError("Failed to disable review")
-            if "review [disabled]" not in query("/plugins"):
-                raise RuntimeError("Review unexpectedly reactivated")
+            def refused(command):
+                result = subprocess.run([executable, "-Q", command], cwd=project, env=env,
+                                        capture_output=True, encoding="utf-8", timeout=30)
+                if not result.returncode or "headless" not in result.stderr:
+                    raise RuntimeError(f"Unexpected headless result for {command}: {result}")
 
+            for command in ("/plugins inspect review", "/usage week", "/permissions full-access"):
+                refused(command)
             plugin.unlink()
-            package = plugin.with_suffix("")
-            shutil.copytree(PLUGINS / "review", package)
-            inspection = query("/plugins inspect review")
-            action = inspection.splitlines()[-1]
-            if not action.startswith("/plugins enable review ") or action == approval:
-                raise RuntimeError("Directory package needs a separate approval")
-            active = query(action)
-            if not all(s in active for s in ("review [enabled]", "Tools: count_characters",
-                                             "Hooks: session_start")):
-                raise RuntimeError("Directory package registrations are incomplete")
-            module = package / "js/count.js"
-            original = module.read_bytes()
-            module.write_bytes(original + b"\n// changed dependency\n")
-            if "review [disabled]" not in query("/plugins"):
-                raise RuntimeError("Changed QuickJS module was trusted without review")
-            module.write_bytes(original)
-            if "review [disabled]" not in query("/plugins disable review") or server.turns != 1:
-                raise RuntimeError("Package management failed or contacted the model")
+            shutil.copytree(PLUGINS / "review", plugin.with_suffix(""))
+            refused("/plugins reload")
+            if "流式回复" not in query("首次对话测试") or server.turns != 1:
+                raise RuntimeError("Expected one ordinary request with no plugin instructions")
         finally:
             server.shutdown()
             thread.join()
@@ -108,7 +73,7 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        # Per-turn instructions follow the user message as a system suffix.
+        # A project plugin and its old grant cannot inject a system suffix.
         messages = body["messages"]
         users = [m for m in messages if m["role"] == "user"]
         if (self.path != "/v1/chat/completions" or body.get("model") != "second"
@@ -116,9 +81,7 @@ class Model(BaseHTTPRequestHandler):
                 or str(messages).count("首次对话测试") != 1
                 or "/review 首次对话测试" in str(messages)
                 or len(users) != 1 or "首次对话测试" not in str(users[0]["content"])
-                or str(messages).count(REVIEW_NOTE) != 1
-                or messages[-1]["role"] != "system"
-                or REVIEW_NOTE not in str(messages[-1]["content"])):
+                or REVIEW_NOTE in str(messages)):
             return self.send_error(400)
         self.server.turns += 1
         self.send_response(200)

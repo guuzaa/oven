@@ -140,6 +140,12 @@ impl Root {
         &self.path
     }
 
+    /// Compare the original directory identity as well as the canonical
+    /// location. Re-resolve the caller's path to catch retargeted aliases.
+    pub fn still_at(&self, path: &Path) -> bool {
+        Self::new(path).is_ok_and(|other| self.id == other.id && self.path == other.path)
+    }
+
     fn directory(&self, relative: &Path, create: bool) -> io::Result<Directory> {
         check(relative)?;
         let mut dir = Directory::root(&self.path)?;
@@ -317,7 +323,10 @@ impl Root {
                 let mut hash = Sha256::new();
                 io::copy(&mut file.take(512 * 1024 * 1024 + 1), &mut hash)?;
                 if format!("{:x}", hash.finalize()) != version {
-                    return Err(io::Error::other("file changed since read"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "file changed since read",
+                    ));
                 }
             }
         }

@@ -22,9 +22,9 @@ use crate::{ApprovalDecision, UserRequestId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionProfile {
-    #[default]
     Legacy,
     ReadOnly,
+    #[default]
     Workspace,
     FullAccess,
 }
@@ -146,6 +146,39 @@ impl PermissionState {
 }
 
 impl PermissionSettings {
+    /// Full Access elevates explicit primary-agent operations only. It must
+    /// never re-enable implicit inputs, scripts or background integrations.
+    pub fn guard_context(self) -> bool {
+        self.profile != PermissionProfile::Legacy
+    }
+
+    /// Keep the entire /permissions reply visible in interactive clients.
+    /// The controller independently validates the challenge and its deadline.
+    pub fn notice_duration(text: &str) -> Option<std::time::Duration> {
+        if text.starts_with("Full Access for ") {
+            Some(std::time::Duration::from_secs(60))
+        } else if text.starts_with("Permissions ") {
+            Some(std::time::Duration::from_secs(20))
+        } else {
+            None
+        }
+    }
+
+    pub fn startup_notice(self) -> Option<&'static str> {
+        match self.profile {
+            PermissionProfile::Workspace => Some(
+                "Workspace allows file edits. MXC commands are offline. File contents may reach the model. /permissions",
+            ),
+            PermissionProfile::ReadOnly => Some(
+                "Read Only: file contents may reach the model. No agent writes or commands. /permissions",
+            ),
+            PermissionProfile::FullAccess => Some(
+                "Full Access uses your host files, credentials and network. /permissions revoke",
+            ),
+            PermissionProfile::Legacy => None,
+        }
+    }
+
     pub fn restricted(self) -> bool {
         matches!(
             self.profile,
@@ -154,10 +187,10 @@ impl PermissionSettings {
     }
 
     pub fn status(self) -> String {
-        let mut label = match self.profile {
-            PermissionProfile::Legacy => String::new(),
-            PermissionProfile::Workspace => " · Workspace preview".into(),
-            PermissionProfile::ReadOnly => " · Read Only preview".into(),
+        let mut label: String = match self.profile {
+            PermissionProfile::Legacy => " · Legacy host".into(),
+            PermissionProfile::Workspace => " · Workspace".into(),
+            PermissionProfile::ReadOnly => " · Read Only".into(),
             PermissionProfile::FullAccess => " · Full Access".into(),
         };
         if self.allow_host_exception {
@@ -181,6 +214,14 @@ impl PermissionSettings {
         use PermissionDecision::*;
         use PermissionProfile::*;
         use ResolvedAction::*;
+        if self.profile == FullAccess
+            && (principal != Principal::Agent
+                || !interactive
+                || self.approval == ApprovalMode::Never
+                || ask)
+        {
+            return Deny("full_access_requires_controller");
+        }
         let restricted = self.restricted();
         if restricted
             && !matches!(
@@ -323,6 +364,6 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(crate::local::VERSION, 3);
+        assert_eq!(crate::local::VERSION, 4);
     }
 }

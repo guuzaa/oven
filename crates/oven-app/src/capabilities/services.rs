@@ -110,6 +110,11 @@ impl Services for Invocation<'_> {
         }
         cx.check_operation(name, permission)?;
         let settings = cx.permissions();
+        if settings.profile == PermissionProfile::FullAccess
+            && !self.tool.resources.workspace.unchanged_root()
+        {
+            return Err("workspace changed, host access refused".into());
+        }
         if settings != self.cx.permissions() {
             return Err("permission settings changed".into());
         }

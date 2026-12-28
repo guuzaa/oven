@@ -112,7 +112,10 @@ fn file(
             }
         }
         Operation::Read => crate::read_range::read_range(
-            BufReader::new(root.open(path).map_err(error)?),
+            BufReader::new(
+                root.open(path)
+                    .map_err(|e| format!("{rel}: {}", error(e)))?,
+            ),
             rel,
             args,
             cancel,

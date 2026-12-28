@@ -292,9 +292,10 @@ impl Control {
     }
 
     pub(super) fn controller_changed(&mut self, connected: bool) {
+        self.revoke_host();
         self.approvals.controller_epoch += 1;
         self.approvals.disconnected = !connected;
-        let restricted = self.selection().permissions().restricted();
+        let restricted = self.selection().permissions().guard_context();
         if restricted && !self.approvals.unattended {
             self.shared.subagents.cancel_all();
         }

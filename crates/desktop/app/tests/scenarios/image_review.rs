@@ -159,9 +159,9 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
 }
 
 fn review_fix(run: &mut Scenario, saved_id: &str) -> anyhow::Result<()> {
-    let follow_up = "/review 我改了 button.css，帮我检查保存按钮的颜色和测试覆盖";
+    let follow_up = "我改了 button.css，帮我检查保存按钮的颜色和测试覆盖";
     run.step(
-        "Given a draft asking the review plugin to check the fix",
+        "Given a draft asking the model to check the fix",
         |d, _, cx| {
             let session = d.sessions.get_mut(&d.active?)?;
             session

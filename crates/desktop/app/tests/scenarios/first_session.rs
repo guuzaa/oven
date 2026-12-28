@@ -189,7 +189,7 @@ fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
                 || session.panel() != Panel::Session
                 || session.frame.levels.provider.base_url.as_deref()
                     != Some(&format!("http://127.0.0.1:{port}/v1"))
-                || session.composer.draft.read(cx).text != "/review 首次对话测试"
+                || session.composer.draft.read(cx).text != "首次对话测试"
             {
                 panic!("unexpected Selected state");
             }
@@ -216,7 +216,7 @@ fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
                     .groups(cx)
                     .iter()
                     .flat_map(|g| &g.sessions)
-                    .any(|item| item.title.as_str() == "/review 首次对话测试")
+                    .any(|item| item.title.as_str() == "首次对话测试")
             );
             Some(())
         },
@@ -397,7 +397,7 @@ fn submit_first_setup(
         (&session.setup.endpoint, url.as_str()),
         (&session.setup.model, "first"),
         (&session.setup.key, "rejected"),
-        (&session.composer.draft, "/review 首次对话测试"),
+        (&session.composer.draft, "首次对话测试"),
     ] {
         field.update(cx, |f, cx| f.set(value.to_owned(), cx));
     }

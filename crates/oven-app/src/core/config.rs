@@ -601,8 +601,8 @@ struct Filter {
     disable: Vec<String>,
 }
 
-/// Absence of the table keeps the pre-rollout profile. Its presence opts
-/// into a restricted boot, including for one-shot and scheduled sessions.
+/// Missing tables use Workspace without rewriting old configuration files.
+/// Only the user's file can opt in to interactive host exceptions.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PermissionConfig {
@@ -610,6 +610,8 @@ pub struct PermissionConfig {
     pub approval: Option<oven_proto::ApprovalMode>,
     /// A ceiling only. Even when enabled, host prompts start disarmed.
     pub allow_host_exception: Option<bool>,
+    /// Independent user opt-in, never a persisted grant.
+    pub allow_full_access: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -624,6 +626,7 @@ impl PermissionConfig {
         use StartupProfile::*;
         use oven_proto::ApprovalMode::*;
         if project.allow_host_exception == Some(true)
+            || project.allow_full_access == Some(true)
             || (self.profile == Some(ReadOnly) && project.profile == Some(Workspace))
             || (self.approval == Some(Never) && project.approval == Some(OnRequest))
         {
@@ -631,6 +634,9 @@ impl PermissionConfig {
                 path.into(),
                 "project cannot raise permissions",
             ));
+        }
+        if project.allow_full_access == Some(false) || project.allow_host_exception == Some(false) {
+            self.allow_full_access = Some(false);
         }
         self.profile = project.profile.or(self.profile);
         self.approval = project.approval.or(self.approval);
@@ -1072,9 +1078,7 @@ impl AppConfig {
 
     /// Resolve the initial ceiling before touching optional integrations.
     pub fn startup_permissions(&self) -> oven_proto::PermissionSettings {
-        let Some(policy) = self.permissions else {
-            return Default::default();
-        };
+        let policy = self.permissions.unwrap_or_default();
         oven_proto::PermissionSettings {
             profile: match policy.profile {
                 Some(StartupProfile::ReadOnly) => oven_proto::PermissionProfile::ReadOnly,
@@ -1132,30 +1136,19 @@ impl AppConfig {
         }
     }
 
-    /// Merge user and project sources. Only Legacy uses project precedence.
-    /// Restricted profiles accept a small set of reductions only.
+    /// Merge trusted user settings first. A workspace may only remove capabilities.
     pub async fn load(
         user_config: Option<&Path>,
         project_config: Option<&Path>,
     ) -> Result<Self, ConfigError> {
-        Self::load_scoped(user_config, project_config)
-            .await
-            .map(|(config, _)| config)
-    }
-
-    pub(crate) async fn load_scoped(
-        user_config: Option<&Path>,
-        project_config: Option<&Path>,
-    ) -> Result<(Self, bool), ConfigError> {
         let mut cfg = AppConfig::default();
-        let mut legacy_project = false;
         if let Some(path) = user_config
             && let Some(user) = Self::load_file(path).await?
         {
             cfg.merge(user);
         }
         if let Some(path) = project_config
-            && let Some(mut project) = Self::project_config(path).await?
+            && let Some(project) = Self::project_config(path).await?
         {
             if project.runtime.js.is_some() {
                 return Err(ConfigError::ProjectScript(path.into()));
@@ -1165,26 +1158,15 @@ impl AppConfig {
                     .get_or_insert_default()
                     .restrict(policy, path)?;
             }
-            if cfg.permissions.is_some() {
-                // Do not merge project providers, endpoints, MCP commands,
-                // runtime defaults, trace settings or tool allowlists.
-                cfg.runtime
-                    .disable_tools
-                    .extend(project.runtime.disable_tools);
-                cfg.runtime
-                    .disable_modes
-                    .extend(project.runtime.disable_modes);
-                cfg.subagents.enabled &= project.subagents.enabled;
-                return Ok((cfg, false));
-            }
-            legacy_project = true;
-            if cfg.runtime.defaults == Some(false) {
-                project.runtime.defaults = None;
-                project.tools.clear();
-            }
-            cfg.merge(project);
+            cfg.runtime
+                .disable_tools
+                .extend(project.runtime.disable_tools);
+            cfg.runtime
+                .disable_modes
+                .extend(project.runtime.disable_modes);
+            cfg.subagents.enabled &= project.subagents.enabled;
         }
-        Ok((cfg, legacy_project))
+        Ok(cfg)
     }
 
     /// Default user config location: `~/.oven/config.toml`.
@@ -1460,7 +1442,7 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
         let path = tmp.path().join(SAVED_CONFIG_FILE);
         AppConfig::ensure_user_config_at(&path).await.unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_USER_CONFIG);
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         let mut expected = AppConfig::default();
         expected.merge(toml::from_str(DEFAULT_USER_CONFIG).unwrap());
         assert_eq!(cfg, expected);
@@ -1468,7 +1450,7 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
         std::fs::write(&path, EDITED_USER_CONFIG).unwrap();
         AppConfig::ensure_user_config_at(&path).await.unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), EDITED_USER_CONFIG);
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().model.as_deref(),
             Some("edited")
@@ -1859,7 +1841,7 @@ supports_vision = true
             "[provider]\nname = \"grok\"\nmodel = \"xai/grok-4.6\"\nkind = \"responses\"\n",
         )
         .unwrap();
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().name.as_deref(),
             Some("xai")
@@ -2011,7 +1993,7 @@ supports_vision = true
         .await
         .unwrap();
 
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(cfg.max_retries, 9);
         assert_eq!(
             cfg.active_provider_config().unwrap().model.as_deref(),
@@ -2052,7 +2034,7 @@ supports_vision = true
         .unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(cfg.max_retries, 2);
         assert_eq!(cfg.request_timeout_secs, 60);
         assert_eq!(cfg.active_provider_config().unwrap().model.as_deref(), None);
@@ -2086,7 +2068,7 @@ supports_vision = true
         .await
         .unwrap();
 
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().model.as_deref(),
             Some("gpt-4o")
@@ -2106,7 +2088,7 @@ supports_vision = true
             "[provider]\nname = \"deepseek\"\napi_key = \"sk-old\"\nmodel = \"deepseek-v4-flash\"\n",
         )
         .unwrap();
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().name.as_deref(),
             Some("deepseek")
@@ -2149,7 +2131,7 @@ supports_vision = true
         .await
         .unwrap();
 
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().name.as_deref(),
             Some("xai")
@@ -2192,7 +2174,7 @@ supports_vision = true
         .await
         .unwrap();
 
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().model.as_deref(),
             Some("deepseek-chat")
@@ -2221,7 +2203,7 @@ supports_vision = true
             "[provider]\nname = \"xai\"\nmodel = \"grok-4.6\"\n\n[providers.xai]\napi_key = \"xai-key\"\n[providers.deepseek]\napi_key = \"sk-ds\"\nmodel = \"deepseek-v4-flash\"\n",
         )
         .unwrap();
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().api_key.as_deref(),
             Some("xai-key")

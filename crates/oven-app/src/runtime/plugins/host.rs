@@ -274,7 +274,7 @@ impl oven_host::Services for Invocation<'_> {
         let mut step = self.step.ok_or("missing step")?.clone();
         step.authorize_read(name, args).await?;
         step.check_operation(name, oven_proto::ToolPermission::Read)?;
-        Ok(if step.permissions().restricted() {
+        Ok(if step.permissions().guard_context() {
             oven_host::Execution::Restricted
         } else {
             oven_host::Execution::Direct

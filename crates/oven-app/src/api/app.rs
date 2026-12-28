@@ -130,7 +130,7 @@ impl App {
             let (name, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
             let state = self.state.borrow();
             if matches!(name, "plugins" | "mode" | "permissions")
-                || (state.levels.permissions.settings.restricted()
+                || (state.levels.permissions.settings.guard_context()
                     && oven_js::command_source(name).is_some())
                 || state.has_bundled_command(name)
                 || state

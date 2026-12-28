@@ -1,7 +1,6 @@
-use oven_agent::{CancellationToken, Selection, Tool, ToolOutcome, TurnContext};
-use oven_llm::ModelId;
+use oven_agent::{Tool, ToolOutcome, TurnContext};
 use oven_mem::{MemoryId, MemoryRoots, MemoryScope, MemoryStore};
-use oven_proto::{AgentMode, SESSION_FORMAT_VERSION, TurnId};
+use oven_proto::{AgentMode, SESSION_FORMAT_VERSION};
 use serde_json::json;
 
 use crate::core::session::{Session, SessionStore};
@@ -11,11 +10,7 @@ use super::*;
 const SESSION: &str = "01J8Z";
 
 fn turn() -> TurnContext {
-    TurnContext::new(
-        TurnId::next(),
-        CancellationToken::new(),
-        Selection::new(AgentMode::Agent, ModelId::new("default"), None),
-    )
+    test_context_in(AgentMode::Agent)
 }
 
 async fn tool(source: Option<&str>) -> (tempdir::TempDir, JsTool) {

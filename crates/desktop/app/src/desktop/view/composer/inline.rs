@@ -167,12 +167,15 @@ impl Desktop {
             .levels
             .permissions
             .settings
-            .restricted();
+            .guard_context();
         let job = cx.background_spawn(async move {
             if restricted {
                 let relative = oven_host::project_relative(&source, &root)
                     .ok_or(crate::i18n::error::Localized(Key::WorkspacePathOnly))?;
                 let file = oven_host::GuardedRoot::new(&root)?.open(relative)?;
+                if system_document(&source) {
+                    return Ok(FileTarget::System);
+                }
                 crate::runtime::files::read_handle(file)?;
                 return Ok(FileTarget::Editor(relative.to_owned()));
             }

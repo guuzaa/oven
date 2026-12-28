@@ -150,18 +150,13 @@ pub async fn first_session(test: &str) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("missing messages"))?;
     let users: Vec<_> = messages.iter().filter(|m| m["role"] == "user").collect();
     let text = request["messages"].to_string();
-    let last = messages
-        .last()
-        .ok_or_else(|| anyhow::anyhow!("missing messages"))?;
     if request["model"] != "second"
         || request["stream"] != true
         || users.len() != 1
         || !users[0]["content"].to_string().contains(PROMPT)
         || text.matches(PROMPT).count() != 1
         || text.contains("/review 首次对话测试")
-        || text.matches(NOTE).count() != 1
-        || last["role"] != "system"
-        || !last["content"].to_string().contains(NOTE)
+        || text.contains(NOTE)
     {
         anyhow::bail!("unexpected review request: {messages:?}");
     }
@@ -279,7 +274,7 @@ pub async fn image_review(test: &str) -> Result<()> {
     assert_eq!(second[2]["content"], "背景色要保留，文字换成什么颜色？");
     assert!(!requests[1]["messages"].to_string().contains(NOTE));
 
-    // Switching models preserves both exchanges and invokes the plugin once.
+    // Switching models preserves both exchanges and does not activate the old plugin grant.
     assert_eq!(requests[2]["model"], "second");
     let review = conversation(2);
     assert_eq!(review.len(), 5);
@@ -292,10 +287,7 @@ pub async fn image_review(test: &str) -> Result<()> {
         "我改了 button.css，帮我检查保存按钮的颜色和测试覆盖"
     );
     let messages = &requests[2]["messages"];
-    let instructions = messages.as_array().unwrap().last().unwrap();
-    assert_eq!(instructions["role"], "system");
-    assert!(instructions["content"].to_string().contains(NOTE));
-    assert_eq!(messages.to_string().matches(NOTE).count(), 1);
+    assert!(!messages.to_string().contains(NOTE));
 
     // The tool result must contain the edited file, not the original CSS.
     assert_eq!(requests[3]["model"], "second");

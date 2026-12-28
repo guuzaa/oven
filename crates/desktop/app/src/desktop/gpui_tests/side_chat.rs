@@ -365,6 +365,9 @@ fn attachment_picker_in_popup_only_updates_the_child(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("secondary-shift-i");
     assert!(cx.did_prompt_for_paths());
     let file = tempfile::NamedTempFile::new().unwrap();
+    ui.step(|d, _, _| {
+        d.sessions.get_mut(&child).unwrap().root = file.path().parent().unwrap().to_owned()
+    });
     cx.simulate_path_prompt_response(|_| Some(vec![file.path().to_owned()]));
     ui.cx.run_until_parked();
     ui.step(|d, _, cx| {

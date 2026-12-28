@@ -184,13 +184,14 @@ impl Desktop {
             .gap_2()
             .bg(rgb(t.page))
             .child(Icon::About.draw(16.).text_color(rgb(t.muted)))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .truncate()
-                    .child(t.marquee(text)),
-            )
+            .child({
+                let body = div().min_w_0().flex_shrink(1.);
+                if oven_app::PermissionSettings::notice_duration(&text).is_some() {
+                    body.child(text)
+                } else {
+                    body.truncate().child(t.marquee(text))
+                }
+            })
             .child(dismiss)
     }
 

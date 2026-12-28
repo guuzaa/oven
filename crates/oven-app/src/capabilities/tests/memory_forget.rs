@@ -1,17 +1,12 @@
-use oven_agent::{CancellationToken, Selection, Tool, TurnContext};
-use oven_llm::ModelId;
+use oven_agent::{Tool, TurnContext};
 use oven_mem::{MemoryRoots, MemoryStore, NOT_FOUND};
-use oven_proto::{AgentMode, TurnId};
+use oven_proto::AgentMode;
 use serde_json::json;
 
 use super::*;
 
 fn turn() -> TurnContext {
-    TurnContext::new(
-        TurnId::next(),
-        CancellationToken::new(),
-        Selection::new(AgentMode::Agent, ModelId::new("default"), None),
-    )
+    test_context_in(AgentMode::Agent)
 }
 
 async fn loaded(tmp: &tempdir::TempDir) -> std::sync::Arc<MemoryStore> {

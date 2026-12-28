@@ -117,6 +117,29 @@ fn directory(root: &Path, dir: &Path) -> Result<Vec<(PathBuf, bool)>> {
     Ok(entries)
 }
 
+fn guarded_save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<()> {
+    check_text(text.as_bytes())?;
+    oven_host::GuardedRoot::new(root)?
+        .write(
+            relative,
+            text.as_bytes(),
+            oven_host::GuardedVersion {
+                version: Some(&oven_host::guarded_digest(original.as_bytes())),
+                identity: None,
+                create: false,
+                executable: false,
+            },
+            &Default::default(),
+        )
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                anyhow::Error::from(Localized(Key::FileConflict))
+            } else {
+                e.into()
+            }
+        })
+}
+
 fn save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<()> {
     check_text(text.as_bytes())?;
     let path = resolve(root, relative)?;
@@ -341,7 +364,7 @@ impl Desktop {
         state.loading = true;
         state.request += 1;
         let request = state.request;
-        let restricted = c.frame.levels.permissions.settings.restricted();
+        let restricted = c.frame.levels.permissions.settings.guard_context();
         let job = cx.background_spawn(async move {
             if !restricted {
                 return directory(&root, &dir);
@@ -468,7 +491,7 @@ impl Desktop {
         );
         cx.notify();
         let relative = path.clone();
-        let restricted = c.frame.levels.permissions.settings.restricted();
+        let restricted = c.frame.levels.permissions.settings.guard_context();
         let job = cx.background_spawn(async move {
             if restricted {
                 return crate::runtime::files::read_handle(
@@ -527,23 +550,12 @@ impl Desktop {
         let root = c.root.clone();
         let relative = path.clone();
         let job = cx.background_spawn(async move {
-            if permissions.restricted() {
+            if permissions.guard_context() {
                 ensure!(
-                    permissions.profile == oven_app::PermissionProfile::Workspace,
+                    permissions.profile != oven_app::PermissionProfile::ReadOnly,
                     Localized(Key::FileReadOnly)
                 );
-                check_text(text.as_bytes())?;
-                oven_host::GuardedRoot::new(&root)?.write(
-                    &relative,
-                    text.as_bytes(),
-                    oven_host::GuardedVersion {
-                        version: Some(&oven_host::guarded_digest(original.as_bytes())),
-                        identity: None,
-                        create: false,
-                        executable: false,
-                    },
-                    &Default::default(),
-                )?;
+                guarded_save(&root, &relative, &original, &text)?;
             } else {
                 save(&root, &relative, &original, &text)?;
             }

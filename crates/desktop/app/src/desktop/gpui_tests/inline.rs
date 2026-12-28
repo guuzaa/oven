@@ -545,6 +545,7 @@ fn external_drop_inserts_mixed_files_once_and_focuses_draft(cx: &mut TestAppCont
     let mut ui = Ui::new(cx);
     let dir = tempfile::tempdir().unwrap();
     let image = dir.path().join("测试 图片.png");
+    ui.session(|s, _, _| s.root = dir.path().to_owned());
     let file = dir.path().join("文档 01.txt");
     std::fs::write(
         &image,
@@ -1027,7 +1028,7 @@ fn drag_from_composer_padding_selects_the_whole_line(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn attachment_preview_rechecks_moved_deleted_and_restored_files(cx: &mut TestAppContext) {
+fn attachment_preview_blocks_external_files_even_after_restore(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("workspace");
@@ -1053,24 +1054,18 @@ fn attachment_preview_rechecks_moved_deleted_and_restored_files(cx: &mut TestApp
             )
         });
     });
-    click(&mut ui, "user-file-0-0");
-    ui.cx.run_until_parked();
-    ui.step(|d, _, _| assert_eq!(&*d.text_preview.as_ref().unwrap().text, "第一版"));
-    ui.cx.simulate_keystrokes("escape");
-    std::fs::rename(&file, &moved).unwrap();
-    click(&mut ui, "attachment-file-0");
-    ui.cx.run_until_parked();
-    assert!(ui.cx.debug_bounds("retry-attachment").is_some());
-    std::fs::rename(&moved, &file).unwrap();
-    std::fs::write(&file, "已恢复").unwrap();
-    click(&mut ui, "retry-attachment");
-    ui.cx.run_until_parked();
-    ui.step(|d, _, _| assert_eq!(&*d.text_preview.as_ref().unwrap().text, "已恢复"));
-    ui.cx.simulate_keystrokes("escape");
-    std::fs::remove_file(file).unwrap();
-    click(&mut ui, "user-file-0-0");
-    ui.cx.run_until_parked();
-    assert!(ui.cx.debug_bounds("retry-attachment").is_some());
+    for target in ["user-file-0-0", "attachment-file-0", "retry-attachment"] {
+        click(&mut ui, target);
+        ui.cx.run_until_parked();
+        ui.step(|d, _, _| assert!(d.text_preview.as_ref().unwrap().text.is_empty()));
+        assert!(ui.cx.debug_bounds("retry-attachment").is_some());
+        if target == "user-file-0-0" {
+            ui.cx.simulate_keystrokes("escape");
+            std::fs::rename(&file, &moved).unwrap();
+        } else if target == "attachment-file-0" {
+            std::fs::rename(&moved, &file).unwrap();
+        }
+    }
     ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).items.len(), 1));
 }
 

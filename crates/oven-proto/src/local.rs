@@ -7,7 +7,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const VERSION: u32 = 3;
+// A pre-Workspace daemon could accept an unrestricted turn from a new
+// client before it has a chance to inspect the permission snapshot.
+pub const VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 pub enum Open {

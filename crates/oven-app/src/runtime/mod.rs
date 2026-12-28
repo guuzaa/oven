@@ -115,6 +115,11 @@ impl Runtime {
         let mut control =
             control::Control::new(Arc::clone(&shared), config, agent.selection(), control_rx);
         control.approvals.legacy_context = agents.legacy_context;
+        if control.config.permissions.and_then(|p| p.allow_full_access) == Some(true) {
+            control.approvals.full_root = oven_host::GuardedRoot::new(&root)
+                .ok()
+                .map(|guard| (root.clone(), guard));
+        }
         Self {
             plugins: plugins::Plugins::new(
                 &root,
@@ -179,7 +184,22 @@ impl Runtime {
             });
             match input {
                 Some((input, deferred)) => {
-                    self.control.approvals.unattended = input.unattended;
+                    self.control.approvals.challenge = None;
+                    if input.unattended
+                        || deferred
+                        || self
+                            .control
+                            .approvals
+                            .full_root
+                            .as_ref()
+                            .is_some_and(|(path, guard)| !guard.still_at(path))
+                    {
+                        self.control.revoke_host();
+                    }
+                    // A turn accepted before detach must not acquire the next
+                    // controller's approval channel when they attach mid-turn.
+                    self.control.approvals.unattended =
+                        input.unattended || self.control.approvals.disconnected;
                     self.input_started(&input, deferred);
                     self.handle(input).await;
                     self.control.finish_input();
@@ -188,6 +208,7 @@ impl Runtime {
                         .replay_boundary(|| crate::SessionEvent::InputFinished);
                 }
                 None => {
+                    self.control.revoke_host();
                     self.control.approvals.unattended = true;
                     self.start_turn(None).await
                 }
@@ -219,18 +240,19 @@ impl Runtime {
 
     async fn handle(&mut self, queued: QueuedInput) {
         tracing::debug!(kind = queued.input.kind(), "runtime input");
-        if self.control.selection().permissions().restricted()
+        if self.control.selection().permissions().guard_context()
             && let Input::Slash { name, .. } = &queued.input
             && (name == "plugins"
                 || oven_js::command_source(name).is_some()
                 || queued.plugin_generation.is_some()
                 || self.shared.state.borrow().has_bundled_command(name))
         {
-            self.shared
-                .notify("Plugin commands are unavailable in the permissions preview".into());
+            self.shared.notify(
+                "Plugin commands are disabled by Workspace and Read Only startup policies".into(),
+            );
             return;
         }
-        if self.control.selection().permissions().restricted()
+        if self.control.selection().permissions().guard_context()
             && matches!(queued.input, Input::Shell(_))
             && (queued.unattended
                 || queued.manual_controller != Some(self.control.approvals.controller_epoch))
@@ -480,7 +502,7 @@ impl Runtime {
         let outcome = {
             let extract = self.memory.is_some()
                 && !self.agent.selection().ask()
-                && !self.control.selection().permissions().restricted();
+                && !self.control.selection().permissions().guard_context();
             let compact = self.agent.prepare_compaction(&cancel, extract);
             tokio::pin!(compact);
             loop {
@@ -529,7 +551,7 @@ impl Runtime {
             let source = self.session.as_deref().map(SessionStore::current_id);
             for candidate in candidates {
                 if self.control.selection().ask()
-                    || self.control.selection().permissions().restricted()
+                    || self.control.selection().permissions().guard_context()
                 {
                     break;
                 }
@@ -659,7 +681,7 @@ impl Runtime {
             }
             CommandOutcome::Memory(action) => {
                 let text = match &self.memory {
-                    Some(store) if !self.control.selection().permissions().restricted() => {
+                    Some(store) if !self.control.selection().permissions().guard_context() => {
                         self.control
                             .drive(crate::memory::apply(store, action))
                             .await

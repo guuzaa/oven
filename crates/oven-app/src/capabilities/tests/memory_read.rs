@@ -1,18 +1,13 @@
-use oven_agent::{CancellationToken, Selection, Tool, ToolOutcome, TurnContext};
-use oven_llm::ModelId;
+use oven_agent::{Tool, ToolOutcome, TurnContext};
 use oven_mem::{INVALID_ID, MemoryRoots, MemoryStore, USER_SCOPE_UNAVAILABLE};
-use oven_proto::{AgentMode, TurnId};
+use oven_proto::AgentMode;
 use serde_json::json;
 
 use super::*;
 use crate::core::memory::{DESCRIPTION_LABEL, KIND_LABEL};
 
 fn turn() -> TurnContext {
-    TurnContext::new(
-        TurnId::next(),
-        CancellationToken::new(),
-        Selection::new(AgentMode::Agent, ModelId::new("default"), None),
-    )
+    test_context_in(AgentMode::Agent)
 }
 
 async fn store(user: bool) -> (tempdir::TempDir, JsTool) {

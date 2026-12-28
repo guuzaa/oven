@@ -125,7 +125,7 @@ impl Agent {
         mut messages: Vec<Arc<Message>>,
     ) -> (Request, Vec<usize>) {
         let mode = self.selection.mode();
-        if !self.selection.permissions().restricted()
+        if !self.selection.permissions().guard_context()
             && let Some(root) = &self.workspace
         {
             messages.push(Arc::new(Message::system(prompt_template::env_block(root))))
@@ -138,7 +138,7 @@ impl Agent {
             visible.push(index);
             // A tool inherited from Legacy can otherwise append memory
             // deltas even though invoking the memory service is denied.
-            if !self.selection.permissions().restricted()
+            if !self.selection.permissions().guard_context()
                 && let Some(note) = tool.request_note()
             {
                 messages.push(Arc::new(Message::user_text(note)));
@@ -608,6 +608,7 @@ mod tests {
         }
         let note = Arc::new(Note(AtomicUsize::new(0)));
         let mut agent = Agent::new(Router::new(), vec![note.clone()]);
+        agent.legacy_fixture();
         let _ = agent.build_request();
         assert_eq!(note.0.load(Ordering::Relaxed), 1);
         for profile in [

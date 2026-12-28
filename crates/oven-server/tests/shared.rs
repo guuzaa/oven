@@ -44,7 +44,6 @@ type Gate = oneshot::Sender<()>;
 
 fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
     let mut step = 0;
-    let mut browser_step = 0;
     loop {
         let (mut socket, _) = listener.accept().unwrap();
         let mut input = BufReader::new(&socket);
@@ -77,39 +76,12 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
                 .unwrap()
                 .iter()
                 .any(|t| t["function"]["name"] == "browser");
-            assert_eq!(advertised, browser_step < 3);
-            let text = String::from_utf8_lossy(&body);
-            assert_eq!(
-                text.contains("data:image/png;base64,iVBORw0KGgo"),
-                browser_step == 2
+            assert!(
+                !advertised,
+                "Workspace must not advertise browser operations"
             );
-            if browser_step == 1 {
-                assert!(text.contains("snapshot fixture result"));
-            }
-            if browser_step == 2 {
-                assert!(text.contains("Only one screenshot per step"));
-                assert_eq!(text.matches("data:image/png;base64,").count(), 1);
-            }
-            let (delta, finish) = if browser_step < 2 {
-                let action = if browser_step == 0 {
-                    "snapshot"
-                } else {
-                    "screenshot"
-                };
-                let call = |index| {
-                    json!({
-                        "index": index, "id": format!("{action}-{index}"), "type":"function",
-                        "function":{"name":"browser","arguments":json!({"action":action}).to_string()}
-                    })
-                };
-                let mut calls = vec![call(0)];
-                if browser_step == 1 {
-                    calls.push(call(1));
-                }
-                (json!({"tool_calls":calls}), "tool_calls")
-            } else {
-                (json!({"content":"browser test complete"}), "stop")
-            };
+            let delta = json!({"content":"browser test complete"});
+            let finish = "stop";
             write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
@@ -120,7 +92,6 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
                 write!(socket, "data: {data}\n\n").unwrap();
             }
             write!(socket, "data: [DONE]\n\n").unwrap();
-            browser_step += 1;
             continue;
         }
         let scheduled = body
@@ -287,6 +258,10 @@ async fn run() {
     let a = oven_client::open(&root, Some("old-0"), false)
         .await
         .unwrap();
+    assert_eq!(
+        a.state().levels.permissions.settings.profile,
+        oven_app::PermissionProfile::Workspace
+    );
     // The first snapshot already includes the server's cached model limits.
     assert_eq!(a.state().levels.context_window, Some(128000));
     assert_eq!(a.state().history.len(), 2);
@@ -672,7 +647,13 @@ async fn queued_image_after_detach(
     let app = oven_client::open(root, None, true).await.unwrap();
     let id = app.session_id().unwrap();
     let _events = app.subscribe();
-    app.submit(Input::Chat("hold open".into())).await.unwrap();
+    // The host cancels interactive work on disconnect. Start an explicitly
+    // unattended turn so the queued image can outlive the sending client.
+    app.apply(Command::SubmitHeadless {
+        input: Input::Chat("hold open".into()),
+    })
+    .await
+    .unwrap();
     let first = gates.recv().await.unwrap();
     let image = oven_app::images::from_rgba(1, 1, vec![10, 20, 30, 255]).unwrap();
     let expected = image.read().unwrap();
@@ -758,14 +739,27 @@ async fn queued_shell_replay(root: &std::path::Path) {
         let command = format!(
             "echo {marker}; i=0; while [ ! -f {marker}.ready ] && [ \"$i\" -lt 500 ]; do sleep 0.02; i=$((i+1)); done"
         );
-        a.apply(Command::Schedule {
+        assert!(
+            a.apply(Command::Schedule {
+                input: Input::Shell(command.clone()),
+                delivery: oven_app::Delivery::NextTurn,
+            })
+            .await
+            .is_err()
+        );
+        a.apply(Command::Submit {
             input: Input::Shell(command),
-            delivery: oven_app::Delivery::NextTurn,
         })
         .await
         .unwrap();
+        if marker == "first" {
+            std::fs::write(root.join("first.ready"), "").unwrap();
+            a.watch_state()
+                .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
+                .await
+                .unwrap();
+        }
     }
-    std::fs::write(root.join("first.ready"), "").unwrap();
     loop {
         let event = events.recv().await.unwrap();
         if let AppEventKind::Shell(ShellEvent::Started { command }) = &event.kind
@@ -803,7 +797,6 @@ async fn queued_shell_replay(root: &std::path::Path) {
 }
 
 async fn desktop_browser(root: &std::path::Path) {
-    use oven_proto::browser::{BrowserAction, BrowserOutput};
     let (tx, mut calls) = mpsc::channel(1);
     let (toggle, enabled) = tokio::sync::watch::channel(true);
     let desktop = oven_client::open_desktop(
@@ -833,19 +826,8 @@ async fn desktop_browser(root: &std::path::Path) {
     .unwrap();
     let _second_events = second.subscribe();
     assert!(second.is_read_only());
-    let (result, ()) = tokio::join!(desktop.prompt("desktop-fixture"), async {
-        let request = calls.recv().await.unwrap();
-        assert!(matches!(request.action, BrowserAction::Snapshot));
-        assert!(
-            request
-                .reply
-                .send(Ok(BrowserOutput::Text("snapshot fixture result".into())))
-                .is_ok()
-        );
-        let request = calls.recv().await.unwrap();
-        assert!(matches!(request.action, BrowserAction::Screenshot));
-        assert!(request.reply.send(Ok(BrowserOutput::Png("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".into()))).is_ok());
-    });
+    let result = desktop.prompt("desktop-fixture").await;
+    assert!(calls.try_recv().is_err());
     assert!(result.unwrap().contains("browser test complete"));
     assert!(observer.try_recv().is_err());
     toggle.send(false).unwrap();

@@ -182,7 +182,7 @@ impl Desktop {
             .levels
             .permissions
             .settings
-            .restricted()
+            .guard_context()
             .then(|| c.root.clone());
         self.import_attachments(
             id,
@@ -228,7 +228,7 @@ impl Desktop {
             .levels
             .permissions
             .settings
-            .restricted()
+            .guard_context()
             .then(|| c.root.clone());
         self.import_attachments(
             id,
@@ -257,7 +257,7 @@ impl Desktop {
             .levels
             .permissions
             .settings
-            .restricted()
+            .guard_context()
             .then(|| c.root.clone());
         self.import_attachments(
             id,

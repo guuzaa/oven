@@ -639,6 +639,7 @@ async fn ask_requires_approval_before_running_bash() {
                 .creating(marker.clone()),
         )],
     );
+    agent.legacy_fixture();
     agent.set_mode(AgentMode::Ask);
     let (requests, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let ctx = turn_ctx(&agent).with_requests(Arc::new(requests));
@@ -674,6 +675,7 @@ async fn an_approval_carries_the_call_as_it_is_asked_for() {
                 .with_request("run anything"),
         )],
     );
+    agent.legacy_fixture();
     agent.set_mode(AgentMode::Ask);
     let (requests, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let ctx = turn_ctx(&agent).with_requests(Arc::new(requests));
@@ -2176,6 +2178,7 @@ async fn ask_request_hides_write_tools_but_keeps_bash() {
             Arc::new(TodoTool),
         ],
     );
+    agent.legacy_fixture();
     agent.set_mode(AgentMode::Ask);
     run_text(&mut agent, "hi").await;
     let names = names.lock().unwrap().clone();

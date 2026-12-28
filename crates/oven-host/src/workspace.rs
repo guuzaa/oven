@@ -84,6 +84,12 @@ impl Workspace {
             scan_budget: None,
         }
     }
+    pub fn unchanged_root(&self) -> bool {
+        self.boundary
+            .as_ref()
+            .is_ok_and(|root| root.still_at(&self.root))
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

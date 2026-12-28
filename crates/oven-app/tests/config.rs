@@ -66,7 +66,7 @@ async fn missing_files_leave_defaults_untouched() {
 }
 
 #[tokio::test]
-async fn load_user_then_project_merges_with_project_precedence() {
+async fn old_projects_cannot_redirect_the_user_provider() {
     let tmp = tempdir::TempDir::new("oven-load-merge").unwrap();
     let user = tmp.path().join("user.toml");
     write(
@@ -86,13 +86,13 @@ async fn load_user_then_project_merges_with_project_precedence() {
     );
     assert_eq!(
         cfg.active_provider_config().unwrap().base_url.as_deref(),
-        Some("from-project")
+        None
     );
-    assert_eq!(cfg.max_retries, 9);
+    assert_eq!(cfg.max_retries, 1);
 }
 
 #[tokio::test]
-async fn load_unions_provider_maps_and_keeps_user_keys() {
+async fn old_projects_cannot_select_a_different_provider() {
     let tmp = tempdir::TempDir::new("oven-load-providers").unwrap();
     let user = tmp.path().join("user.toml");
     write(
@@ -106,17 +106,14 @@ async fn load_unions_provider_maps_and_keeps_user_keys() {
     );
 
     let cfg = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
-    assert_eq!(cfg.active_provider.name, "xai");
-    assert_eq!(
-        cfg.active_provider_config().unwrap().model.as_deref(),
-        Some("grok-4.6")
-    );
+    assert_eq!(cfg.active_provider.name, "deepseek");
+    assert_eq!(cfg.active_provider_config().unwrap().model.as_deref(), None);
     assert_eq!(cfg.providers["deepseek"].api_key.as_deref(), Some("sk-ds"));
     assert_eq!(cfg.providers["xai"].api_key.as_deref(), Some("xai-key"));
 }
 
 #[tokio::test]
-async fn project_model_metadata_merges_field_by_field() {
+async fn project_model_metadata_cannot_replace_user_limits() {
     let tmp = tempdir::TempDir::new("oven-load-model-merge").unwrap();
     let user = tmp.path().join("user.toml");
     write(
@@ -131,7 +128,7 @@ async fn project_model_metadata_merges_field_by_field() {
 
     let cfg = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
     let params = &cfg.active_provider_config().unwrap().models["m"];
-    assert_eq!(params.context_window, Some(100_000));
+    assert_eq!(params.context_window, Some(200_000));
     assert_eq!(params.max_output_tokens, Some(8192));
     assert_eq!(params.supports_vision, Some(false));
 }
@@ -264,6 +261,7 @@ disable=["file_write"]
     );
     for setting in [
         "allow_host_exception=true",
+        "allow_full_access=true",
         "approval='on_request'",
         "profile='full_access'",
         "profile='legacy'",
@@ -284,5 +282,45 @@ disable=["file_write"]
         std::fs::remove_file(&project).unwrap();
         std::os::unix::fs::symlink(&user, &project).unwrap();
         assert!(AppConfig::load(Some(&user), Some(&project)).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn permissions_migrate_without_extending_saved_authority() {
+    use oven_app::PermissionProfile;
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("config.toml");
+    let project = dir.path().join(".oven.toml");
+    for file in [
+        "",
+        "[permissions]",
+        "[permissions]\nallow_host_exception=true",
+    ] {
+        write(&user, file);
+        let cfg = AppConfig::load(Some(&user), None).await.unwrap();
+        assert_eq!(
+            cfg.startup_permissions().profile,
+            PermissionProfile::Workspace
+        );
+        assert!(!cfg.startup_permissions().allow_host_exception);
+        assert_ne!(
+            cfg.permissions.unwrap_or_default().allow_full_access,
+            Some(true)
+        );
+        assert_eq!(std::fs::read_to_string(&user).unwrap(), file);
+    }
+    for invalid in [
+        "profile='legacy'",
+        "profile='full_access'",
+        "allow_full_acess=true",
+    ] {
+        write(&user, &format!("[permissions]\n{invalid}"));
+        assert!(AppConfig::load(Some(&user), None).await.is_err());
+    }
+    write(&user, "[permissions]\nallow_full_access=true");
+    for reduction in ["allow_host_exception=false", "allow_full_access=false"] {
+        write(&project, &format!("[permissions]\n{reduction}"));
+        let cfg = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
+        assert_eq!(cfg.permissions.unwrap().allow_full_access, Some(false));
     }
 }

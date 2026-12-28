@@ -79,11 +79,11 @@ fn terminal_modes_do_not_attempt_desktop_discovery() {
         );
     }
     let query = oven(home.path())
-        .args(["-C", ".", "-Q", "/usage week"])
+        .args(["-C", ".", "-Q", "/permissions"])
         .output()
         .unwrap();
     assert!(query.status.success(), "{query:?}");
-    assert!(String::from_utf8_lossy(&query.stdout).contains("Last 7 days"));
+    assert!(String::from_utf8_lossy(&query.stdout).contains("Workspace"));
 }
 
 #[test]

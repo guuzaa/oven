@@ -83,7 +83,7 @@ impl Selection {
     pub fn restrict_child(&mut self, parent: &Selection, read_only: bool) {
         use oven_proto::{ApprovalMode, PermissionProfile as P};
         let mut p = parent.permissions();
-        if !p.restricted() && !self.permissions.restricted() {
+        if p.profile == P::Legacy && self.permissions.profile == P::Legacy {
             return;
         }
         if read_only || self.permissions.profile == P::ReadOnly || parent.ask() {
@@ -176,7 +176,7 @@ impl Selection {
                 ReadOnly,
                 ToolPermission::Write | ToolPermission::Execute | ToolPermission::External,
             )
-            | (Workspace, ToolPermission::External) => return ToolAccess::Hidden,
+            | (Workspace | FullAccess, ToolPermission::External) => return ToolAccess::Hidden,
             (Workspace, ToolPermission::Execute) if self.ask() => {
                 return ToolAccess::Hidden;
             }

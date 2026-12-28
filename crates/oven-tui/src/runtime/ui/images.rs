@@ -27,7 +27,7 @@ impl Ui {
             .levels
             .permissions
             .settings
-            .restricted()
+            .guard_context()
             .then(|| self.app.root().to_owned());
         self.importing = Some(tokio::task::spawn_blocking(move || match path {
             Some(path) => images::load_scoped(&path, root.as_deref()).map(|image| vec![image]),

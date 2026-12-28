@@ -330,11 +330,15 @@ impl Session {
 
     pub(super) fn notice(&self) -> Option<&str> {
         let (text, time) = self.frame.notice.as_ref()?;
+        let duration = oven_app::PermissionSettings::notice_duration(text);
         if self.feedback.dismissed_notice == Some(*time)
             || self.error().is_some()
-            || time.elapsed() >= NOTICE_DURATION
+            || time.elapsed() >= duration.unwrap_or(NOTICE_DURATION)
         {
             return None;
+        }
+        if duration.is_some() {
+            return Some(text);
         }
         text.lines().map(str::trim).find(|line| !line.is_empty())
     }

@@ -457,7 +457,17 @@ impl Desktop {
             mode.push_str(" · Plan");
             help = Key::PlanHelp;
         }
-        mode.push_str(&levels.permissions.status());
+        let permissions = levels.permissions.status();
+        let mode_hint = format!("{mode}{permissions} · {}", self.t(help));
+        // Keep the model picker usable at narrow widths. Elevated access
+        // must remain visible without hovering the control.
+        if levels.permissions.settings.profile == oven_app::PermissionProfile::FullAccess
+            || (levels.mode == oven_app::AgentMode::Agent
+                && !levels.ask_restricted
+                && !levels.planning)
+        {
+            mode = permissions.trim_start_matches(" · ").to_string();
+        }
         let open = c.mode_cursor.is_some();
         let mut controls = bar().w_full().gap_1();
         if pending.is_none() {
@@ -480,10 +490,8 @@ impl Desktop {
                             .h(px(ACTION_SIZE))
                             .text_size(px(ui::LABEL))
                             .debug_selector(|| "mode".into())
-                            .aria_label(mode.clone())
-                            .when(!open, |b| {
-                                b.tooltip(ui::hint(t, format!("{mode} · {}", self.t(help))))
-                            })
+                            .aria_label(mode_hint.clone())
+                            .when(!open, |b| b.tooltip(ui::hint(t, mode_hint)))
                             .aria_expanded(open)
                             .max_w(px(124.))
                             .px_3()

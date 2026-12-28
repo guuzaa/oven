@@ -66,8 +66,8 @@ modes, or **Esc** twice to cancel a running turn. **Ctrl+C** quits.
 
 Agent is the default. Use [PTC](docs/ptc-mode.md) with `/mode ptc` to
 search, edit and verify changes across files in one step. Switch back with
-`/mode agent` for delegation, plugins or checklist tools. Use `/plan on` for planning
-and `/ask on` to restrict writes and require command approval. Each setting
+`/mode agent` for delegation or checklist tools. Use `/plan on` for planning
+and `/ask on` to block agent writes and commands. Each setting
 stays active across mode changes until you turn it off.
 
 ```bash
@@ -81,27 +81,32 @@ oven -C /path/to/project              # Work in another directory
 oven --amnesia                        # Skip durable memory for this run
 ```
 
-In a session, use `/model` to switch models, `/memory` to manage memories and
-[`/loop <goal>`](docs/plugins.md#loop-over-a-change-goal) to implement, verify
-and review a change. See [more slash commands](docs/oven-app.md#slash-commands).
+Use `/model` to switch models and `/permissions` to check the current session.
+Use `oven mem` in a terminal to manage saved memories explicitly.
 
 ## Configuration
 
-Oven loads [`~/.oven/config.toml`](crates/oven-app/config.example.toml) first,
-then applies project overrides from `.oven.toml` in Legacy mode. Unset provider fields fall
-back to `OVEN_MODEL`, `OVEN_API_KEY` and `OVEN_BASE_URL`.
+**Workspace is the default for new and resumed sessions, including old configs.**
+The agent can overwrite ordinary workspace files. Commands run in an offline
+MXC working copy. A failed sandbox probe blocks commands. File contents and
+tool output can still reach the configured model provider.
 
-Legacy still allows host commands. To opt into [restricted startup](docs/permissions-preview.md),
-add this table to your user config **before opening the project** and restart the
-session service. Configure the provider in the user file. Restricted sessions
-ignore project provider overrides and disable MCP, extensions, implicit memory
-and Git scans. Check the effective profile with `oven -Q /permissions`.
+Upgrade the CLI and Desktop together. Finish active work, quit old clients and
+restart the session service. Check the current directory with `oven -Q /permissions`.
+See the [migration guide and platform results](docs/permissions-preview.md).
+
+Keep provider settings in [`~/.oven/config.toml`](crates/oven-app/config.example.toml).
+Old user files are read in place. Unset provider fields fall back to
+`OVEN_MODEL`, `OVEN_API_KEY` and `OVEN_BASE_URL`. Project `.oven.toml` can only
+narrow access. Review and move any needed project provider settings yourself.
+For read-only work, change `profile` in the user file to `"read_only"`.
 
 ```toml
 [permissions]
-profile = "workspace" # or "read_only"
+profile = "workspace"
 approval = "on_request" # or "never"
 allow_host_exception = false
+allow_full_access = false
 ```
 
 Run `oven model` to list models or `oven model add` to configure a provider.
@@ -128,19 +133,16 @@ Add `--api-key-env` to read the key from `OVEN_API_KEY` without saving it.
 See [provider settings](docs/oven-app.md#providers-and-config) and
 [runtime profiles](docs/runtime.md) for advanced configuration.
 
-## JavaScript plugins
+## Extension compatibility
 
-The CLI and desktop app run JavaScript plugins with embedded QuickJS.
-No Node.js installation is required.
-
-Try the [code review example](docs/plugins.md#try-a-review-command) or
-[write a plugin](docs/plugins.md#api-1). Inspect the source and requested
-capabilities with `/plugins inspect <id>` before approving a plugin.
-Only enable code you trust.
+Existing MCP definitions, plugin grants and scripts are preserved but inactive.
+Workspace startup also disables browser tools, automatic skills, memory and Git
+scans, and bundled JavaScript commands such as `/loop` and `/usage`.
+Temporary Full Access does not start these integrations.
 
 ## Token usage
 
-Run `oven usage` in a terminal or `/usage` in a session to see token counts across
+Run `oven usage` in a terminal to see token counts across
 workspaces. Add `week`, `month` or `year` for the past 7, 30 or 365 days.
 
 The report runs locally and counts only [retained traces](docs/oven-cli.md#oven-trace),

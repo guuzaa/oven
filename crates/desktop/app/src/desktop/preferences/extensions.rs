@@ -190,7 +190,8 @@ impl Desktop {
         let token = ext.fields[0].clone();
         let root = self.active.and_then(|i| {
             let session = &self.sessions[&i];
-            (!session.frame.levels.permissions.settings.restricted()).then(|| session.root.clone())
+            (!session.frame.levels.permissions.settings.guard_context())
+                .then(|| session.root.clone())
         });
         let task = async move {
             let paths = if section == Section::Mcp {

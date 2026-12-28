@@ -114,7 +114,7 @@ impl Provider for CaptureProvider {
 /// Memory roots the caller owns, so the developer's `~/.oven/memory` never
 /// leaks into the prompt these tests assert on.
 async fn isolated_app(root: &Path, config: AppConfig) -> AppBuilder {
-    let mut app = AppBuilder::new(root).with_config(config).await;
+    let mut app = AppBuilder::legacy_fixture(root).with_config(config).await;
     let store = MemoryStore::load(MemoryRoots {
         workspace: root.join(".oven").join("memory"),
         user: Some(root.join("user-memory")),
@@ -252,7 +252,9 @@ async fn minimal_profiles_load_memory_only_when_requested() {
         let mut config = AppConfig::default();
         config.runtime.defaults = Some(false);
         config.tools = vec![tool.into()];
-        let mut app = AppBuilder::new(root.path()).with_config(config).await;
+        let mut app = AppBuilder::legacy_fixture(root.path())
+            .with_config(config)
+            .await;
         app.load_memory().await;
         assert_eq!(app.memory_store().is_some(), needs_memory, "{tool}");
     }
@@ -264,14 +266,16 @@ async fn disabling_the_implicit_agent_leaves_no_mode_to_run() {
     let mut config = AppConfig::default();
     config.runtime.defaults = Some(false);
     config.runtime.disable_modes = vec!["agent".into()];
-    let app = AppBuilder::new(root.path()).with_config(config).await;
+    let app = AppBuilder::legacy_fixture(root.path())
+        .with_config(config)
+        .await;
     assert!(matches!(app.runtime_profile(), Err(e) if e.to_string().contains("no enabled modes")));
 }
 
 #[tokio::test]
 async fn headless_query_requires_a_selected_provider() {
     let dir = tempfile::tempdir().unwrap();
-    let app = AppBuilder::new(dir.path())
+    let app = AppBuilder::legacy_fixture(dir.path())
         .with_config(AppConfig::empty())
         .await;
     let err = app.query("hello").await.unwrap_err();
@@ -350,7 +354,7 @@ async fn empty_store_adds_guidance_without_catalog() {
 async fn unloaded_matches_prompt_without_memory() {
     let tmp = tempdir::TempDir::new("memory-prompt-off").unwrap();
     write_workspace_memory(tmp.path());
-    let app = AppBuilder::new(tmp.path())
+    let app = AppBuilder::legacy_fixture(tmp.path())
         .with_config(AppConfig::default())
         .await;
     let common = base_prompt(&app);

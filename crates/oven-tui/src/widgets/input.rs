@@ -86,8 +86,8 @@ impl InputView {
 
     /// Follows the providers and models the app reports.
     pub fn sync(&mut self, levels: &AppLevels) {
-        if self.restricted != levels.permissions.settings.restricted() {
-            self.restricted = levels.permissions.settings.restricted();
+        if self.restricted != levels.permissions.settings.guard_context() {
+            self.restricted = levels.permissions.settings.guard_context();
             self.mentions = None;
             self.file_mention.close();
         }

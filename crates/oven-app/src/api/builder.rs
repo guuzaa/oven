@@ -82,7 +82,8 @@ fn role_system(system: &str, role: &str, guidance: &str) -> String {
 pub struct AppBuilder {
     root: PathBuf,
     config: AppConfig,
-    legacy_project: bool,
+    #[cfg(test)]
+    legacy_fixture: bool,
     skills: SkillRegistry,
     tools: ToolRegistry,
     desktop_browser: Option<Arc<crate::browser::BrowserTool>>,
@@ -102,7 +103,8 @@ impl AppBuilder {
         Self {
             root: root.clone(),
             config: AppConfig::default(),
-            legacy_project: false,
+            #[cfg(test)]
+            legacy_fixture: false,
             skills: SkillRegistry::new(),
             desktop_browser: None,
             tools: ToolRegistry::from_config(root, &[]),
@@ -114,6 +116,26 @@ impl AppBuilder {
             plugin_runtime: Arc::new(oven_js::JsRuntime),
             trace_mode: TraceMode::Skeleton,
         }
+    }
+
+    /// Exercise pre-upgrade sessions and extension internals in unit tests only.
+    #[cfg(test)]
+    pub(crate) fn legacy_fixture(root: impl Into<PathBuf>) -> Self {
+        Self {
+            legacy_fixture: true,
+            ..Self::new(root)
+        }
+    }
+
+    fn startup(&self, config: &AppConfig) -> oven_proto::PermissionSettings {
+        #[cfg(test)]
+        if self.legacy_fixture && config.permissions.is_none() {
+            return oven_proto::PermissionSettings {
+                profile: oven_proto::PermissionProfile::Legacy,
+                ..Default::default()
+            };
+        }
+        config.startup_permissions()
     }
 
     /// Replace the embedded plugin backend for apps built by this builder.
@@ -188,8 +210,7 @@ impl AppBuilder {
         AppConfig::ensure_user_config().await?;
         let user = AppConfig::default_user_config_path();
         let project = AppConfig::default_project_config_path(&self.root);
-        let (cfg, legacy_project) = AppConfig::load_scoped(user.as_deref(), Some(&project)).await?;
-        self.legacy_project = legacy_project;
+        let cfg = AppConfig::load(user.as_deref(), Some(&project)).await?;
         self.apply_config(cfg).await;
         self.runtime_profile()?;
         Ok(())
@@ -208,7 +229,7 @@ impl AppBuilder {
     }
 
     async fn apply_config(&mut self, config: AppConfig) {
-        let restricted = config.permissions.is_some();
+        let restricted = self.startup(&config).restricted();
         if restricted {
             self.memory = None;
         }
@@ -311,7 +332,7 @@ impl AppBuilder {
     /// Load durable memory from the workspace and user roots. Without it the
     /// builder mounts no memory tools and adds nothing to the system prompt.
     pub async fn load_memory(&mut self) {
-        if self.config.permissions.is_some()
+        if self.startup(&self.config).restricted()
             || !self.profile.as_ref().is_ok_and(|p| {
                 self.tools.needs_memory()
                     || !p.prompt.memory.is_empty()
@@ -397,7 +418,7 @@ impl AppBuilder {
     ) -> Result<AppAgents, AppError> {
         let profile = self.runtime_profile()?;
         let mut base = self.tools.merged_tools();
-        let settings = self.config.startup_permissions();
+        let settings = self.startup(&self.config);
         let restricted = settings.restricted();
         if !restricted {
             let mcp_tools = self
@@ -524,8 +545,7 @@ impl AppBuilder {
         }
         Ok(AppAgents {
             legacy_context: !restricted
-                && (self.legacy_project
-                    || !self.config.mcps.is_empty()
+                && (!self.config.mcps.is_empty()
                     || self.config.runtime.js.is_some()
                     || !self.instructions.is_empty()
                     || !self.skills.ids().is_empty()
@@ -646,8 +666,9 @@ impl AppBuilder {
                     prompt,
                 );
                 child.discovery = self.config.runtime.discovery.unwrap_or_default();
-                child.workspace = (profile.prompt.context && self.config.permissions.is_none())
-                    .then(|| self.root.clone());
+                child.workspace = (profile.prompt.context
+                    && !self.startup(&self.config).restricted())
+                .then(|| self.root.clone());
                 child.group_scope = role.tools.clone();
                 child
             })
@@ -673,6 +694,11 @@ impl AppBuilder {
     /// Open without a session, run one prompt and shut down.
     pub async fn query(&self, prompt: impl Into<String>) -> Result<String, AppError> {
         let prompt = prompt.into();
+        if prompt.trim() == "/permissions"
+            && self.config.startup_permissions().profile == oven_proto::PermissionProfile::Workspace
+        {
+            let _ = oven_host::probe_mxc().await;
+        }
         let app = match prompt.split_whitespace().next() {
             Some("/plugins" | "/usage" | "/permissions") if self.config.needs_setup() => {
                 self.open_interactive().await?

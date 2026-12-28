@@ -351,6 +351,8 @@ fn advance_scene(desktop: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop
             if session.frame.levels.session.id.as_deref() != Some("upgrade-fixture") {
                 return Some(false);
             }
+            // This renderer benchmark measures the legacy 1,000-note fixture.
+            session.frame.levels.permissions.settings.profile = oven_app::PermissionProfile::Legacy;
             check.notes_open = Some(Instant::now());
             desktop.show_settings(cx);
             desktop.show_section(Section::Memory, cx);

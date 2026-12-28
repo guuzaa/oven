@@ -49,7 +49,14 @@ fn agent_from(provider: Box<dyn Provider>) -> AppAgents {
 
 /// Wire a bare agent onto the app bus and an empty subagent supervisor:
 /// these tests drive the runtime, not delegation.
-fn agents_from(agent: Agent) -> AppAgents {
+fn agents_from(mut agent: Agent) -> AppAgents {
+    // These low-level tests exercise legacy hooks without an AppBuilder.
+    let mut selection = agent.selection();
+    selection.set_permissions(oven_proto::PermissionSettings {
+        profile: oven_proto::PermissionProfile::Legacy,
+        ..Default::default()
+    });
+    agent.set_selection(selection);
     let events = EventBus::new();
     let (wake, wake_rx) = mpsc::channel(1);
     // One queue, the way the builder wires it: a finished subagent reaches
@@ -449,7 +456,7 @@ async fn spawn_prompt_emits_done_and_idle() {
 #[tokio::test]
 async fn handle_exposes_slash_commands() {
     let tmp = tempdir::TempDir::new("app-runtime-slash").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![]);
     let handle = spawn_app(&app, Box::new(mock)).await;
 
@@ -487,7 +494,7 @@ async fn handle_exposes_slash_commands() {
 #[tokio::test]
 async fn plan_slash_on_idle_switches() {
     let tmp = tempdir::TempDir::new("app-runtime-plan").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![]);
     let handle = spawn_app(&app, Box::new(mock)).await;
 
@@ -552,7 +559,7 @@ async fn model_slash_switch_uses_the_selected_model() {
 #[tokio::test]
 async fn slash_reply_emits_reply_not_done() {
     let tmp = tempdir::TempDir::new("app-runtime-slash-reply").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![]);
     let handle = spawn_app(&app, Box::new(mock)).await;
 
@@ -635,7 +642,7 @@ async fn slash_exit_emits_exit_event() {
 #[tokio::test]
 async fn slash_clear_does_not_call_provider() {
     let tmp = tempdir::TempDir::new("app-runtime-clear-noprovider").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![]);
     let handle = spawn_app(&app, Box::new(mock)).await;
     assert_eq!(handle.prompt("/clear").await.unwrap(), "history cleared");
@@ -645,7 +652,7 @@ async fn slash_clear_does_not_call_provider() {
 #[tokio::test]
 async fn slash_clear_emits_history_cleared_and_resets_usage() {
     let tmp = tempdir::TempDir::new("app-runtime-clear-events").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![text_response("one")]);
     let handle = spawn_app(&app, Box::new(mock)).await;
 
@@ -729,7 +736,7 @@ async fn usage_reaches_subscribers_before_the_turn_completes() {
 #[tokio::test]
 async fn slash_compact_archives_history_and_keeps_session() {
     let tmp = tempdir::TempDir::new("app-runtime-compact").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let mock = MockProvider::new(vec![text_response("one"), text_response("the summary")]);
@@ -798,7 +805,7 @@ async fn slash_compact_archives_history_and_keeps_session() {
 #[tokio::test]
 async fn slash_compact_on_empty_history_notifies_without_provider_call() {
     let tmp = tempdir::TempDir::new("app-runtime-compact-empty").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![]);
     let handle = spawn_app(&app, Box::new(mock)).await;
     assert_eq!(
@@ -811,7 +818,7 @@ async fn slash_compact_on_empty_history_notifies_without_provider_call() {
 #[tokio::test]
 async fn failed_compact_keeps_history_and_reports_error() {
     let tmp = tempdir::TempDir::new("app-runtime-compact-fail").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![text_response("one")]);
     let handle = spawn_app(&app, Box::new(mock)).await;
 
@@ -1044,7 +1051,7 @@ async fn auto_compact_skipped_when_window_unknown() {
 #[tokio::test]
 async fn slash_exit_returns_goodbye() {
     let tmp = tempdir::TempDir::new("app-runtime-exit-prompt").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![]);
     let handle = spawn_app(&app, Box::new(mock)).await;
     assert_eq!(handle.prompt("/exit").await.unwrap(), "goodbye");
@@ -2033,7 +2040,7 @@ async fn spawn_without_api_key_still_errors() {
 #[tokio::test]
 async fn setup_slash_rejects_kind() {
     let tmp = tempdir::TempDir::new("app-runtime-setup-bad").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
     let err = handle.prompt("/setup kind=chat").await.unwrap_err();
     assert!(err.to_string().contains("kind is no longer used"));
@@ -2043,7 +2050,7 @@ async fn setup_slash_rejects_kind() {
 #[tokio::test]
 async fn spawn_applies_configured_reasoning_effort() {
     let tmp = tempdir::TempDir::new("app-spawn-effort").unwrap();
-    let app = AppBuilder::new(tmp.path())
+    let app = AppBuilder::legacy_fixture(tmp.path())
         .with_config(AppConfig {
             active_provider: ProviderSelection {
                 name: "mock".into(),
@@ -2746,7 +2753,7 @@ async fn a_steered_chat_is_appended_when_tool_results_are_uploaded() {
         ),
     };
 
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let handle = spawn_app(&app, Box::new(provider)).await;
     let mut sub = handle.subscribe();
     handle
@@ -3157,7 +3164,7 @@ async fn failed_grep_can_retry_inside_workspace_and_finish_turn() {
         ),
         text_response("found locally"),
     ]);
-    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(mock)).await;
+    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(mock)).await;
     assert_eq!(app.prompt("find needle").await.unwrap(), "found locally");
     assert!(has_text(&app, |s| s
         .starts_with("Tool grep failed: path escapes root")
@@ -3811,7 +3818,7 @@ async fn set_mode_applies_during_in_flight_turn() {
     };
 
     let tmp = tempdir::TempDir::new("mode-switch").unwrap();
-    let handle = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    let handle = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(provider)).await;
     assert_eq!(handle.state().levels.mode, AgentMode::Agent);
     let mut events = handle.subscribe();
     handle.submit(handle.classify("block")).await.unwrap();
@@ -3912,7 +3919,7 @@ async fn review_host(
 #[tokio::test]
 async fn repro_ask_mode_bash_requests_approval() {
     let tmp = tempdir::TempDir::new("app-runtime-approval").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![
         tool_response(
             "c1",
@@ -3980,7 +3987,7 @@ async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
         "bash",
         serde_json::json!({"command": write_approved_command()}),
     )]);
-    let handle = spawn_app(&AppBuilder::new(tmp.path()), Box::new(mock)).await;
+    let handle = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(mock)).await;
     handle.set_mode(AgentMode::Ask).await.unwrap();
     handle.submit(handle.classify("run")).await.unwrap();
     wait_state(&handle, |state| {
@@ -4012,7 +4019,7 @@ async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
 #[tokio::test]
 async fn answering_a_closed_request_is_refused() {
     let tmp = tempdir::TempDir::new("app-runtime-respond-refused").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![
         tool_response(
             "c1",
@@ -4138,7 +4145,7 @@ async fn answer_tool_asks_the_user_and_hands_back_their_reply() {
 
 async fn spawn_loop_limit_app(tmp: &tempdir::TempDir) -> App {
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![
         tool_response("c1", "file_read", serde_json::json!({"path": "note.txt"})),
         tool_response("c2", "file_read", serde_json::json!({"path": "note.txt"})),
@@ -4535,7 +4542,7 @@ async fn resume_hydrates_todos_from_snapshot() {
 #[tokio::test]
 async fn slash_clear_does_not_copy_todos_to_new_session() {
     let tmp = tempdir::TempDir::new("app-runtime-clear-todos").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let mock = MockProvider::new(vec![
@@ -4719,7 +4726,7 @@ async fn cancelled_turn_lifecycle_matches_invariants() {
 #[tokio::test]
 async fn bang_shell_does_not_call_provider() {
     let tmp = tempdir::TempDir::new("app-runtime-shell").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let mock = MockProvider::new(vec![]);
     let handle = spawn_app(&app, Box::new(mock)).await;
 
@@ -4743,7 +4750,7 @@ async fn bang_shell_does_not_call_provider() {
 #[tokio::test]
 async fn ask_mode_bang_shell_runs_without_approval() {
     let tmp = tempdir::TempDir::new("app-runtime-shell-ask").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
     handle.set_mode(AgentMode::Ask).await.unwrap();
 
@@ -4760,7 +4767,7 @@ async fn ask_mode_bang_shell_runs_without_approval() {
 #[tokio::test]
 async fn empty_bang_does_not_push_history() {
     let tmp = tempdir::TempDir::new("app-runtime-shell-empty").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
     let out = handle.prompt("!").await.unwrap();
     assert!(out.contains("empty shell command"), "{out}");
@@ -4821,7 +4828,7 @@ async fn bang_shell_cancel_commits_cancelled_envelope() {
 #[tokio::test]
 async fn bang_shell_persists_and_rewinds() {
     let tmp = tempdir::TempDir::new("app-runtime-shell-sess").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -4891,7 +4898,7 @@ async fn bang_shell_queues_behind_agent_turn() {
 
     let (tx, rx) = oneshot::channel();
     let tmp = tempdir::TempDir::new("app-runtime-shell-queue").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let handle = spawn_app(
         &app,
         Box::new(BlockProvider {
@@ -5380,7 +5387,7 @@ async fn gated_with_notice(
 ) -> (App, Arc<Scheduler>, Arc<Notify>) {
     let gate = Arc::new(Notify::new());
     let mock = GatedProvider::new(Arc::clone(&gate), responses);
-    let agents = AppBuilder::new(tmp)
+    let agents = AppBuilder::legacy_fixture(tmp)
         .build_agent_with_provider(Box::new(mock))
         .await
         .unwrap();
@@ -5550,7 +5557,7 @@ fn delegate(background: bool) -> Response {
 }
 
 async fn spawn_split(tmp: &Path, provider: SplitProvider, config: AppConfig) -> App {
-    let agents = AppBuilder::new(tmp)
+    let agents = AppBuilder::legacy_fixture(tmp)
         .build_agent_with_provider(Box::new(provider))
         .await
         .unwrap();
@@ -6240,7 +6247,7 @@ fn write_memory_file(dir: &Path, id: &str, kind: &str, description: &str, body: 
 }
 
 async fn spawn_memory_app(tmp: &tempdir::TempDir, store: Arc<oven_mem::MemoryStore>) -> App {
-    let mut app = AppBuilder::new(tmp.path());
+    let mut app = AppBuilder::legacy_fixture(tmp.path());
     app.set_memory(store);
     spawn_app(&app, Box::new(MockProvider::new(vec![]))).await
 }
@@ -6304,7 +6311,7 @@ async fn slash_memory_ambiguous_bare_id_and_unknown_rm_are_replies() {
 #[tokio::test]
 async fn slash_memory_disabled_replies() {
     let tmp = tempdir::TempDir::new("app-runtime-memory-off").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
     assert_eq!(handle.prompt("/memory").await.unwrap(), MEMORY_DISABLED);
     handle.shutdown().await;
@@ -6316,7 +6323,7 @@ async fn memory_source_follows_the_session_after_clear() {
     let sessions = tmp.path().join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     let workspace = tmp.path().join(".oven").join("memory");
-    let mut app = AppBuilder::new(tmp.path());
+    let mut app = AppBuilder::legacy_fixture(tmp.path());
     app.set_memory(memory_store(&workspace, &tmp.path().join("unused-user")).await);
     let write = |id: &str| {
         tool_response(
@@ -7236,7 +7243,7 @@ fn arm_summary(kind: CompactKind, point: CompactPoint) -> ArmedSummary {
 
 async fn open_compact_session(provider: Box<dyn Provider>) -> (tempdir::TempDir, App, PathBuf) {
     let tmp = tempdir::TempDir::new("app-cancel-compact").unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let session = Session::open(&dir, COMPACT_SESSION).await.unwrap();
@@ -7804,7 +7811,7 @@ async fn image_on_legacy_session_forks_before_writing_new_sources() {
 #[tokio::test]
 async fn compact_saves_workspace_fact_with_original_source_and_clean_summary() {
     let tmp = tempdir::TempDir::new("compact-memory").unwrap();
-    let mut app = AppBuilder::new(tmp.path());
+    let mut app = AppBuilder::legacy_fixture(tmp.path());
     let store = memory_store(&tmp.path().join("workspace"), &tmp.path().join("user")).await;
     app.set_memory(store.clone());
     let dir = tmp.path().join("sessions");
@@ -7840,7 +7847,7 @@ OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"test output"},{"
 #[tokio::test]
 async fn ask_compact_does_not_save_memory() {
     let tmp = tempdir::TempDir::new("ask-compact").unwrap();
-    let mut app = AppBuilder::new(tmp.path());
+    let mut app = AppBuilder::legacy_fixture(tmp.path());
     let store = memory_store(&tmp.path().join("workspace"), &tmp.path().join("user")).await;
     app.set_memory(store.clone());
     let response = r#"brief
@@ -8704,7 +8711,7 @@ async fn bundled_loop_without_plugins() {
         text_response("All checks passed."),
         text_response("ordinary"),
     ]);
-    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(provider)).await;
     assert!(app.state().plugins.is_empty());
     assert_eq!(
         app.prompt("/loop verify").await.unwrap(),
@@ -8838,7 +8845,7 @@ async fn bundled_loop_stops_on_stalled_retries_and_ignores_arrows_in_prose() {
         ],
     );
     provider.image_requests = Some(captured.clone());
-    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(provider)).await;
     assert_eq!(app.prompt("/loop idle").await.unwrap(), "No tools ran.");
     assert_eq!(
         app.prompt("/loop repeat").await.unwrap(),
@@ -8889,7 +8896,9 @@ async fn bundled_loop_cannot_override_a_mode_tool_filter() {
         ],
     );
     provider.image_requests = Some(captured.clone());
-    let builder = AppBuilder::new(tmp.path()).with_config(config).await;
+    let builder = AppBuilder::legacy_fixture(tmp.path())
+        .with_config(config)
+        .await;
     let app = spawn_app(&builder, Box::new(provider)).await;
     assert_eq!(
         app.prompt("/loop verify").await.unwrap(),
@@ -8908,7 +8917,7 @@ async fn bundled_loop_cannot_override_a_mode_tool_filter() {
 #[tokio::test]
 async fn bundled_loop_respects_the_turn_budget_and_cancellation() {
     let tmp = tempfile::tempdir().unwrap();
-    let builder = AppBuilder::new(tmp.path())
+    let builder = AppBuilder::legacy_fixture(tmp.path())
         .with_config(AppConfig {
             max_iters: 2,
             ..Default::default()
@@ -9344,7 +9353,7 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
     std::fs::create_dir(home.join("plugins")).unwrap();
     std::fs::write(home.join("plugins/demo.fixture"), "fixture source").unwrap();
     for (id, approved) in [("first", false), ("second", false), ("first", true)] {
-        let agents = AppBuilder::new(home)
+        let agents = AppBuilder::legacy_fixture(home)
             .with_plugin_runtime(Arc::new(TestRuntime(id)))
             .build_agent_with_provider(Box::new(WindowedProvider::new(
                 100000,
@@ -9435,7 +9444,9 @@ disable=["review"]"#,
     )
     .unwrap();
     cfg.merge(project);
-    let builder = AppBuilder::new(tmp.path()).with_config(cfg).await;
+    let builder = AppBuilder::legacy_fixture(tmp.path())
+        .with_config(cfg)
+        .await;
     let result = builder
         .build_agent_with_provider(Box::new(MockProvider::new(vec![])))
         .await;
@@ -9445,7 +9456,7 @@ disable=["review"]"#,
 #[tokio::test]
 async fn runtime_profile_mode_filters_request_and_execution() {
     let tmp = tempfile::tempdir().unwrap();
-    let builder=AppBuilder::new(tmp.path()).with_config(toml::from_str(r#"
+    let builder=AppBuilder::legacy_fixture(tmp.path()).with_config(toml::from_str(r#"
 [runtime]
 defaults=false
 js='''
@@ -9549,7 +9560,7 @@ oven.on("before_tool_call",async function(ctx) {
             text_response("done"),
         ],
     );
-    let agents = AppBuilder::new(tmp.path())
+    let agents = AppBuilder::legacy_fixture(tmp.path())
         .build_agent_with_provider(Box::new(provider))
         .await
         .unwrap();
@@ -9585,7 +9596,7 @@ async fn js_find_context_composes_host_primitives_without_call_tool() {
         ],
     );
     provider.image_requests = Some(captured.clone());
-    let agents = AppBuilder::new(root)
+    let agents = AppBuilder::legacy_fixture(root)
         .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
         .await
         .build_agent_with_provider(Box::new(provider))
@@ -9612,7 +9623,7 @@ async fn js_find_context_composes_host_primitives_without_call_tool() {
         ],
     );
     provider.image_requests = Some(baseline.clone());
-    let direct = spawn_app(&AppBuilder::new(root), Box::new(provider)).await;
+    let direct = spawn_app(&AppBuilder::legacy_fixture(root), Box::new(provider)).await;
     assert_eq!(direct.prompt("find").await.unwrap(), "done");
     direct.shutdown().await;
     let baseline = baseline.lock().unwrap();
@@ -9648,7 +9659,7 @@ async fn js_find_context_composes_host_primitives_without_call_tool() {
 #[tokio::test]
 async fn runtime_profile_shell_alias_keeps_ask_approval() {
     let tmp = tempfile::tempdir().unwrap();
-    let builder = AppBuilder::new(tmp.path())
+    let builder = AppBuilder::legacy_fixture(tmp.path())
         .with_config(
             toml::from_str(
                 r#"
@@ -9706,7 +9717,9 @@ oven.registerTool({
 "#,
     )
     .unwrap();
-    let builder = AppBuilder::new(tmp.path()).with_config(cfg).await;
+    let builder = AppBuilder::legacy_fixture(tmp.path())
+        .with_config(cfg)
+        .await;
     let provider = MockProvider::new(vec![
         tool_response("call", "inspect", serde_json::json!({})),
         text_response("done"),
@@ -9789,7 +9802,7 @@ oven.registerTool({
         ],
     );
     provider.image_requests = Some(captured.clone());
-    let agents = AppBuilder::new(root)
+    let agents = AppBuilder::legacy_fixture(root)
         .with_config(cfg)
         .await
         .build_agent_with_provider(Box::new(provider))
@@ -9840,7 +9853,7 @@ async fn profile_composes_session_reads_without_default_tools() {
 
 function check(ok){ if(!ok) throw Error("assertion failed"); }
 "#.into());
-    let mut builder = AppBuilder::new(root).with_config(cfg).await;
+    let mut builder = AppBuilder::legacy_fixture(root).with_config(cfg).await;
     builder.load_memory().await;
     let captured = Arc::new(Mutex::new(vec![]));
     let mut provider = WindowedProvider::new(
@@ -9911,7 +9924,7 @@ oven.registerTool({name:"git_log", description:"Read commit history", exposure:"
         ],
     );
     provider.image_requests = Some(captured.clone());
-    let agents = AppBuilder::new(root)
+    let agents = AppBuilder::legacy_fixture(root)
         .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
         .await
         .build_agent_with_provider(Box::new(provider))
@@ -10032,7 +10045,7 @@ for(let i=1;i<=40;i++){
     );
     provider.info.capabilities.max_declared_tools = Some(4);
     provider.image_requests = Some(requests.clone());
-    let agents = AppBuilder::new(root)
+    let agents = AppBuilder::legacy_fixture(root)
         .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
         .await
         .with_mcp_connector(Arc::new(Records))
@@ -10123,7 +10136,7 @@ async fn quickjs_is_the_default_for_plugins_and_bundled_loop() {
         "error('wrong backend')",
     )
     .unwrap();
-    let agents = AppBuilder::new(home)
+    let agents = AppBuilder::legacy_fixture(home)
         .build_agent_with_provider(Box::new(WindowedProvider::new(
             100000,
             vec![
@@ -10147,7 +10160,7 @@ mod forge;
 #[tokio::test]
 async fn usage_displays_locally_without_a_model_turn() {
     let tmp = tempdir::TempDir::new("usage-command").unwrap();
-    let builder = AppBuilder::new(tmp.path());
+    let builder = AppBuilder::legacy_fixture(tmp.path());
     let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
     app.submit(app.classify("/usage week")).await.unwrap();
     wait_state(&app, |s| s.plugin_review.is_some()).await;
@@ -10163,7 +10176,7 @@ async fn compact_twice_resume_and_branch_leave_only_the_latest_summary_in_reques
     use crate::session::{ArchiveCursor, delete, summaries};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("sessions");
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let session = Session::open(&dir, "original").await.unwrap();
     let mock = MockProvider::new(vec![
         text_response("first answer"),
@@ -10219,7 +10232,7 @@ async fn compact_twice_resume_and_branch_leave_only_the_latest_summary_in_reques
 #[tokio::test]
 async fn compact_save_failure_keeps_the_original_file_and_model_context() {
     let tmp = tempfile::tempdir().unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let app = AppBuilder::legacy_fixture(tmp.path());
     let session = Session::open(tmp.path(), "failure").await.unwrap();
     let mut provider = WindowedProvider::new(
         100_000,
@@ -10276,7 +10289,7 @@ async fn turn_changes_persist_net_writes_and_zero_independently() {
         text_response("restored"),
         write("e", "after failure\n"),
     ]);
-    let builder = AppBuilder::new(&root);
+    let builder = AppBuilder::legacy_fixture(&root);
     let app = spawn_app_session(&builder, Box::new(mock), session.clone()).await;
     app.set_mode(AgentMode::Agent).await.unwrap();
     app.prompt("first").await.unwrap();
@@ -10327,7 +10340,7 @@ async fn turn_changes_cancelled_writes_do_not_leak_to_queued_prompt() {
             finish_round("done", Usage::default()),
         ])),
     };
-    let app = spawn_app(&AppBuilder::new(dir.path()), Box::new(provider)).await;
+    let app = spawn_app(&AppBuilder::legacy_fixture(dir.path()), Box::new(provider)).await;
     let mut events = app.subscribe();
     app.submit(app.classify("block")).await.unwrap();
     let id = wait_turn_id(&mut events).await;
@@ -10356,7 +10369,9 @@ async fn turn_changes_cancelled_writes_do_not_leak_to_queued_prompt() {
 #[tokio::test]
 async fn permissions_preview_binds_host_consent_to_the_next_command() {
     let tmp = tempdir::TempDir::new("oven-permissions-host").unwrap();
-    let builder = AppBuilder::new(tmp.path());
+    let builder = AppBuilder::new(tmp.path())
+        .with_config(toml::from_str("[permissions]\nallow_host_exception=true").unwrap())
+        .await;
     let provider = MockProvider::new(vec![
         tool_response(
             "host",
@@ -10427,7 +10442,9 @@ async fn permissions_preview_binds_host_consent_to_the_next_command() {
 #[tokio::test]
 async fn permissions_headless_does_not_prompt_or_run_a_host_exception() {
     let tmp = tempdir::TempDir::new("oven-permissions-headless").unwrap();
-    let builder = AppBuilder::new(tmp.path());
+    let builder = AppBuilder::new(tmp.path())
+        .with_config(toml::from_str("[permissions]\nallow_host_exception=true").unwrap())
+        .await;
     let provider = MockProvider::new(vec![
         tool_response(
             "host",
@@ -10707,7 +10724,9 @@ async fn startup_host_ceiling_and_legacy_context_cannot_be_bypassed() {
             permissions: restricted.then(Default::default),
             ..Default::default()
         };
-        let builder = AppBuilder::new(dir.path()).with_config(cfg).await;
+        let builder = AppBuilder::legacy_fixture(dir.path())
+            .with_config(cfg)
+            .await;
         let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
         let result = app.submit(app.classify("/permissions workspace")).await;
         assert_eq!(result.is_ok(), restricted);
@@ -10760,5 +10779,95 @@ async fn restricted_startup_skips_plugin_discovery_and_rejects_bundled_commands(
         ));
         assert!(app.prompt(text).await.is_err());
     }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn workspace_default_preserves_old_config_without_loading_ambient_access() {
+    use oven_proto::PermissionProfile::Workspace;
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user.toml");
+    let project = dir.path().join(".oven.toml");
+    let saved = "[provider]\nname='deepseek'\nmodel='old-user-model'\n[mcps.user]\ncommand='must-not-run'\n[runtime]\njs='invalid javascript!'";
+    std::fs::write(&user, saved).unwrap();
+    std::fs::write(
+        &project,
+        "[providers.deepseek]\nbase_url='http://127.0.0.1:1'",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("AGENTS.md"), "not implicit").unwrap();
+    let cfg = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
+    assert!(cfg.permissions.is_none());
+    assert_eq!(cfg.startup_permissions().profile, Workspace);
+    let provider = cfg.active_provider_config().unwrap();
+    assert_eq!(provider.model.as_deref(), Some("old-user-model"));
+    assert!(provider.base_url.is_none());
+    let builder = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
+    assert!(builder.mcps().is_empty() && app.state().plugins.is_empty());
+    assert_eq!(app.state().levels.permissions.settings.profile, Workspace);
+    for command in ["/permissions full-access", "/permissions host-once"] {
+        assert!(app.submit(app.classify(command)).await.is_err());
+    }
+    assert_eq!(std::fs::read_to_string(user).unwrap(), saved);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn full_access_allows_only_explicit_controller_turns() {
+    use oven_proto::PermissionProfile::{FullAccess, Workspace};
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = toml::from_str("[permissions]\nallow_full_access=true").unwrap();
+    let builder = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let mock = MockProvider::new(vec![
+        tool_response(
+            "host",
+            "file_write",
+            serde_json::json!({"path":".env","content":"approved"}),
+        ),
+        text_response("done"),
+        tool_response(
+            "auto",
+            "file_write",
+            serde_json::json!({"path":".env","content":"unattended"}),
+        ),
+        text_response("stopped"),
+    ]);
+    let app = spawn_app(&builder, Box::new(mock)).await;
+    assert!(app.prompt("/permissions full-access").await.is_err());
+    assert!(
+        app.apply(Command::Schedule {
+            input: app.classify("/permissions full-access"),
+            delivery: oven_proto::Delivery::NextTurn
+        })
+        .await
+        .is_err()
+    );
+    let mut events = app.subscribe();
+    app.submit(app.classify("/permissions full-access"))
+        .await
+        .unwrap();
+    let token = tokio::time::timeout(settle_timeout(), async {
+        while let Some(event) = events.recv().await {
+            if let AppEventKind::Notification { text } = &event.kind
+                && let Some((_, tail)) = text.split_once("/permissions confirm-full ")
+            {
+                return tail.split_whitespace().next().unwrap().to_owned();
+            }
+        }
+        panic!("missing confirmation");
+    })
+    .await
+    .unwrap();
+    let confirm = format!("/permissions confirm-full {token}");
+    app.submit(app.classify(&confirm)).await.unwrap();
+    assert_eq!(app.state().levels.permissions.settings.profile, FullAccess);
+    app.submit(app.classify("write")).await.unwrap();
+    wait_state(&app, |s| s.levels.phase.is_idle() && !s.history.is_empty()).await;
+    let file = dir.path().join(".env");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "approved");
+    assert_eq!(app.prompt("background").await.unwrap(), "stopped");
+    assert_eq!(app.state().levels.permissions.settings.profile, Workspace);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "approved");
     app.shutdown().await;
 }

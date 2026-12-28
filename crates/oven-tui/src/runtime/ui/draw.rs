@@ -23,6 +23,21 @@ impl Ui {
         )
     }
 
+    fn draw_startup_hint(&self, f: &mut Frame<'_>, area: ratatui::layout::Rect) {
+        let snapshot = self.state_rx.borrow();
+        if snapshot.history.is_empty()
+            && self.transcript.is_empty()
+            && !self.state.working()
+            && area.height >= 4
+            && let Some(text) = snapshot.levels.permissions.settings.startup_notice()
+        {
+            let hint = ratatui::widgets::Paragraph::new(text)
+                .style(theme::dim())
+                .wrap(ratatui::widgets::Wrap { trim: true });
+            f.render_widget(hint, area);
+        }
+    }
+
     pub(super) fn draw(&mut self, f: &mut Frame<'_>) {
         let area = f.area();
         if let Some(preview) = &self.preview {
@@ -71,6 +86,7 @@ impl Ui {
             None => {
                 self.transcript.draw(f, regions.transcript, &self.state);
                 self.load_visible_archive();
+                self.draw_startup_hint(f, regions.transcript);
             }
         }
         if let (Some(queue), Some(first)) = (regions.queue, first) {

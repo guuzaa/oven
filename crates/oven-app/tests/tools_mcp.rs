@@ -7,7 +7,7 @@ use oven_app::config::AppConfig;
 use oven_app::{AppBuilder, McpServerConfig};
 
 #[tokio::test]
-async fn config_enables_tools_and_mcps() {
+async fn project_cannot_enable_tools_or_mcps() {
     let tmp = tempdir::TempDir::new("app-apply").unwrap();
     let root = tmp.path().join("ws");
     std::fs::create_dir_all(&root).unwrap();
@@ -23,9 +23,8 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
 "#,
     );
     let cfg = AppConfig::load(None, Some(&cfg_path)).await.unwrap();
-    assert!(cfg.tools.contains(&"file_read".to_string()));
-    assert!(cfg.mcps.contains_key("filesystem"));
-    assert_eq!(cfg.mcps.get("filesystem").unwrap().command, "npx");
+    assert!(cfg.tools.is_empty());
+    assert!(cfg.mcps.is_empty());
 
     let app = AppBuilder::new(&root).with_config(cfg).await;
     let tools = app.tools().merged_tools();
@@ -34,9 +33,7 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
     assert!(names.contains(&"file_write"));
     assert!(names.contains(&"bash"));
 
-    assert_eq!(app.mcps().len(), 1);
-    let fs = app.mcps().get("filesystem").unwrap();
-    assert_eq!(fs.command, "npx");
+    assert!(app.mcps().is_empty());
 }
 
 #[tokio::test]
@@ -49,7 +46,7 @@ async fn unknown_tool_is_skipped_silently() {
 }
 
 #[tokio::test]
-async fn filesystem_skills_are_loaded_and_mounted() {
+async fn filesystem_skills_are_not_implicitly_loaded() {
     let tmp = tempdir::TempDir::new("app-skill-fs").unwrap();
     let root = tmp.path();
     let dir = root.join(".oven/skills/test");
@@ -63,15 +60,8 @@ async fn filesystem_skills_are_loaded_and_mounted() {
     let app = AppBuilder::new(root)
         .with_config(AppConfig::default())
         .await;
-    assert!(app.skills().contains("test"));
-    let prompt = app.skills().merged_system_prompt().unwrap();
-    assert!(prompt.contains("- **test**: be precise"));
-    assert!(prompt.contains("be precise"));
-    assert!(!prompt.contains("full guidance body"));
-
-    let tools = app.tools().merged_tools();
-    let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-    assert!(names.contains(&"skill_read"));
+    assert!(!app.skills().contains("test"));
+    assert!(app.skills().merged_system_prompt().is_none());
 }
 
 #[test]

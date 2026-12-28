@@ -132,7 +132,7 @@ impl Control {
         match command {
             Command::ControllerChanged { connected } => self.controller_changed(connected),
             Command::SubmitHeadless { input } => {
-                let restricted = self.selection().permissions().restricted();
+                let restricted = self.selection().permissions().guard_context();
                 let allowed = match &input {
                     Input::Slash { name, args } if name == "permissions" => args.trim().is_empty(),
                     Input::Slash { name, .. } if restricted => {
@@ -155,6 +155,11 @@ impl Control {
                 return Ok(CommandResult::Submitted(queued));
             }
             Command::Schedule { input, delivery } => {
+                // Scheduled chat may be delivered straight into a running turn.
+                // Revoke before enqueueing, including for CurrentTurn delivery.
+                if !matches!(&input, Input::Slash { name, .. } if name == "permissions") {
+                    self.revoke_host();
+                }
                 let queued = QueuedInput::new(input);
                 let id = queued.id;
                 self.dispatch(queued, delivery, true)?;
@@ -238,7 +243,7 @@ impl Control {
             }
             return self.permissions_command(args);
         }
-        if self.selection().permissions().restricted()
+        if self.selection().permissions().guard_context()
             && matches!(queued.input, Input::Shell(_))
             && (deferred || self.lifecycle.phase().is_active() || self.approvals.disconnected)
         {
@@ -246,7 +251,8 @@ impl Control {
                 "Manual host commands require an idle controller".into(),
             ));
         }
-        if matches!(queued.input, Input::Shell(_)) && self.selection().permissions().restricted() {
+        if matches!(queued.input, Input::Shell(_)) && self.selection().permissions().guard_context()
+        {
             queued.manual_controller = Some(self.approvals.controller_epoch);
         }
         if let Input::Slash { name, .. } = &queued.input {
@@ -482,6 +488,61 @@ mod tests {
             agent.selection(),
             mpsc::unbounded_channel().1,
         )
+    }
+
+    #[test]
+    fn full_access_requires_fresh_local_confirmation_and_is_revocable() {
+        use oven_proto::PermissionProfile::{FullAccess, Workspace};
+        let mut c = control();
+        assert_eq!(c.selection().permissions().profile, Workspace);
+        assert!(c.permissions_command("host-once").is_err());
+        assert!(c.permissions_command("full-access").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        c.approvals.full_root = Some((root.clone(), oven_host::GuardedRoot::new(&root).unwrap()));
+        c.config
+            .permissions
+            .get_or_insert_default()
+            .allow_full_access = Some(true);
+        let request = |c: &mut Control| {
+            c.permissions_command("full-access").unwrap();
+            assert_eq!(c.selection().permissions().profile, Workspace);
+            format!("confirm-full {}", c.approvals.challenge.as_ref().unwrap().0)
+        };
+        let confirmation = request(&mut c);
+        c.controller_changed(true);
+        assert!(c.permissions_command(&confirmation).is_err());
+        let confirmation = request(&mut c);
+        c.approvals.challenge.as_mut().unwrap().1 -= std::time::Duration::from_secs(61);
+        assert!(c.permissions_command(&confirmation).is_err());
+        let confirmation = request(&mut c);
+        assert!(c.permissions_command("confirm-full wrong").is_err());
+        assert!(c.permissions_command(&confirmation).is_err());
+        for revoke in ["workspace", "revoke", "disconnect", "reset", "never"] {
+            let confirmation = request(&mut c);
+            c.permissions_command(&confirmation).unwrap();
+            assert_eq!(c.selection().permissions().profile, FullAccess);
+            let mut child = c.selection();
+            child.restrict_child(&c.selection(), false);
+            assert_eq!(child.permissions().profile, Workspace);
+            match revoke {
+                "disconnect" => {
+                    c.controller_changed(false);
+                    c.controller_changed(true);
+                }
+                "reset" => c.reset_grants(),
+                other => c.permissions_command(other).unwrap(),
+            }
+            assert_eq!(c.selection().permissions().profile, Workspace);
+            assert!(c.permissions_command(&confirmation).is_err());
+        }
+        assert!(c.permissions_command("full-access").is_err());
+        c.permissions_command("on-request").unwrap();
+        let confirmation = request(&mut c);
+        std::fs::rename(&root, dir.path().join("old")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert!(c.permissions_command(&confirmation).is_err());
     }
 
     fn phase(shared: &Shared) -> AppPhase {

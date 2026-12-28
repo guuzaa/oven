@@ -196,7 +196,7 @@ impl Desktop {
     pub(in crate::desktop) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
-        if session.frame.levels.permissions.settings.restricted() {
+        if session.frame.levels.permissions.settings.guard_context() {
             session.notes.error = Some(Caption::Diagnostic(
                 Key::NoteSummary,
                 "Memory disabled by session permissions".into(),
@@ -276,7 +276,7 @@ impl Desktop {
     pub(in crate::desktop) fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
-        if session.frame.levels.permissions.settings.restricted() {
+        if session.frame.levels.permissions.settings.guard_context() {
             session.notes.error = Some(Caption::Diagnostic(
                 Key::NoteSummary,
                 "Memory disabled by session permissions".into(),
@@ -327,7 +327,7 @@ impl Desktop {
     pub(in crate::desktop) fn reload_notes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
-        if session.frame.levels.permissions.settings.restricted() {
+        if session.frame.levels.permissions.settings.guard_context() {
             session.notes.error = Some(Caption::Diagnostic(
                 Key::NoteSummary,
                 "Memory disabled by session permissions".into(),
@@ -363,7 +363,7 @@ impl Desktop {
     pub(in crate::desktop) fn save_note(&mut self, expire: bool, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
-        if session.frame.levels.permissions.settings.restricted() {
+        if session.frame.levels.permissions.settings.guard_context() {
             session.notes.error = Some(Caption::Diagnostic(
                 Key::NoteSummary,
                 "Memory disabled by session permissions".into(),

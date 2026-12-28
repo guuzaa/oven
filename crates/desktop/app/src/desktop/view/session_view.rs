@@ -287,6 +287,17 @@ impl Desktop {
                     .font_weight(FontWeight::NORMAL)
                     .line_clamp(2)
                     .child(self.t(Key::Start).replace("{workspace}", &workspace)),
+            )
+            .when_some(
+                session.frame.levels.permissions.settings.startup_notice(),
+                |panel, notice| {
+                    panel.child(
+                        t.muted(notice)
+                            .text_size(px(ui::LABEL))
+                            .max_w(px(440.))
+                            .text_center(),
+                    )
+                },
             );
         column().flex_1().justify_center().overflow_hidden().when(
             session.composer.draft.read(cx).items.is_empty()

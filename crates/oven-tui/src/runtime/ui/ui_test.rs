@@ -855,7 +855,7 @@ async fn apply_next_input_started(ui: &mut Ui) {
 }
 
 #[tokio::test]
-async fn loop_goal_is_echoed_when_the_command_starts_and_keeps_the_next_draft() {
+async fn disabled_loop_does_not_start_or_replace_the_next_draft() {
     for deferred in [false, true] {
         let root = tempdir::TempDir::new("oven-ui-loop").unwrap();
         let mut ui = test_ui(&root).await;
@@ -869,8 +869,13 @@ async fn loop_goal_is_echoed_when_the_command_starts_and_keeps_the_next_draft() 
         ui.flush_outbox().await;
         assert!(ui.transcript.rewind_text().is_none());
         ui.input.set_text("next draft");
-        apply_next_input_started(&mut ui).await;
-        assert_eq!(ui.transcript.rewind_text().as_deref(), Some(command));
+        ui.app
+            .watch_state()
+            .wait_for(|s| s.levels.phase.is_idle())
+            .await
+            .unwrap();
+        assert!(ui.transcript.rewind_text().is_none());
+        assert!(ui.app.state().history.is_empty());
         ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(pop_input(&mut ui), Input::Chat("next draft".into()));
         ui.app.shutdown().await;

@@ -71,7 +71,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn refresh_patch(&mut self, id: LocalSessionId, cx: &mut Context<Self>) {
         let c = self.sessions.get_mut(&id).unwrap();
-        if c.frame.levels.permissions.settings.restricted() {
+        if c.frame.levels.permissions.settings.guard_context() {
             c.patch = Patch::default();
             c.patch.result = Some(Err(Caption::Diagnostic(
                 Key::PatchFailed,

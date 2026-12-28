@@ -285,7 +285,7 @@ impl Runtime {
     }
 
     pub(super) async fn load_plugins(&mut self) {
-        if self.control.selection().permissions().restricted() {
+        if self.control.selection().permissions().guard_context() {
             return;
         }
         self.plugins.saved = None;
@@ -933,7 +933,7 @@ impl Runtime {
     }
 
     pub(super) async fn check_session_plugins(&mut self) {
-        if self.control.selection().permissions().restricted() {
+        if self.control.selection().permissions().guard_context() {
             return;
         }
         let Some(store) = &self.session else { return };
@@ -973,7 +973,7 @@ impl Runtime {
     }
 
     pub(super) async fn save_session_plugins(&mut self) {
-        if self.control.selection().permissions().restricted() {
+        if self.control.selection().permissions().guard_context() {
             return;
         }
         if self.plugins.home.is_none()
