@@ -71,7 +71,7 @@ cargo clippy --workspace --tests --locked --offline -- -D warnings
 
 ### 阶段 C 跨平台验收
 
-[工作流](../.github/workflows/mxc-stage-c.yml)在功能分支运行真实探测。[本轮验收](https://github.com/guuzaa/oven/actions/runs/52297830483)使用提交 `ce55200e`。默认配置通过探测后，CI 才对该配置执行进程隔离用例。对已知不兼容的镜像，CI 明确标记 `MXC_UNAVAILABLE`，并验证命令被拒绝、工作区没有产生执行标记。未知错误、隔离失败或文件工具失败都会使任务失败。Windows 11 单独验证显式开启容器 UI 的配置。
+[工作流](https://github.com/guuzaa/oven/blob/ce55200e/.github/workflows/mxc-stage-c.yml)在功能分支运行真实探测。[本轮验收](https://github.com/guuzaa/oven/actions/runs/52297830483)使用提交 `ce55200e`。默认配置通过探测后，CI 才对该配置执行进程隔离用例。对已知不兼容的镜像，CI 明确标记 `MXC_UNAVAILABLE`，并验证命令被拒绝、工作区没有产生执行标记。未知错误、隔离失败或文件工具失败都会使任务失败。Windows 11 单独验证显式开启容器 UI 的配置。
 
 | Actions 运行环境 | 进程结果 | 说明 |
 | --- | --- | --- |

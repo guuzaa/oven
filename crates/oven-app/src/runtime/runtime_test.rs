@@ -10511,7 +10511,18 @@ async fn permissions_web_fetch_can_be_declined_before_dns() {
 
 #[tokio::test]
 async fn workspace_subagent_and_followup_use_parent_boundary() {
+    check_subagent_boundary(false).await;
+}
+
+#[tokio::test]
+async fn restricted_startup_isolates_subagent_and_followup() {
+    check_subagent_boundary(true).await;
+}
+
+async fn check_subagent_boundary(restricted_boot: bool) {
     let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join(".oven.toml");
+    let config = "[permissions]\nprofile='workspace'\n[mcps.fixture]\ncommand='must-not-run'";
     std::fs::write(tmp.path().join(".env"), "DO_NOT_LOAD_715").unwrap();
     let mock = MockProvider::new(vec![
         tool_response(
@@ -10525,9 +10536,9 @@ async fn workspace_subagent_and_followup_use_parent_boundary() {
             "bash",
             serde_json::json!({
                 "command": if cfg!(windows) {
-                    "if (!(Test-Path .env)) { [IO.File]::WriteAllText('proof','isolated') }"
+                    "if (!(Test-Path .env) -and !(Test-Path .oven.toml)) { [IO.File]::WriteAllText('proof','isolated') }"
                 } else {
-                    "test ! -e .env && printf isolated > proof"
+                    "test ! -e .env && test ! -e .oven.toml && printf isolated > proof"
                 }
             }),
         ),
@@ -10555,10 +10566,23 @@ async fn workspace_subagent_and_followup_use_parent_boundary() {
         text_response("rechecked"),
         text_response("done"),
     ]);
-    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(mock)).await;
-    app.submit(app.classify("/permissions workspace"))
-        .await
-        .unwrap();
+    let mut builder = AppBuilder::new(tmp.path());
+    if restricted_boot {
+        std::fs::write(&project, config).unwrap();
+        let cfg = AppConfig::load(None, Some(&project)).await.unwrap();
+        builder = builder.with_config(cfg).await;
+        assert!(builder.mcps().is_empty());
+    }
+    let app = spawn_app(&builder, Box::new(mock)).await;
+    if !restricted_boot {
+        app.submit(app.classify("/permissions workspace"))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        app.state().levels.permissions.settings.profile,
+        oven_proto::PermissionProfile::Workspace
+    );
     assert_eq!(app.prompt("delegate").await.unwrap(), "done");
     assert_eq!(app.subagents().len(), 1);
     assert_eq!(
@@ -10569,8 +10593,17 @@ async fn workspace_subagent_and_followup_use_parent_boundary() {
         std::fs::read(tmp.path().join(".env")).unwrap(),
         b"DO_NOT_LOAD_715"
     );
-    assert!(!tmp.path().join(".oven.toml").exists());
-    if oven_host::probe_mxc().await.is_ok() {
+    if restricted_boot {
+        assert_eq!(std::fs::read_to_string(project).unwrap(), config);
+    } else {
+        assert!(!project.exists());
+    }
+    let backend = oven_host::probe_mxc().await;
+    // A failed application probe must not turn a known-good CI runner into a refusal-only test.
+    if let Ok(expected) = std::env::var("OVEN_MXC_CI_EXPECT_READY") {
+        assert_eq!(backend.is_ok().to_string(), expected, "{backend:?}");
+    }
+    if backend.is_ok() {
         assert_eq!(
             std::fs::read(tmp.path().join("proof")).unwrap_or_default(),
             b"isolated",

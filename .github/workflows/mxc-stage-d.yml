@@ -1,13 +1,16 @@
-name: MXC Stage C
+name: MXC Stage D
 on:
   push:
     branches: [feat/mxc-permissions-ab]
     paths:
-      - .github/workflows/mxc-stage-c.yml
+      - .github/workflows/mxc-stage-d.yml
       - crates/oven-sandbox/**
-      - crates/oven-host/src/guarded.rs
-      - crates/oven-app/src/capabilities/subagent.rs
-      - crates/oven-app/src/runtime/permissions.rs
+      - crates/oven-host/**
+      - crates/oven-app/**
+      - crates/oven-agent/**
+      - crates/oven-proto/src/permission.rs
+      - crates/oven-cli/tests/launch.rs
+      - crates/oven-server/tests/shared.rs
       - Cargo.lock
   workflow_dispatch:
 
@@ -59,6 +62,7 @@ jobs:
           if grep -Fxq MXC_READY probe.log; then
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
             reason=$(grep '^MXC_UNAVAILABLE:' probe.log)
             echo "::warning::$reason"
             echo "Default profile — $reason No isolation result." >> "$GITHUB_STEP_SUMMARY"
@@ -74,14 +78,50 @@ jobs:
         env:
           OVEN_MXC_WINDOWS_CONTAINER_UI: '1'
         run: cargo test --locked -p oven-sandbox --lib --test real --no-fail-fast -- --include-ignored --nocapture
-      - name: Verify guarded host operations independently
-        if: "!cancelled() && steps.probe.outcome != 'skipped'"
-        run: cargo test --locked -p oven-host --lib guarded::tests -- --nocapture
-      - name: Verify subagent execution and follow-up permissions
+      - name: Verify protected paths, HTTPS pinning and redirect approval
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: cargo test --locked -p oven-host --lib -- guarded::tests http::preview_tests
+      - name: Check implicit tool notes and permission changes
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: cargo test --locked -p oven-agent --lib -- restricted_requests_skip permissions_are_rechecked
+      - name: Verify restricted startup, images, subagents and approval limits
+        if: "!cancelled() && steps.probe.outcome == 'success'"
         env:
           OVEN_MXC_WINDOWS_CONTAINER_UI: ${{ matrix.os == 'windows-11-arm' && '1' || '0' }}
+          OVEN_MXC_CI_EXPECT_READY: ${{ matrix.os == 'windows-11-arm' && 'true' || steps.probe.outputs.ready }}
         run: >-
           cargo test --locked -p oven-app --lib --
           workspace_subagent_and_followup_use_parent_boundary
           read_only_allows_only_an_investigation_role
           permissions_headless_does_not_prompt_or_run_a_host_exception
+          permissions_web_fetch_can_be_declined_before_dns
+          restricted_startup_ restricted_boot_ startup_ceiling_ startup_host_ceiling_
+          scoped_images_and_mentions image_import_checks_limits scoped_grants_recheck
+      - name: Check Legacy migration and project overrides
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: cargo test --locked -p oven-app --test config
+      - name: Verify PTC batch edits and conflicts
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        env:
+          OVEN_MXC_WINDOWS_CONTAINER_UI: ${{ matrix.os == 'windows-11-arm' && '1' || '0' }}
+        run: cargo test --locked -p oven-app --test ptc
+      - name: Check CLI restricted query
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: cargo test --locked -p oven-cli --test launch query_uses_restricted_startup
+      - name: Check shared session, controller and unattended schedule
+        shell: bash
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: |
+          cargo test --locked -p oven-server --lib observers_receive_neither
+          cargo test --locked -p oven-server --test shared
+      - name: Record native coverage
+        shell: bash
+        env:
+          DEFAULT_READY: ${{ steps.probe.outputs.ready }}
+        run: |
+          if [[ "$DEFAULT_READY" == true ]]; then
+            echo 'Default profile: native isolation passed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "$RUNNER_OS" == Windows && "$RUNNER_ARCH" == ARM64 ]]; then
+            echo 'Windows container UI opt-in: native isolation passed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
