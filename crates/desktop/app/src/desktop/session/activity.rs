@@ -48,8 +48,8 @@ pub(in crate::desktop) struct Activity {
     items: Vec<Item>,
     live: Vec<Item>,
     // Indexed by source block so all slices of a message share the same parent.
-    children: Vec<bool>,
-    live_children: Vec<bool>,
+    children: Vec<Option<Branch>>,
+    live_children: Vec<Option<Branch>>,
     live_toggled: HashSet<usize>,
     // Retain byte ranges only, never copies of history text.
     slices: std::collections::HashMap<usize, Vec<Item>>,
@@ -141,7 +141,7 @@ impl Activity {
         self.revision += 1;
         self.items.clear();
         self.children.clear();
-        self.children.resize(rows.len(), false);
+        self.children.resize(rows.len(), None);
         self.turns.clear();
         for page in Page::sequence(rows, &[]) {
             let start = page.start;
@@ -211,53 +211,90 @@ impl Activity {
         answer: Option<usize>,
         duration: Option<u64>,
     ) {
-        let visible = |i: usize| {
-            (self.all_replies && turn[i].kind == BlockKind::Assistant)
-                || answer.is_some_and(|last| turn[i].in_answer(&turn[last], i == last))
-        };
+        let in_answer =
+            |i: usize| answer.is_some_and(|last| turn[i].in_answer(&turn[last], i == last));
+        let all_replies = self.all_replies;
+        let visible =
+            |i: usize| (all_replies && turn[i].kind == BlockKind::Assistant) || in_answer(i);
+        // Older completions can store the final thought after the text. Keep it
+        // with the preceding steps even when earlier replies are shown inline.
+        let trailing_thoughts = answer.is_some_and(|last| {
+            last + 1 < turn.len()
+                && turn[last + 1..]
+                    .iter()
+                    .all(|row| matches!(row.kind, BlockKind::Thinking(_)))
+        });
+        let inline = |i| visible(i) && !(trailing_thoughts && in_answer(i));
         let mut begin = 0;
         while begin < turn.len() {
-            let end = if self.all_replies {
-                let shown = visible(begin);
+            let end = if all_replies {
+                let shown = inline(begin);
                 (begin + 1..turn.len())
-                    .find(|&i| visible(i) != shown)
+                    .find(|&i| inline(i) != shown)
                     .unwrap_or(turn.len())
             } else {
                 turn.len()
             };
-            let mut folded = (begin..end).filter(|&i| !visible(i)).peekable();
-            let mut open = false;
-            if let Some(&index) = folded.peek() {
-                open = self.expand_steps ^ self.toggled.contains(&(start + index));
-                self.items.push(summary(
-                    start + index,
-                    folded.map(|i| &turn[i]),
-                    duration,
-                    open,
-                ));
-            }
-            for i in (begin..end).filter(|&i| open || visible(i)) {
+            self.push_steps(start, turn, (begin..end).filter(|&i| !visible(i)), duration);
+            for i in (begin..end).filter(|&i| visible(i)) {
                 let index = start + i;
-                self.children[index] = open && !visible(i);
                 if let Some(last) = answer
                     && self.collapsed.contains(&(start + last))
-                    && turn[i].in_answer(&turn[last], i == last)
+                    && in_answer(i)
                 {
                     self.items
                         .extend((i == last).then_some(Item::Folded(index)));
                     continue;
                 }
-                if slices::candidate(&turn[i]) {
-                    let parts = self
-                        .slices
-                        .entry(index)
-                        .or_insert_with(|| slices::split(index, &turn[i].body));
-                    self.items.extend_from_slice(parts);
-                } else {
-                    self.items.push(Item::Block(index));
-                }
+                self.push_block(index, &turn[i]);
             }
             begin = end;
+        }
+    }
+
+    fn push_steps(
+        &mut self,
+        start: usize,
+        turn: &[Arc<Block>],
+        steps: impl Iterator<Item = usize> + Clone,
+        duration: Option<u64>,
+    ) {
+        let mut steps = steps.peekable();
+        let Some(&index) = steps.peek() else {
+            return;
+        };
+        let first = start + index;
+        let open = self.expand_steps ^ self.toggled.contains(&first);
+        self.items.push(summary(
+            first,
+            steps.clone().map(|i| &turn[i]),
+            duration,
+            open,
+        ));
+        if !open {
+            return;
+        }
+        // Branches follow display order, even if the source blocks
+        // are separated by one or more parts of the final answer.
+        while let Some(i) = steps.next() {
+            self.children[start + i] = Some(if steps.peek().is_some() {
+                Branch::Middle
+            } else {
+                Branch::Last
+            });
+            self.push_block(start + i, &turn[i]);
+        }
+    }
+
+    fn push_block(&mut self, index: usize, row: &Block) {
+        if slices::candidate(row) {
+            let parts = self
+                .slices
+                .entry(index)
+                .or_insert_with(|| slices::split(index, &row.body));
+            self.items.extend_from_slice(parts);
+        } else {
+            self.items.push(Item::Block(index));
         }
     }
 
@@ -309,7 +346,8 @@ impl Activity {
     }
 
     pub(super) fn items_before(&self, raw: usize) -> usize {
-        self.items.partition_point(|item| item.raw() < raw)
+        // Expanded history is ordered by group, not by source index.
+        self.items.iter().filter(|item| item.raw() < raw).count()
     }
 
     pub fn item(&self, position: usize) -> Item {
@@ -358,19 +396,11 @@ impl Activity {
 
     /// Only rows actually revealed by an open summary get a branch.
     pub fn branch(&self, raw: usize) -> Option<Branch> {
-        let (rows, i) = if raw < self.children.len() {
-            (&self.children, raw)
-        } else {
-            (&self.live_children, raw - self.children.len())
-        };
-        if !rows.get(i).copied()? {
-            return None;
-        }
-        Some(if rows.get(i + 1) == Some(&true) {
-            Branch::Middle
-        } else {
-            Branch::Last
-        })
+        self.children
+            .get(raw)
+            .or_else(|| self.live_children.get(raw - self.children.len()))
+            .copied()
+            .flatten()
     }
 
     pub fn is_final_reply(&self, index: usize) -> bool {
@@ -464,7 +494,7 @@ impl Activity {
             }
         }
         self.live_children.truncate(start);
-        self.live_children.resize(f.live.len(), false);
+        self.live_children.resize(f.live.len(), None);
         let prefix = self.live.partition_point(|item| item.raw() < base + start);
         let mut preserved = prefix;
         if let Some(row) = f.live.get(start).filter(|r| slices::candidate(r)) {
@@ -494,7 +524,8 @@ impl Activity {
                 if !open {
                     continue;
                 }
-                self.live_children[first - base..start].fill(true);
+                self.live_children[first - base..start].fill(Some(Branch::Middle));
+                self.live_children[start - 1] = Some(Branch::Last);
             }
             for (i, row) in run.iter().enumerate() {
                 if slices::candidate(row) {
@@ -712,6 +743,67 @@ mod tests {
     }
 
     #[test]
+    fn archived_trailing_thought_expands_above_the_answer() {
+        use oven_llm::{ContentBlock, Message};
+        let history = crate::model::History::archived(&oven_app::session::ArchivedPage {
+            messages: [
+                Message::user_text("question"),
+                Message::assistant(vec![
+                    ContentBlock::text("answer"),
+                    ContentBlock::thinking("plan"),
+                ]),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, message)| oven_app::HistoryEntry {
+                message: Arc::new(message),
+                model: None,
+                timestamp: i as u64 * 5400,
+                thinking_ms: (i == 1).then_some(1400),
+            })
+            .collect(),
+            earlier: None,
+            starts_with_summary: false,
+            turn_changes: Default::default(),
+            change_source: None,
+        });
+        let rows = &history.blocks;
+        for all_replies in [false, true] {
+            let mut activity = Activity {
+                all_replies,
+                ..Default::default()
+            };
+            activity.rebuild(rows);
+            let closed = activity.items.clone();
+            assert!(matches!(
+                closed.as_slice(),
+                [
+                    Item::Block(0),
+                    Item::Summary {
+                        first: 2,
+                        thoughts: 1,
+                        open: false,
+                        ..
+                    },
+                    Item::Block(1)
+                ]
+            ));
+            let list = ListState::new(closed.len(), gpui::ListAlignment::Top, gpui::px(100.));
+            activity.toggle(2, rows, &list);
+            assert_eq!(&activity.items[2..], &[Item::Block(2), Item::Block(1)]);
+            assert_eq!(activity.branch(2), Some(Branch::Last));
+            assert_eq!(activity.branch(1), None);
+            assert_eq!(Page::answer_source(rows, 1), "answer");
+            activity.toggle_answer(1, rows, &list);
+            assert_eq!(&activity.items[2..], &[Item::Block(2), Item::Folded(1)]);
+            assert_eq!(activity.reveal_slice(1, 0, rows, &list), Some(3));
+            activity.toggle(2, rows, &list);
+            assert_eq!(activity.items, closed);
+            assert_eq!(list.item_count(), closed.len());
+        }
+    }
+
+    #[test]
     fn keeps_all_final_text_blocks_visible_with_trailing_activity() {
         use BlockKind::*;
         let mut rows = [
@@ -750,7 +842,7 @@ mod tests {
         let list = ListState::new(4, gpui::ListAlignment::Top, gpui::px(100.));
         activity.toggle(1, &rows, &list);
         assert_eq!(activity.branch(1), Some(Branch::Middle));
-        assert_eq!(activity.branch(2), Some(Branch::Last));
+        assert_eq!(activity.branch(2), Some(Branch::Middle));
         assert_eq!(activity.branch(3), None);
         assert_eq!(activity.branch(4), None);
         assert_eq!(activity.branch(5), Some(Branch::Last));
@@ -759,9 +851,9 @@ mod tests {
             &[
                 Item::Block(1),
                 Item::Block(2),
+                Item::Block(5),
                 Item::Block(3),
                 Item::Block(4),
-                Item::Block(5)
             ]
         );
     }

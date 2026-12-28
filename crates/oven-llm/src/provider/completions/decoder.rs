@@ -268,26 +268,27 @@ impl StreamDecoder {
 
     /// 处理单个 choice 的 delta：分派文本内容、思维内容与工具调用增量。
     fn decode_delta(&mut self, delta: &WireStreamDelta, events: &mut Vec<StreamEvent>) {
-        if let Some(thinking) = &delta.reasoning_content {
+        // 空占位符不能提前占用块索引，否则收集后的块顺序会与实际输出顺序不符。
+        if let Some(thinking) = &delta.reasoning_content
+            && !thinking.is_empty()
+        {
             let index = self.ensure_thinking_block(events);
-            if !thinking.is_empty() {
-                events.push(StreamEvent::ContentBlockDelta {
-                    index,
-                    delta: Delta::ThinkingDelta {
-                        thinking: thinking.clone(),
-                    },
-                });
-            }
+            events.push(StreamEvent::ContentBlockDelta {
+                index,
+                delta: Delta::ThinkingDelta {
+                    thinking: thinking.clone(),
+                },
+            });
         }
 
-        if let Some(text) = &delta.content {
+        if let Some(text) = &delta.content
+            && !text.is_empty()
+        {
             let index = self.ensure_text_block(events);
-            if !text.is_empty() {
-                events.push(StreamEvent::ContentBlockDelta {
-                    index,
-                    delta: Delta::TextDelta { text: text.clone() },
-                });
-            }
+            events.push(StreamEvent::ContentBlockDelta {
+                index,
+                delta: Delta::TextDelta { text: text.clone() },
+            });
         }
 
         if let Some(tool_calls) = &delta.tool_calls {
@@ -896,6 +897,49 @@ mod tests {
     }
 
     // --- text block lifecycle (Requirement 5.2) ---
+
+    #[test]
+    fn empty_initial_content_does_not_put_text_before_reasoning() {
+        let mut decoder = StreamDecoder::default();
+        let mut collector = StreamCollector::new();
+        let mut first = text_delta_choice("", None);
+        first.delta.role = Some("assistant".into());
+        let mut reasoning = empty_choice(None);
+        reasoning.delta.reasoning_content = Some("plan".into());
+        for choice in [first, reasoning, text_delta_choice("answer", Some("stop"))] {
+            for event in decoder
+                .decode_chunk(stream_chunk(vec![choice], None))
+                .unwrap()
+            {
+                collector.push(&event);
+            }
+        }
+        for event in decoder.finish().unwrap() {
+            collector.push(&event);
+        }
+        assert!(matches!(
+            collector.finish().unwrap().content.as_slice(),
+            [ContentBlock::Thinking { thinking }, ContentBlock::Text { text }]
+                if thinking == "plan" && text == "answer"
+        ));
+    }
+
+    #[test]
+    fn empty_reasoning_does_not_create_a_phantom_step() {
+        let mut decoder = StreamDecoder::default();
+        let mut choice = text_delta_choice("answer", None);
+        choice.delta.reasoning_content = Some(String::new());
+        let events = decoder
+            .decode_chunk(stream_chunk(vec![choice], None))
+            .unwrap();
+        assert!(matches!(
+            &events[1],
+            StreamEvent::ContentBlockStart {
+                index: 0,
+                block: ContentBlock::Text { .. }
+            }
+        ));
+    }
 
     #[test]
     fn text_delta_opens_block_once_then_emits_deltas() {

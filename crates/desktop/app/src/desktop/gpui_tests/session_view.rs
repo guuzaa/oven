@@ -282,6 +282,34 @@ pub(super) fn expand_activity(ui: &mut Ui) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn expanding_saved_activity_keeps_the_thought_above_the_reply(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        let mut user = Block::new(BlockKind::User, "Question");
+        user.timestamp_ms = Some(1000);
+        let mut answer = Block::new(BlockKind::Assistant, "Answer");
+        answer.timestamp_ms = Some(6400);
+        answer.message_index = Some(1);
+        let mut thought = Block::new(BlockKind::Thinking(Some(1400)), "Plan");
+        thought.message_index = Some(1);
+        Arc::make_mut(&mut frame.history).blocks = [user, answer, thought].map(Arc::new).into();
+        session.update(frame, cx);
+    });
+    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+    assert!(ui.cx.debug_bounds("activity-toggle").is_none());
+    ui.cx.simulate_click(summary.center(), Default::default());
+    let thought = ui.cx.debug_bounds("activity-toggle").unwrap();
+    let answer = ui.cx.debug_bounds("text-1-0-0").unwrap();
+    assert!(summary.bottom() <= thought.top());
+    assert!(thought.bottom() <= answer.top());
+    ui.cx.simulate_click(summary.center(), Default::default());
+    assert!(ui.cx.debug_bounds("activity-toggle").is_none());
+    assert!(ui.cx.debug_bounds("text-1-0-0").is_some());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn activity_shows_elapsed_time_even_if_a_tool_failed(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     for (failed, end, selector) in [
