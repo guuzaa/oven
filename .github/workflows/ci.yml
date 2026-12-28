@@ -78,6 +78,13 @@ jobs:
         with:
           cache: cli-test
 
+      # Plugin and Git fixtures start child processes under production
+      # deadlines. Avoid competing for process startup on these runners.
+      - name: Serialize time-sensitive CLI tests
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        shell: bash
+        run: echo "RUST_TEST_THREADS=1" >> "$GITHUB_ENV"
+
       - name: Build and test CLI, TUI and JavaScript fixtures on ${{ matrix.os }}
         run: cargo xtask ci tui
 
