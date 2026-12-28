@@ -246,7 +246,7 @@ async fn mcp_tools_mounted_on_agent() {
             ..Default::default()
         },
     );
-    let app = AppBuilder::new(tmp.path())
+    let app = AppBuilder::legacy_fixture(tmp.path())
         .with_config(cfg)
         .await
         .with_mcp_connector(Arc::new(connector));
@@ -368,7 +368,9 @@ url = "http://{addr}/mcp"
         .unwrap_err();
     assert!(error.contains("missing text"), "{error}");
     drop(tools);
-    let app = AppBuilder::new(tmp.path()).with_config(cfg).await;
+    let app = AppBuilder::legacy_fixture(tmp.path())
+        .with_config(cfg)
+        .await;
 
     let mock = MockProvider::new(vec![
         Response {

@@ -250,7 +250,11 @@ impl Host for Invocation<'_> {
 
 #[async_trait]
 impl oven_host::Services for Invocation<'_> {
-    async fn authorize(&self, op: oven_host::Operation, args: &Value) -> Result<()> {
+    async fn authorize(
+        &self,
+        op: oven_host::Operation,
+        args: &Value,
+    ) -> Result<oven_host::Execution> {
         use oven_host::Operation::*;
         if !matches!(op, Read | Stat | List | Glob | Grep) {
             return Err("operation unavailable to plugin".into());
@@ -267,10 +271,14 @@ impl oven_host::Services for Invocation<'_> {
         {
             return Err(format!("disabled operation: {name}"));
         }
-        self.step
-            .ok_or("missing step")?
-            .authorize_read(name, args)
-            .await
+        let mut step = self.step.ok_or("missing step")?.clone();
+        step.authorize_read(name, args).await?;
+        step.check_operation(name, oven_proto::ToolPermission::Read)?;
+        Ok(if step.permissions().guard_context() {
+            oven_host::Execution::Restricted
+        } else {
+            oven_host::Execution::Direct
+        })
     }
     async fn session(&self, _: oven_host::Operation, _: &Value) -> Result<Value> {
         Err("session operation unavailable".into())

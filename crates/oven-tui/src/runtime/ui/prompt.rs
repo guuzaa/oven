@@ -1,5 +1,5 @@
 use crossterm::event::{KeyEvent, MouseEvent};
-use oven_app::{AnswerResponse, ApprovalDecision, LoopLimitDecision, UserRequestId, UserResponse};
+use oven_app::{AnswerResponse, LoopLimitDecision, UserRequestId, UserResponse};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
@@ -100,11 +100,7 @@ impl Ui {
             OverlayPrompt::Approval { request_id, popup } => match popup.handle_key(key) {
                 ChoicePopupAction::Handled => PromptFlow::Kept,
                 ChoicePopupAction::Confirm(row) => {
-                    let decision = if row == 0 {
-                        ApprovalDecision::Approved
-                    } else {
-                        ApprovalDecision::Rejected
-                    };
+                    let decision = popup.decision(row);
                     self.respond(*request_id, UserResponse::Approval(decision));
                     PromptFlow::Closed
                 }

@@ -101,6 +101,8 @@ pub struct AppState {
 /// Everything about the system that is not the conversation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppLevels {
+    #[serde(default)]
+    pub permissions: crate::PermissionState,
     pub phase: AppPhase,
     /// The conversation driver. Every other agent a view sees is a subagent,
     /// which is how an event is routed to the transcript it belongs to.
@@ -385,6 +387,7 @@ mod tests {
             pending_request: None,
             queued_inputs: Default::default(),
             levels: AppLevels {
+                permissions: Default::default(),
                 phase: AppPhase::Idle,
                 agent_id: AgentId(1),
                 subagents: Arc::new(Vec::new()),

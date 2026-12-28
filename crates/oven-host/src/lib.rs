@@ -6,6 +6,11 @@ pub mod environment;
 mod filesystem;
 mod frontmatter;
 mod http;
+pub use http::public_get_origin;
+pub use oven_sandbox::files::{
+    Expected as GuardedVersion, Root as GuardedRoot, digest as guarded_digest,
+};
+mod guarded;
 mod matching;
 mod paths;
 mod read_range;
@@ -14,6 +19,9 @@ mod search;
 mod time;
 mod walk;
 mod workspace;
+#[cfg(windows)]
+pub use oven_sandbox::container_ui_enabled;
+pub use oven_sandbox::{probe as probe_mxc, status as mxc_status};
 
 pub use command::{CommandError, CommandOutput, run_shell_command};
 pub use decode::decode_command_output;
@@ -26,4 +34,4 @@ pub use time::{as_ms, monotonic_ms, now_ms};
 pub use walk::{WalkEntry, WalkError, walk_all, walk_all_stream, walk_dir, walk_dir_stream};
 
 pub use filesystem::{lock_update, update_guard};
-pub use workspace::{Access, Operation, Services, Workspace};
+pub use workspace::{Access, Execution, Operation, Services, Workspace};

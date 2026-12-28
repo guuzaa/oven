@@ -1,7 +1,5 @@
 use super::*;
-use oven_agent::{CancellationToken, Selection};
-use oven_llm::ModelId;
-use oven_proto::{AgentMode, TurnId};
+use oven_proto::AgentMode;
 #[tokio::test]
 async fn memory_search_filters_and_bounds_results() {
     let tmp = tempdir::TempDir::new("search").unwrap();
@@ -18,11 +16,7 @@ async fn memory_search_filters_and_bounds_results() {
     })
     .await;
     let tool = note("memory_search", Arc::new(store));
-    let cx = TurnContext::new(
-        TurnId::next(),
-        CancellationToken::new(),
-        Selection::new(AgentMode::Ask, ModelId::new("default"), None),
-    );
+    let cx = test_context_in(AgentMode::Ask);
     let out = tool
         .run(
             &json!({"query":"cargo 测试","scope":"workspace","kind":"fact","limit":1}),

@@ -34,11 +34,15 @@ fn test_context() -> TurnContext {
     test_context_in(AgentMode::Agent)
 }
 fn test_context_in(mode: AgentMode) -> TurnContext {
-    TurnContext::new(
-        TurnId::next(),
-        CancellationToken::new(),
-        Selection::new(mode, ModelId::new("default"), None),
-    )
+    TurnContext::new(TurnId::next(), CancellationToken::new(), {
+        // This suite exercises the standalone, direct service adapters.
+        let mut selection = Selection::new(mode, ModelId::new("default"), None);
+        selection.set_permissions(oven_proto::PermissionSettings {
+            profile: oven_proto::PermissionProfile::Legacy,
+            ..Default::default()
+        });
+        selection
+    })
 }
 mod answer;
 mod bash;

@@ -287,6 +287,32 @@ impl Desktop {
                     .font_weight(FontWeight::NORMAL)
                     .line_clamp(2)
                     .child(self.t(Key::Start).replace("{workspace}", &workspace)),
+            )
+            .when_some(
+                match session.frame.levels.permissions.settings.profile {
+                    oven_app::PermissionProfile::Workspace => Some(format!(
+                        "{} {}",
+                        self.t(Key::PermissionWorkspaceHint),
+                        self.t(Key::PermissionPrivacy)
+                    )),
+                    oven_app::PermissionProfile::ReadOnly => Some(format!(
+                        "{} {}",
+                        self.t(Key::PermissionReadHint),
+                        self.t(Key::PermissionPrivacy)
+                    )),
+                    oven_app::PermissionProfile::FullAccess => {
+                        Some(self.t(Key::PermissionFullHint).to_owned())
+                    }
+                    oven_app::PermissionProfile::Legacy => None,
+                },
+                |panel, notice| {
+                    panel.child(
+                        t.muted(notice)
+                            .text_size(px(ui::LABEL))
+                            .max_w(px(440.))
+                            .text_center(),
+                    )
+                },
             );
         column().flex_1().justify_center().overflow_hidden().when(
             session.composer.draft.read(cx).items.is_empty()

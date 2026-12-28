@@ -14,26 +14,47 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
+    /// Server membership notification. Never accepted from the wire.
+    #[serde(skip)]
+    ControllerChanged {
+        connected: bool,
+    },
+    SubmitHeadless {
+        input: Input,
+    },
     /// Queue an input for the driver: it runs as a turn of its own.
     ///
     /// The input is classified, not raw text: the app owns the slash
     /// registry, so a frontend asks the app to classify and sends the
     /// result. A message that was parked and taken back is submitted as it
     /// was classified, so no text is ever read twice.
-    Submit { input: Input },
+    Submit {
+        input: Input,
+    },
     /// Prefer the current turn for chats, falling back to a new turn if it ends.
-    Schedule { input: Input, delivery: Delivery },
+    Schedule {
+        input: Input,
+        delivery: Delivery,
+    },
     /// Take a parked chat back out of the turn it was parked with. It runs
     /// again only if the frontend submits it.
-    Withdraw { id: InputId },
+    Withdraw {
+        id: InputId,
+    },
     /// Drop the last turn from the conversation.
     Rewind,
     /// Stop the running turn.
-    Cancel { turn_id: TurnId },
+    Cancel {
+        turn_id: TurnId,
+    },
     /// Abort a compaction in progress.
-    CancelCompaction { id: TurnId },
+    CancelCompaction {
+        id: TurnId,
+    },
     /// Switch the mode the next turn runs in.
-    SetMode { mode: AgentMode },
+    SetMode {
+        mode: AgentMode,
+    },
     /// Answer the request a running turn is waiting on.
     Respond {
         request_id: UserRequestId,
@@ -47,7 +68,9 @@ pub enum Command {
         interrupt: bool,
     },
     /// Stop one subagent.
-    StopSubagent { id: AgentId },
+    StopSubagent {
+        id: AgentId,
+    },
     /// Stop every subagent.
     StopSubagents,
 }

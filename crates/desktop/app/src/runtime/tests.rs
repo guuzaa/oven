@@ -359,10 +359,54 @@ fn conversation() {
 mod conversation;
 mod plugins;
 mod recovery;
+
+#[test]
+fn scoped_approval_options_have_separate_host_and_origin_actions() {
+    use ApprovalDecision::*;
+    use oven_app::{ApprovalScope, ApprovalSpec, Principal};
+    for (scope, expected) in [
+        (ApprovalScope::HostReview, vec![Rejected, ReviewHost]),
+        (ApprovalScope::HostOnce, vec![Rejected, ConfirmHostOnce]),
+        (
+            ApprovalScope::WebGet {
+                origin: "https://docs.rs".into(),
+            },
+            vec![Rejected, Approved, AllowSessionOrigin],
+        ),
+    ] {
+        let prompt = Prompt::from_event(AgentEvent::Tool(ToolEvent::ApprovalRequested {
+            spec: Some(ApprovalSpec {
+                scope,
+                principal: Principal::Agent,
+                operation_id: UserRequestId::next(),
+                controller_epoch: 1,
+                policy_epoch: 1,
+            }),
+            request_id: UserRequestId::next(),
+            call_id: ToolCallId::next(),
+            name: "example".into(),
+            view: ToolView::named("summary"),
+        }))
+        .unwrap();
+        assert_eq!(
+            prompt
+                .options
+                .into_iter()
+                .map(|(_, answer)| answer)
+                .collect::<Vec<_>>(),
+            expected
+                .into_iter()
+                .map(UserResponse::Approval)
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
 #[test]
 fn approvals_default_to_reject_and_keep_the_request_id() {
     let request_id = UserRequestId::next();
     let prompt = Prompt::from_event(AgentEvent::Tool(ToolEvent::ApprovalRequested {
+        spec: None,
         request_id,
         call_id: ToolCallId::next(),
         name: "example".into(),

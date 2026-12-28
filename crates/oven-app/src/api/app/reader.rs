@@ -24,6 +24,9 @@ impl App {
         // Reuse the same history, thinking time, usage and todo restoration as
         // a writer. This agent has no providers or tools and never runs a turn.
         let mut agent = Agent::new(Router::new(), Vec::new());
+        let mut selection = agent.selection();
+        selection.set_permissions(config.startup_permissions());
+        agent.set_selection(selection);
         hydrate_session(&mut agent, &records);
         let provider = config.active_provider_config();
         let mut initial = app_state(

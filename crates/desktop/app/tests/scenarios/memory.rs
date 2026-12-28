@@ -27,26 +27,44 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
                     && rows[1].kind == BlockKind::Assistant
                     && rows[1].body == "保留的回答")
             );
+            assert_eq!(
+                session.frame.levels.permissions.settings.profile,
+                oven_app::PermissionProfile::Workspace
+            );
             desktop.show_settings(cx);
 
             desktop.show_section(Section::Memory, cx);
             Some(())
         },
     )?;
-    run.step("Then the notes list has focus", |desktop, w, cx| {
+    run.step("Workspace omits saved memory", |desktop, _, cx| {
         let active = desktop.active?;
         let session = desktop.sessions.get_mut(&active)?;
         if session.notes.busy {
             return None;
         }
 
-        assert!(notes_loaded(desktop, active, w, cx));
-        desktop.sessions[&active]
-            .notes
-            .search
-            .update(cx, |f, cx| f.set("missing".into(), cx));
+        assert!(session.notes.rows.is_empty() && session.notes.error.is_some());
+        // Exercise the old editor only after checking the real restored session.
+        session.frame.levels.permissions.settings.profile = oven_app::PermissionProfile::Legacy;
+        desktop.reload_notes(cx);
         Some(())
     })?;
+    run.step(
+        "Legacy note editor still handles old drafts",
+        |desktop, w, cx| {
+            let active = desktop.active?;
+            if desktop.sessions[&active].notes.busy {
+                return None;
+            }
+            assert!(notes_loaded(desktop, active, w, cx));
+            desktop.sessions[&active]
+                .notes
+                .search
+                .update(cx, |f, cx| f.set("missing".into(), cx));
+            Some(())
+        },
+    )?;
     run.step(
         "Escape clears the search before leaving memory",
         |desktop, w, cx| {

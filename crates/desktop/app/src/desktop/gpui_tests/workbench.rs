@@ -114,6 +114,7 @@ fn approval_only_receives_keys_after_leaving_the_document(cx: &mut TestAppContex
     let (_dir, mut rx) = request_while_editing(
         &mut ui,
         ToolEvent::ApprovalRequested {
+            spec: None,
             request_id,
             call_id: oven_app::ToolCallId::next(),
             name: "example".into(),

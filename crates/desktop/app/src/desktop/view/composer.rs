@@ -1,4 +1,5 @@
 mod effort;
+mod permissions;
 pub(super) use effort::label as effort_label;
 mod model_menu;
 mod model_picker;
@@ -17,7 +18,7 @@ const ACTION_SIZE: f32 = 32.;
 const PICKER_WIDTH: f32 = 400.;
 const MODEL_CONTROLS: &str = "model-controls";
 
-pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
+pub(in crate::desktop) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
         AgentMode::Ptc => ("PTC".into(), Icon::Layers, Key::PtcHelp),
         AgentMode::Agent => ("Agent".into(), Icon::Agent, Key::AgentHelp),
@@ -448,83 +449,25 @@ impl Desktop {
             .hover(move |bar| bar.bg(rgb(background)))
     }
 
-    pub(super) fn composer_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
+    pub(super) fn compact_controls(&self, w: &Window) -> bool {
+        self.session_width(w) < px(620.)
+    }
+
+    pub(super) fn composer_controls(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
+        let compact = self.compact_controls(w);
         let t = self.theme;
-        let session = self.active;
-        let levels = &c.frame.levels;
-        let phase = &levels.phase;
+        let phase = &c.frame.levels.phase;
         let pending = c.pending();
-        let (mut mode, _, mut help) = mode_info(levels.mode);
-        if levels.ask_restricted {
-            mode.push_str(" · Ask");
-            help = Key::AskHelp;
-        } else if levels.planning {
-            mode.push_str(" · Plan");
-            help = Key::PlanHelp;
-        }
-        let open = c.mode_cursor.is_some();
         let mut controls = bar().w_full().gap_1();
         if pending.is_none() {
-            controls = controls.child(
-                t.attachment_button(self.lang)
-                    .on_click(cx.listener(|s, _, _, cx| s.choose_attachments(cx))),
-            );
-        }
-        if pending.is_none() {
-            let mode_picker = self.picker_pill("mode");
             controls = controls
                 .child(
-                    mode_picker.child(HoverMenu {
-                        open,
-                        theme: t,
-                        hover_group: Some("mode"),
-                        button: bar()
-                            .id("mode")
-                            .rounded_full()
-                            .h(px(ACTION_SIZE))
-                            .text_size(px(ui::LABEL))
-                            .debug_selector(|| "mode".into())
-                            .aria_label(mode.clone())
-                            .when(!open, |b| {
-                                b.tooltip(ui::hint(t, format!("{mode} · {}", self.t(help))))
-                            })
-                            .aria_expanded(open)
-                            .max_w(px(124.))
-                            .px_3()
-                            .gap_1()
-                            .text_color(rgb(t.muted))
-                            .child(div().min_w_0().truncate().child(t.marquee(mode)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |s, _, _, cx| {
-                                    if open || s.active != session {
-                                        return;
-                                    }
-                                    let Some(i) = session else { return };
-                                    let c = s.sessions.get_mut(&i).unwrap();
-                                    if c.read_only() {
-                                        return;
-                                    }
-                                    if matches!(c.panel(), Panel::Files | Panel::Trace) {
-                                        c.switch_panel(Panel::Session);
-                                    }
-                                    c.mode_scroll = ScrollHandle::new();
-                                    c.mode_cursor = c
-                                        .frame
-                                        .modes
-                                        .iter()
-                                        .position(|m| m == &c.frame.levels.mode);
-                                    if let Some(index) = c.mode_cursor {
-                                        c.mode_scroll.scroll_to_item(index);
-                                    }
-                                    s.refocus = true;
-                                    cx.notify()
-                                }),
-                            ),
-                    }),
+                    t.attachment_button(self.lang)
+                        .on_click(cx.listener(|s, _, _, cx| s.choose_attachments(cx))),
                 )
+                .child(self.mode_and_permissions(c, compact, cx))
                 .child(div().flex_1().min_w_0())
-                .child(self.model_controls(c, cx));
+                .child(self.model_controls(c, compact, cx));
         } else {
             controls = controls.child(div().flex_1());
         }
@@ -717,7 +660,7 @@ impl Desktop {
         let controls = if editing {
             self.edit_controls(c, cx).into_any_element()
         } else if expanded || c.composer.expanded || c.picker_open() || pending.is_some() {
-            self.composer_controls(c, cx).into_any_element()
+            self.composer_controls(w, c, cx).into_any_element()
         } else {
             self.regions
                 .controls
@@ -860,7 +803,16 @@ impl Desktop {
                     cx.notify();
                 }
             }));
-        let (popup, animation) = if let Some(cursor) = c.effort_cursor {
+        let (popup, animation) = if let Some(menu) = &c.permission_menu {
+            (
+                popup
+                    .w_full()
+                    .max_w(px(PICKER_WIDTH))
+                    .right_auto()
+                    .child(self.permission_menu(w, c, menu, cx)),
+                "permissions-enter",
+            )
+        } else if let Some(cursor) = c.effort_cursor {
             (
                 popup
                     .left(self.effort_menu_left())

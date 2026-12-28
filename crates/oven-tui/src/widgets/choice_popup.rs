@@ -1,4 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+use oven_app::{ApprovalDecision, ApprovalScope};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
@@ -9,8 +10,8 @@ const NO_CHOICES: &str = "no choices";
 const APPROVAL_TITLE: &str = "approval required";
 const APPROVAL_HINT: &str = "y approve · n reject · ↑↓ move · enter select · ctrl-c cancel";
 const APPROVAL_ITEMS: [(&str, &str); 2] = [
-    ("Approve", "run this tool"),
-    ("Reject", "do not run this tool"),
+    ("Reject", "do not run this operation"),
+    ("Approve", "only this time"),
 ];
 
 const LOOP_LIMIT_TITLE: &str = "agent loop limit reached";
@@ -32,19 +33,46 @@ pub(crate) struct ChoicePopup {
     hint: &'static str,
     items: &'static [(&'static str, &'static str)],
     selected: usize,
+    scope: Option<ApprovalScope>,
     body: ScrollableText,
 }
 
 impl ChoicePopup {
     pub(crate) fn approval(name: &str, summary: &str) -> Self {
+        Self::scoped(name, summary, ApprovalScope::Once)
+    }
+
+    pub(crate) fn scoped(name: &str, summary: &str, scope: ApprovalScope) -> Self {
+        let items: &'static [(&str, &str)] = match scope {
+            ApprovalScope::Once => &APPROVAL_ITEMS,
+            ApprovalScope::HostReview => &[("Reject", ""), ("Review command", "no sandbox")],
+            ApprovalScope::HostOnce => &[("Reject", ""), ("Run on host once", "no sandbox")],
+            ApprovalScope::WebGet { .. } => &[
+                ("Reject", ""),
+                ("Approve once", "this URL"),
+                ("Allow for session", "GET on this origin"),
+            ],
+        };
         Self {
             title: format!("{APPROVAL_TITLE} · {name}"),
             detail: summary.to_string(),
-            hint: APPROVAL_HINT,
-            items: &APPROVAL_ITEMS,
+            hint: if matches!(scope, ApprovalScope::HostReview | ApprovalScope::HostOnce) {
+                "n reject · ↑↓ move · enter select · ctrl-c cancel"
+            } else {
+                APPROVAL_HINT
+            },
+            items,
+            scope: Some(scope),
             selected: 0,
             body: ScrollableText::default(),
         }
+    }
+
+    pub(crate) fn decision(&self, row: usize) -> ApprovalDecision {
+        self.scope
+            .as_ref()
+            .and_then(|s| s.choices().get(row).copied())
+            .unwrap_or(ApprovalDecision::Rejected)
     }
 
     pub(crate) fn loop_limit(max_iters: usize) -> Self {
@@ -52,6 +80,7 @@ impl ChoicePopup {
             title: LOOP_LIMIT_TITLE.to_string(),
             detail: format!("ran {max_iters} iterations"),
             hint: LOOP_LIMIT_HINT,
+            scope: None,
             items: &LOOP_LIMIT_ITEMS,
             selected: 0,
             body: ScrollableText::default(),
@@ -100,12 +129,18 @@ impl ChoicePopup {
             KeyCode::Char('y' | 'Y')
                 if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
             {
-                ChoicePopupAction::Confirm(0)
+                match self.scope {
+                    Some(ApprovalScope::HostReview | ApprovalScope::HostOnce) => {
+                        ChoicePopupAction::Handled
+                    }
+                    Some(_) => ChoicePopupAction::Confirm(1),
+                    None => ChoicePopupAction::Confirm(0),
+                }
             }
             KeyCode::Esc | KeyCode::Char('n' | 'N')
                 if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
             {
-                ChoicePopupAction::Confirm(self.items.len().saturating_sub(1))
+                ChoicePopupAction::Confirm(if self.scope.is_some() { 0 } else { 1 })
             }
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 ChoicePopupAction::Cancel
@@ -144,8 +179,8 @@ mod tests {
         let top = draw(&mut popup);
         assert!(top[0].contains(APPROVAL_TITLE));
         assert!(top[1].contains("run abc"));
-        assert!(top[4].contains("▸ Approve"));
-        assert!(top[5].contains("Reject"));
+        assert!(top[4].contains("▸ Reject"));
+        assert!(top[5].contains("Approve"));
         for _ in 0..4 {
             assert!(matches!(
                 popup.handle_key(key(KeyCode::PageDown)),
@@ -157,7 +192,7 @@ mod tests {
         assert!(draw(&mut popup)[3].contains("last argument"));
         assert!(matches!(
             popup.handle_key(key(KeyCode::Char('n'))),
-            ChoicePopupAction::Confirm(1)
+            ChoicePopupAction::Confirm(0)
         ));
     }
 
@@ -193,6 +228,30 @@ mod tests {
             popup.handle_key(key(KeyCode::Esc)),
             ChoicePopupAction::Confirm(1)
         ));
+    }
+
+    #[test]
+    fn host_requires_an_explicit_choice_and_session_is_separate() {
+        let mut host = ChoicePopup::scoped("bash", "command", ApprovalScope::HostOnce);
+        assert!(matches!(
+            host.handle_key(key(KeyCode::Enter)),
+            ChoicePopupAction::Confirm(0)
+        ));
+        assert_eq!(host.decision(0), ApprovalDecision::Rejected);
+        assert!(matches!(
+            host.handle_key(key(KeyCode::Char('y'))),
+            ChoicePopupAction::Handled
+        ));
+        assert_eq!(host.decision(1), ApprovalDecision::ConfirmHostOnce);
+        let web = ChoicePopup::scoped(
+            "web_fetch",
+            "GET",
+            ApprovalScope::WebGet {
+                origin: "https://docs.rs".into(),
+            },
+        );
+        assert_eq!(web.decision(1), ApprovalDecision::Approved);
+        assert_eq!(web.decision(2), ApprovalDecision::AllowSessionOrigin);
     }
 
     #[test]

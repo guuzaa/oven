@@ -106,12 +106,9 @@ async fn mcp_tool_caller_error_is_surfaced() {
 }
 
 #[tokio::test]
-async fn mcp_connect_failure_propagates() {
+async fn old_mcp_configuration_does_not_start_a_connector() {
     let mut connector = MockConnector::new();
-    connector
-        .expect_connect()
-        .times(1)
-        .returning(|_, _| Err("mcp 'bad': boom".to_string()));
+    connector.expect_connect().never();
 
     let cfg: AppConfig = toml::from_str(
         r#"
@@ -133,15 +130,12 @@ command = "ignored"
         .await
         .with_mcp_connector(Arc::new(connector));
 
-    let err = match app.open().await {
-        Ok(_) => panic!("spawn should fail when the mcp connector errors"),
-        Err(e) => e,
-    };
-    assert!(err.to_string().contains("mcp 'bad'"), "{err}");
+    assert!(app.mcps().is_empty());
+    app.open().await.unwrap().shutdown().await;
 }
 
 #[tokio::test]
-async fn mcp_http_invalid_header_rejected() {
+async fn disabled_mcp_http_headers_are_never_used() {
     let cfg: AppConfig = toml::from_str(
         r#"
 active = "openai"
@@ -161,9 +155,6 @@ url = "http://127.0.0.1:1/mcp"
     .unwrap();
     let tmp = tempdir::TempDir::new("mcp-http-bad-header").unwrap();
     let app = AppBuilder::new(tmp.path()).with_config(cfg).await;
-    let err = match app.open().await {
-        Ok(_) => panic!("spawn should fail for an invalid http header"),
-        Err(e) => e,
-    };
-    assert!(err.to_string().contains("invalid header"), "{err}");
+    assert!(app.mcps().is_empty());
+    app.open().await.unwrap().shutdown().await;
 }

@@ -1,7 +1,5 @@
 use super::*;
-use oven_agent::{CancellationToken, Selection};
-use oven_llm::ModelId;
-use oven_proto::{AgentMode, TurnId};
+use oven_proto::AgentMode;
 #[tokio::test]
 async fn memory_list_is_read_only_scoped_and_paginated() {
     let tmp = tempdir::TempDir::new("list").unwrap();
@@ -27,11 +25,7 @@ async fn memory_list_is_read_only_scoped_and_paginated() {
             .await,
         ),
     );
-    let cx = TurnContext::new(
-        TurnId::next(),
-        CancellationToken::new(),
-        Selection::new(AgentMode::Ask, ModelId::new("default"), None),
-    );
+    let cx = test_context_in(AgentMode::Ask);
     assert_eq!(tool.caps().permission, ToolPermission::Read);
     let root = tool
         .run(&json!({"scope":"user"}), &cx)

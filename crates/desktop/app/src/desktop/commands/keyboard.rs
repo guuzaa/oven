@@ -200,7 +200,11 @@ impl Desktop {
         if !self.in_settings() && self.dock_key(k, cmd, w, cx) {
             return;
         }
-        if !cmd && self.active_session_mut().is_some_and(|c| c.effort_key(k)) {
+        if !cmd
+            && self
+                .active_session_mut()
+                .is_some_and(|c| c.permission_key(k) || c.effort_key(k))
+        {
             self.refocus = true;
             cx.notify();
             cx.stop_propagation();

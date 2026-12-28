@@ -8,8 +8,7 @@ use oven_errors::Report;
 use oven_store::chat::Anchor;
 use std::sync::Arc;
 use std::{
-    fs,
-    io::Read,
+    io::{Read, Seek},
     path::{Path, PathBuf},
 };
 
@@ -18,7 +17,12 @@ fn attachment_error(report: Report) -> Caption {
 }
 
 impl Fragment {
+    #[cfg(test)]
     fn load(paths: Vec<PathBuf>) -> Result<Self, Caption> {
+        Self::load_scoped(paths, None)
+    }
+
+    fn load_scoped(paths: Vec<PathBuf>, root: Option<&Path>) -> Result<Self, Caption> {
         let mut batch = Self::default();
         for path in paths {
             let file_error = |e: std::io::Error| {
@@ -27,21 +31,24 @@ impl Fragment {
                     anyhow::Error::from(e).context(oven_host::display_path(&path)),
                 )
             };
-            let meta = fs::metadata(&path).map_err(file_error)?;
+            let mut file = images::open_attachment(&path, root).map_err(file_error)?;
+            let meta = file.metadata().map_err(file_error)?;
             if !meta.is_file() {
                 return Err(Key::RegularFileOnly.into());
             }
             // Keep extensionless screenshots working without loading entire documents.
             let mut header = Vec::with_capacity(8);
-            fs::File::open(&path)
-                .and_then(|f| f.take(8).read_to_end(&mut header))
+            (&mut file)
+                .take(8)
+                .read_to_end(&mut header)
                 .map_err(file_error)?;
             if header.starts_with(b"\x89PNG\r\n\x1a\n") || header.starts_with(b"\xff\xd8\xff") {
                 if batch.images().count() == images::MAX_IMAGES {
                     return Err(Key::ImageCountLimit.into());
                 }
+                file.rewind().map_err(file_error)?;
                 batch.push(Item::Image(
-                    images::load_attachment(&path).map_err(attachment_error)?,
+                    images::from_handle(file).map_err(attachment_error)?,
                 ));
             } else if path.to_str().is_none() {
                 return Err(Key::AttachmentName.into());
@@ -169,7 +176,20 @@ impl Desktop {
         };
         field.focus.clone().focus(w, cx);
         let paths = paths.paths().to_vec();
-        self.import_attachments(id, Some(at), move || Fragment::load(paths), cx);
+        let c = &self.sessions[&id];
+        let root = c
+            .frame
+            .levels
+            .permissions
+            .settings
+            .guard_context()
+            .then(|| c.root.clone());
+        self.import_attachments(
+            id,
+            Some(at),
+            move || Fragment::load_scoped(paths, root.as_deref()),
+            cx,
+        );
     }
 
     pub(in crate::desktop) fn choose_attachments(&mut self, cx: &mut Context<Self>) {
@@ -202,7 +222,20 @@ impl Desktop {
     pub(in crate::desktop) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(id) = self.reading_id() else { return };
         let at = self.sessions[&id].composer.input().read(cx).selection().end;
-        self.import_attachments(id, Some(at), move || Fragment::load(paths), cx);
+        let c = &self.sessions[&id];
+        let root = c
+            .frame
+            .levels
+            .permissions
+            .settings
+            .guard_context()
+            .then(|| c.root.clone());
+        self.import_attachments(
+            id,
+            Some(at),
+            move || Fragment::load_scoped(paths, root.as_deref()),
+            cx,
+        );
     }
 
     pub(in crate::desktop) fn paste_images(
@@ -218,12 +251,20 @@ impl Desktop {
         {
             return;
         }
+        let c = &self.sessions[&id];
+        let root = c
+            .frame
+            .levels
+            .permissions
+            .settings
+            .guard_context()
+            .then(|| c.root.clone());
         self.import_attachments(
             id,
             None,
             move || {
                 if let images::ClipboardImages::Files(paths) = paste {
-                    return Fragment::load(paths);
+                    return Fragment::load_scoped(paths, root.as_deref());
                 }
                 let mut batch = Fragment::default();
                 for image in paste.load().map_err(attachment_error)? {

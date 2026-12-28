@@ -129,7 +129,9 @@ impl App {
         if let Some(body) = text.trim_start().strip_prefix('/') {
             let (name, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
             let state = self.state.borrow();
-            if matches!(name, "plugins" | "mode")
+            if matches!(name, "plugins" | "mode" | "permissions")
+                || (state.levels.permissions.settings.guard_context()
+                    && oven_js::command_source(name).is_some())
                 || state.has_bundled_command(name)
                 || state
                     .plugins
@@ -275,6 +277,10 @@ impl App {
         };
         let mut commands = driver.shared.slash.commands();
         commands.push((
+            "permissions".into(),
+            "Inspect or restrict permissions, manage approvals and revoke grants".into(),
+        ));
+        commands.push((
             "mode".into(),
             "List modes or switch with /mode <name>".into(),
         ));
@@ -403,7 +409,9 @@ impl App {
     pub async fn apply(&self, command: Command) -> Result<CommandResult, AppError> {
         // Reject obviously oversized drafts before cloning them into the queue,
         // echoing to observers or sending them through the local transport.
-        if let Command::Submit { input } | Command::Schedule { input, .. } = &command
+        if let Command::Submit { input }
+        | Command::SubmitHeadless { input }
+        | Command::Schedule { input, .. } = &command
             && let Some(window) = self.state.borrow().levels.context_window.filter(|w| *w > 0)
         {
             let (text, images) = match input {

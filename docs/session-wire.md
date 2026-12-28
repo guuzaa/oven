@@ -8,19 +8,39 @@
 | Archive every protocol type | Requires adapters for dynamic plugin values, tool arguments and recursive message content | Direct reads require retaining frame buffers in both frontends | Adds generated codecs for all commands and events | Requires both peers to upgrade |
 | Archive deltas and history | Targets frequent events and large restores, leaves empty startup unchanged | Borrow strings during encoding, construct the existing owned state on receipt | Adds rkyv and codecs for two payloads | Use the same build for both endpoints |
 
-The server greets clients with protocol version 2. Finish active turns and quit all v1 clients before starting the upgraded CLI or Desktop. The update type determines the frame format. Opening and resuming a session require no codec negotiation. The directory, commands and environment handshake retain their JSON representation. Saved JSONL files require no migration.
+The server greets clients with protocol version 4. This prevents a new client from silently attaching to a service with the old host-access default. Finish active turns and quit all v1–v3 clients before starting the upgraded CLI or Desktop. The update type determines the frame format. Opening and resuming a session require no codec negotiation. The directory, commands and environment handshake retain their JSON representation. Saved JSONL files require no migration.
 
 The optional `supports_browser` field in `Ready` advertises browser support.
 Desktop checks it on every connection, including a resume. A missing field
 disables browser messages for that connection. The server sends browser
 requests only after the controlling client opts in with `DesktopBrowser(true)`.
 
+## Permission requests since version 3
+
+Use the same protocol version on both ends. Each snapshot carries
+`levels.permissions` with the current settings, sandbox availability,
+controller epoch, grant origins and pending count. Desktop uses the startup
+limits and probe status to disable unsupported choices. Missing capability
+flags default to false. Only the controller receives the active request body,
+grant origins and the live Full Access challenge in the permission snapshot.
+The driver checks the one-use confirmation against its own 60-second deadline
+and invalidates it when control changes. Observer events keep their sequence number
+with a waiting notice. Replay omits request cards. The live snapshot
+supplies the active card on connection.
+
+Each `ApprovalRequested` carries an operation ID, principal, policy and
+controller epochs, and a scope. The scope determines the available choices.
+The client sends only `Respond` with the current request ID and one choice.
+Host review issues a new ID before confirmation. A change of controller
+invalidates prior IDs and origin grants. `ControllerChanged` is an internal
+driver message and cannot be decoded from a client. `SubmitHeadless` disables
+interaction for a single input, including when the input waits in the queue.
+
 ## Error compatibility
 
 Each client that understands structured rejections sets `structured_errors: true`
 on every `Open::Session`, including resume. This adds 25 bytes to the compact
-JSON request and uses the existing handshake. Version 2 peers can upgrade in
-either order.
+JSON request and uses the existing handshake. The error flag does not relax the protocol version check.
 
 | Failure | Client opted in | Missing or false flag |
 | --- | --- | --- |
@@ -92,4 +112,4 @@ Each sample sends an update to an in-memory byte buffer and reads it back throug
 
 On macOS arm64 with Rust 1.100.1 the release CLI grew from 41,207,904 bytes at `200f4f36` to 41,403,168 bytes (+0.47%). Empty sessions still use JSON. Measure [startup](startup.md) separately from these codec timings.
 
-To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks the v2 greeting, stream replay and transfer of control to another terminal.
+To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks the v4 greeting, stream replay and transfer of control to another terminal.

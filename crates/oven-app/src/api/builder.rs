@@ -82,6 +82,8 @@ fn role_system(system: &str, role: &str, guidance: &str) -> String {
 pub struct AppBuilder {
     root: PathBuf,
     config: AppConfig,
+    #[cfg(test)]
+    legacy_fixture: bool,
     skills: SkillRegistry,
     tools: ToolRegistry,
     desktop_browser: Option<Arc<crate::browser::BrowserTool>>,
@@ -101,6 +103,8 @@ impl AppBuilder {
         Self {
             root: root.clone(),
             config: AppConfig::default(),
+            #[cfg(test)]
+            legacy_fixture: false,
             skills: SkillRegistry::new(),
             desktop_browser: None,
             tools: ToolRegistry::from_config(root, &[]),
@@ -112,6 +116,26 @@ impl AppBuilder {
             plugin_runtime: Arc::new(oven_js::JsRuntime),
             trace_mode: TraceMode::Skeleton,
         }
+    }
+
+    /// Exercise pre-upgrade sessions and extension internals in unit tests only.
+    #[cfg(test)]
+    pub(crate) fn legacy_fixture(root: impl Into<PathBuf>) -> Self {
+        Self {
+            legacy_fixture: true,
+            ..Self::new(root)
+        }
+    }
+
+    fn startup(&self, config: &AppConfig) -> oven_proto::PermissionSettings {
+        #[cfg(test)]
+        if self.legacy_fixture && config.permissions.is_none() {
+            return oven_proto::PermissionSettings {
+                profile: oven_proto::PermissionProfile::Legacy,
+                ..Default::default()
+            };
+        }
+        config.startup_permissions()
     }
 
     /// Replace the embedded plugin backend for apps built by this builder.
@@ -205,13 +229,17 @@ impl AppBuilder {
     }
 
     async fn apply_config(&mut self, config: AppConfig) {
+        let restricted = self.startup(&config).restricted();
+        if restricted {
+            self.memory = None;
+        }
         let runtime = &config.runtime;
         let disabled = oven_host::environment::var("OVEN_NO_PLUGINS")
             .ok()
             .is_some();
         let defaults = runtime.defaults.unwrap_or(true);
         self.tools = ToolRegistry::new();
-        let source = if disabled {
+        let source = if disabled || restricted {
             String::new()
         } else {
             runtime.js.clone().unwrap_or_default()
@@ -246,6 +274,10 @@ impl AppBuilder {
         self.mcps = McpRegistry::new();
         self.skills = SkillRegistry::new();
         self.instructions.clear();
+        if restricted {
+            self.config = config;
+            return;
+        }
         if let Ok(profile) = &self.profile {
             if profile.prompt.context {
                 let dirs = dirs::skill_dirs(&self.root);
@@ -300,15 +332,17 @@ impl AppBuilder {
     /// Load durable memory from the workspace and user roots. Without it the
     /// builder mounts no memory tools and adds nothing to the system prompt.
     pub async fn load_memory(&mut self) {
-        if !self.profile.as_ref().is_ok_and(|p| {
-            self.tools.needs_memory()
-                || !p.prompt.memory.is_empty()
-                || p.tools.iter().any(|n| {
-                    DEFINITIONS
-                        .get(n)
-                        .is_some_and(|d| d.service.as_deref() == Some("memory"))
-                })
-        }) {
+        if self.startup(&self.config).restricted()
+            || !self.profile.as_ref().is_ok_and(|p| {
+                self.tools.needs_memory()
+                    || !p.prompt.memory.is_empty()
+                    || p.tools.iter().any(|n| {
+                        DEFINITIONS
+                            .get(n)
+                            .is_some_and(|d| d.service.as_deref() == Some("memory"))
+                    })
+            })
+        {
             self.memory = None;
             return;
         }
@@ -384,35 +418,42 @@ impl AppBuilder {
     ) -> Result<AppAgents, AppError> {
         let profile = self.runtime_profile()?;
         let mut base = self.tools.merged_tools();
-        let mcp_tools = self
-            .mcp_connector
-            .connect(&self.mcps, &self.root)
-            .await
-            .map_err(AppError::Mcp)?;
-        base.extend(mcp_tools.into_iter().map(|t| Arc::new(t) as Arc<dyn Tool>));
-        if let Some(store) = &self.memory {
-            let mut registry = ToolRegistry::new();
-            registry
-                .mount(
-                    profile,
-                    Some("memory"),
-                    Resources {
-                        memory: Some(store.clone()),
-                        sessions: sessions.clone(),
-                        ..Resources::new(&self.root)
-                    },
-                )
-                .map_err(AppError::Runtime)?;
-            base.extend(registry.merged_tools());
+        let settings = self.startup(&self.config);
+        let restricted = settings.restricted();
+        if !restricted {
+            let mcp_tools = self
+                .mcp_connector
+                .connect(&self.mcps, &self.root)
+                .await
+                .map_err(AppError::Mcp)?;
+            base.extend(mcp_tools.into_iter().map(|t| Arc::new(t) as Arc<dyn Tool>));
+            if let Some(store) = &self.memory {
+                let mut registry = ToolRegistry::new();
+                registry
+                    .mount(
+                        profile,
+                        Some("memory"),
+                        Resources {
+                            memory: Some(store.clone()),
+                            sessions: sessions.clone(),
+                            ..Resources::new(&self.root)
+                        },
+                    )
+                    .map_err(AppError::Runtime)?;
+                base.extend(registry.merged_tools());
+            }
         }
         let prompt = &profile.prompt;
         let mut child_system = oven_agent::static_prompt(
             &self.instructions,
-            self.skills.merged_system_prompt(),
+            (!restricted)
+                .then(|| self.skills.merged_system_prompt())
+                .flatten(),
             &prompt.system,
             prompt.context,
         );
-        if let Some(store) = &self.memory
+        if !restricted
+            && let Some(store) = &self.memory
             && !prompt.memory.is_empty()
         {
             child_system = append_memory(child_system, store, &prompt.memory);
@@ -423,7 +464,11 @@ impl AppBuilder {
             .collect::<Vec<_>>()
             .join("\n\n");
         let events = EventBus::new().with_trace(TraceSettings {
-            mode: self.trace_mode,
+            mode: if restricted && matches!(self.trace_mode, TraceMode::Full) {
+                TraceMode::Skeleton
+            } else {
+                self.trace_mode
+            },
             keep: self.config.trace_keep,
             max_mb: self.config.trace_max_mb,
         });
@@ -477,15 +522,17 @@ impl AppBuilder {
         let mut main = Agent::with_router(router, tools)
             .with_id(main_id)
             .with_discovery(self.config.runtime.discovery.unwrap_or_default())
-            .with_workspace(prompt.context.then(|| self.root.clone()));
-        if let Some(browser) = self.browser_tool(profile) {
+            .with_workspace((prompt.context && !restricted).then(|| self.root.clone()));
+        if !restricted && let Some(browser) = self.browser_tool(profile) {
             main = main.with_frontend_tool(browser);
         }
         if !main_system.is_empty() {
             main = main.with_system(main_system);
         }
         let modes = Self::mode_specs(profile, ptc)?;
-        main.set_selection(main.selection().with_modes(modes).with_planning(can_plan));
+        let mut selection = main.selection().with_modes(modes).with_planning(can_plan);
+        selection.set_permissions(settings);
+        main.set_selection(selection);
         if let Some(checklist) = &profile.checklist {
             main = main.with_checklist(checklist.clone());
         }
@@ -497,7 +544,21 @@ impl AppBuilder {
             main.set_reasoning_effort(Some(effort));
         }
         Ok(AppAgents {
-            bundled_commands: profile.commands.clone(),
+            legacy_context: !restricted
+                && (!self.config.mcps.is_empty()
+                    || self.config.runtime.js.is_some()
+                    || !self.instructions.is_empty()
+                    || !self.skills.ids().is_empty()
+                    || matches!(self.trace_mode, TraceMode::Full)
+                    || self
+                        .memory
+                        .as_ref()
+                        .is_some_and(|m| m.freeze_catalog().is_some())),
+            bundled_commands: if restricted {
+                Vec::new()
+            } else {
+                profile.commands.clone()
+            },
             plugin_runtime: self.plugin_runtime.clone(),
             main,
             subagents,
@@ -605,7 +666,9 @@ impl AppBuilder {
                     prompt,
                 );
                 child.discovery = self.config.runtime.discovery.unwrap_or_default();
-                child.workspace = profile.prompt.context.then(|| self.root.clone());
+                child.workspace = (profile.prompt.context
+                    && !self.startup(&self.config).restricted())
+                .then(|| self.root.clone());
                 child.group_scope = role.tools.clone();
                 child
             })
@@ -631,8 +694,13 @@ impl AppBuilder {
     /// Open without a session, run one prompt and shut down.
     pub async fn query(&self, prompt: impl Into<String>) -> Result<String, AppError> {
         let prompt = prompt.into();
+        if prompt.trim() == "/permissions"
+            && self.config.startup_permissions().profile == oven_proto::PermissionProfile::Workspace
+        {
+            let _ = oven_host::probe_mxc().await;
+        }
         let app = match prompt.split_whitespace().next() {
-            Some("/plugins" | "/usage") if self.config.needs_setup() => {
+            Some("/plugins" | "/usage" | "/permissions") if self.config.needs_setup() => {
                 self.open_interactive().await?
             }
             _ => self.open().await?,

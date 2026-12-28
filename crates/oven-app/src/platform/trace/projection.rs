@@ -150,17 +150,18 @@ fn project_stream(envelope: &AgentEventEnvelope, event: &StreamEvent) {
 fn project_tool(envelope: &AgentEventEnvelope, event: &ToolEvent) {
     match event {
         ToolEvent::ApprovalRequested {
+            spec,
             request_id,
             call_id,
             name,
-            view,
+            view: _,
         } => event!(
             info,
             envelope,
+            operation_id = ?spec.as_ref().map(|s|s.operation_id.0),
             request_id = request_id.0,
             call_id = call_id.0,
             name = %name,
-            view = %view.summary,
             "tool approval requested"
         ),
         ToolEvent::Started {

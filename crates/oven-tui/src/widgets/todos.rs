@@ -204,6 +204,7 @@ mod tests {
         let mut widget = TodosWidget::new(TodoList::default());
         widget.on_event(&written(vec![item("n", "next task", TodoStatus::Pending)]));
         widget.sync(&AppLevels {
+            permissions: Default::default(),
             phase: AppPhase::Running {
                 turn_id: TurnId::next(),
             },

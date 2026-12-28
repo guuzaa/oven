@@ -88,6 +88,9 @@ impl Tool for ExtensionTool {
         self.schema.clone()
     }
     async fn run(&self, args: &Value, ctx: &TurnContext) -> Result<ToolOutcome, AgentError> {
+        if ctx.permissions().guard_context() {
+            return Err("Extension tools unavailable in restricted mode".into());
+        }
         validate_args(&self.schema, args)
             .map_err(|e| format!("{}: {}: {e}", self.handle.manifest().id, self.name))?;
         let result = self

@@ -88,7 +88,7 @@ struct Host<'a>(&'a TurnContext);
 
 #[async_trait]
 impl Services for Host<'_> {
-    async fn authorize(&self, op: Operation, args: &Value) -> Result<(), String> {
+    async fn authorize(&self, op: Operation, args: &Value) -> Result<oven_host::Execution, String> {
         match op {
             Operation::Snapshot => self.0.authorize_ptc("file_read", args).await,
             Operation::Write => {
@@ -100,7 +100,12 @@ impl Services for Host<'_> {
                 Ok(())
             }
             _ => Err("unsupported edit operation".into()),
-        }
+        }?;
+        Ok(if self.0.permissions().restricted() {
+            oven_host::Execution::Restricted
+        } else {
+            oven_host::Execution::Direct
+        })
     }
     async fn session(&self, _: Operation, _: &Value) -> Result<Value, String> {
         Err("session unavailable".into())

@@ -104,10 +104,12 @@ impl Setting {
 
 impl ConfigForm {
     pub fn dirty(&self, cx: &App) -> bool {
-        self.fields
-            .iter()
-            .zip(self.initial.inputs())
-            .any(|(f, value)| f.read(cx).text != value)
+        self.permissions != self.initial.permissions
+            || self
+                .fields
+                .iter()
+                .zip(self.initial.inputs())
+                .any(|(f, value)| f.read(cx).text != value)
     }
 }
 
@@ -156,7 +158,15 @@ impl Section {
                 Key::AllReplies,
                 Key::FinalOnly,
             ],
-            Self::Config => &[Key::RequestGroup, Key::ExecutionGroup, Key::EditConfig],
+            Self::Config => &[
+                Key::RequestGroup,
+                Key::ExecutionGroup,
+                Key::EditConfig,
+                Key::PermissionDefaults,
+                Key::PermissionApproval,
+                Key::PermissionFull,
+                Key::PermissionHost,
+            ],
             Self::Keybindings => &[
                 Key::ShortcutFind,
                 Key::ShortcutModified,

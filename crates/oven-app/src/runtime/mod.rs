@@ -46,6 +46,7 @@ const NOTHING_TO_COMPACT_NOTICE: &str = "nothing to compact";
 /// separate signal that the subagent registry changed — cheap to send, and
 /// never carrying a payload the runtime could get stale.
 pub(crate) struct AppAgents {
+    pub(crate) legacy_context: bool,
     pub(crate) bundled_commands: Vec<(String, String)>,
     pub(crate) plugin_runtime: Arc<dyn oven_plugin::Runtime>,
     pub(crate) main: Agent,
@@ -111,18 +112,22 @@ impl Runtime {
             memory,
             ..
         } = agents;
+        let mut control =
+            control::Control::new(Arc::clone(&shared), config, agent.selection(), control_rx);
+        control.approvals.legacy_context = agents.legacy_context;
+        if control.config.permissions.and_then(|p| p.allow_full_access) == Some(true) {
+            control.approvals.full_root = oven_host::GuardedRoot::new(&root)
+                .ok()
+                .map(|guard| (root.clone(), guard));
+        }
+        control.publish_lifecycle();
         Self {
             plugins: plugins::Plugins::new(
                 &root,
                 shared.user_config_path.as_deref(),
                 agents.plugin_runtime,
             ),
-            control: control::Control::new(
-                Arc::clone(&shared),
-                config,
-                agent.selection(),
-                control_rx,
-            ),
+            control,
             agent,
             shared,
             wake_rx,
@@ -180,6 +185,22 @@ impl Runtime {
             });
             match input {
                 Some((input, deferred)) => {
+                    self.control.approvals.challenge = None;
+                    if input.unattended
+                        || deferred
+                        || self
+                            .control
+                            .approvals
+                            .full_root
+                            .as_ref()
+                            .is_some_and(|(path, guard)| !guard.still_at(path))
+                    {
+                        self.control.revoke_host();
+                    }
+                    // A turn accepted before detach must not acquire the next
+                    // controller's approval channel when they attach mid-turn.
+                    self.control.approvals.unattended =
+                        input.unattended || self.control.approvals.disconnected;
                     self.input_started(&input, deferred);
                     self.handle(input).await;
                     self.control.finish_input();
@@ -187,7 +208,11 @@ impl Runtime {
                         .events
                         .replay_boundary(|| crate::SessionEvent::InputFinished);
                 }
-                None => self.start_turn(None).await,
+                None => {
+                    self.control.revoke_host();
+                    self.control.approvals.unattended = true;
+                    self.start_turn(None).await
+                }
             }
         }
         self.shutdown();
@@ -216,6 +241,27 @@ impl Runtime {
 
     async fn handle(&mut self, queued: QueuedInput) {
         tracing::debug!(kind = queued.input.kind(), "runtime input");
+        if self.control.selection().permissions().guard_context()
+            && let Input::Slash { name, .. } = &queued.input
+            && (name == "plugins"
+                || oven_js::command_source(name).is_some()
+                || queued.plugin_generation.is_some()
+                || self.shared.state.borrow().has_bundled_command(name))
+        {
+            self.shared.notify(
+                "Plugin commands are disabled by Workspace and Read Only startup policies".into(),
+            );
+            return;
+        }
+        if self.control.selection().permissions().guard_context()
+            && matches!(queued.input, Input::Shell(_))
+            && (queued.unattended
+                || queued.manual_controller != Some(self.control.approvals.controller_epoch))
+        {
+            self.shared
+                .notify("Manual command expired after permissions or control changed".into());
+            return;
+        }
         match queued.input {
             Input::Rewind => self.rewind().await,
             Input::Edit {
@@ -455,7 +501,9 @@ impl Runtime {
         }
         self.sync_selection();
         let outcome = {
-            let extract = self.memory.is_some() && !self.agent.selection().ask();
+            let extract = self.memory.is_some()
+                && !self.agent.selection().ask()
+                && !self.control.selection().permissions().guard_context();
             let compact = self.agent.prepare_compaction(&cancel, extract);
             tokio::pin!(compact);
             loop {
@@ -503,7 +551,9 @@ impl Runtime {
         if let Some(store) = &self.memory {
             let source = self.session.as_deref().map(SessionStore::current_id);
             for candidate in candidates {
-                if self.control.selection().ask() {
+                if self.control.selection().ask()
+                    || self.control.selection().permissions().guard_context()
+                {
                     break;
                 }
                 if let Some(id) = self
@@ -632,12 +682,12 @@ impl Runtime {
             }
             CommandOutcome::Memory(action) => {
                 let text = match &self.memory {
-                    Some(store) => {
+                    Some(store) if !self.control.selection().permissions().guard_context() => {
                         self.control
                             .drive(crate::memory::apply(store, action))
                             .await
                     }
-                    None => crate::memory::MEMORY_DISABLED.to_owned(),
+                    _ => crate::memory::MEMORY_DISABLED.to_owned(),
                 };
                 self.emit(AppEventKind::Notification { text });
             }
@@ -648,6 +698,7 @@ impl Runtime {
     }
 
     async fn clear_session(&mut self) {
+        self.control.reset_grants();
         match self
             .control
             .drive(Self::prepare_session(self.session.as_deref()))
@@ -820,6 +871,7 @@ impl Runtime {
     }
 
     async fn rewind(&mut self) {
+        self.control.reset_grants();
         if self.agent.archive().is_some() && self.agent.history().len() == 1 {
             return;
         }
@@ -1148,6 +1200,7 @@ mod edit;
 mod lifecycle;
 pub(crate) mod mailbox;
 mod model;
+mod permissions;
 mod plugins;
 pub(crate) mod scheduler;
 pub(crate) mod shared;

@@ -369,9 +369,13 @@ impl Desktop {
         });
     }
 
-    fn schedule_notice_expiry(i: LocalSessionId, cx: &mut Context<Self>) {
+    fn schedule_notice_expiry(
+        i: LocalSessionId,
+        duration: std::time::Duration,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(NOTICE_DURATION).await;
+            cx.background_executor().timer(duration).await;
             let _ = view.update(cx, |s, cx| {
                 if s.active == Some(i) {
                     cx.notify();
@@ -411,6 +415,11 @@ impl Desktop {
         let settings_dialog = session.in_settings();
         let pending = session.pending().map(|p| p.id);
         let notify = frame.notice != session.frame.notice;
+        let duration = frame
+            .notice
+            .as_ref()
+            .and_then(|(text, _)| oven_app::PermissionSettings::notice_duration(text))
+            .unwrap_or(NOTICE_DURATION);
         if !Arc::ptr_eq(&frame.history, &session.frame.history)
             || frame.levels.session != session.frame.levels.session
         {
@@ -495,7 +504,7 @@ impl Desktop {
         }
         self.trim_sessions(cx);
         if notify {
-            Self::schedule_notice_expiry(i, cx);
+            Self::schedule_notice_expiry(i, duration, cx);
         }
         // Background token deltas change no visible rows. Keep processing
         // their snapshots, but repaint only on a sidebar or active session change.

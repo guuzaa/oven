@@ -188,10 +188,22 @@ async fn scan_file(
     } else {
         tokio::fs::read(full).await.map_err(error)?
     };
+    collect(&bytes, rel, re, out, limit, max_line_len, cancel)
+}
+
+fn collect(
+    bytes: &[u8],
+    rel: &Path,
+    re: &Regex,
+    out: &mut Vec<Hit>,
+    limit: usize,
+    max_line_len: usize,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
     if bytes.contains(&0) {
         return Ok(());
     }
-    let content = String::from_utf8_lossy(&bytes);
+    let content = String::from_utf8_lossy(bytes);
     for (idx, line) in content.lines().enumerate() {
         if cancel.is_cancelled() {
             return Err("cancelled".into());
@@ -215,4 +227,107 @@ async fn scan_file(
         }
     }
     Ok(())
+}
+
+// The legacy ignore walker may open repository ignore files on its own.
+// Restricted traversal must filter names and links before opening anything.
+pub(super) fn guarded(
+    root: &oven_sandbox::files::Root,
+    op: crate::Operation,
+    args: &Value,
+    budget: Option<&AtomicU64>,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
+    use std::io::Read;
+    let limit = number(args, "limit")?;
+    let base = Path::new(args["path"].as_str().unwrap_or("").trim());
+    let base = if base == Path::new(".") {
+        Path::new("")
+    } else {
+        base
+    };
+    let error = |e: std::io::Error| e.to_string();
+    let single = root.metadata(base).map_err(error)?.is_file();
+    let mut listing = if single {
+        oven_sandbox::files::Listing {
+            entries: vec![oven_sandbox::files::Entry {
+                relative: base.into(),
+                directory: false,
+            }],
+            ..Default::default()
+        }
+    } else {
+        root.list(base, true, cancel).map_err(error)?
+    };
+    listing.entries.retain(|e| !e.directory);
+    let pattern = field(args, "pattern")?;
+    if op == crate::Operation::Glob {
+        if single {
+            return Err("glob requires a directory".into());
+        }
+        let matcher = compile_glob(pattern).map_err(|e| e.to_string())?;
+        let mut matches: Vec<_> = listing
+            .entries
+            .iter()
+            .filter(|e| matcher.is_match(e.relative.strip_prefix(base).unwrap_or(&e.relative)))
+            .take(limit.saturating_add(1))
+            .map(|e| crate::display_path(&e.relative))
+            .collect();
+        let truncated = matches.len() > limit;
+        matches.truncate(limit);
+        return Ok(
+            json!({"matches":matches,"limit":limit,"truncated":truncated,"omitted":listing.omitted}),
+        );
+    }
+    let re = compile_regex(pattern, args["case_insensitive"] == true).map_err(|e| e.to_string())?;
+    let include = args["include"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(compile_glob)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for entry in listing.entries {
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        if out.len() >= limit {
+            break;
+        }
+        if include
+            .as_ref()
+            .is_some_and(|m| !m.is_match(Path::new(entry.relative.file_name().unwrap())))
+        {
+            continue;
+        }
+        let file = root.open(&entry.relative).map_err(error)?;
+        let len = file.metadata().map_err(error)?.len();
+        if len > 8 * 1024 * 1024 {
+            listing.omitted += 1;
+            continue;
+        }
+        if budget.is_some_and(|b| {
+            b.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(len))
+                .is_err()
+        }) {
+            return Err("PTC search scan limit exceeded".into());
+        }
+        let mut bytes = vec![];
+        file.take(len + 1).read_to_end(&mut bytes).map_err(error)?;
+        if bytes.len() as u64 != len {
+            return Err("file changed during scan".into());
+        }
+        collect(
+            &bytes,
+            &entry.relative,
+            &re,
+            &mut out,
+            limit,
+            number(args, "line_bytes")?,
+            cancel,
+        )?;
+    }
+    Ok(
+        json!({"matches":out,"limit":limit,"truncated":out.len()>=limit || out.iter().any(|h|h.clipped),"omitted":listing.omitted}),
+    )
 }

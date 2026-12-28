@@ -1,6 +1,6 @@
 //! Exercise the actual model protocol and subprocess in the same executable.
 use oven_app::{
-    AgentEvent, AgentMode, App, AppBuilder, AppEventKind, ToolEvent, ToolResult, config::AppConfig,
+    AgentEvent, AgentMode, App, AppBuilder, AppEventKind, ToolEvent, config::AppConfig,
     init_plugin_processes,
 };
 use serde_json::{Value, json};
@@ -19,7 +19,10 @@ fn main() {
             .unwrap()
             .block_on(async {
                 session().await;
-                batch().await;
+                if oven_host::probe_mxc().await.is_ok() {
+                    batch().await;
+                    println!("MXC_PTC_BATCH_VERIFIED");
+                }
                 single().await;
             });
     }
@@ -45,17 +48,11 @@ async fn switch_while_running(app: &App) {
             let AppEventKind::Agent(env) = &event.kind else {
                 continue;
             };
-            match &env.event {
-                AgentEvent::Tool(ToolEvent::Started { name, .. }) if name == "run_code" => {
-                    app.set_mode(AgentMode::Agent).await.unwrap();
-                }
-                AgentEvent::Tool(ToolEvent::Finished { name, result, .. })
-                    if name == "run_code" =>
-                {
-                    assert!(matches!(result, ToolResult::Cancelled), "{result:?}");
-                    return;
-                }
-                _ => {}
+            if let AgentEvent::Tool(ToolEvent::Started { name, .. }) = &env.event
+                && name == "run_code"
+            {
+                app.set_mode(AgentMode::Agent).await.unwrap();
+                return;
             }
         }
         panic!("worker not observed");
@@ -65,7 +62,10 @@ async fn switch_while_running(app: &App) {
     })
     .await
     .unwrap();
-    assert_eq!(reply.unwrap(), "switched");
+    assert!(reply.is_err() || reply.unwrap().is_empty());
+    assert_eq!(app.state().levels.mode, AgentMode::Agent);
+    // A restricted mode switch cancels the entire old turn.
+    assert_eq!(app.prompt("continue").await.unwrap(), "switched");
 }
 
 fn last_tool(request: &Value) -> &str {
@@ -166,12 +166,13 @@ protocol="ollama"
     .unwrap();
     let builder = AppBuilder::new(root).with_config(cfg.clone()).await;
     let app = builder.open().await.unwrap();
-    assert_eq!(
-        app.prompt("/mode").await.unwrap(),
-        "Current mode: agent · agent, ptc"
-    );
-    app.prompt("/mode ptc").await.unwrap();
-    app.prompt("/plan on").await.unwrap();
+    assert_eq!(app.state().levels.mode, AgentMode::Agent);
+    app.set_mode(AgentMode::Ptc).await.unwrap();
+    app.submit(app.classify("/plan on")).await.unwrap();
+    app.watch_state()
+        .wait_for(|s| s.levels.planning && s.levels.phase.is_idle())
+        .await
+        .unwrap();
     assert_eq!(app.prompt("fix").await.unwrap(), "fixed");
     assert_eq!(
         fs::read_to_string(root.join("a.txt")).unwrap(),
@@ -182,11 +183,19 @@ protocol="ollama"
     assert_eq!(app.state().levels.mode, AgentMode::Ptc);
     assert_eq!(app.prompt("check").await.unwrap(), "restricted");
     assert!(!root.join("forbidden").exists());
-    app.prompt("/mode agent").await.unwrap();
+    app.set_mode(AgentMode::Agent).await.unwrap();
     assert!(app.state().levels.ask_restricted);
     assert!(app.state().levels.planning);
-    app.prompt("/ask off").await.unwrap();
-    app.prompt("/plan off").await.unwrap();
+    app.submit(app.classify("/ask off")).await.unwrap();
+    app.watch_state()
+        .wait_for(|s| !s.levels.ask_restricted && s.levels.phase.is_idle())
+        .await
+        .unwrap();
+    app.submit(app.classify("/plan off")).await.unwrap();
+    app.watch_state()
+        .wait_for(|s| !s.levels.planning && s.levels.phase.is_idle())
+        .await
+        .unwrap();
     assert_eq!(app.prompt("again").await.unwrap(), "agent");
     switch_while_running(&app).await;
     app.set_mode(AgentMode::Ptc).await.unwrap();
@@ -340,6 +349,12 @@ protocol="ollama"
         .await
         .unwrap();
     app.set_mode(AgentMode::Ptc).await.unwrap();
+    {
+        assert_eq!(
+            app.state().levels.permissions.settings.profile,
+            oven_app::PermissionProfile::Workspace
+        );
+    }
     assert_eq!(app.prompt("batch conflict").await.unwrap(), "conflict");
     for i in 0..99 {
         assert_eq!(
@@ -459,6 +474,14 @@ fn single_reply(i: usize, body: &Value) -> Value {
             assert!(data["execution"].get("apply").is_none());
             json!({"content":"isolated"})
         }
+        14 if !matches!(oven_host::mxc_status(), Some(Ok(()))) => {
+            code("await createFile('tests/x.txt','hello'); return 'file-only';")
+        }
+        15 if !matches!(oven_host::mxc_status(), Some(Ok(()))) => {
+            let data: Value = serde_json::from_str(last_tool(body)).unwrap();
+            assert_eq!(data["result"], "file-only");
+            json!({"content":"created"})
+        }
         14 => code(
             "await createFile('tests/x.txt','hello'); const r=await bash('cat tests/x.txt; echo bad >&2; exit 7'); return r;",
         ),
@@ -479,18 +502,18 @@ fn single_reply(i: usize, body: &Value) -> Value {
             );
             json!({"content":"protected"})
         }
-        18 => code("await bash('echo first'); await bash('echo second > blocked.txt')"),
+        18 => {
+            code("try { await bash('echo bad > blocked.txt'); } catch (_) {} return typeof bash;")
+        }
         19 => {
             let data: Value = serde_json::from_str(last_tool(body)).unwrap();
-            assert_eq!(data["execution"]["effects"].as_array().unwrap().len(), 1);
+            assert_eq!(data["result"], "undefined", "{data}");
             assert!(
-                data["execution"]["program_error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("declined"),
-                "{data}"
+                data["execution"]["effects"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
             );
-            json!({"content":"approved first only"})
+            json!({"content":"blocked"})
         }
         20 => {
             assert!(!declares(body, "run_code"));
@@ -499,48 +522,6 @@ fn single_reply(i: usize, body: &Value) -> Value {
         }
         _ => panic!("extra call"),
     }
-}
-
-async fn ask_commands(app: &App) {
-    use oven_app::{ApprovalDecision, UserResponse};
-    let mut states = app.watch_state();
-    app.submit(app.classify("two commands")).await.unwrap();
-    let mut previous = None;
-    for (command, decision) in [
-        ("echo first", ApprovalDecision::Approved),
-        ("echo second > blocked.txt", ApprovalDecision::Rejected),
-    ] {
-        let state = states
-            .wait_for(|state| {
-                matches!(
-                    &state.pending_request,
-                    Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id, .. })))
-                        if Some(*request_id) != previous
-                )
-            })
-            .await
-            .unwrap()
-            .clone();
-        let Some((
-            _,
-            AgentEvent::Tool(ToolEvent::ApprovalRequested {
-                request_id, view, ..
-            }),
-        )) = state.pending_request
-        else {
-            panic!("missing approval")
-        };
-        assert_eq!(view.summary, format!("run {command}"));
-        previous = Some(request_id);
-        assert!(
-            app.respond(request_id, UserResponse::Approval(decision))
-                .await
-        );
-    }
-    states
-        .wait_for(|s| !s.levels.phase.is_active())
-        .await
-        .unwrap();
 }
 
 async fn single() {
@@ -593,9 +574,17 @@ protocol="ollama"
     for expected in ["recorded", "hidden", "exclusive"] {
         assert_eq!(app.prompt(expected).await.unwrap(), expected);
     }
-    app.prompt("/ask on").await.unwrap();
+    app.submit(app.classify("/ask on")).await.unwrap();
+    app.watch_state()
+        .wait_for(|s| s.levels.ask_restricted && s.levels.phase.is_idle())
+        .await
+        .unwrap();
     assert_eq!(app.prompt("check").await.unwrap(), "restricted");
-    app.prompt("/ask off").await.unwrap();
+    app.submit(app.classify("/ask off")).await.unwrap();
+    app.watch_state()
+        .wait_for(|s| !s.levels.ask_restricted && s.levels.phase.is_idle())
+        .await
+        .unwrap();
     assert_eq!(app.prompt("isolate").await.unwrap(), "isolated");
     assert_eq!(app.prompt("create").await.unwrap(), "created");
     assert_eq!(app.prompt("overwrite").await.unwrap(), "protected");
@@ -603,12 +592,19 @@ protocol="ollama"
         fs::read_to_string(root.join("tests/x.txt")).unwrap(),
         "hello"
     );
-    app.prompt("/ask on").await.unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(8), ask_commands(&app))
+    app.submit(app.classify("/ask on")).await.unwrap();
+    app.watch_state()
+        .wait_for(|s| s.levels.ask_restricted && s.levels.phase.is_idle())
         .await
         .unwrap();
+    assert_eq!(app.prompt("two commands").await.unwrap(), "blocked");
+    assert!(app.state().pending_request.is_none());
     assert!(!root.join("blocked.txt").exists());
-    app.prompt("/ask off").await.unwrap();
+    app.submit(app.classify("/ask off")).await.unwrap();
+    app.watch_state()
+        .wait_for(|s| !s.levels.ask_restricted && s.levels.phase.is_idle())
+        .await
+        .unwrap();
     app.set_mode(AgentMode::Agent).await.unwrap();
     assert_eq!(app.prompt("agent").await.unwrap(), "agent");
     assert_eq!(fs::read_to_string(root.join("0.rs")).unwrap(), "done()");

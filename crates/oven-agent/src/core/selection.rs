@@ -20,7 +20,9 @@ pub struct Selection {
     planning: bool,
     can_plan: bool,
     epoch: u64,
+    permissions: oven_proto::PermissionSettings,
     modes: Option<Arc<Vec<ModeSpec>>>,
+    inherited_tools: Option<Vec<String>>,
     model: ModelId,
     reasoning_effort: Option<ReasoningEffort>,
 }
@@ -30,10 +32,12 @@ impl Selection {
         Self {
             mode,
             modes: None,
+            inherited_tools: None,
             ask: false,
             planning: false,
             can_plan: false,
             epoch: 0,
+            permissions: Default::default(),
             model,
             reasoning_effort,
         }
@@ -74,7 +78,38 @@ impl Selection {
         self.permits(name)
     }
 
+    /// A child keeps the intersection even across idle periods and follow-ups.
+    /// Only its own role supplies tools. A parent can remove, never add them.
+    pub fn restrict_child(&mut self, parent: &Selection, read_only: bool) {
+        use oven_proto::{ApprovalMode, PermissionProfile as P};
+        let mut p = parent.permissions();
+        if p.profile == P::Legacy && self.permissions.profile == P::Legacy {
+            return;
+        }
+        if read_only || self.permissions.profile == P::ReadOnly || parent.ask() {
+            p.profile = P::ReadOnly;
+        } else if !p.restricted() {
+            p.profile = P::Workspace;
+        }
+        p.approval = ApprovalMode::Never;
+        p.allow_host_exception = false;
+        if let Some(tools) = parent.mode_spec().and_then(|m| m.tools.as_ref()) {
+            match &mut self.inherited_tools {
+                Some(old) => old.retain(|t| tools.contains(t)),
+                None => self.inherited_tools = Some(tools.clone()),
+            }
+        }
+        self.set_permissions(p);
+    }
+
     pub(crate) fn permits(&self, name: &str) -> bool {
+        if self
+            .inherited_tools
+            .as_ref()
+            .is_some_and(|tools| !tools.iter().any(|t| t == name))
+        {
+            return false;
+        }
         match self.mode_spec() {
             Some(mode) => mode
                 .tools
@@ -109,6 +144,9 @@ impl Selection {
         if enabled && self.modes.is_some() && !self.can_plan {
             return Err("planning requires todo_write".into());
         }
+        if self.planning != enabled {
+            self.epoch += 1;
+        }
         self.planning = enabled;
         Ok(())
     }
@@ -118,13 +156,33 @@ impl Selection {
         }
         self.ask = enabled;
     }
-    pub(crate) fn epoch(&self) -> u64 {
+    pub fn permissions(&self) -> oven_proto::PermissionSettings {
+        self.permissions
+    }
+    pub fn set_permissions(&mut self, settings: oven_proto::PermissionSettings) {
+        self.permissions = settings;
+        self.epoch += 1;
+    }
+    pub fn epoch(&self) -> u64 {
         self.epoch
     }
     pub(crate) fn offer_plan_tools(&self) -> bool {
         self.planning() || self.mode_spec().is_some_and(|s| s.offer_plan_tools)
     }
     pub(crate) fn tool_access(&self, permission: ToolPermission) -> ToolAccess {
+        use oven_proto::PermissionProfile::*;
+        match (self.permissions.profile, permission) {
+            (
+                ReadOnly,
+                ToolPermission::Write | ToolPermission::Execute | ToolPermission::External,
+            )
+            | (Workspace | FullAccess, ToolPermission::External) => return ToolAccess::Hidden,
+            (Workspace, ToolPermission::Execute) if self.ask() => {
+                return ToolAccess::Hidden;
+            }
+            (Workspace, ToolPermission::Execute) => return ToolAccess::RequiresApproval,
+            _ => {}
+        }
         if self.ask() {
             AgentMode::Ask.tool_access(permission)
         } else {
@@ -184,5 +242,33 @@ mod tests {
         next.switch_model(ModelId::new("b"), Some(ReasoningEffort::Low));
         assert_eq!(selection.mode(), AgentMode::Agent);
         assert_eq!(selection.model(), (ModelId::new("a"), None));
+    }
+
+    #[test]
+    fn child_follow_up_never_restores_removed_capabilities() {
+        use oven_proto::{ApprovalMode, PermissionProfile, PermissionSettings};
+        let new = || Selection::new(AgentMode::Agent, ModelId::new("mock"), None);
+        let mut child = new();
+        let mut parent = new().with_modes(vec![ModeSpec {
+            mode: AgentMode::Agent,
+            instructions: String::new(),
+            offer_plan_tools: false,
+            tools: Some(vec!["file_read".into(), "task".into()]),
+        }]);
+        let settings = PermissionSettings {
+            profile: PermissionProfile::Workspace,
+            allow_host_exception: true,
+            ..Default::default()
+        };
+        parent.set_permissions(settings);
+        child.restrict_child(&parent, true);
+        let mut broader = new();
+        broader.set_permissions(settings);
+        child.restrict_child(&broader, false);
+        assert!(child.permits("file_read"));
+        assert!(!child.permits("bash"));
+        assert_eq!(child.permissions().profile, PermissionProfile::ReadOnly);
+        assert_eq!(child.permissions().approval, ApprovalMode::Never);
+        assert!(!child.permissions().allow_host_exception);
     }
 }

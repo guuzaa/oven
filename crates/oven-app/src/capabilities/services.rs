@@ -12,7 +12,10 @@ use oven_agent::{
 use oven_host::{Operation, Services, Workspace};
 use oven_llm::{ModelId, ReasoningEffort};
 use oven_mem::MemoryStore;
-use oven_proto::{AgentError, TodoList, ToolAccess, ToolView};
+use oven_proto::{
+    AgentError, PermissionDecision, PermissionProfile, Principal, ResolvedAction, TodoList,
+    ToolView,
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -81,7 +84,11 @@ impl Invocation<'_> {
 
 #[async_trait]
 impl Services for Invocation<'_> {
-    async fn authorize(&self, op: Operation, args: &Value) -> Result<(), String> {
+    fn public_get_only(&self) -> bool {
+        self.cx.permissions().profile == PermissionProfile::Workspace
+    }
+
+    async fn authorize(&self, op: Operation, args: &Value) -> Result<oven_host::Execution, String> {
         if !self.tool.operations.contains(&op) {
             return Err(format!("undeclared operation {}", op.name()));
         }
@@ -101,15 +108,103 @@ impl Services for Invocation<'_> {
             };
             hooks.before_tool(&cx, gate, args).await?;
         }
-        if cx.check_operation(name, permission)? == ToolAccess::RequiresApproval {
-            let command = args["command"].as_str().ok_or("missing command")?;
-            let view = ToolView::named(format!("run {command}"));
-            cx.approve_operation(name, view)
-                .await
-                .map_err(|e| self.host_error(e))?;
-            cx.check_operation(name, permission)?;
+        cx.check_operation(name, permission)?;
+        let settings = cx.permissions();
+        if settings.profile == PermissionProfile::FullAccess
+            && !self.tool.resources.workspace.unchanged_root()
+        {
+            return Err("workspace changed, host access refused".into());
         }
-        Ok(())
+        if settings != self.cx.permissions() {
+            return Err("permission settings changed".into());
+        }
+        let principal = if self.tool.scripted() || self.tool.source != *name {
+            Principal::Plugin
+        } else {
+            cx.principal()
+        };
+        use Operation::*;
+        let mut execution = if settings.restricted() {
+            oven_host::Execution::Restricted
+        } else {
+            oven_host::Execution::Direct
+        };
+        let action = match op {
+            Read | List | Stat | Snapshot | Glob | Grep | Batch | Ask | Models => {
+                ResolvedAction::Read
+            }
+            Write | Todos => ResolvedAction::Write,
+            Run if settings.profile == PermissionProfile::Workspace => {
+                let epoch = cx.ptc_epoch();
+                let probe = oven_host::probe_mxc().await;
+                cx.check_operation(name, permission)?;
+                if epoch != cx.ptc_epoch() {
+                    return Err("permission expired during sandbox probe".into());
+                }
+                match probe {
+                    Ok(()) => ResolvedAction::OfflineProcess,
+                    Err(reason)
+                        if settings.allow_host_exception
+                            && principal == Principal::Agent
+                            && cx.has_user() =>
+                    {
+                        tracing::warn!(%reason,"MXC unavailable before launch; requesting host review");
+                        execution = oven_host::Execution::Direct;
+                        ResolvedAction::Process
+                    }
+                    Err(_) => return Err("sandbox_unavailable: workspace commands are unavailable. File tools still work.".into()),
+                }
+            }
+            Run => ResolvedAction::Process,
+            Spawn | Control => ResolvedAction::Delegate,
+            Reports => ResolvedAction::Read,
+            Get if self.public_get_only() && name == "web_fetch" => ResolvedAction::PublicGet {
+                origin: oven_host::public_get_origin(args["url"].as_str().ok_or("missing url")?)?,
+            },
+            Get | Skill | Browse | Recall | Find | Put | Forget => ResolvedAction::Unmanaged,
+        };
+        let decision = settings.decide(principal, action, cx.ask_restricted(), cx.has_user());
+        tracing::debug!(?principal, operation=op.name(), tool=%name, policy_epoch=cx.ptc_epoch(), decision=match &decision {PermissionDecision::Allow=>"allow",PermissionDecision::Ask(_)=>"ask",PermissionDecision::Deny(reason)=>*reason}, "host authorization");
+        match decision {
+            PermissionDecision::Allow => {}
+            PermissionDecision::Deny(reason) => return Err(format!("permission denied: {reason}")),
+            PermissionDecision::Ask(scope) => {
+                let view = match op {
+                    Run => {
+                        let command = args["command"].as_str().ok_or("missing command")?;
+                        if command.chars().any(|ch| (ch.is_control() && ch != '\n' && ch != '\t') || matches!(ch,'\u{061c}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')) {
+                            return Err("unsafe control character in host command".into());
+                        }
+                        let shell = if cfg!(windows) {
+                            "powershell.exe -Command"
+                        } else {
+                            "bash -c (fallback sh -c)"
+                        };
+                        let mut view = ToolView::named(format!("run {command}"));
+                        view.detail = Some(format!(
+                            "{shell} · cwd {:?} · timeout {} ms",
+                            self.tool.resources.workspace.root(),
+                            args["timeout_ms"]
+                        ));
+                        view
+                    }
+                    Get => ToolView::named(format!(
+                        "GET {}",
+                        args["url"].as_str().ok_or("missing url")?
+                    )),
+                    _ => return Err("unsupported approval".into()),
+                };
+                let epoch = cx.ptc_epoch();
+                cx.approve_operation(name, view, principal, scope)
+                    .await
+                    .map_err(|e| self.host_error(e))?;
+                cx.check_operation(name, permission)?;
+                if epoch != cx.ptc_epoch() {
+                    return Err("permission expired".into());
+                }
+            }
+        }
+        Ok(execution)
     }
 
     async fn session(&self, op: Operation, args: &Value) -> Result<Value, String> {
@@ -181,6 +276,9 @@ async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, S
         .as_array()
         .and_then(|roles| roles.iter().find(|role| role["name"] == args["role"]))
         .ok_or("unknown role")?;
+    if cx.permissions().profile == PermissionProfile::ReadOnly && role["read_only"] != true {
+        return Err("read-only sessions require a read-only role".into());
+    }
     if cx.planning() && role["read_only"] != true {
         return Err("role not allowed in plan mode".into());
     }

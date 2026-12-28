@@ -126,19 +126,33 @@ impl Runtime {
         let (requests, mut request_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut ctx = TurnContext::new(turn_id, cancel.clone(), self.agent.selection())
             .with_policy(self.policy)
-            .with_requests(Arc::new(requests))
             .with_selection_updates(self.control.selection_updates())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
-        let baseline = self
-            .control
-            .drive(super::turn_diff::Baseline::start(
-                &self.root,
-                self.session.as_deref(),
-            ))
-            .await;
+        if !self.control.approvals.unattended && !self.control.approvals.disconnected {
+            ctx = ctx.with_requests(Arc::new(requests));
+        } else {
+            ctx = ctx.with_principal(oven_proto::Principal::Automation);
+        }
+        // The Git baseline runs host Git and reads dirty files outside the
+        // guarded workspace API. Do not collect it for restricted turns.
+        let baseline = if ctx.permissions().guard_context() {
+            None
+        } else {
+            self.control
+                .drive(super::turn_diff::Baseline::start(
+                    &self.root,
+                    self.session.as_deref(),
+                ))
+                .await
+        };
         let has_command = command_owner.is_some();
-        let hooks = self.plugins.prepare_turn(command_owner, &mut self.agent);
+        let hooks = if ctx.permissions().guard_context() {
+            self.agent.set_extension_tools(Vec::new());
+            None
+        } else {
+            self.plugins.prepare_turn(command_owner, &mut self.agent)
+        };
         if let Some(h) = &hooks {
             ctx.hooks = Some(h.clone());
         }
@@ -232,6 +246,7 @@ impl Runtime {
         let editing = edit.is_some();
         let commit = result.is_ok() || keep_prefix && self.agent.history().len() > start;
         if commit
+            && !self.control.selection().permissions().guard_context()
             && self.agent.history().len() > start
             && let Some(baseline) = baseline
         {
@@ -284,6 +299,7 @@ impl Runtime {
         }));
 
         let root = self.root.clone();
+        tracing::info!(principal = ?oven_proto::Principal::ManualShell, "manual host command");
         let run = run_shell_command(&command, &root, shell::HOST_SHELL_TIMEOUT, Some(&cancel));
         tokio::pin!(run);
 

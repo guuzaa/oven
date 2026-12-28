@@ -1,4 +1,4 @@
-use super::{ImageRef, MAX_IMAGES, from_file};
+use super::{ImageRef, MAX_IMAGES, load_scoped};
 use oven_errors::{Code, Report};
 use std::path::PathBuf;
 #[cfg(feature = "clipboard-bitmaps")]
@@ -26,6 +26,10 @@ impl ClipboardImages {
     }
 
     pub fn load(&self) -> Result<Vec<ImageRef>, Report> {
+        self.load_from(None)
+    }
+
+    pub fn load_from(&self, workspace: Option<&std::path::Path>) -> Result<Vec<ImageRef>, Report> {
         let count = match self {
             Self::Files(files) => files.len(),
             #[cfg(feature = "clipboard-bitmaps")]
@@ -35,7 +39,10 @@ impl ClipboardImages {
             return Err(Report::new(Code::ImageCountLimit, super::COUNT_LIMIT));
         }
         match self {
-            Self::Files(files) => files.iter().map(|path| from_file(path)).collect(),
+            Self::Files(files) => files
+                .iter()
+                .map(|path| load_scoped(path, workspace))
+                .collect(),
             #[cfg(feature = "clipboard-bitmaps")]
             Self::Encoded(images) => images
                 .iter()

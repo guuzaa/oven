@@ -1,7 +1,8 @@
-# Oven configuration template. Used as the project-level example (copy it to
-# the workspace root as `.oven.toml`) and as the default user config written
-# to `~/.oven/config.toml` on first run. All fields are
-# optional; environment variables take precedence where noted.
+# Oven user configuration, written to ~/.oven/config.toml on first run.
+# Existing files are left untouched. Workspace is the default even without a
+# permissions table. Put provider settings here. Project .oven.toml can only
+# restrict permissions, disable tools/modes or disable subagents.
+# Environment variables take precedence where noted.
 
 # Per-request timeout in seconds.
 request_timeout_secs = 60
@@ -106,10 +107,16 @@ max_iters = 60
 # Start a turn when a background subagent finishes while the agent is idle.
 wake_on_finish = true
 
-# MCP servers to connect to at startup: stdio via command/args/env, or a
-# remote streamable HTTP endpoint via url (headers optional). Each server's
-# tools are discovered via tools/list and mounted as `<server_id>_<tool_name>`
-# (e.g. the filesystem server's read_file tool becomes filesystem_read_file).
+# Offline MXC commands can edit ordinary workspace files. The model may
+# receive file contents. Use read_only to disable model writes and commands.
+# For unattended sessions, never denies actions requiring approval.
+[permissions]
+profile = "workspace" # or "read_only"
+approval = "on_request" # or "never"
+allow_host_exception = false # optional, reviewed per command if MXC is unavailable
+allow_full_access = false # optional, requires /permissions full-access and confirmation
+
+# Existing MCP definitions are preserved but do not connect on startup.
 # [mcps.filesystem]
 # command = "npx"
 # args = ["-y", "@modelcontextprotocol/server-filesystem", "/abs/path"]

@@ -27,9 +27,8 @@ pub const DIMENSION_LIMIT: &str = "Image exceeds 24 MP or 16384 pixels per side"
 pub const UNSUPPORTED_FORMAT: &str = "Choose a PNG or JPEG image";
 pub const ANIMATED_PNG: &str = "Animated PNG is not supported";
 
-fn read_file(path: &Path) -> Result<Vec<u8>, Report> {
+fn read_file(file: fs::File) -> Result<Vec<u8>, Report> {
     let file_error = |e: std::io::Error| crate::errors::report(&e, Code::AttachmentFailed);
-    let file = fs::File::open(path).map_err(file_error)?;
     let meta = file.metadata().map_err(file_error)?;
     if !meta.is_file() {
         return Err(Report::new(Code::RegularFileOnly, "Expected an image file"));
@@ -45,7 +44,27 @@ fn read_file(path: &Path) -> Result<Vec<u8>, Report> {
 }
 
 pub fn load_attachment(path: &Path) -> Result<ImageRef, Report> {
-    from_bytes(&read_file(path)?)
+    load_scoped(path, None)
+}
+
+/// Open once before checking type, size, header or content.
+pub fn open_attachment(path: &Path, workspace: Option<&Path>) -> std::io::Result<fs::File> {
+    if let Some(root) = workspace {
+        let relative = oven_host::project_relative(path, root).unwrap_or(path);
+        oven_host::GuardedRoot::new(root)?.open(relative)
+    } else {
+        fs::File::open(path)
+    }
+}
+
+pub fn load_scoped(path: &Path, workspace: Option<&Path>) -> Result<ImageRef, Report> {
+    let file = open_attachment(path, workspace)
+        .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+    from_handle(file)
+}
+
+pub fn from_handle(file: fs::File) -> Result<ImageRef, Report> {
+    from_bytes(&read_file(file)?)
 }
 
 pub use load_attachment as from_file;
@@ -193,15 +212,17 @@ struct Assets(PathBuf);
 impl Assets {
     fn load(&self, image: &ImageRef) -> Result<Arc<[u8]>, Report> {
         let path = self.path(image)?;
-        let meta = fs::symlink_metadata(&path)
-            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
-        if !meta.is_file() {
-            return Err(Report::new(
-                Code::RegularFileOnly,
-                "Invalid attachment file",
-            ));
-        }
-        let data = read_file(&path)?;
+        let parent = self
+            .0
+            .parent()
+            .ok_or_else(|| Report::new(Code::AttachmentFailed, "Invalid asset directory"))?;
+        let data = oven_host::GuardedRoot::session_image(
+            parent,
+            path.strip_prefix(parent).unwrap_or(&path),
+            &image.id,
+            image.bytes,
+        )
+        .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
         verify(image, &data)?;
         Ok(data.into())
     }
@@ -489,6 +510,34 @@ mod tests {
     }
 
     #[test]
+    fn scoped_images_and_mentions_exclude_sensitive_and_linked_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("workspace");
+        fs::create_dir(&root).unwrap();
+        let image = from_rgba(1, 1, vec![255; 4]).unwrap();
+        for name in ["safe.png", ".env.png", "private.png"] {
+            fs::write(root.join(name), image.read().unwrap()).unwrap();
+        }
+        fs::hard_link(root.join("private.png"), root.join("alias.png")).unwrap();
+        fs::write(tmp.path().join("outside.png"), image.read().unwrap()).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join(".env.png"), root.join("link.png")).unwrap();
+        for name in [".env.png", "alias.png", "link.png", "../outside.png"] {
+            assert!(
+                load_scoped(&root.join(name), Some(&root)).is_err(),
+                "{name}"
+            );
+        }
+        assert!(load_scoped(&root.join("safe.png"), Some(&root)).is_ok());
+        let nested = root.join(".oven/sessions");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("stored.png"), image.read().unwrap()).unwrap();
+        assert!(load_scoped(&nested.join("stored.png"), Some(&nested)).is_err());
+        let mut index = crate::FileMentions::for_session(&root, true);
+        assert_eq!(index.search("png"), ["safe.png"]);
+    }
+
+    #[test]
     fn image_import_checks_limits_and_detects_corruption() {
         assert!(from_bytes(b"not an image").is_err());
         assert!(from_rgba(80_000, 2, vec![]).is_err());
@@ -499,6 +548,8 @@ mod tests {
         let file = path
             .with_extension("assets")
             .join(format!("{}.png", image.id));
+        fs::hard_link(&file, dir.path().join("archived.png")).unwrap();
+        assert!(image.read().is_ok());
         fs::write(&file, b"broken").unwrap();
         assert!(image.read().is_err());
         fs::remove_file(file).unwrap();

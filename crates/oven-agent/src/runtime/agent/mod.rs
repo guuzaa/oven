@@ -433,3 +433,14 @@ mod stub_tools;
 #[cfg(test)]
 #[path = "agent_test.rs"]
 mod tests;
+
+#[cfg(test)]
+impl Agent {
+    fn legacy_fixture(&mut self) {
+        self.selection
+            .set_permissions(oven_proto::PermissionSettings {
+                profile: oven_proto::PermissionProfile::Legacy,
+                ..Default::default()
+            });
+    }
+}

@@ -117,6 +117,29 @@ fn directory(root: &Path, dir: &Path) -> Result<Vec<(PathBuf, bool)>> {
     Ok(entries)
 }
 
+fn guarded_save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<()> {
+    check_text(text.as_bytes())?;
+    oven_host::GuardedRoot::new(root)?
+        .write(
+            relative,
+            text.as_bytes(),
+            oven_host::GuardedVersion {
+                version: Some(&oven_host::guarded_digest(original.as_bytes())),
+                identity: None,
+                create: false,
+                executable: false,
+            },
+            &Default::default(),
+        )
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                anyhow::Error::from(Localized(Key::FileConflict))
+            } else {
+                e.into()
+            }
+        })
+}
+
 fn save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<()> {
     check_text(text.as_bytes())?;
     let path = resolve(root, relative)?;
@@ -341,7 +364,20 @@ impl Desktop {
         state.loading = true;
         state.request += 1;
         let request = state.request;
-        let job = cx.background_spawn(async move { directory(&root, &dir) });
+        let restricted = c.frame.levels.permissions.settings.guard_context();
+        let job = cx.background_spawn(async move {
+            if !restricted {
+                return directory(&root, &dir);
+            }
+            let mut entries = oven_host::GuardedRoot::new(&root)?
+                .list(&dir, false, &Default::default())?
+                .entries
+                .into_iter()
+                .map(|entry| (entry.relative, entry.directory))
+                .collect::<Vec<_>>();
+            entries.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            Ok(entries)
+        });
         Self::on_task(job, cx, move |s, result, _| {
             let Some(c) = s.sessions.get_mut(&id) else {
                 return;
@@ -455,7 +491,15 @@ impl Desktop {
         );
         cx.notify();
         let relative = path.clone();
-        let job = cx.background_spawn(async move { read(&resolve(&root, &relative)?) });
+        let restricted = c.frame.levels.permissions.settings.guard_context();
+        let job = cx.background_spawn(async move {
+            if restricted {
+                return crate::runtime::files::read_handle(
+                    oven_host::GuardedRoot::new(&root)?.open(&relative)?,
+                );
+            }
+            read(&resolve(&root, &relative)?)
+        });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |s, w, cx| {
@@ -491,6 +535,7 @@ impl Desktop {
     pub(in crate::desktop) fn save_document(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let id = self.active.unwrap();
         let c = self.sessions.get_mut(&id).unwrap();
+        let permissions = c.frame.levels.permissions.settings;
         let Some(doc) = c.dock.docs.get_mut(&path) else {
             return;
         };
@@ -504,10 +549,18 @@ impl Desktop {
         let text = field.update(cx, |f, _| f.snapshot_for_save());
         let root = c.root.clone();
         let relative = path.clone();
-        let job =
-            cx.background_spawn(
-                async move { save(&root, &relative, &original, &text).map(|_| text) },
-            );
+        let job = cx.background_spawn(async move {
+            if permissions.guard_context() {
+                ensure!(
+                    permissions.profile != oven_app::PermissionProfile::ReadOnly,
+                    Localized(Key::FileReadOnly)
+                );
+                guarded_save(&root, &relative, &original, &text)?;
+            } else {
+                save(&root, &relative, &original, &text)?;
+            }
+            Ok::<_, anyhow::Error>(text)
+        });
         Self::on_task(job, cx, move |s, result, _| {
             let Some(doc) = s
                 .sessions

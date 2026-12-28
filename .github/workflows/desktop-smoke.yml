@@ -16,6 +16,10 @@ on:
       bench:
         required: true
         type: boolean
+      permission_regression:
+        description: Run only permission and composer regression tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.platforms || '["ubuntu-24.04","windows-latest","macos-latest"]') }}
-        task: [test, clippy]
+        task: ${{ fromJSON(inputs.permission_regression && '["test"]' || '["test","clippy"]') }}
         exclude:
           - os: ubuntu-24.04
             task: clippy
@@ -66,8 +70,30 @@ jobs:
         if: matrix.task == 'clippy'
         run: cargo xtask ci desktop-clippy
 
+      - name: Test Desktop permissions, approvals and composer controls
+        if: inputs.permission_regression
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -eo pipefail
+          cargo test --locked -p oven-desktop --bin oven-desktop -- \
+            permission composer_ effort_menu_tracks empty_session_model_picker \
+            streaming_updates_preserve_mode settings_and_extensions \
+            | tr -d '\r' | tee desktop-permissions.log
+          # A filtered Rust test run can succeed with zero tests.
+          for test in composer_model_and_effort_share_a_compact_separator \
+            permissions_picker_preserves_mode_draft_and_separates_grants \
+            permissions_full_challenge_requires_a_fresh_click_and_cancels_on_escape \
+            permissions_picker_respects_the_startup_ceiling_and_controller_change \
+            permission_levels_keep_model_and_effort_clickable_in_narrow_windows \
+            permission_defaults_are_editable_separately_from_session_grants \
+            permission_defaults_preserve_secrets_comments_and_detect_conflicts; do
+            grep -Fq "::${test} ... ok" desktop-permissions.log
+          done
+
       - name: Test desktop scenarios
-        if: matrix.task == 'test'
+        if: matrix.task == 'test' && !inputs.permission_regression
         run: cargo xtask ci desktop
 
       - name: Compile the native render benchmark without opening a window

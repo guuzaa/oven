@@ -328,6 +328,7 @@ async fn approval_and_trace_use_the_target() {
         StubTool::new("bash", "ran").with_permission(ToolPermission::Execute),
     ));
     let mut agent = Agent::new(router_with(Box::new(provider)), tools);
+    agent.legacy_fixture();
     agent.set_mode(AgentMode::Ask);
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     let ctx = turn_ctx(&agent).with_requests(Arc::new(sender));
@@ -384,6 +385,7 @@ async fn discovery_budget_permissions_and_tail_boundary() {
     let mut agent = Agent::new(router_with(Box::new(provider)), tools)
         .with_workspace(Some(tmp.path().into()))
         .with_system("constant");
+    agent.legacy_fixture();
     let mut ctx = turn_ctx(&agent);
     ctx.instructions = Some("one turn only".into());
     agent.run("plan", &ctx, &mut NullSink).await.unwrap();

@@ -76,11 +76,13 @@ pub fn skeleton(envelope: &AgentEventEnvelope) -> Option<AgentEventEnvelope> {
             view: empty_view(view),
         }),
         AgentEvent::Tool(ToolEvent::ApprovalRequested {
+            spec: _,
             request_id,
             call_id,
             name,
             view,
         }) => AgentEvent::Tool(ToolEvent::ApprovalRequested {
+            spec: None,
             request_id: *request_id,
             call_id: *call_id,
             name: name.clone(),

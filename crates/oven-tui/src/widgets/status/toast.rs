@@ -127,8 +127,10 @@ impl Toast {
         if self.area != rect {
             self.hovered = false;
             self.area = rect;
-            self.lifetime =
-                BASE_TTL + Duration::from_secs(u64::from(total.saturating_sub(1).min(9)));
+            self.lifetime = oven_app::PermissionSettings::notice_duration(&self.text)
+                .unwrap_or_else(|| {
+                    BASE_TTL + Duration::from_secs(u64::from(total.saturating_sub(1).min(9)))
+                });
             self.expires = Instant::now() + self.lifetime;
         }
         f.render_widget(Clear, rect);

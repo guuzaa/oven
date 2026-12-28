@@ -16,7 +16,7 @@ use std::time::Duration;
 const COPY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Called from the blocking import task, never from the terminal event loop.
-pub(crate) fn paste_images() -> Result<Vec<ImageRef>, Report> {
+pub(crate) fn paste_images(workspace: Option<&std::path::Path>) -> Result<Vec<ImageRef>, Report> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| {
         Report::new(
             Code::AttachmentFailed,
@@ -28,7 +28,7 @@ pub(crate) fn paste_images() -> Result<Vec<ImageRef>, Report> {
     {
         return ClipboardImages::from_paths(paths)
             .ok_or_else(|| Report::new(Code::ImageFormat, "Choose PNG or JPEG files to paste"))?
-            .load();
+            .load_from(workspace);
     }
     // arboard only reads TIFF on macOS. Use the original PNG/JPEG when available.
     #[cfg(target_os = "macos")]

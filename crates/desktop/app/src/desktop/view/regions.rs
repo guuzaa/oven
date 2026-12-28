@@ -25,8 +25,8 @@ impl Regions {
             }),
             workspace: Region::new(cx, |s, _, cx| s.workspace_picker(cx).into_any_element()),
             usage: Region::new(cx, |s, _, _| s.usage_bar().into_any_element()),
-            controls: Region::new(cx, |s, _, cx| {
-                s.composer_controls(s.active_session().unwrap(), cx)
+            controls: Region::new(cx, |s, w, cx| {
+                s.composer_controls(w, s.active_session().unwrap(), cx)
                     .into_any_element()
             }),
             sidebar: Region::new(cx, |s, w, cx| s.sidebar(w, cx).into_any_element()),
@@ -148,13 +148,18 @@ pub(super) struct ControlsKey {
     enabled: bool,
     mode: AgentMode,
     expanded: bool,
+    permissions: oven_app::PermissionState,
+    permission_open: bool,
+    compact: bool,
+    ask: bool,
+    planning: bool,
     effort: Option<oven_llm::ReasoningEffort>,
     support: oven_llm::EffortSupport,
     model: String,
 }
 
 impl Snapshot for ControlsKey {
-    fn capture(s: &Desktop, _: &Window, cx: &App) -> Self {
+    fn capture(s: &Desktop, w: &Window, cx: &App) -> Self {
         let session = s.active.unwrap();
         let c = &s.sessions[&session];
         let levels = &c.frame.levels;
@@ -168,6 +173,11 @@ impl Snapshot for ControlsKey {
             enabled: c.can_submit_message(cx),
             mode: levels.mode,
             expanded: c.mode_cursor.is_some(),
+            permissions: levels.permissions.clone(),
+            permission_open: c.permission_menu.is_some(),
+            compact: s.compact_controls(w),
+            ask: levels.ask_restricted,
+            planning: levels.planning,
             effort: levels.reasoning_effort,
             support: levels.effort_support(),
             model: levels.model.clone(),

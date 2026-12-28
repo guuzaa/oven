@@ -58,6 +58,8 @@ fn pick<T: Clone>(slot: &mut Option<T>, incoming: &Option<T>, prefer: Prefer) {
 pub enum ConfigError {
     #[error("runtime.js is only allowed in the user config, found in {path}", path = oven_host::display_path(.0))]
     ProjectScript(PathBuf),
+    #[error("invalid permission override in {path}: {1}", path = oven_host::display_path(.0))]
+    Permission(PathBuf, &'static str),
     #[error("read config {path}: {1}", path = oven_host::display_path(.0))]
     Read(PathBuf, #[source] io::Error),
     #[error("parse config {path}: {1}", path = oven_host::display_path(.0))]
@@ -599,9 +601,54 @@ struct Filter {
     disable: Vec<String>,
 }
 
+/// Missing tables use Workspace without rewriting old configuration files.
+/// Only the user's file can opt in to interactive host exceptions.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PermissionConfig {
+    pub profile: Option<StartupProfile>,
+    pub approval: Option<oven_proto::ApprovalMode>,
+    /// A ceiling only. Even when enabled, host prompts start disarmed.
+    pub allow_host_exception: Option<bool>,
+    /// Independent user opt-in, never a persisted grant.
+    pub allow_full_access: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupProfile {
+    ReadOnly,
+    Workspace,
+}
+
+impl PermissionConfig {
+    fn restrict(&mut self, project: Self, path: &Path) -> Result<(), ConfigError> {
+        use StartupProfile::*;
+        use oven_proto::ApprovalMode::*;
+        if project.allow_host_exception == Some(true)
+            || project.allow_full_access == Some(true)
+            || (self.profile == Some(ReadOnly) && project.profile == Some(Workspace))
+            || (self.approval == Some(Never) && project.approval == Some(OnRequest))
+        {
+            return Err(ConfigError::Permission(
+                path.into(),
+                "project cannot raise permissions",
+            ));
+        }
+        if project.allow_full_access == Some(false) || project.allow_host_exception == Some(false) {
+            self.allow_full_access = Some(false);
+        }
+        self.profile = project.profile.or(self.profile);
+        self.approval = project.approval.or(self.approval);
+        self.allow_host_exception = project.allow_host_exception.or(self.allow_host_exception);
+        Ok(())
+    }
+}
+
 /// Per-process behavioural knobs that are provider-agnostic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
+    pub permissions: Option<PermissionConfig>,
     /// Active provider, written as the root `active` key. The slug is also the
     /// `[providers.<slug>]` table key, so the saved file never repeats it.
     pub active_provider: ProviderSelection,
@@ -638,6 +685,7 @@ pub struct ProviderSelection {
 
 #[derive(Debug, Deserialize)]
 struct RawAppConfig {
+    permissions: Option<PermissionConfig>,
     #[serde(default)]
     active: Option<String>,
     /// Legacy `[provider]` block, whose `name` used to carry the selection.
@@ -678,6 +726,9 @@ impl Serialize for AppConfig {
         let mut map = serializer.serialize_map(None)?;
         if !self.active_provider.name.is_empty() {
             map.serialize_entry("active", &self.active_provider.name)?;
+        }
+        if let Some(policy) = &self.permissions {
+            map.serialize_entry("permissions", policy)?;
         }
         map.serialize_entry("request_timeout_secs", &self.request_timeout_secs)?;
         map.serialize_entry("max_retries", &self.max_retries)?;
@@ -769,6 +820,7 @@ impl<'de> Deserialize<'de> for AppConfig {
             None => Vec::new(),
         };
         let mut config = Self {
+            permissions: raw.permissions,
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
             request_timeout_secs: raw.request_timeout_secs,
@@ -880,6 +932,9 @@ impl AppConfig {
 
     /// Apply `overlay` on top of `self`. Non-default fields in `overlay` win.
     pub fn merge(&mut self, overlay: AppConfig) {
+        if let Some(policy) = overlay.permissions {
+            self.permissions = Some(policy);
+        }
         if !overlay.active_provider.name.is_empty() {
             self.active_provider = overlay.active_provider;
         }
@@ -1021,6 +1076,52 @@ impl AppConfig {
         Ok(())
     }
 
+    /// Resolve the initial ceiling before touching optional integrations.
+    pub fn startup_permissions(&self) -> oven_proto::PermissionSettings {
+        let policy = self.permissions.unwrap_or_default();
+        oven_proto::PermissionSettings {
+            profile: match policy.profile {
+                Some(StartupProfile::ReadOnly) => oven_proto::PermissionProfile::ReadOnly,
+                _ => oven_proto::PermissionProfile::Workspace,
+            },
+            approval: policy.approval.unwrap_or_default(),
+            allow_host_exception: false,
+        }
+    }
+
+    async fn project_config(path: &Path) -> Result<Option<Self>, ConfigError> {
+        if path.file_name().is_none_or(|name| name != ".oven.toml") {
+            return Self::load_file(path).await;
+        }
+        let path = path.to_owned();
+        let file = path.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let root = file
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut data = String::new();
+            oven_host::GuardedRoot::new(root)?
+                .project_config()?
+                .take(1_048_577)
+                .read_to_string(&mut data)?;
+            if data.len() > 1_048_576 {
+                return Err(io::Error::other("project configuration exceeds 1 MiB"));
+            }
+            Ok(data)
+        })
+        .await
+        .map_err(|e| ConfigError::Read(path.clone(), io::Error::other(e)))?;
+        match result {
+            Ok(text) => toml::from_str(&text)
+                .map(Some)
+                .map_err(|e| ConfigError::Parse(path, e)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(ConfigError::Read(path, e)),
+        }
+    }
+
     /// Read one file on its own: no default merged in, so a caller that means
     /// to rewrite the file does not write another file's values into it.
     pub async fn load_file(path: &Path) -> Result<Option<AppConfig>, ConfigError> {
@@ -1035,8 +1136,7 @@ impl AppConfig {
         }
     }
 
-    /// Load configs from (user, project) files and merge them, with the
-    /// project file taking precedence. Missing files are silently ignored.
+    /// Merge trusted user settings first. A workspace may only remove capabilities.
     pub async fn load(
         user_config: Option<&Path>,
         project_config: Option<&Path>,
@@ -1048,16 +1148,23 @@ impl AppConfig {
             cfg.merge(user);
         }
         if let Some(path) = project_config
-            && let Some(mut project) = Self::load_file(path).await?
+            && let Some(project) = Self::project_config(path).await?
         {
             if project.runtime.js.is_some() {
                 return Err(ConfigError::ProjectScript(path.into()));
             }
-            if cfg.runtime.defaults == Some(false) {
-                project.runtime.defaults = None;
-                project.tools.clear();
+            if let Some(policy) = project.permissions {
+                cfg.permissions
+                    .get_or_insert_default()
+                    .restrict(policy, path)?;
             }
-            cfg.merge(project);
+            cfg.runtime
+                .disable_tools
+                .extend(project.runtime.disable_tools);
+            cfg.runtime
+                .disable_modes
+                .extend(project.runtime.disable_modes);
+            cfg.subagents.enabled &= project.subagents.enabled;
         }
         Ok(cfg)
     }
@@ -1168,6 +1275,7 @@ impl AppConfig {
     /// `deepseek` entry, which must not be baked into a new file.
     pub fn empty() -> Self {
         Self {
+            permissions: None,
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
             request_timeout_secs: default_request_timeout_secs(),
@@ -1334,7 +1442,7 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
         let path = tmp.path().join(SAVED_CONFIG_FILE);
         AppConfig::ensure_user_config_at(&path).await.unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_USER_CONFIG);
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         let mut expected = AppConfig::default();
         expected.merge(toml::from_str(DEFAULT_USER_CONFIG).unwrap());
         assert_eq!(cfg, expected);
@@ -1342,7 +1450,7 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
         std::fs::write(&path, EDITED_USER_CONFIG).unwrap();
         AppConfig::ensure_user_config_at(&path).await.unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), EDITED_USER_CONFIG);
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().model.as_deref(),
             Some("edited")
@@ -1733,7 +1841,7 @@ supports_vision = true
             "[provider]\nname = \"grok\"\nmodel = \"xai/grok-4.6\"\nkind = \"responses\"\n",
         )
         .unwrap();
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().name.as_deref(),
             Some("xai")
@@ -1885,7 +1993,7 @@ supports_vision = true
         .await
         .unwrap();
 
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(cfg.max_retries, 9);
         assert_eq!(
             cfg.active_provider_config().unwrap().model.as_deref(),
@@ -1926,7 +2034,7 @@ supports_vision = true
         .unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(cfg.max_retries, 2);
         assert_eq!(cfg.request_timeout_secs, 60);
         assert_eq!(cfg.active_provider_config().unwrap().model.as_deref(), None);
@@ -1960,7 +2068,7 @@ supports_vision = true
         .await
         .unwrap();
 
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().model.as_deref(),
             Some("gpt-4o")
@@ -1980,7 +2088,7 @@ supports_vision = true
             "[provider]\nname = \"deepseek\"\napi_key = \"sk-old\"\nmodel = \"deepseek-v4-flash\"\n",
         )
         .unwrap();
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().name.as_deref(),
             Some("deepseek")
@@ -2023,7 +2131,7 @@ supports_vision = true
         .await
         .unwrap();
 
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().name.as_deref(),
             Some("xai")
@@ -2066,7 +2174,7 @@ supports_vision = true
         .await
         .unwrap();
 
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().model.as_deref(),
             Some("deepseek-chat")
@@ -2095,7 +2203,7 @@ supports_vision = true
             "[provider]\nname = \"xai\"\nmodel = \"grok-4.6\"\n\n[providers.xai]\napi_key = \"xai-key\"\n[providers.deepseek]\napi_key = \"sk-ds\"\nmodel = \"deepseek-v4-flash\"\n",
         )
         .unwrap();
-        let cfg = AppConfig::load(None, Some(&path)).await.unwrap();
+        let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         assert_eq!(
             cfg.active_provider_config().unwrap().api_key.as_deref(),
             Some("xai-key")

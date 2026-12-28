@@ -209,12 +209,11 @@ async fn rejecting_an_approval_after_resize_preserves_the_draft() {
         popup: ChoicePopup::approval("example", "change a file"),
     });
     screen.draw();
-    screen.shows("▸ Approve");
+    screen.shows("▸ Reject");
     assert!(!screen.text().contains("keep my draft"));
     screen.paste("ignored");
     screen.ui.handle_key(key(Char('y'), KeyModifiers::CONTROL));
     assert!(screen.ui.outbox.is_empty());
-    screen.press(Down);
     screen.resize(28, 7);
     screen.shows("▸ Reject");
     screen.press(Enter);
@@ -309,12 +308,11 @@ async fn a_short_terminal_keeps_the_tool_and_choices_visible_over_a_viewer() {
         screen.resize(width, height);
         screen.shows("bash");
         screen.shows("1–1/3");
-        screen.shows("▸ Approve");
+        screen.shows("▸ Reject");
         screen.shows("y approve · n reject");
     }
     screen.press(KeyCode::PageDown);
     screen.shows("two");
-    screen.press(Down);
     screen.shows("▸ Reject");
     screen.press(Enter);
     screen.shows("esc back");

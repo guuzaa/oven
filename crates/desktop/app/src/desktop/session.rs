@@ -149,6 +149,7 @@ pub(super) struct Session {
     pub(super) reading: Reading,
     pub(super) changes: Reading,
     panels: PanelNavigation,
+    pub(super) permission_menu: Option<super::permissions::Menu>,
     pub(super) mode_cursor: Option<usize>,
     pub(super) mode_scroll: ScrollHandle,
 }
@@ -252,6 +253,7 @@ impl Session {
             model_cursor: None,
             model_scroll: ScrollHandle::new(),
             expanded_provider: None,
+            permission_menu: None,
             mode_cursor: None,
             mode_scroll: ScrollHandle::new(),
             feedback: Default::default(),
@@ -330,11 +332,15 @@ impl Session {
 
     pub(super) fn notice(&self) -> Option<&str> {
         let (text, time) = self.frame.notice.as_ref()?;
+        let duration = oven_app::PermissionSettings::notice_duration(text);
         if self.feedback.dismissed_notice == Some(*time)
             || self.error().is_some()
-            || time.elapsed() >= NOTICE_DURATION
+            || time.elapsed() >= duration.unwrap_or(NOTICE_DURATION)
         {
             return None;
+        }
+        if duration.is_some() {
+            return Some(text);
         }
         text.lines().map(str::trim).find(|line| !line.is_empty())
     }
@@ -422,6 +428,7 @@ impl Session {
             && (self.tx.is_closed() || self.frame.settled() && self.frame.pending.is_none())
     }
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
+        self.refresh_permission_menu(&frame);
         if self.effort_cursor.is_some()
             && (frame.levels.model != self.frame.levels.model
                 || frame.levels.effort_support() != self.frame.levels.effort_support())
@@ -709,10 +716,14 @@ impl Session {
         self.panels.leave_settings();
     }
     pub(super) fn picker_open(&self) -> bool {
-        self.model_menu || self.mode_cursor.is_some() || self.effort_cursor.is_some()
+        self.permission_menu.is_some()
+            || self.model_menu
+            || self.mode_cursor.is_some()
+            || self.effort_cursor.is_some()
     }
 
     pub(super) fn close_pickers(&mut self) {
+        self.close_permissions();
         self.effort_cursor = None;
         self.trace.picker = None;
         self.mode_cursor = None;
@@ -985,7 +996,7 @@ impl Session {
         }
         let field = self.composer.draft.read(cx);
         let attachments = field.fragment(0..field.text.len());
-        self.mode_cursor = None;
+        self.close_pickers();
         let origin = self
             .chat
             .origin

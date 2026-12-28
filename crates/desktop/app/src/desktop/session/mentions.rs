@@ -235,6 +235,7 @@ impl Desktop {
         m.token = Some(token.clone());
         m.loading = true;
         let root = session.root.clone();
+        let restricted = session.frame.levels.permissions.settings.guard_context();
         let index = m.index.clone();
         let workers = self.workers.clone();
         m.task = Some(cx.spawn(async move |view, cx| {
@@ -246,8 +247,12 @@ impl Desktop {
                 .rt
                 .spawn_blocking(move || {
                     let mut guard = index.lock().unwrap_or_else(|e| e.into_inner());
-                    if fresh || guard.is_none() {
-                        *guard = Some(FileMentions::open(root));
+                    if fresh
+                        || guard
+                            .as_ref()
+                            .is_none_or(|index| index.restricted() != restricted)
+                    {
+                        *guard = Some(FileMentions::for_session(root, restricted));
                     }
                     let mut matches = guard.as_mut().unwrap().search(&query);
                     matches.retain(|p| {
@@ -262,7 +267,9 @@ impl Desktop {
                     return;
                 };
                 let m = &mut c.composer.mentions;
-                if m.token.as_ref() != Some(&token) {
+                if c.frame.levels.permissions.settings.guard_context() != restricted
+                    || m.token.as_ref() != Some(&token)
+                {
                     return;
                 }
                 m.matches = result.unwrap_or_default();
@@ -285,7 +292,7 @@ impl Desktop {
         let Some(c) = self.sessions.get_mut(&id) else {
             return;
         };
-        if c.mode_cursor.is_some() {
+        if c.mode_cursor.is_some() || c.permission_menu.is_some() {
             return;
         }
         let m = &mut c.composer.mentions;

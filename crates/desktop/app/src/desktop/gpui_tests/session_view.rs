@@ -643,6 +643,10 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
         {
             let button = ui.cx.debug_bounds(selector).unwrap();
             ui.cx.simulate_click(button.center(), Default::default());
+            if selector == "mode" {
+                let modes = ui.cx.debug_bounds("permission-modes").unwrap();
+                ui.cx.simulate_click(modes.center(), Default::default());
+            }
         }
         #[cfg(not(debug_assertions))]
         if selector == "mode" {
@@ -848,6 +852,7 @@ fn image_draft_survives_text_only_model_and_becomes_sendable_again(cx: &mut Test
     let mut ui = Ui::new(cx);
     let mut rx = ui.session(|c, _, _| {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        c.root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         c.tx = tx;
         let levels = &mut c.frame.levels;
         levels.provider.has_api_key = true;
@@ -895,6 +900,7 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
     ui.step(|d, _, cx| d.observe_composer(d.active.unwrap(), cx));
     let bytes = include_bytes!("../../../tests/scenarios/button.png");
     let dir = tempfile::tempdir().unwrap();
+    ui.session(|s, _, _| s.root = dir.path().to_owned());
     let path = dir.path().join("Button.PNG");
     std::fs::write(&path, bytes).unwrap();
     let expected = oven_app::images::from_file(&path).unwrap();

@@ -21,9 +21,17 @@ impl Ui {
                 .set_reply("Wait for the image to finish loading".into());
             return;
         }
+        let root = self
+            .state_rx
+            .borrow()
+            .levels
+            .permissions
+            .settings
+            .guard_context()
+            .then(|| self.app.root().to_owned());
         self.importing = Some(tokio::task::spawn_blocking(move || match path {
-            Some(path) => images::load_attachment(&path).map(|image| vec![image]),
-            None => clipboard::paste_images(),
+            Some(path) => images::load_scoped(&path, root.as_deref()).map(|image| vec![image]),
+            None => clipboard::paste_images(root.as_deref()),
         }));
     }
 

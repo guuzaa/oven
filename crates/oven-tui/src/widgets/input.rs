@@ -52,6 +52,7 @@ pub struct InputView {
     setup: SetupWizard,
     root: PathBuf,
     mentions: Option<FileMentions>,
+    restricted: bool,
     area: Rect,
 }
 
@@ -66,6 +67,7 @@ impl InputView {
             setup: SetupWizard::new(provider),
             root: PathBuf::new(),
             mentions: None,
+            restricted: false,
             area: Rect::default(),
         }
     }
@@ -84,6 +86,11 @@ impl InputView {
 
     /// Follows the providers and models the app reports.
     pub fn sync(&mut self, levels: &AppLevels) {
+        if self.restricted != levels.permissions.settings.guard_context() {
+            self.restricted = levels.permissions.settings.guard_context();
+            self.mentions = None;
+            self.file_mention.close();
+        }
         self.model_picker.update_models(&levels.models);
         self.model_picker.sync_active(levels);
         self.slash_command
@@ -274,7 +281,7 @@ impl InputView {
         let created = self.mentions.is_none();
         let mentions = self
             .mentions
-            .get_or_insert_with(|| FileMentions::open(&self.root));
+            .get_or_insert_with(|| FileMentions::for_session(&self.root, self.restricted));
         self.file_mention.refresh(&text, cursor, mentions, !created);
     }
 

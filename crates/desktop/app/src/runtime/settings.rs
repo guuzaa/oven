@@ -1,7 +1,7 @@
 //! Edit only the desktop form's keys, leaving provider secrets and comments intact.
 pub mod shortcuts;
 use crate::i18n::Key;
-use oven_app::config::AppConfig;
+use oven_app::config::{AppConfig, PermissionConfig, StartupProfile};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -23,6 +23,7 @@ const NAMES: [&str; 3] = ["request_timeout_secs", "max_retries", "max_iters"];
 pub struct Values {
     limits: [u64; NAMES.len()],
     compact_threshold: f64,
+    pub permissions: PermissionConfig,
 }
 
 impl Values {
@@ -37,6 +38,7 @@ impl Values {
                 c.max_iters as u64,
             ],
             compact_threshold: c.compact_threshold,
+            permissions: c.permissions.unwrap_or_default(),
         }
     }
 
@@ -96,6 +98,7 @@ pub fn validate(input: [&str; LABELS.len()]) -> Result<Values, Key> {
     Ok(Values {
         limits,
         compact_threshold,
+        permissions: PermissionConfig::default(),
     })
 }
 pub fn save(old: Values, new: Values) -> Result<Values, Key> {
@@ -107,7 +110,8 @@ fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
     let source = read(path)?;
     let current = parse(&source)?;
     // A TOML nan must be replaceable even though it compares unequal to itself.
-    if current.limits != old.limits
+    if current.permissions != old.permissions
+        || current.limits != old.limits
         || current.compact_threshold.to_bits() != old.compact_threshold.to_bits()
     {
         return Err(Key::ConfigChanged);
@@ -131,11 +135,68 @@ fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
     if old.percentage() != new.percentage() || source.is_empty() {
         set("compact_threshold", new.compact_threshold.into());
     }
+    if old.permissions != new.permissions {
+        write_permissions(&mut doc, old.permissions, new.permissions)?;
+    }
     let text = doc.to_string();
     let values = parse(&text)?;
     persist(path, &source, &text)?;
     Ok(values)
 }
+// Edit only changed options. Keep absent opt-ins absent, including in older
+// files with an inline permissions table or comments on individual keys.
+fn write_permissions(
+    doc: &mut DocumentMut,
+    old: PermissionConfig,
+    new: PermissionConfig,
+) -> Result<(), Key> {
+    use oven_app::ApprovalMode;
+    let table = doc
+        .entry("permissions")
+        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_like_mut()
+        .ok_or(Key::BadConfig)?;
+    let mut set = |key: &str, mut value: toml_edit::Value| {
+        if let Some(previous) = table.get(key).and_then(|v| v.as_value()) {
+            *value.decor_mut() = previous.decor().clone();
+        }
+        table.insert(key, toml_edit::Item::Value(value));
+    };
+    if new.profile != old.profile {
+        set(
+            "profile",
+            match new.profile {
+                Some(StartupProfile::ReadOnly) => "read_only",
+                _ => "workspace",
+            }
+            .into(),
+        );
+    }
+    if new.approval != old.approval {
+        set(
+            "approval",
+            match new.approval {
+                Some(ApprovalMode::Never) => "never",
+                _ => "on_request",
+            }
+            .into(),
+        );
+    }
+    if new.allow_host_exception != old.allow_host_exception {
+        set(
+            "allow_host_exception",
+            new.allow_host_exception.unwrap_or(false).into(),
+        );
+    }
+    if new.allow_full_access != old.allow_full_access {
+        set(
+            "allow_full_access",
+            new.allow_full_access.unwrap_or(false).into(),
+        );
+    }
+    Ok(())
+}
+
 fn resolve(path: &Path) -> Result<PathBuf, Key> {
     if path.is_symlink() {
         path.canonicalize().map_err(|_| Key::ConfigFailed)
@@ -263,6 +324,40 @@ pub fn create_skill(dir: &Path, [name, description, body]: [String; 3]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn permission_defaults_preserve_secrets_comments_and_detect_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for source in [
+            "",
+            "permissions = { profile = 'workspace' }\n",
+            "[permissions]\nprofile = 'workspace' # keep profile\n",
+        ] {
+            let secret = "[provider]\nname='deepseek'\napi_key='fixture' # keep key\n";
+            let source = format!("{source}{secret}");
+            std::fs::write(&path, &source).unwrap();
+            let old = parse(&source).unwrap();
+            let mut new = old;
+            new.permissions.profile = Some(StartupProfile::ReadOnly);
+            new.permissions.approval = Some(oven_app::ApprovalMode::Never);
+            new.permissions.allow_full_access = Some(true);
+            let saved = update(&path, old, new).unwrap();
+            assert_eq!(saved.permissions, new.permissions);
+            let text = read(&path).unwrap();
+            assert!(text.contains(secret));
+            assert!(!text.contains("allow_host_exception"));
+            assert!(!source.contains("# keep profile") || text.contains("# keep profile"));
+            assert_eq!(update(&path, old, old), Err(Key::ConfigChanged));
+            let mut next = saved;
+            next.permissions.allow_full_access = Some(false);
+            next.permissions.allow_host_exception = Some(true);
+            assert_eq!(
+                update(&path, saved, next).unwrap().permissions,
+                next.permissions
+            );
+        }
+    }
+
     #[test]
     fn mcp_round_trip_is_scoped_and_checked() {
         let dir = tempfile::tempdir().unwrap();

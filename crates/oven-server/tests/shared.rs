@@ -44,7 +44,6 @@ type Gate = oneshot::Sender<()>;
 
 fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
     let mut step = 0;
-    let mut browser_step = 0;
     loop {
         let (mut socket, _) = listener.accept().unwrap();
         let mut input = BufReader::new(&socket);
@@ -77,39 +76,12 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
                 .unwrap()
                 .iter()
                 .any(|t| t["function"]["name"] == "browser");
-            assert_eq!(advertised, browser_step < 3);
-            let text = String::from_utf8_lossy(&body);
-            assert_eq!(
-                text.contains("data:image/png;base64,iVBORw0KGgo"),
-                browser_step == 2
+            assert!(
+                !advertised,
+                "Workspace must not advertise browser operations"
             );
-            if browser_step == 1 {
-                assert!(text.contains("snapshot fixture result"));
-            }
-            if browser_step == 2 {
-                assert!(text.contains("Only one screenshot per step"));
-                assert_eq!(text.matches("data:image/png;base64,").count(), 1);
-            }
-            let (delta, finish) = if browser_step < 2 {
-                let action = if browser_step == 0 {
-                    "snapshot"
-                } else {
-                    "screenshot"
-                };
-                let call = |index| {
-                    json!({
-                        "index": index, "id": format!("{action}-{index}"), "type":"function",
-                        "function":{"name":"browser","arguments":json!({"action":action}).to_string()}
-                    })
-                };
-                let mut calls = vec![call(0)];
-                if browser_step == 1 {
-                    calls.push(call(1));
-                }
-                (json!({"tool_calls":calls}), "tool_calls")
-            } else {
-                (json!({"content":"browser test complete"}), "stop")
-            };
+            let delta = json!({"content":"browser test complete"});
+            let finish = "stop";
             write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
@@ -120,7 +92,6 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
                 write!(socket, "data: {data}\n\n").unwrap();
             }
             write!(socket, "data: [DONE]\n\n").unwrap();
-            browser_step += 1;
             continue;
         }
         let scheduled = body
@@ -140,6 +111,7 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
             json!({"tool_calls":[{"index":0,"id":"one","type":"function","function":{"name":"answer","arguments":r#"{"question":"Proceed?","options":[{"label":"proceed"}]}"#}}]})
         } else {
             let expected = match step {
+                1 if scheduled => "no user is available",
                 1 => "proceed",
                 3 => "hold open",
                 _ => "data:image/png;base64,",
@@ -149,7 +121,7 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
             if step == 4 {
                 assert!(body.contains("after detach"));
             }
-            if step >= 2 {
+            if step >= 2 || scheduled {
                 let (release, wait) = oneshot::channel();
                 gates.send(release).unwrap();
                 wait.blocking_recv().unwrap();
@@ -208,6 +180,63 @@ async fn observer_handoff(root: &std::path::Path, id: &str, a: &oven_app::App) {
         .unwrap();
 }
 
+async fn answer_after_takeover(
+    root: &std::path::Path,
+    id: &str,
+    b: oven_app::App,
+    request: oven_proto::UserRequestId,
+) -> oven_app::App {
+    let Some((
+        _,
+        AgentEvent::Tool(ToolEvent::QuestionAsked {
+            request_id: second, ..
+        }),
+    )) = b.state().pending_request
+    else {
+        panic!()
+    };
+    assert_ne!(second, request);
+    let c = oven_client::open(root, Some(id), false).await.unwrap();
+    let _events = c.subscribe();
+    let mut state = c.watch_state();
+    b.shutdown().await;
+    state
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    let Some((
+        _,
+        AgentEvent::Tool(ToolEvent::QuestionAsked {
+            request_id: current,
+            ..
+        }),
+    )) = c.state().pending_request
+    else {
+        panic!()
+    };
+    assert_ne!(current, second);
+    for old in [request, second] {
+        assert!(
+            !c.respond(old, UserResponse::Answer(AnswerResponse::Declined))
+                .await
+        );
+    }
+    assert!(
+        c.respond(
+            current,
+            UserResponse::Answer(AnswerResponse::Answered {
+                answer: "proceed".into()
+            })
+        )
+        .await
+    );
+    state
+        .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
+        .await
+        .unwrap();
+    c
+}
+
 async fn run() {
     let root = std::env::current_dir().unwrap();
     let (fixture, mut gates) = start_provider();
@@ -229,6 +258,10 @@ async fn run() {
     let a = oven_client::open(&root, Some("old-0"), false)
         .await
         .unwrap();
+    assert_eq!(
+        a.state().levels.permissions.settings.profile,
+        oven_app::PermissionProfile::Workspace
+    );
     // The first snapshot already includes the server's cached model limits.
     assert_eq!(a.state().levels.context_window, Some(128000));
     assert_eq!(a.state().history.len(), 2);
@@ -273,7 +306,8 @@ async fn run() {
     let b = oven_client::open(&root, Some(&id), false).await.unwrap();
     let _events = b.subscribe();
     assert!(b.is_read_only());
-    assert!(b.state().pending_request.is_some());
+    assert!(b.state().pending_request.is_none());
+    assert_eq!(b.state().levels.permissions.pending, 1);
     assert!(b.state().queued_inputs.iter().any(|row| row.id == queued));
     assert!(b.apply(Command::Rewind).await.is_err());
     // Rename travels through the transport even from a read-only client.
@@ -299,27 +333,7 @@ async fn run() {
     let returning = oven_client::open(&root, Some(&id), false).await.unwrap();
     assert!(returning.is_read_only());
     returning.shutdown().await;
-    b.shutdown().await;
-    let c = oven_client::open(&root, Some(&id), false).await.unwrap();
-    let _events = c.subscribe();
-    let mut state = c.watch_state();
-    state
-        .wait_for(|s| !s.levels.session.read_only)
-        .await
-        .unwrap();
-    assert!(
-        c.respond(
-            request,
-            UserResponse::Answer(AnswerResponse::Answered {
-                answer: "proceed".into()
-            })
-        )
-        .await
-    );
-    state
-        .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
-        .await
-        .unwrap();
+    let c = answer_after_takeover(&root, &id, b, request).await;
     desktop_browser(&root).await;
     check_images(&root, &mut gates).await;
     queued_image_after_detach(&root, &mut gates).await;
@@ -633,7 +647,13 @@ async fn queued_image_after_detach(
     let app = oven_client::open(root, None, true).await.unwrap();
     let id = app.session_id().unwrap();
     let _events = app.subscribe();
-    app.submit(Input::Chat("hold open".into())).await.unwrap();
+    // The host cancels interactive work on disconnect. Start an explicitly
+    // unattended turn so the queued image can outlive the sending client.
+    app.apply(Command::SubmitHeadless {
+        input: Input::Chat("hold open".into()),
+    })
+    .await
+    .unwrap();
     let first = gates.recv().await.unwrap();
     let image = oven_app::images::from_rgba(1, 1, vec![10, 20, 30, 255]).unwrap();
     let expected = image.read().unwrap();
@@ -719,14 +739,27 @@ async fn queued_shell_replay(root: &std::path::Path) {
         let command = format!(
             "echo {marker}; i=0; while [ ! -f {marker}.ready ] && [ \"$i\" -lt 500 ]; do sleep 0.02; i=$((i+1)); done"
         );
-        a.apply(Command::Schedule {
+        assert!(
+            a.apply(Command::Schedule {
+                input: Input::Shell(command.clone()),
+                delivery: oven_app::Delivery::NextTurn,
+            })
+            .await
+            .is_err()
+        );
+        a.apply(Command::Submit {
             input: Input::Shell(command),
-            delivery: oven_app::Delivery::NextTurn,
         })
         .await
         .unwrap();
+        if marker == "first" {
+            std::fs::write(root.join("first.ready"), "").unwrap();
+            a.watch_state()
+                .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
+                .await
+                .unwrap();
+        }
     }
-    std::fs::write(root.join("first.ready"), "").unwrap();
     loop {
         let event = events.recv().await.unwrap();
         if let AppEventKind::Shell(ShellEvent::Started { command }) = &event.kind
@@ -764,7 +797,6 @@ async fn queued_shell_replay(root: &std::path::Path) {
 }
 
 async fn desktop_browser(root: &std::path::Path) {
-    use oven_proto::browser::{BrowserAction, BrowserOutput};
     let (tx, mut calls) = mpsc::channel(1);
     let (toggle, enabled) = tokio::sync::watch::channel(true);
     let desktop = oven_client::open_desktop(
@@ -794,19 +826,8 @@ async fn desktop_browser(root: &std::path::Path) {
     .unwrap();
     let _second_events = second.subscribe();
     assert!(second.is_read_only());
-    let (result, ()) = tokio::join!(desktop.prompt("desktop-fixture"), async {
-        let request = calls.recv().await.unwrap();
-        assert!(matches!(request.action, BrowserAction::Snapshot));
-        assert!(
-            request
-                .reply
-                .send(Ok(BrowserOutput::Text("snapshot fixture result".into())))
-                .is_ok()
-        );
-        let request = calls.recv().await.unwrap();
-        assert!(matches!(request.action, BrowserAction::Screenshot));
-        assert!(request.reply.send(Ok(BrowserOutput::Png("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".into()))).is_ok());
-    });
+    let result = desktop.prompt("desktop-fixture").await;
+    assert!(calls.try_recv().is_err());
     assert!(result.unwrap().contains("browser test complete"));
     assert!(observer.try_recv().is_err());
     toggle.send(false).unwrap();
@@ -892,7 +913,19 @@ async fn background_schedule(root: &std::path::Path) {
         schedule::{Operation, Outcome, Task, Timing},
         schedules,
     };
-    let (provider, _) = start_provider();
+    let (provider, mut gates) = start_provider();
+    // The scheduler and clients must use the same user ceiling before
+    // touching this workspace's provider or attempting MCP startup.
+    use std::io::Write as _;
+    writeln!(
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(".oven/config.toml")
+            .unwrap(),
+        "[permissions]\nprofile='workspace'\napproval='never'"
+    )
+    .unwrap();
+    std::fs::write(root.join(".oven.toml"), "[providers.fixture]\nbase_url='http://127.0.0.1:1'\n[mcps.blocked]\ncommand='invalid-fixture'").unwrap();
     desktop_lifetime(root).await;
     let pid = root.join(".oven/run/pid");
     let original = std::fs::read(&pid).unwrap();
@@ -937,17 +970,18 @@ async fn background_schedule(root: &std::path::Path) {
         .await
         .unwrap();
     assert!(!app.is_read_only());
-    // The question may arrive after the initial snapshot. Start the remote update stream.
+    let settings = app.state().levels.permissions.settings;
+    assert_eq!(settings.profile, oven_proto::PermissionProfile::Workspace);
+    assert_eq!(settings.approval, oven_proto::ApprovalMode::Never);
+    assert!(!settings.allow_host_exception);
+    // The scheduler cannot ask a human. The second provider request carries
+    // the tool denial and holds the turn open for the concurrency checks.
     let _events = app.subscribe();
-    app.watch_state()
-        .wait_for(|s| s.pending_request.is_some())
+    let release = tokio::time::timeout(Duration::from_secs(5), gates.recv())
         .await
+        .unwrap()
         .unwrap();
-    let Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id, .. }))) =
-        app.state().pending_request
-    else {
-        panic!("scheduled chat should be waiting for the user")
-    };
+    assert!(app.state().pending_request.is_none());
     assert!(schedules(Operation::Run(id.clone())).await.is_err());
     assert!(schedules(Operation::Delete(id.clone())).await.is_err());
     assert!(
@@ -958,15 +992,7 @@ async fn background_schedule(root: &std::path::Path) {
         .await
         .is_err()
     );
-    assert!(
-        app.respond(
-            request_id,
-            UserResponse::Answer(AnswerResponse::Answered {
-                answer: "proceed".into()
-            })
-        )
-        .await
-    );
+    release.send(()).unwrap();
     app.watch_state()
         .wait_for(|s| s.levels.phase.is_idle())
         .await

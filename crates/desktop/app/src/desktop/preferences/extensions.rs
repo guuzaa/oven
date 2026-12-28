@@ -188,7 +188,11 @@ impl Desktop {
         ext.busy = true;
         ext.status = None;
         let token = ext.fields[0].clone();
-        let root = self.active.map(|i| self.sessions[&i].root.clone());
+        let root = self.active.and_then(|i| {
+            let session = &self.sessions[&i];
+            (!session.frame.levels.permissions.settings.guard_context())
+                .then(|| session.root.clone())
+        });
         let task = async move {
             let paths = if section == Section::Mcp {
                 let mut files = vec![settings::path()?];

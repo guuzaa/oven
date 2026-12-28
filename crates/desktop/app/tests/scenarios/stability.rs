@@ -569,14 +569,14 @@ fn composer_pickers_dismiss_on_outside_click_and_switch_in_place(cx: &mut TestAp
         let button = bounds(&mut ui.cx, name);
         let was_open = ui.session(|c, _, _| {
             if name == "mode" {
-                c.mode_cursor.is_some()
+                c.permission_menu.is_some()
             } else {
                 c.model_menu
             }
         });
         ui.cx.simulate_click(button.center(), Default::default());
         ui.session(|c, _, _| {
-            assert_eq!(c.mode_cursor.is_some(), name == "mode" && !was_open);
+            assert_eq!(c.permission_menu.is_some(), name == "mode" && !was_open);
             assert_eq!(c.model_menu, name == "model" && !was_open);
         });
     }
@@ -586,7 +586,7 @@ fn composer_pickers_dismiss_on_outside_click_and_switch_in_place(cx: &mut TestAp
         ui.cx
             .simulate_click(gpui::point(px(250.), px(80.)), Default::default());
         ui.session(|c, w, cx| {
-            assert!(!c.model_menu && c.mode_cursor.is_none());
+            assert!(!c.model_menu && c.mode_cursor.is_none() && c.permission_menu.is_none());
             let draft = c.composer.draft.read(cx);
             assert!(draft.focus.is_focused(w));
             assert_eq!(draft.text, "draft");

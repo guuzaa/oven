@@ -1742,6 +1742,10 @@ impl Transcript {
         })
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.streaming.is_empty() && self.archive_rows == 0
+    }
+
     fn is_live_text(&self) -> bool {
         self.stream_kind == LineKind::Text && !self.streaming.is_empty()
     }

@@ -1,0 +1,155 @@
+name: MXC Stage E
+on:
+  push:
+    branches: [feat/mxc-permissions-ab]
+    paths:
+      - .github/workflows/mxc-stage-e.yml
+      - .github/workflows/desktop-smoke.yml
+      - crates/desktop/**
+      - crates/oven-server/src/session.rs
+      - crates/oven-proto/src/local.rs
+      - crates/oven-sandbox/**
+      - crates/oven-host/**
+      - crates/oven-app/**
+      - crates/oven-agent/**
+      - crates/oven-proto/src/permission.rs
+      - crates/oven-cli/tests/launch.rs
+      - crates/oven-server/tests/shared.rs
+      - Cargo.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    uses: ./.github/workflows/desktop-smoke.yml
+    with:
+      platforms: '["ubuntu-22.04","ubuntu-24.04","windows-11-arm","windows-2025"]'
+      bench: false
+      permission_regression: true
+
+  sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      RUSTFLAGS: ${{ startsWith(matrix.os, 'windows') && '-C target-feature=+crt-static' || '' }}
+      CFLAGS_x86_64_pc_windows_msvc: /MT
+      CFLAGS_aarch64_pc_windows_msvc: -fms-runtime-lib=static
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-ci
+        with:
+          cache: cli-test
+      - name: Windows version
+        if: runner.os == 'Windows'
+        run: |
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' |
+            Select-Object ProductName, DisplayVersion, CurrentBuild, UBR | Format-List
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          uname -srmo
+          if ! command -v bwrap; then
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
+          bwrap --version
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
+      - name: Probe default profile and verify refusal on unsupported hosts
+        id: probe
+        shell: bash
+        env:
+          OVEN_MXC_CI_RUNNER: ${{ matrix.os }}
+        run: |
+          set -eo pipefail
+          cargo test --locked -p oven-sandbox --test availability -- --ignored --nocapture | tr -d '\r' | tee probe.log
+          if grep -Fxq MXC_READY probe.log; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            reason=$(grep '^MXC_UNAVAILABLE:' probe.log)
+            echo "::warning::$reason"
+            echo "Default profile — $reason No isolation result." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run native isolation and process cleanup tests
+        if: steps.probe.outputs.ready == 'true'
+        run: cargo test --locked -p oven-sandbox --lib --test real --no-fail-fast -- --include-ignored --nocapture
+      - name: Verify staging without a process backend
+        if: steps.probe.outputs.ready != 'true'
+        run: cargo test --locked -p oven-sandbox --lib
+      - name: Test separate opt-in Windows container UI profile
+        if: "!cancelled() && matrix.os == 'windows-11-arm' && steps.probe.outcome != 'skipped'"
+        env:
+          OVEN_MXC_WINDOWS_CONTAINER_UI: '1'
+        run: cargo test --locked -p oven-sandbox --lib --test real --no-fail-fast -- --include-ignored --nocapture
+      - name: Verify protected paths, HTTPS pinning and redirect approval
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: cargo test --locked -p oven-host --lib -- guarded::tests http::preview_tests
+      - name: Check implicit tool notes and permission changes
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: cargo test --locked -p oven-agent --lib -- restricted_requests_skip permissions_are_rechecked
+      - name: Verify restricted startup, images, subagents and approval limits
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        env:
+          OVEN_MXC_WINDOWS_CONTAINER_UI: ${{ matrix.os == 'windows-11-arm' && '1' || '0' }}
+          OVEN_MXC_CI_EXPECT_READY: ${{ matrix.os == 'windows-11-arm' && 'true' || steps.probe.outputs.ready }}
+        run: >-
+          cargo test --locked -p oven-app --lib --
+          workspace_default_
+          permissions_preview_binds_host_consent_to_the_next_command
+          desktop_permission_controls_use_live_policy_and_one_time_confirmation
+          full_access_requires_fresh_local_confirmation_and_is_revocable
+          full_access_allows_only_explicit_controller_turns
+          workspace_subagent_and_followup_use_parent_boundary
+          read_only_allows_only_an_investigation_role
+          permissions_headless_does_not_prompt_or_run_a_host_exception
+          permissions_web_fetch_can_be_declined_before_dns
+          restricted_startup_ restricted_boot_ startup_ceiling_ startup_host_ceiling_
+          scoped_images_and_mentions image_import_checks_limits scoped_grants_recheck
+      - name: Check Windows ARM64 subagents with container UI disabled
+        if: "!cancelled() && matrix.os == 'windows-11-arm' && steps.probe.outcome == 'success'"
+        env:
+          OVEN_MXC_WINDOWS_CONTAINER_UI: '0'
+          OVEN_MXC_CI_EXPECT_READY: ${{ steps.probe.outputs.ready }}
+        run: >-
+          cargo test --locked -p oven-app --lib --
+          workspace_default_command_is_isolated_or_refused
+          permissions_preview_binds_host_consent_to_the_next_command
+          restricted_startup_isolates_subagent_and_followup
+      - name: Check Legacy migration and project overrides
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: cargo test --locked -p oven-app --test config
+      - name: Verify MXC-backed PTC batch edits and conflicts
+        if: "!cancelled() && runner.os == 'Linux' && steps.probe.outputs.ready == 'true'"
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test --locked -p oven-app --test ptc | tee ptc.log
+          grep -Fxq MXC_PTC_BATCH_VERIFIED ptc.log
+      - name: Check CLI restricted query
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: cargo test --locked -p oven-cli --test launch -- query_uses_restricted_startup terminal_modes_do_not_attempt_desktop_discovery
+      - name: Check shared session, controller and unattended schedule
+        shell: bash
+        if: "!cancelled() && steps.probe.outcome == 'success'"
+        run: |
+          cargo test --locked -p oven-server --lib observers_receive_neither
+          cargo test --locked -p oven-server --test shared
+      - name: Record native coverage
+        shell: bash
+        env:
+          DEFAULT_READY: ${{ steps.probe.outputs.ready }}
+        run: |
+          if [[ "$DEFAULT_READY" == true ]]; then
+            echo 'Default profile: native isolation passed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "$RUNNER_OS" == Windows && "$RUNNER_ARCH" == ARM64 ]]; then
+            echo 'Windows container UI opt-in: native isolation passed.' >> "$GITHUB_STEP_SUMMARY"
+          fi

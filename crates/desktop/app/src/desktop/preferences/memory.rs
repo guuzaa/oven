@@ -196,6 +196,14 @@ impl Desktop {
     pub(in crate::desktop) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
+        if session.frame.levels.permissions.settings.guard_context() {
+            session.notes.error = Some(Caption::Diagnostic(
+                Key::NoteSummary,
+                "Memory disabled by session permissions".into(),
+            ));
+            cx.notify();
+            return;
+        }
         let n = &mut session.notes;
         if n.busy || index >= n.rows.len() || n.selected.is_some() {
             return;
@@ -268,6 +276,14 @@ impl Desktop {
     pub(in crate::desktop) fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
+        if session.frame.levels.permissions.settings.guard_context() {
+            session.notes.error = Some(Caption::Diagnostic(
+                Key::NoteSummary,
+                "Memory disabled by session permissions".into(),
+            ));
+            cx.notify();
+            return;
+        }
         if session.notes.busy || session.notes.selected.is_some() {
             return;
         }
@@ -311,6 +327,14 @@ impl Desktop {
     pub(in crate::desktop) fn reload_notes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
+        if session.frame.levels.permissions.settings.guard_context() {
+            session.notes.error = Some(Caption::Diagnostic(
+                Key::NoteSummary,
+                "Memory disabled by session permissions".into(),
+            ));
+            cx.notify();
+            return;
+        }
         if session.notes.busy || session.notes.selected.is_some() {
             return;
         }
@@ -339,6 +363,14 @@ impl Desktop {
     pub(in crate::desktop) fn save_note(&mut self, expire: bool, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let session = self.sessions.get_mut(&id).unwrap();
+        if session.frame.levels.permissions.settings.guard_context() {
+            session.notes.error = Some(Caption::Diagnostic(
+                Key::NoteSummary,
+                "Memory disabled by session permissions".into(),
+            ));
+            cx.notify();
+            return;
+        }
         let n = &mut session.notes;
         let Some(index) = n.selected else { return };
         if n.busy || n.body.read(cx).composing() || n.description.read(cx).composing() {

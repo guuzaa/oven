@@ -30,6 +30,7 @@ pub(super) struct Control {
     commands: mpsc::UnboundedReceiver<Envelope>,
     pub(super) writer: Option<OverlayWriter>,
     pub(super) lifecycle: Lifecycle,
+    pub(super) approvals: super::permissions::Approvals,
     subagent_revision: u64,
 }
 
@@ -75,6 +76,7 @@ impl Control {
         selection: Selection,
         commands: mpsc::UnboundedReceiver<Envelope>,
     ) -> Self {
+        shared.subagents.set_parent(&selection);
         Self {
             shared,
             config,
@@ -83,6 +85,7 @@ impl Control {
             commands,
             writer: None,
             lifecycle: Lifecycle::Idle,
+            approvals: Default::default(),
             subagent_revision: 0,
         }
     }
@@ -90,11 +93,29 @@ impl Control {
     /// Consume a catalog update or one command. Dropping this future in
     /// select is safe: no await separates a command from its acknowledgement.
     pub(super) async fn next(&mut self) {
+        let expires = self
+            .approvals
+            .challenge
+            .as_ref()
+            .map(|(_, at)| *at + std::time::Duration::from_secs(60));
         let command = tokio::select! {
+            _ = async {
+                if let Some(deadline) = expires {
+                    tokio::time::sleep_until(deadline.into()).await;
+                }
+            }, if expires.is_some() => {
+                self.approvals.challenge = None;
+                self.publish_lifecycle();
+                return;
+            }
             _ = self.catalog.changed() => {
                 self.reload_model_metadata();
                 // Also repaint open pickers when only an output limit changed.
                 self.update_selection(self.selection(), |_| true);
+                return;
+            }
+            request_id = self.lifecycle.wait_closed() => {
+                self.advance(Some(request_id));
                 return;
             }
             command = self.commands.recv() => command,
@@ -123,12 +144,36 @@ impl Control {
 
     fn handle(&mut self, command: Command) -> Result<CommandResult, AppError> {
         match command {
+            Command::ControllerChanged { connected } => self.controller_changed(connected),
+            Command::SubmitHeadless { input } => {
+                let restricted = self.selection().permissions().guard_context();
+                let allowed = match &input {
+                    Input::Slash { name, args } if name == "permissions" => args.trim().is_empty(),
+                    Input::Slash { name, .. } if restricted => {
+                        matches!(name.as_str(), "trace" | "help")
+                    }
+                    Input::Shell(_) => !restricted,
+                    _ => true,
+                };
+                if !allowed {
+                    return Ok(CommandResult::Refused);
+                }
+                let mut queued = QueuedInput::new(input);
+                queued.unattended = true;
+                self.dispatch(queued.clone(), Delivery::NextTurn, false)?;
+                return Ok(CommandResult::Submitted(queued));
+            }
             Command::Submit { input } => {
                 let queued = QueuedInput::new(input);
                 self.dispatch(queued.clone(), Delivery::NextTurn, false)?;
                 return Ok(CommandResult::Submitted(queued));
             }
             Command::Schedule { input, delivery } => {
+                // Scheduled chat may be delivered straight into a running turn.
+                // Revoke before enqueueing, including for CurrentTurn delivery.
+                if !matches!(&input, Input::Slash { name, .. } if name == "permissions") {
+                    self.revoke_host();
+                }
                 let queued = QueuedInput::new(input);
                 let id = queued.id;
                 self.dispatch(queued, delivery, true)?;
@@ -158,7 +203,7 @@ impl Control {
                     self.selection(),
                 );
                 cx.session_id = self.shared.state.borrow().levels.session.id.clone();
-                cx.check_operation("task", ToolPermission::External)
+                cx.check_operation("task", ToolPermission::Delegate)
                     .map_err(AppError::Runtime)?;
                 self.shared.subagents.ask(id, prompt, interrupt, &cx)?;
                 self.sync_subagents();
@@ -200,6 +245,30 @@ impl Control {
         delivery: Delivery,
         deferred: bool,
     ) -> Result<(), AppError> {
+        if let Input::Slash { name, args } = &queued.input
+            && name == "permissions"
+        {
+            if !args.trim().is_empty()
+                && (deferred || queued.unattended || self.approvals.disconnected)
+            {
+                return Err(AppError::Runtime(
+                    "Permission changes require a live controller".into(),
+                ));
+            }
+            return self.permissions_command(args);
+        }
+        if self.selection().permissions().guard_context()
+            && matches!(queued.input, Input::Shell(_))
+            && (deferred || self.lifecycle.phase().is_active() || self.approvals.disconnected)
+        {
+            return Err(AppError::Runtime(
+                "Manual host commands require an idle controller".into(),
+            ));
+        }
+        if matches!(queued.input, Input::Shell(_)) && self.selection().permissions().guard_context()
+        {
+            queued.manual_controller = Some(self.approvals.controller_epoch);
+        }
         if let Input::Slash { name, .. } = &queued.input {
             if let Some(id) = super::plugins::disable_id(&queued.input) {
                 self.disable_plugin_handles(id);
@@ -294,6 +363,7 @@ impl Control {
         let mode = next.mode();
         let planning = next.planning();
         let ask = next.ask();
+        let permissions = next.permissions();
         let changed = self.selection.send_if_modified(|current| {
             if *current == next {
                 return false;
@@ -307,6 +377,7 @@ impl Control {
             if !changed && !provider_changed && levels.context_window == window {
                 return false;
             }
+            levels.permissions.settings = permissions;
             levels.mode = mode;
             levels.planning = planning;
             levels.ask_restricted = ask;
@@ -317,7 +388,7 @@ impl Control {
         });
     }
 
-    pub(super) fn mode_command(&self, args: &str) -> Result<(), AppError> {
+    pub(super) fn mode_command(&mut self, args: &str) -> Result<(), AppError> {
         let modes = self.shared.state.borrow().modes.clone();
         let name = args.trim();
         if name.is_empty() {
@@ -342,7 +413,7 @@ impl Control {
         Ok(())
     }
 
-    pub(super) fn apply_policy(&self, outcome: CommandOutcome) -> Result<(), AppError> {
+    pub(super) fn apply_policy(&mut self, outcome: CommandOutcome) -> Result<(), AppError> {
         let mut next = self.selection();
         let (name, on) = match outcome {
             CommandOutcome::Planning(enabled) => {
@@ -355,13 +426,13 @@ impl Control {
             }
             _ => return Err(AppError::Runtime("unexpected policy".into())),
         };
-        self.update_selection(next, |_| false);
+        self.change_policy(next);
         self.shared
             .notify(format!("{name} {}", if on { "on" } else { "off" }));
         Ok(())
     }
 
-    pub(super) fn set_mode(&self, mode: AgentMode) -> Result<(), AppError> {
+    pub(super) fn set_mode(&mut self, mode: AgentMode) -> Result<(), AppError> {
         let mut next = self.selection();
         if !self.shared.state.borrow().modes.contains(&mode) {
             match mode {
@@ -388,7 +459,7 @@ impl Control {
             }
             next.set_mode(mode);
         }
-        self.update_selection(next, |_| false);
+        self.change_policy(next);
         Ok(())
     }
 }
@@ -433,6 +504,80 @@ mod tests {
         )
     }
 
+    #[test]
+    fn full_access_requires_fresh_local_confirmation_and_is_revocable() {
+        use oven_proto::PermissionProfile::{FullAccess, Workspace};
+        let mut c = control();
+        assert_eq!(c.selection().permissions().profile, Workspace);
+        assert!(c.permissions_command("host-once").is_err());
+        assert!(c.permissions_command("full-access").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        c.approvals.full_root = Some((root.clone(), oven_host::GuardedRoot::new(&root).unwrap()));
+        c.config
+            .permissions
+            .get_or_insert_default()
+            .allow_full_access = Some(true);
+        c.permissions_command("full-access-ui").unwrap();
+        let published = c.shared.state.borrow().levels.permissions.clone();
+        assert!(published.full_access_allowed);
+        let token = published.full_access_challenge.unwrap();
+        assert_eq!(published.settings.profile, Workspace);
+        c.permissions_command("cancel-full").unwrap();
+        assert!(
+            c.shared
+                .state
+                .borrow()
+                .levels
+                .permissions
+                .full_access_challenge
+                .is_none()
+        );
+        assert!(
+            c.permissions_command(&format!("confirm-full {token}"))
+                .is_err()
+        );
+        let request = |c: &mut Control| {
+            c.permissions_command("full-access").unwrap();
+            assert_eq!(c.selection().permissions().profile, Workspace);
+            format!("confirm-full {}", c.approvals.challenge.as_ref().unwrap().0)
+        };
+        let confirmation = request(&mut c);
+        c.controller_changed(true);
+        assert!(c.permissions_command(&confirmation).is_err());
+        let confirmation = request(&mut c);
+        c.approvals.challenge.as_mut().unwrap().1 -= std::time::Duration::from_secs(61);
+        assert!(c.permissions_command(&confirmation).is_err());
+        let confirmation = request(&mut c);
+        assert!(c.permissions_command("confirm-full wrong").is_err());
+        assert!(c.permissions_command(&confirmation).is_err());
+        for revoke in ["workspace", "revoke", "disconnect", "reset", "never"] {
+            let confirmation = request(&mut c);
+            c.permissions_command(&confirmation).unwrap();
+            assert_eq!(c.selection().permissions().profile, FullAccess);
+            let mut child = c.selection();
+            child.restrict_child(&c.selection(), false);
+            assert_eq!(child.permissions().profile, Workspace);
+            match revoke {
+                "disconnect" => {
+                    c.controller_changed(false);
+                    c.controller_changed(true);
+                }
+                "reset" => c.reset_grants(),
+                other => c.permissions_command(other).unwrap(),
+            }
+            assert_eq!(c.selection().permissions().profile, Workspace);
+            assert!(c.permissions_command(&confirmation).is_err());
+        }
+        assert!(c.permissions_command("full-access").is_err());
+        c.permissions_command("on-request").unwrap();
+        let confirmation = request(&mut c);
+        std::fs::rename(&root, dir.path().join("old")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert!(c.permissions_command(&confirmation).is_err());
+    }
+
     fn phase(shared: &Shared) -> AppPhase {
         shared.state.borrow().levels.phase.clone()
     }
@@ -449,6 +594,182 @@ mod tests {
             }
         }
         ids
+    }
+
+    fn web(
+        control: &Control,
+        origin: &str,
+    ) -> (PendingRequest, oneshot::Receiver<ApprovalDecision>) {
+        let (responder, reply) = oneshot::channel();
+        let request = PendingRequest {
+            request_id: UserRequestId::next(),
+            request: UserRequest::ApproveTool {
+                spec: Box::new(oven_proto::ApprovalSpec {
+                    operation_id: UserRequestId::next(),
+                    policy_epoch: control.selection().epoch(),
+                    controller_epoch: 0,
+                    principal: oven_proto::Principal::Agent,
+                    scope: oven_proto::ApprovalScope::WebGet {
+                        origin: origin.into(),
+                    },
+                }),
+                call_id: oven_proto::ToolCallId::next(),
+                name: "web_fetch".into(),
+                view: oven_proto::ToolView::named(format!("GET {origin}/")),
+                responder,
+            },
+        };
+        (request, reply)
+    }
+
+    #[test]
+    fn scoped_grants_recheck_the_queue_and_revoke_in_flight() {
+        let mut c = control();
+        c.permissions_command("workspace").unwrap();
+        let id = TurnId::next();
+        let token = CancellationToken::new();
+        c.begin_turn(id, token.clone());
+        let mut pending = Vec::new();
+        for origin in [
+            "https://docs.rs",
+            "https://docs.rs",
+            "https://docs.rs",
+            "https://example.org",
+        ] {
+            let (req, rx) = web(&c, origin);
+            pending.push((req.request_id, rx));
+            assert!(c.submit(id, req));
+        }
+        assert_eq!(c.shared.state.borrow().levels.permissions.pending, 4);
+        let answer = UserResponse::Approval;
+        assert!(!c.respond(pending[0].0, answer(ApprovalDecision::ConfirmHostOnce)));
+        assert!(c.respond(pending[0].0, answer(ApprovalDecision::Approved)));
+        assert_eq!(pending[0].1.try_recv().unwrap(), ApprovalDecision::Approved);
+        assert!(pending[1].1.try_recv().is_err());
+        assert!(c.respond(pending[1].0, answer(ApprovalDecision::AllowSessionOrigin)));
+        assert_eq!(pending[2].1.try_recv().unwrap(), ApprovalDecision::Approved);
+        assert!(pending[3].1.try_recv().is_err());
+        assert_eq!(c.shared.state.borrow().levels.permissions.pending, 1);
+        assert!(c.respond(pending[3].0, answer(ApprovalDecision::Rejected)));
+        let (req, mut rx) = web(&c, "https://example.org");
+        assert!(c.submit(id, req));
+        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Rejected);
+        c.end_turn();
+        let id = TurnId::next();
+        c.begin_turn(id, token.clone());
+        let (req, mut rx) = web(&c, "https://docs.rs");
+        assert!(c.submit(id, req));
+        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Approved);
+        c.permissions_command("revoke https://docs.rs").unwrap();
+        assert!(token.is_cancelled());
+        assert!(c.approvals.origins.is_empty());
+    }
+
+    #[test]
+    fn takeover_reissues_only_the_pending_request_and_disconnect_declines() {
+        let mut c = control();
+        c.permissions_command("workspace").unwrap();
+        let id = TurnId::next();
+        c.begin_turn(id, CancellationToken::new());
+        let (req, mut rx) = web(&c, "https://docs.rs");
+        let first = req.request_id;
+        c.submit(id, req);
+        let (limit, mut answer) = loop_limit();
+        c.submit(id, limit);
+        c.controller_changed(true);
+        let Some((
+            _,
+            oven_proto::AgentEvent::Tool(oven_proto::ToolEvent::ApprovalRequested {
+                request_id,
+                spec: Some(spec),
+                ..
+            }),
+        )) = c.shared.state.borrow().pending_request.clone()
+        else {
+            panic!()
+        };
+        assert_ne!(first, request_id);
+        assert_eq!(spec.controller_epoch, 1);
+        assert!(!c.respond(first, UserResponse::Approval(ApprovalDecision::Approved)));
+        c.controller_changed(false);
+        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Rejected);
+        assert_eq!(answer.try_recv().unwrap(), LoopLimitDecision::Exit);
+        assert!(c.shared.state.borrow().pending_request.is_none());
+        assert!(!c.respond(
+            request_id,
+            UserResponse::Approval(ApprovalDecision::Approved)
+        ));
+    }
+
+    #[tokio::test]
+    async fn dropped_waiter_cannot_create_a_grant_or_block_the_queue() {
+        let mut c = control();
+        c.permissions_command("workspace").unwrap();
+        let turn = TurnId::next();
+        c.begin_turn(turn, CancellationToken::new());
+        let (request, rx) = web(&c, "https://docs.rs");
+        let old = request.request_id;
+        c.submit(turn, request);
+        let (next, mut answer) = loop_limit();
+        let active = next.request_id;
+        c.submit(turn, next);
+        drop(rx);
+        let closed = c.lifecycle.wait_closed().await;
+        assert_eq!(closed, old);
+        c.advance(Some(closed));
+        assert!(!c.respond(
+            old,
+            UserResponse::Approval(ApprovalDecision::AllowSessionOrigin)
+        ));
+        assert!(c.approvals.origins.is_empty());
+        assert!(c.respond(active, UserResponse::LoopLimit(LoopLimitDecision::Exit)));
+        assert_eq!(answer.try_recv().unwrap(), LoopLimitDecision::Exit);
+    }
+
+    #[test]
+    fn policy_change_invalidates_visible_and_queued_requests() {
+        let mut c = control();
+        c.permissions_command("workspace").unwrap();
+        let turn = TurnId::next();
+        let token = CancellationToken::new();
+        c.begin_turn(turn, token.clone());
+        let (request, mut rx) = web(&c, "https://docs.rs");
+        let old = request.request_id;
+        c.submit(turn, request);
+        let (next, mut answer) = loop_limit();
+        c.submit(turn, next);
+        c.permissions_command("read-only").unwrap();
+        assert!(token.is_cancelled());
+        assert!(rx.try_recv().is_err() && answer.try_recv().is_err());
+        assert!(!c.respond(
+            old,
+            UserResponse::Approval(ApprovalDecision::AllowSessionOrigin)
+        ));
+        assert!(c.permissions_command("workspace").is_err());
+        assert_eq!(c.shared.state.borrow().levels.permissions.pending, 0);
+    }
+
+    #[test]
+    fn queue_is_bounded_and_cancellation_drops_all_responders() {
+        let mut c = control();
+        let id = TurnId::next();
+        c.begin_turn(id, CancellationToken::new());
+        let mut replies = Vec::new();
+        for _ in 0..17 {
+            let (req, rx) = loop_limit();
+            assert!(c.submit(id, req));
+            replies.push(rx);
+        }
+        let (req, mut rx) = loop_limit();
+        assert!(!c.submit(id, req));
+        assert_eq!(rx.try_recv().unwrap(), LoopLimitDecision::Exit);
+        c.cancel(id);
+        assert!(
+            replies
+                .iter_mut()
+                .all(|r| matches!(r.try_recv(), Err(oneshot::error::TryRecvError::Closed)))
+        );
+        assert_eq!(c.shared.state.borrow().levels.permissions.pending, 0);
     }
 
     fn loop_limit() -> (PendingRequest, oneshot::Receiver<LoopLimitDecision>) {
@@ -655,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn a_later_request_resolves_the_one_it_replaces() {
+    fn a_later_request_waits_for_the_head() {
         let mut control = control();
         let turn_id = TurnId::next();
         control.begin_turn(turn_id, CancellationToken::new());
@@ -668,8 +989,14 @@ mod tests {
 
         assert!(control.submit(turn_id, second));
 
+        assert!(resolved_ids(&mut events).is_empty());
+        let exit = UserResponse::LoopLimit(LoopLimitDecision::Exit);
+        assert!(!control.respond(second_id, exit.clone()));
+        assert!(control.respond(first_id, exit.clone()));
         assert_eq!(resolved_ids(&mut events), vec![first_id]);
-        assert_ne!(first_id, second_id);
+        assert!(!control.respond(first_id, exit.clone()));
+        assert!(control.respond(second_id, exit));
+        assert_eq!(resolved_ids(&mut events), vec![second_id]);
     }
 
     #[test]

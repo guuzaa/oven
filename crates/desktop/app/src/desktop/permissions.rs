@@ -1,0 +1,515 @@
+//! A session menu only submits requests. The runtime owns policy and grants.
+use super::{Key, Locale, Panel, Session, commands::keyboard::next_index};
+use crate::model::Frame;
+use gpui::{Keystroke, ScrollHandle};
+use oven_app::{AgentMode, ApprovalMode, PermissionProfile as Profile, PermissionState};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    Main,
+    Access,
+    Approval,
+    Grants,
+    Info,
+    Read,
+    Full,
+}
+
+pub(super) struct Menu {
+    pub page: Page,
+    pub cursor: usize,
+    pub scroll: ScrollHandle,
+    previous: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Action {
+    Open(Page),
+    Modes,
+    Close,
+    Submit(String),
+    Disabled,
+}
+
+pub(super) struct Row {
+    pub id: &'static str,
+    pub label: String,
+    pub description: Option<String>,
+    pub action: Action,
+    pub selected: bool,
+    pub danger: bool,
+}
+
+impl Row {
+    fn new(id: &'static str, label: &str, action: Action) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            description: None,
+            action,
+            selected: false,
+            danger: false,
+        }
+    }
+    fn hint(mut self, hint: &str) -> Self {
+        self.description = Some(hint.into());
+        self
+    }
+    fn checked(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        if selected {
+            self.action = Action::Disabled;
+        }
+        self
+    }
+    fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+pub(super) fn profile_key(profile: Profile) -> Key {
+    match profile {
+        Profile::ReadOnly => Key::PermissionRead,
+        Profile::Workspace => Key::PermissionWorkspace,
+        Profile::FullAccess | Profile::Legacy => Key::PermissionFull,
+    }
+}
+
+pub(super) fn mode_label(levels: &oven_app::AppLevels) -> String {
+    let mut label = super::view::mode_info(levels.mode).0;
+    if levels.ask_restricted {
+        label.push_str(" · Ask");
+    } else if levels.planning {
+        label.push_str(" · Plan");
+    }
+    label
+}
+
+fn approval_key(p: &PermissionState) -> Key {
+    match p.settings.approval {
+        ApprovalMode::Never => Key::PermissionNever,
+        ApprovalMode::OnRequest => Key::PermissionAsk,
+    }
+}
+
+fn grant_count(p: &PermissionState) -> usize {
+    p.web_origins.len()
+        + usize::from(p.settings.allow_host_exception)
+        + usize::from(p.settings.profile == Profile::FullAccess)
+}
+
+fn submit(arg: &str) -> Action {
+    Action::Submit(arg.into())
+}
+
+impl Menu {
+    fn main_rows(&self, lang: Locale) -> Vec<Row> {
+        let t = |key| lang.get(key);
+        vec![
+            Row::new("permission-modes", t(Key::MenuMode), Action::Modes),
+            Row::new(
+                "permission-access",
+                t(Key::PermissionProfile),
+                Action::Open(Page::Access),
+            ),
+            Row::new(
+                "permission-approval",
+                t(Key::PermissionApproval),
+                Action::Open(Page::Approval),
+            ),
+            Row::new(
+                "permission-grants",
+                t(Key::PermissionGrants),
+                Action::Open(Page::Grants),
+            ),
+            Row::new(
+                "permission-info",
+                t(Key::PermissionInfo),
+                Action::Open(Page::Info),
+            ),
+        ]
+    }
+
+    pub fn value(&self, row: &Row, frame: &Frame, lang: Locale) -> Option<String> {
+        let p = &frame.levels.permissions;
+        if self.page != Page::Main {
+            return None;
+        }
+        Some(match row.action {
+            Action::Modes => mode_label(&frame.levels),
+            Action::Open(Page::Access) => lang.get(profile_key(p.settings.profile)).into(),
+            Action::Open(Page::Approval) => lang.get(approval_key(p)).into(),
+            Action::Open(Page::Grants) => grant_count(p).to_string(),
+            _ => return None,
+        })
+    }
+
+    fn access_rows(&self, frame: &Frame, lang: Locale) -> Vec<Row> {
+        let l = &frame.levels;
+        let p = &l.permissions;
+        let profile = p.settings.profile;
+        let t = |key| lang.get(key);
+        let allow = p.full_access_allowed
+            && profile == Profile::Workspace
+            && l.phase.is_idle()
+            && !l.ask_restricted
+            && !l.planning
+            && l.mode == AgentMode::Agent
+            && p.settings.approval == ApprovalMode::OnRequest;
+        let full = profile == Profile::FullAccess;
+        vec![
+            Row::new(
+                "permission-back",
+                t(Key::PermissionMenu),
+                Action::Open(Page::Main),
+            ),
+            Row::new(
+                "permission-read",
+                t(Key::PermissionRead),
+                Action::Open(Page::Read),
+            )
+            .hint(t(Key::PermissionReadHint))
+            .checked(profile == Profile::ReadOnly),
+            Row::new(
+                "permission-workspace",
+                t(Key::PermissionWorkspace),
+                if full {
+                    submit("workspace")
+                } else {
+                    Action::Disabled
+                },
+            )
+            .hint(t(if profile == Profile::ReadOnly {
+                Key::PermissionLocked
+            } else {
+                Key::PermissionWorkspaceHint
+            }))
+            .checked(profile == Profile::Workspace),
+            Row::new(
+                "permission-full",
+                t(Key::PermissionFull),
+                if allow {
+                    Action::Open(Page::Full)
+                } else {
+                    Action::Disabled
+                },
+            )
+            .hint(t(if allow || full {
+                Key::PermissionFullHint
+            } else {
+                Key::PermissionFullOff
+            }))
+            .checked(full),
+        ]
+    }
+
+    fn detail_rows(&self, c: &Session, lang: Locale) -> Vec<Row> {
+        let levels = &c.frame.levels;
+        let p = &levels.permissions;
+        let t = |key| lang.get(key);
+        let profile = p.settings.profile;
+        let access = match profile {
+            Profile::ReadOnly => Key::PermissionReadHint,
+            Profile::FullAccess | Profile::Legacy => Key::PermissionFullHint,
+            Profile::Workspace if levels.ask_restricted => Key::AskHelp,
+            Profile::Workspace if p.sandbox_probed && !p.sandbox_available => {
+                Key::PermissionUnavailable
+            }
+            Profile::Workspace => Key::PermissionWorkspaceHint,
+        };
+        let approval = if p.settings.approval == ApprovalMode::Never {
+            Key::PermissionNeverHint
+        } else if profile == Profile::Workspace {
+            Key::PermissionWeb
+        } else {
+            Key::PermissionPrivacy
+        };
+        vec![
+            Row::new(
+                "permission-back",
+                t(Key::PermissionMenu),
+                Action::Open(Page::Main),
+            ),
+            Row::new(
+                "permission-current",
+                t(profile_key(profile)),
+                Action::Disabled,
+            )
+            .hint(&format!("{}\n{}", c.root.display(), t(access))),
+            Row::new(
+                "permission-policy",
+                t(approval_key(p)),
+                Action::Open(Page::Approval),
+            )
+            .hint(t(approval)),
+            Row::new(
+                "permission-current-grants",
+                &format!("{} · {}", t(Key::PermissionGrants), grant_count(p)),
+                Action::Open(Page::Grants),
+            ),
+        ]
+    }
+
+    fn grant_rows(&self, p: &PermissionState, lang: Locale) -> Vec<Row> {
+        let t = |key| lang.get(key);
+        let mut rows = vec![Row::new(
+            "permission-back",
+            t(Key::PermissionMenu),
+            Action::Open(Page::Main),
+        )];
+        if grant_count(p) > 0 {
+            rows.push(
+                Row::new(
+                    "permission-revoke-all",
+                    t(Key::PermissionRevokeAll),
+                    submit("revoke"),
+                )
+                .danger(),
+            );
+        } else {
+            rows.push(Row::new(
+                "permission-empty",
+                t(Key::PermissionEmpty),
+                Action::Disabled,
+            ));
+        }
+        if p.settings.profile == Profile::FullAccess {
+            rows.push(Row::new(
+                "permission-revoke-full",
+                &format!("{} · {}", t(Key::PermissionRevoke), t(Key::PermissionFull)),
+                submit("workspace"),
+            ));
+        }
+        if p.host_exception_allowed
+            && p.settings.profile == Profile::Workspace
+            && p.settings.approval == ApprovalMode::OnRequest
+        {
+            let armed = p.settings.allow_host_exception;
+            let title = if armed {
+                format!("{} · {}", t(Key::PermissionRevoke), t(Key::PermissionHost))
+            } else {
+                t(Key::PermissionHost).into()
+            };
+            rows.push(
+                Row::new(
+                    "permission-host",
+                    &title,
+                    submit(if armed { "workspace" } else { "host-once" }),
+                )
+                .hint(t(Key::PermissionHostHint)),
+            );
+        }
+        for origin in &p.web_origins {
+            rows.push(
+                Row::new(
+                    "permission-revoke-origin",
+                    origin,
+                    submit(&format!("revoke {origin}")),
+                )
+                .hint(t(Key::PermissionRevoke)),
+            );
+        }
+        rows
+    }
+
+    pub fn rows(&self, c: &Session, lang: Locale) -> Vec<Row> {
+        let p = &c.frame.levels.permissions;
+        let t = |key| lang.get(key);
+        let cancel = Row::new("permission-cancel", t(Key::PermissionCancel), Action::Close);
+        match self.page {
+            Page::Main => self.main_rows(lang),
+            Page::Access => self.access_rows(&c.frame, lang),
+            Page::Info => self.detail_rows(c, lang),
+            Page::Grants => self.grant_rows(p, lang),
+            Page::Approval => vec![
+                Row::new(
+                    "permission-back",
+                    t(Key::PermissionMenu),
+                    Action::Open(Page::Main),
+                ),
+                Row::new(
+                    "permission-on-request",
+                    t(Key::PermissionAsk),
+                    if p.approval_locked {
+                        Action::Disabled
+                    } else {
+                        submit("on-request")
+                    },
+                )
+                .checked(p.settings.approval == ApprovalMode::OnRequest),
+                Row::new("permission-never", t(Key::PermissionNever), submit("never"))
+                    .hint(t(if p.approval_locked {
+                        Key::PermissionLocked
+                    } else {
+                        Key::PermissionNeverHint
+                    }))
+                    .checked(p.settings.approval == ApprovalMode::Never),
+            ],
+            Page::Read => vec![
+                cancel,
+                Row::new(
+                    "permission-confirm-read",
+                    t(Key::PermissionRead),
+                    submit("read-only"),
+                )
+                .hint(t(Key::PermissionReadHint)),
+            ],
+            Page::Full => {
+                let token = p
+                    .full_access_challenge
+                    .as_ref()
+                    .filter(|v| Some(*v) != self.previous.as_ref());
+                let confirm = match token {
+                    Some(token) => Row::new(
+                        "permission-confirm-full",
+                        t(Key::PermissionConfirm),
+                        submit(&format!("confirm-full {token}")),
+                    )
+                    .danger(),
+                    None => Row::new("permission-wait", t(Key::PermissionWait), Action::Disabled),
+                };
+                vec![
+                    Row::new(
+                        "permission-warning",
+                        t(Key::PermissionFull),
+                        Action::Disabled,
+                    )
+                    .hint(&format!(
+                        "{}\n{}\n{}",
+                        c.root.display(),
+                        t(Key::PermissionFullHint),
+                        t(Key::PermissionRisk)
+                    )),
+                    cancel,
+                    confirm,
+                ]
+            }
+        }
+    }
+}
+
+impl Session {
+    pub(super) fn open_permissions(&mut self) {
+        if self.read_only() || self.detached() || self.pending().is_some() {
+            return;
+        }
+        self.switch_panel(Panel::Session);
+        self.dismiss_notice();
+        self.change_permission_page(Page::Main);
+    }
+
+    fn change_permission_page(&mut self, page: Page) {
+        if page == Page::Full && !self.slash("permissions", "full-access-ui".into()) {
+            return;
+        }
+        self.permission_menu = Some(Menu {
+            page,
+            cursor: usize::from(page == Page::Full),
+            scroll: ScrollHandle::new(),
+            previous: self.frame.levels.permissions.full_access_challenge.clone(),
+        });
+    }
+
+    pub(super) fn close_permissions(&mut self) {
+        if self
+            .permission_menu
+            .take()
+            .is_some_and(|menu| menu.page == Page::Full)
+            && !self.read_only()
+            && !self.detached()
+        {
+            self.slash("permissions", "cancel-full".into());
+        }
+    }
+
+    pub(super) fn refresh_permission_menu(&mut self, frame: &Frame) {
+        let Some(menu) = &self.permission_menu else {
+            return;
+        };
+        let next = &frame.levels.permissions;
+        let prev = &self.frame.levels.permissions;
+        if frame.levels.session.read_only
+            || next.controller_epoch != prev.controller_epoch
+            || frame.error.is_some() && frame.error != self.frame.error
+            || (menu.page == Page::Full
+                && (next.settings != prev.settings
+                    || !frame.levels.phase.is_idle()
+                    || prev.full_access_challenge.is_some()
+                        && prev.full_access_challenge != menu.previous
+                        && next.full_access_challenge.is_none()))
+        {
+            self.permission_menu = None;
+        }
+    }
+
+    pub(super) fn permission_action(&mut self, index: usize, action: &Action) {
+        let Some(menu) = &self.permission_menu else {
+            return;
+        };
+        // A delayed click must never confirm a replacement token or revoke a different origin.
+        if self.read_only()
+            || self.detached()
+            || self.pending().is_some()
+            || !menu
+                .rows(self, Locale::En)
+                .get(index)
+                .is_some_and(|row| row.action == *action)
+        {
+            return;
+        }
+        match action {
+            Action::Disabled => {}
+            Action::Modes => {
+                self.permission_menu = None;
+                self.mode_scroll = ScrollHandle::new();
+                self.mode_cursor = self
+                    .frame
+                    .modes
+                    .iter()
+                    .position(|m| m == &self.frame.levels.mode)
+                    .or_else(|| (!self.frame.modes.is_empty()).then_some(0));
+                if let Some(index) = self.mode_cursor {
+                    self.mode_scroll.scroll_to_item(index);
+                }
+            }
+            Action::Close => self.close_permissions(),
+            Action::Open(page) => self.change_permission_page(*page),
+            Action::Submit(args) => {
+                self.permission_menu = None;
+                self.slash("permissions", args.clone());
+            }
+        }
+    }
+
+    pub(super) fn permission_key(&mut self, k: &Keystroke) -> bool {
+        let Some(menu) = &self.permission_menu else {
+            return false;
+        };
+        match k.key.as_str() {
+            "escape" => self.close_permissions(),
+            "enter" => {
+                if let Some(row) = menu.rows(self, Locale::En).get(menu.cursor) {
+                    self.permission_action(menu.cursor, &row.action);
+                }
+            }
+            "down" | "up" | "tab" => {
+                let rows = menu.rows(self, Locale::En);
+                let mut cursor = menu.cursor;
+                for _ in 0..rows.len() {
+                    cursor =
+                        next_index(rows.len(), Some(cursor), k.key == "up" || k.modifiers.shift)
+                            .unwrap();
+                    if rows[cursor].action != Action::Disabled {
+                        break;
+                    }
+                }
+                let menu = self.permission_menu.as_mut().unwrap();
+                menu.cursor = cursor;
+                menu.scroll.scroll_to_item(cursor);
+            }
+            _ => return false,
+        }
+        true
+    }
+}

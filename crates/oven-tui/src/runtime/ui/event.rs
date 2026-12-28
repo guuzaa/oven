@@ -57,12 +57,26 @@ impl Ui {
             AgentEvent::Tool(ToolEvent::ApprovalRequested {
                 request_id,
                 name,
+                spec,
                 view,
                 ..
             }) => {
                 self.prompt = Some(OverlayPrompt::Approval {
                     request_id: *request_id,
-                    popup: ChoicePopup::approval(name, &view.summary),
+                    popup: match spec {
+                        Some(spec) => ChoicePopup::scoped(
+                            name,
+                            &format!(
+                                "{:?} · {}\n{}\n{}",
+                                spec.principal,
+                                spec.scope.warning(),
+                                view.summary,
+                                view.detail.as_deref().unwrap_or("")
+                            ),
+                            spec.scope.clone(),
+                        ),
+                        None => ChoicePopup::approval(name, &view.summary),
+                    },
                 });
             }
             AgentEvent::Tool(ToolEvent::QuestionAsked {

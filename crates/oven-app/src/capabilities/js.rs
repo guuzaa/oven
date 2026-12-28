@@ -21,6 +21,7 @@ pub(super) fn permission(access: Access) -> ToolPermission {
         Access::Write => ToolPermission::Write,
         Access::Execute => ToolPermission::Execute,
         Access::External => ToolPermission::External,
+        Access::Delegate => ToolPermission::Delegate,
     }
 }
 
@@ -126,10 +127,16 @@ impl JsTool {
                 .iter()
                 .find(|op| op.name() == name)
                 .ok_or_else(|| format!("undeclared operation {name}"))?;
-            self.resources
+            let start = std::time::Instant::now();
+            let result = self
+                .resources
                 .workspace
                 .invoke(host, *op, &input, &cx.cancellation)
-                .await
+                .await;
+            tracing::debug!(turn_id=?cx.turn_id,call_id=?cx.call_id,operation=op.name(),
+                elapsed_ms=start.elapsed().as_millis(),success=result.is_ok(),
+                cancelled=cx.cancellation.is_cancelled(),"host operation finished");
+            result
         };
         let (output, detail) = oven_js::tools::Tool {
             profile: &self.js,
@@ -204,7 +211,10 @@ macro_rules! impl_js_tool {
                     && self.inner().source == self.inner().name
             }
             fn approval_at_host(&self) -> bool {
-                self.inner().operations.contains(&Operation::Run)
+                self.inner()
+                    .operations
+                    .iter()
+                    .any(|op| matches!(op, Operation::Run | Operation::Get))
             }
             fn view(&self, input: &Value) -> ToolView {
                 if self.inner().scripted() {

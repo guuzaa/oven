@@ -77,7 +77,9 @@ impl AgentMode {
             Self::Ask => match permission {
                 ToolPermission::Read => ToolAccess::Allowed,
                 ToolPermission::Execute => ToolAccess::RequiresApproval,
-                ToolPermission::Write | ToolPermission::External => ToolAccess::Hidden,
+                ToolPermission::Write | ToolPermission::External | ToolPermission::Delegate => {
+                    ToolAccess::Hidden
+                }
             },
         }
     }

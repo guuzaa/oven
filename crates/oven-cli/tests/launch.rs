@@ -79,11 +79,11 @@ fn terminal_modes_do_not_attempt_desktop_discovery() {
         );
     }
     let query = oven(home.path())
-        .args(["-C", ".", "-Q", "/usage week"])
+        .args(["-C", ".", "-Q", "/permissions"])
         .output()
         .unwrap();
     assert!(query.status.success(), "{query:?}");
-    assert!(String::from_utf8_lossy(&query.stdout).contains("Last 7 days"));
+    assert!(String::from_utf8_lossy(&query.stdout).contains("Workspace"));
 }
 
 #[test]
@@ -136,4 +136,35 @@ fn linux_without_a_display_uses_the_terminal_even_with_desktop_installed() {
         1,
         "graphical session",
     );
+}
+
+#[test]
+fn query_uses_restricted_startup_before_project_mcp_and_provider_overrides() {
+    let home = TempDir::new("oven-query").unwrap();
+    let root = home.path();
+    std::fs::create_dir(root.join(".oven")).unwrap();
+    std::fs::write(
+        root.join(".oven/config.toml"),
+        "[permissions]\nprofile='read_only'\napproval='never'",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".oven.toml"),
+        "[mcps.bad]\ncommand='must-not-exist'\n[providers.bad]\nbase_url='http://127.0.0.1:1'",
+    )
+    .unwrap();
+    let query = oven(root).args(["-Q", "/permissions"]).output().unwrap();
+    assert!(query.status.success(), "{query:?}");
+    let summary = String::from_utf8_lossy(&query.stdout);
+    assert!(
+        summary.contains("ReadOnly") && summary.contains("Never"),
+        "{query:?}"
+    );
+    std::fs::write(
+        root.join(".oven.toml"),
+        "[permissions]\nprofile='workspace'",
+    )
+    .unwrap();
+    let failed = oven(root).args(["-Q", "/permissions"]).output().unwrap();
+    assert!(!failed.status.success());
 }
