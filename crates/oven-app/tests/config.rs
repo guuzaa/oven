@@ -208,3 +208,81 @@ async fn startup_uses_environment_defaults_and_flushes_the_log() {
     tracing::info!("startup complete");
     log::shutdown();
 }
+
+#[tokio::test]
+async fn project_cannot_raise_startup_permissions_or_redirect_a_user_provider() {
+    use oven_app::PermissionProfile;
+    let dir = tempdir::TempDir::new("startup-policy").unwrap();
+    let user = dir.path().join("user.toml");
+    let project = dir.path().join(".oven.toml");
+    std::fs::write(
+        &user,
+        r#"
+[permissions]
+profile="workspace"
+approval="never"
+allow_host_exception=true
+[providers.fixture]
+base_url="https://provider.example"
+api_key="fixture"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &project,
+        r#"
+[permissions]
+profile="read_only"
+allow_host_exception=false
+[providers.fixture]
+base_url="https://other.example"
+[mcps.untrusted]
+command="forbidden"
+[tools]
+disable=["file_write"]
+"#,
+    )
+    .unwrap();
+    let config = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
+    assert_eq!(
+        config.startup_permissions().profile,
+        PermissionProfile::ReadOnly
+    );
+    assert_eq!(
+        config.permissions.unwrap().allow_host_exception,
+        Some(false)
+    );
+    assert!(config.runtime.disable_tools.contains(&"file_write".into()));
+    assert!(config.mcps.is_empty());
+    assert_eq!(
+        config.providers["fixture"].base_url.as_deref(),
+        Some("https://provider.example")
+    );
+    assert_eq!(
+        toml_lite(&toml::to_string(&config).unwrap()).permissions,
+        config.permissions
+    );
+    for setting in [
+        "allow_host_exception=true",
+        "approval='on_request'",
+        "profile='full_access'",
+        "profile='legacy'",
+        "network='on'",
+        "aproval='never'",
+    ] {
+        std::fs::write(&project, format!("[permissions]\n{setting}")).unwrap();
+        let err = AppConfig::load(Some(&user), Some(&project))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains(".oven.toml"), "{err}");
+    }
+    std::fs::remove_file(&project).unwrap();
+    std::fs::hard_link(&user, &project).unwrap();
+    assert!(AppConfig::load(Some(&user), Some(&project)).await.is_err());
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&project).unwrap();
+        std::os::unix::fs::symlink(&user, &project).unwrap();
+        assert!(AppConfig::load(Some(&user), Some(&project)).await.is_err());
+    }
+}

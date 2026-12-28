@@ -132,10 +132,16 @@ impl Control {
         match command {
             Command::ControllerChanged { connected } => self.controller_changed(connected),
             Command::SubmitHeadless { input } => {
-                if matches!(&input, Input::Slash {name,..} if name=="permissions")
-                    || (self.selection().permissions().restricted()
-                        && matches!(input, Input::Shell(_)))
-                {
+                let restricted = self.selection().permissions().restricted();
+                let allowed = match &input {
+                    Input::Slash { name, args } if name == "permissions" => args.trim().is_empty(),
+                    Input::Slash { name, .. } if restricted => {
+                        matches!(name.as_str(), "trace" | "help")
+                    }
+                    Input::Shell(_) => !restricted,
+                    _ => true,
+                };
+                if !allowed {
                     return Ok(CommandResult::Refused);
                 }
                 let mut queued = QueuedInput::new(input);
@@ -223,6 +229,13 @@ impl Control {
         if let Input::Slash { name, args } = &queued.input
             && name == "permissions"
         {
+            if !args.trim().is_empty()
+                && (deferred || queued.unattended || self.approvals.disconnected)
+            {
+                return Err(AppError::Runtime(
+                    "Permission changes require a live controller".into(),
+                ));
+            }
             return self.permissions_command(args);
         }
         if self.selection().permissions().restricted()

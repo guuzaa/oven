@@ -370,9 +370,11 @@ impl TurnContext {
         let Some(requests) = &self.requests else {
             return Some(ApprovalDecision::Rejected);
         };
+        let operation_id = UserRequestId::next();
+        let start = std::time::Instant::now();
         let reply = self.put(requests, |responder| UserRequest::ApproveTool {
             spec: Box::new(oven_proto::ApprovalSpec {
-                operation_id: UserRequestId::next(),
+                operation_id,
                 principal,
                 scope: scope.clone(),
                 policy_epoch: self.selection.epoch(),
@@ -383,7 +385,10 @@ impl TurnContext {
             view,
             responder,
         })?;
-        let decision = self.wait(reply).await?;
+        let decision = self.wait(reply).await;
+        tracing::debug!(turn_id=?self.turn_id, ?call_id, ?operation_id, ?principal, ?decision,
+            wait_ms=start.elapsed().as_millis(),"approval finished");
+        let decision = decision?;
         let mut current = self.clone();
         current.refresh().ok()?;
         if current.selection.epoch() != self.selection.epoch()

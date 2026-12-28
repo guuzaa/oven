@@ -83,7 +83,7 @@ impl StatusBar {
     pub fn sync(&mut self, levels: &AppLevels) {
         self.cancelling = matches!(levels.phase, oven_app::AppPhase::Cancelling { .. });
         self.model.clone_from(&levels.model);
-        self.permissions = levels.permissions.settings.status();
+        self.permissions = levels.permissions.status();
         self.policy = if levels.ask_restricted {
             " · Ask"
         } else if levels.planning {

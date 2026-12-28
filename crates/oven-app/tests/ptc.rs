@@ -325,7 +325,7 @@ async fn batch(restricted: bool) {
             ResponseTemplate::new(200).set_body_json(json!({"model":"local","message":message,"done":true,"done_reason":"stop"}))
         })
         .mount(&server).await;
-    let cfg: AppConfig = toml::from_str(&format!(
+    let mut cfg: AppConfig = toml::from_str(&format!(
         r#"
 active="ollama"
 [providers.ollama]
@@ -336,6 +336,9 @@ protocol="ollama"
         server.uri()
     ))
     .unwrap();
+    if restricted {
+        cfg.permissions = Some(Default::default());
+    }
     let app = AppBuilder::new(&root)
         .with_config(cfg)
         .await
@@ -344,9 +347,10 @@ protocol="ollama"
         .unwrap();
     app.set_mode(AgentMode::Ptc).await.unwrap();
     if restricted {
-        app.submit(app.classify("/permissions workspace"))
-            .await
-            .unwrap();
+        assert_eq!(
+            app.state().levels.permissions.settings.profile,
+            oven_app::PermissionProfile::Workspace
+        );
     }
     assert_eq!(app.prompt("batch conflict").await.unwrap(), "conflict");
     for i in 0..99 {

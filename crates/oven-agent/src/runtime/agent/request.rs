@@ -125,7 +125,9 @@ impl Agent {
         mut messages: Vec<Arc<Message>>,
     ) -> (Request, Vec<usize>) {
         let mode = self.selection.mode();
-        if let Some(root) = &self.workspace {
+        if !self.selection.permissions().restricted()
+            && let Some(root) = &self.workspace
+        {
             messages.push(Arc::new(Message::system(prompt_template::env_block(root))))
         }
         let mut visible = Vec::with_capacity(self.tools.len());
@@ -134,7 +136,11 @@ impl Agent {
                 continue;
             }
             visible.push(index);
-            if let Some(note) = tool.request_note() {
+            // A tool inherited from Legacy can otherwise append memory
+            // deltas even though invoking the memory service is denied.
+            if !self.selection.permissions().restricted()
+                && let Some(note) = tool.request_note()
+            {
                 messages.push(Arc::new(Message::user_text(note)));
             }
         }
@@ -569,6 +575,55 @@ async fn complete_unstreamed(
 mod tests {
     use super::{Agent, ToolCallGate, is_tool_call_envelope};
     use oven_llm::{ModelId, ReasoningEffort, Router};
+
+    #[test]
+    fn restricted_requests_skip_ambient_tool_notes_even_after_a_live_switch() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        struct Note(AtomicUsize);
+        #[async_trait::async_trait]
+        impl crate::Tool for Note {
+            fn name(&self) -> &str {
+                "file_read"
+            }
+            fn description(&self) -> &str {
+                "fixture"
+            }
+            fn schema(&self) -> Arc<serde_json::Value> {
+                Arc::new(serde_json::json!({"type":"object"}))
+            }
+            fn request_note(&self) -> Option<String> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Some("ambient".into())
+            }
+            async fn run(
+                &self,
+                _: &serde_json::Value,
+                _: &crate::TurnContext,
+            ) -> Result<crate::ToolOutcome, oven_proto::AgentError> {
+                unreachable!()
+            }
+        }
+        let note = Arc::new(Note(AtomicUsize::new(0)));
+        let mut agent = Agent::new(Router::new(), vec![note.clone()]);
+        let _ = agent.build_request();
+        assert_eq!(note.0.load(Ordering::Relaxed), 1);
+        for profile in [
+            oven_proto::PermissionProfile::Workspace,
+            oven_proto::PermissionProfile::ReadOnly,
+        ] {
+            let mut selection = agent.selection();
+            selection.set_permissions(oven_proto::PermissionSettings {
+                profile,
+                ..Default::default()
+            });
+            agent.set_selection(selection);
+            let _ = agent.build_request();
+            assert_eq!(note.0.load(Ordering::Relaxed), 1);
+        }
+    }
 
     const ENVELOPE: &str = "<tool_call>\n<function=bash>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>";
 

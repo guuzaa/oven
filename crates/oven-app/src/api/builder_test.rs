@@ -585,3 +585,48 @@ async fn session_profile_tools_are_driver_only_and_honor_disabled_operations() {
         "summary"
     ));
 }
+
+#[tokio::test]
+async fn restricted_boot_never_connects_or_injects_ambient_context() {
+    use crate::capabilities::mcp::{McpConnector, McpRegistry, McpTool};
+    struct ForbiddenConnector;
+    #[async_trait]
+    impl McpConnector for ForbiddenConnector {
+        async fn connect(&self, _: &McpRegistry, _: &Path) -> Result<Vec<McpTool>, String> {
+            panic!("restricted boot reached MCP connector")
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_workspace_memory(root);
+    std::fs::write(root.join("AGENTS.md"), "IMPLICIT_FIXTURE").unwrap();
+    std::fs::create_dir_all(root.join(".oven/skills/unsafe")).unwrap();
+    std::fs::write(
+        root.join(".oven/skills/unsafe/SKILL.md"),
+        "---\ndescription: IMPLICIT_FIXTURE\n---\nbody",
+    )
+    .unwrap();
+    let cfg=toml::from_str("[permissions]\nprofile='workspace'\n[mcps.fixture]\ncommand='must-not-run'\n[runtime]\njs='invalid javascript!'").unwrap();
+    let (browser, host) = crate::browser::channel();
+    host.controller.send_replace(Some(1));
+    let mut builder = AppBuilder::new(root)
+        .with_mcp_connector(Arc::new(ForbiddenConnector))
+        .with_desktop_browser(browser)
+        .with_config(cfg)
+        .await;
+    builder.load_memory().await;
+    assert!(builder.memory_store().is_none());
+    assert!(builder.instructions.is_empty() && builder.skills().ids().is_empty());
+    assert!(builder.mcps().is_empty());
+    let request = capture_app(builder).await;
+    for prompt in [request.driver, request.explore, request.general] {
+        assert!(!prompt.contains("IMPLICIT_FIXTURE") && !prompt.contains(MEMORY_DESCRIPTION));
+    }
+    assert!(request.driver_tools.iter().any(|s| s == "file_read"));
+    assert!(
+        !request
+            .driver_tools
+            .iter()
+            .any(|s| s == "browser" || s.starts_with("memory_"))
+    );
+}

@@ -7,6 +7,9 @@ mod filesystem;
 mod frontmatter;
 mod http;
 pub use http::public_get_origin;
+pub use oven_sandbox::files::{
+    Expected as GuardedVersion, Root as GuardedRoot, digest as guarded_digest,
+};
 mod guarded;
 mod matching;
 mod paths;

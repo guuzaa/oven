@@ -46,6 +46,7 @@ const NOTHING_TO_COMPACT_NOTICE: &str = "nothing to compact";
 /// separate signal that the subagent registry changed — cheap to send, and
 /// never carrying a payload the runtime could get stale.
 pub(crate) struct AppAgents {
+    pub(crate) legacy_context: bool,
     pub(crate) bundled_commands: Vec<(String, String)>,
     pub(crate) plugin_runtime: Arc<dyn oven_plugin::Runtime>,
     pub(crate) main: Agent,
@@ -111,18 +112,16 @@ impl Runtime {
             memory,
             ..
         } = agents;
+        let mut control =
+            control::Control::new(Arc::clone(&shared), config, agent.selection(), control_rx);
+        control.approvals.legacy_context = agents.legacy_context;
         Self {
             plugins: plugins::Plugins::new(
                 &root,
                 shared.user_config_path.as_deref(),
                 agents.plugin_runtime,
             ),
-            control: control::Control::new(
-                Arc::clone(&shared),
-                config,
-                agent.selection(),
-                control_rx,
-            ),
+            control,
             agent,
             shared,
             wake_rx,
@@ -223,6 +222,7 @@ impl Runtime {
         if self.control.selection().permissions().restricted()
             && let Input::Slash { name, .. } = &queued.input
             && (name == "plugins"
+                || oven_js::command_source(name).is_some()
                 || queued.plugin_generation.is_some()
                 || self.shared.state.borrow().has_bundled_command(name))
         {
@@ -478,7 +478,9 @@ impl Runtime {
         }
         self.sync_selection();
         let outcome = {
-            let extract = self.memory.is_some() && !self.agent.selection().ask();
+            let extract = self.memory.is_some()
+                && !self.agent.selection().ask()
+                && !self.control.selection().permissions().restricted();
             let compact = self.agent.prepare_compaction(&cancel, extract);
             tokio::pin!(compact);
             loop {
@@ -526,7 +528,9 @@ impl Runtime {
         if let Some(store) = &self.memory {
             let source = self.session.as_deref().map(SessionStore::current_id);
             for candidate in candidates {
-                if self.control.selection().ask() {
+                if self.control.selection().ask()
+                    || self.control.selection().permissions().restricted()
+                {
                     break;
                 }
                 if let Some(id) = self
@@ -655,12 +659,12 @@ impl Runtime {
             }
             CommandOutcome::Memory(action) => {
                 let text = match &self.memory {
-                    Some(store) => {
+                    Some(store) if !self.control.selection().permissions().restricted() => {
                         self.control
                             .drive(crate::memory::apply(store, action))
                             .await
                     }
-                    None => crate::memory::MEMORY_DISABLED.to_owned(),
+                    _ => crate::memory::MEMORY_DISABLED.to_owned(),
                 };
                 self.emit(AppEventKind::Notification { text });
             }

@@ -120,6 +120,16 @@ pub fn file_id(file: &File) -> io::Result<String> {
 impl Root {
     pub fn new(path: &Path) -> io::Result<Self> {
         let path = path.canonicalize()?;
+        if path
+            .components()
+            .any(|part| matches!(part,Component::Normal(name) if protected(name)))
+        {
+            return Err(denied());
+        }
+        Self::from_directory(path)
+    }
+
+    fn from_directory(path: PathBuf) -> io::Result<Self> {
         let dir = Directory::root(&path)?;
         Ok(Self {
             path,
@@ -146,6 +156,52 @@ impl Root {
             }
         }
         Ok(dir)
+    }
+
+    /// The session store shares immutable images between archives via hard
+    /// links. Allow that only for a verified content-addressed asset, never
+    /// for a workspace read. Do not expose a handle or unverified bytes.
+    pub fn session_image(
+        store: &Path,
+        relative: &Path,
+        id: &str,
+        size: usize,
+    ) -> io::Result<Vec<u8>> {
+        check(relative)?;
+        let parent = relative.parent().ok_or_else(denied)?;
+        let name = relative.file_name().ok_or_else(denied)?;
+        if parent.components().count() != 1
+            || parent.extension() != Some(OsStr::new("assets"))
+            || id.len() != 64
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || relative.file_stem() != Some(OsStr::new(id))
+            || size > 10 * 1024 * 1024
+            || !matches!(
+                relative.extension().and_then(OsStr::to_str),
+                Some("png" | "jpg")
+            )
+        {
+            return Err(denied());
+        }
+        let root = Self::from_directory(store.canonicalize()?)?;
+        let dir = root.directory(parent, false)?;
+        let file = dir.open_file(name, true)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() != size as u64 {
+            return Err(denied());
+        }
+        let mut bytes = Vec::new();
+        file.take(size as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() != size || digest(&bytes) != id {
+            return Err(denied());
+        }
+        Ok(bytes)
+    }
+
+    /// Dedicated bootstrap read. Never accepts a tool-supplied path.
+    pub fn project_config(&self) -> io::Result<File> {
+        self.directory(Path::new(""), false)?
+            .regular(OsStr::new(".oven.toml"))
     }
 
     pub fn open(&self, relative: &Path) -> io::Result<File> {
@@ -304,7 +360,7 @@ impl Directory {
         Ok(())
     }
     fn regular(&self, name: &OsStr) -> io::Result<File> {
-        let file = self.open_file(name)?;
+        let file = self.open_file(name, false)?;
         if !file.metadata()?.is_file() || identity(&file)?.1 != 1 {
             return Err(denied());
         }

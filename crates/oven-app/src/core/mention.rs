@@ -13,6 +13,7 @@ pub struct FileMentions {
     nucleo: Nucleo<String>,
     files: Vec<String>,
     root: Option<PathBuf>,
+    restricted: bool,
     pending: Option<Receiver<Vec<String>>>,
 }
 
@@ -21,6 +22,21 @@ impl FileMentions {
         let root = root.as_ref().to_path_buf();
         let files = scan(&root);
         Self::new(Some(root), files)
+    }
+
+    pub fn for_session(root: impl AsRef<Path>, restricted: bool) -> Self {
+        if !restricted {
+            return Self::open(root);
+        }
+        let root = root.as_ref().to_owned();
+        let files = guarded_scan(&root);
+        let mut index = Self::new(Some(root), files);
+        index.restricted = true;
+        index
+    }
+
+    pub fn restricted(&self) -> bool {
+        self.restricted
     }
 
     pub fn from_files(files: impl IntoIterator<Item = impl Into<String>>) -> Self {
@@ -36,6 +52,7 @@ impl FileMentions {
             files,
             root,
             pending: None,
+            restricted: false,
         }
     }
 
@@ -47,8 +64,13 @@ impl FileMentions {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        let restricted = self.restricted;
         thread::spawn(move || {
-            let _ = tx.send(scan(&root));
+            let _ = tx.send(if restricted {
+                guarded_scan(&root)
+            } else {
+                scan(&root)
+            });
         });
         self.pending = Some(rx);
     }
@@ -116,6 +138,28 @@ fn inject(injector: &Injector<String>, files: &[String]) {
             cols[0] = Utf32String::from(item.as_str());
         });
     }
+}
+
+// The legacy ignore walker reads repository-provided ignore files.
+fn guarded_scan(root: &Path) -> Vec<String> {
+    let Ok(list) = oven_host::GuardedRoot::new(root)
+        .and_then(|r| r.list(Path::new(""), true, &Default::default()))
+    else {
+        return vec![];
+    };
+    let mut names = list
+        .entries
+        .into_iter()
+        .map(|item| {
+            let mut path = item.relative.to_string_lossy().replace('\\', "/");
+            if item.directory {
+                path.push('/');
+            }
+            path
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
 }
 
 fn scan(root: &Path) -> Vec<String> {

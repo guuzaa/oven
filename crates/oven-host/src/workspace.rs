@@ -190,7 +190,14 @@ impl Workspace {
             }
             Get => tokio::select! {
                 ()=cancel.cancelled()=>Err("cancelled".into()),
-                result=crate::http::get(field(args,"url")?,services.public_get_only())=>result
+                result=async {
+                    let url = field(args,"url")?;
+                    if matches!(execution,Execution::Restricted) || services.public_get_only() {
+                        crate::http::public_get(url, services).await
+                    } else {
+                        crate::http::get(url).await
+                    }
+                }=>result
             },
             _ => services.session(op, args).await,
         }

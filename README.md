@@ -88,8 +88,21 @@ and review a change. See [more slash commands](docs/oven-app.md#slash-commands).
 ## Configuration
 
 Oven loads [`~/.oven/config.toml`](crates/oven-app/config.example.toml) first,
-then applies project overrides from `.oven.toml`. Unset provider fields fall
+then applies project overrides from `.oven.toml` in Legacy mode. Unset provider fields fall
 back to `OVEN_MODEL`, `OVEN_API_KEY` and `OVEN_BASE_URL`.
+
+Legacy still allows host commands. To opt into [restricted startup](docs/permissions-preview.md),
+add this table to your user config **before opening the project** and restart the
+session service. Configure the provider in the user file. Restricted sessions
+ignore project provider overrides and disable MCP, extensions, implicit memory
+and Git scans. Check the effective profile with `oven -Q /permissions`.
+
+```toml
+[permissions]
+profile = "workspace" # or "read_only"
+approval = "on_request" # or "never"
+allow_host_exception = false
+```
 
 Run `oven model` to list models or `oven model add` to configure a provider.
 Add `--api-key-env` to read the key from `OVEN_API_KEY` without saving it.

@@ -67,7 +67,7 @@ impl Directory {
         child.parents.push(self.file.try_clone()?);
         Ok(child)
     }
-    pub fn open_file(&self, name: &OsStr) -> io::Result<File> {
+    pub fn open_file(&self, name: &OsStr, _shared_asset: bool) -> io::Result<File> {
         open(&self.path.join(name), false)
     }
     pub fn exists(&self, name: &str) -> bool {

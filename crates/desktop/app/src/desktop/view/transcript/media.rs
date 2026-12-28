@@ -71,21 +71,8 @@ fn image_error(report: Report) -> Caption {
 }
 
 fn local(root: &Path, target: &str) -> Result<ImageRef, Caption> {
-    let root = root
-        .canonicalize()
-        .map_err(|e| describe(Key::FolderOpenFailed, e))?;
     let target = markdown::local_path(target).ok_or(Key::WorkspaceImageOnly)?;
-    let path = root.join(oven_host::project_relative(&target, &root).unwrap_or(&target));
-    if !path.starts_with(&root) {
-        return Err(Key::WorkspaceImageOnly.into());
-    }
-    let path = path
-        .canonicalize()
-        .map_err(|e| describe(Key::FileOpenFailed, e))?;
-    if !path.starts_with(root) || !path.is_file() {
-        return Err(Key::WorkspaceImageOnly.into());
-    }
-    oven_app::images::from_file(&path).map_err(image_error)
+    oven_app::images::load_scoped(&target, Some(root)).map_err(image_error)
 }
 
 async fn download(url: url::Url) -> anyhow::Result<Vec<u8>> {
@@ -137,6 +124,13 @@ impl Desktop {
             return;
         };
         let remote = remote_url(&source);
+        if remote.is_some() && session.frame.levels.permissions.settings.restricted() {
+            if manual {
+                session.local_error(Key::WorkspaceImageOnly);
+                cx.notify();
+            }
+            return;
+        }
         if (remote.is_some() || session.reading.media.evicted.contains(&id)) && !manual {
             return;
         }

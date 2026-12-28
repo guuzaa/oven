@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 #[derive(Default)]
 pub(super) struct Approvals {
+    pub legacy_context: bool,
     pub queue: VecDeque<PendingRequest>,
     pub origins: BTreeSet<String>,
     denied: Vec<(String, ApprovalScope, String)>,
@@ -102,6 +103,11 @@ impl Approvals {
             if responder.send(*choice).is_err() {
                 return Ok(false);
             }
+            tracing::debug!(
+                request_id=?pending.request_id,operation_id=?spec.operation_id,
+                principal=?spec.principal,controller_epoch=self.controller_epoch,
+                policy_epoch=spec.policy_epoch,decision=?choice,"approval delivered"
+            );
             if *choice == ApprovalDecision::Rejected {
                 self.denied.push((name, spec.scope, view.summary));
             } else {
@@ -171,6 +177,23 @@ impl Control {
             }
             _ => return Err(AppError::Runtime("Use /permissions [read-only | workspace | host-once (Workspace only) | never | on-request | revoke [origin] | retry]. Read Only lasts until this session ends.".into())),
         }
+        if settings.restricted()
+            && !previous.restricted()
+            && (self.approvals.legacy_context
+                || !self.shared.state.borrow().plugins.is_empty()
+                || !matches!(self.lifecycle, Lifecycle::Idle))
+        {
+            return Err(AppError::Runtime("Legacy context or extensions already loaded, or session busy. Start a new session with [permissions] in ~/.oven/config.toml before opening the workspace.".into()));
+        }
+        if let Some(policy) = self.config.permissions
+            && ((settings.allow_host_exception && policy.allow_host_exception != Some(true))
+                || (policy.approval == Some(ApprovalMode::Never)
+                    && settings.approval != ApprovalMode::Never))
+        {
+            return Err(AppError::Runtime(
+                "Blocked by startup permission policy".into(),
+            ));
+        }
         if previous != settings {
             next.set_permissions(settings);
             self.change_policy(next);
@@ -194,8 +217,41 @@ impl Control {
         } else {
             format!("{backend} (UI disabled)")
         };
-        self.shared.notify(format!("Permissions {:?} · {:?} · Ask {} · MXC {backend} · host exception {} · web_fetch grants {:?}",
-            settings.profile,settings.approval,self.selection().ask(),settings.allow_host_exception,self.approvals.origins));
+        let boundary = match settings.profile {
+            PermissionProfile::Workspace => {
+                "Ordinary workspace files can be overwritten. Commands run in an offline copy. Public HTTPS GET needs approval."
+            }
+            PermissionProfile::ReadOnly => {
+                "Ordinary workspace reads only. No model commands, writes or web requests."
+            }
+            _ => {
+                "Host access. Project configuration, extensions and tools may use local credentials and network."
+            }
+        };
+        let startup = if self.config.permissions.is_some() {
+            "restricted startup"
+        } else {
+            "Legacy startup"
+        };
+        let disabled = if settings.restricted() {
+            "Protected paths omitted. MCP, plugins, browser tools, skills, memory, automatic Git and project provider overrides disabled. "
+        } else {
+            ""
+        };
+        let host = if settings.allow_host_exception {
+            "armed, separate approval for each command"
+        } else if self
+            .config
+            .permissions
+            .is_some_and(|p| p.allow_host_exception != Some(true))
+        {
+            "disabled by configuration"
+        } else {
+            "off"
+        };
+        self.shared.notify(format!(
+            "Permissions {:?} · {:?} · Ask {} · {startup}\n{boundary}\n{disabled}Model requests may include file and tool output. Manual shell commands use the host.\nMXC {backend} · host exception {host} · pending {} · web_fetch grants {:?}",
+            settings.profile,settings.approval,self.selection().ask(),self.shared.state.borrow().levels.permissions.pending,self.approvals.origins));
         Ok(())
     }
 }

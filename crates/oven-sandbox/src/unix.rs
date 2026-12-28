@@ -34,9 +34,11 @@ impl Directory {
         }
         Ok(Self { file })
     }
-    pub fn open_file(&self, name: &OsStr) -> io::Result<File> {
+    pub fn open_file(&self, name: &OsStr, shared_asset: bool) -> io::Result<File> {
         let stat = at::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink != 1 {
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
+            || (!shared_asset && stat.st_nlink != 1)
+        {
             return Err(denied());
         }
         Ok(at::openat(

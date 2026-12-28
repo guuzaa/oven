@@ -139,6 +139,7 @@ impl Ui {
             snapshot.levels.context_tokens,
             snapshot.levels.context_window,
         );
+        status.sync(&snapshot.levels);
         if let Some(text) = &snapshot.plugin_notice {
             status.set_reply(text.as_ref().clone());
         }
@@ -510,6 +511,9 @@ enum Outbox {
 
 impl Outbox {
     fn deferred(input: Input) -> Self {
+        if matches!(&input, Input::Slash{name,..} if name=="permissions") {
+            return Self::Command(Command::Submit { input });
+        }
         Self::Command(Command::Schedule {
             input,
             delivery: Delivery::CurrentTurn,

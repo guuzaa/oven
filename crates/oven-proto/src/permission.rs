@@ -116,7 +116,7 @@ impl ApprovalScope {
             Self::Once => "Allow only this operation?".into(),
             Self::HostReview => "Host execution requested. Review the full command before deciding. Nothing has started.".into(),
             Self::HostOnce => "Unsandboxed host command and children can access your files, credentials and network.".into(),
-            Self::WebGet { origin } => format!("Send HTTPS GET to {origin}. Session access covers all paths on this origin for web_fetch."),
+            Self::WebGet { origin } => format!("Send HTTPS GET to {origin}. The URL may send private data. Session access covers every path and query on this origin for web_fetch."),
         }
     }
 }
@@ -128,6 +128,21 @@ pub struct ApprovalSpec {
     pub policy_epoch: u64,
     pub controller_epoch: u64,
     pub scope: ApprovalScope,
+}
+
+impl PermissionState {
+    /// Shared compact indicator for Desktop and TUI. Keep origins out of
+    /// the status line. The controller can inspect them with /permissions.
+    pub fn status(&self) -> String {
+        let mut label = self.settings.status();
+        if !self.web_origins.is_empty() {
+            label.push_str(&format!(" · HTTPS ×{}", self.web_origins.len()));
+        }
+        if self.pending > 0 {
+            label.push_str(&format!(" · Pending {}", self.pending));
+        }
+        label
+    }
 }
 
 impl PermissionSettings {

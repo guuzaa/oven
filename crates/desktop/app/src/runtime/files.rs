@@ -28,10 +28,12 @@ pub(super) fn plain(meta: &fs::Metadata) -> bool {
 
 pub fn read(path: &Path) -> Result<String> {
     ensure!(path.metadata()?.is_file(), Localized(Key::RegularFileOnly));
+    read_handle(File::open(path)?)
+}
+
+pub fn read_handle(file: File) -> Result<String> {
     let mut bytes = Vec::new();
-    File::open(path)?
-        .take((TEXT_LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)?;
+    file.take((TEXT_LIMIT + 1) as u64).read_to_end(&mut bytes)?;
     check_text(&bytes)?;
     Ok(String::from_utf8(bytes).map_err(|_| Localized(Key::TextFilesOnly))?)
 }

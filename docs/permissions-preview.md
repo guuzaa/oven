@@ -1,6 +1,34 @@
-# Oven 权限与审批预览 · A / B / C
+# Oven 权限与审批预览 · A / B / C / D
 
-本分支实现[接入方案](mxc-integration.md)的权限、审批和 MXC 离线预览。**请先手动开启 Workspace**。阶段 D 的隐式访问尚未收口，请勿用它运行不可信仓库。启动时沿用 Legacy，模型命令在普通 Agent 模式仍可以直接使用本机。新设置只在当前运行实例中有效，重启时不会从历史记录恢复。
+本分支按[接入方案](mxc-integration.md)提供受限启动、审批和 MXC 离线执行。**没有 `[permissions]` 表时仍按 Legacy 启动。** 旧模式会使用项目配置、连接 MCP 和加载本地上下文，普通 Agent 可以直接运行宿主命令。阶段 E 才考虑切换默认值。
+
+## 从旧配置迁移
+
+在首次打开待检查的项目之前，先在用户的 `~/.oven/config.toml` 末尾添加以下独立表。将可信模型提供商和地址放在用户配置中。重启会话服务，用新会话确认策略。不要依靠项目自行提供保护。
+
+```toml
+[permissions]
+profile = "workspace"
+approval = "on_request"
+allow_host_exception = false
+```
+
+- 只做调查时使用 `profile = "read_only"`。定时任务可设置 `approval = "never"`。空表默认 Workspace、On request、禁止宿主例外。可以在目标目录运行 `oven -Q /permissions` 检查启动配置。该操作新建临时实例，已有会话的权限以会话内的 `/permissions` 为准。
+- 用户配置中的 `allow_host_exception = true` 仅允许控制者另行打开逐条审批。启动时开关始终关闭。启动时的 Read Only、Never 和禁止宿主例外不能由对话命令放宽。Full Access、命令联网、自定义排除路径等尚未开放。权限表内未知字段和非法值会报错。
+- 项目 `.oven.toml` 可以启用受限启动、降低等级、强制 Never、禁止宿主例外、追加禁用工具和模式、关闭子 Agent。受限启动会忽略项目提供商、模型地址、MCP、工具启用列表和其他运行时覆盖。项目脚本和显式提权报错。项目配置只接受不超过 1 MiB 的普通单链接文件。配置错误需修复后重试。
+- 重启、恢复、分支和定时任务重新使用启动配置。旧会话历史可能包含先前允许读取的内容，恢复后仍可进入模型上下文。收紧权限不会清洗已有历史、撤回请求或撤销已经写入的文件。需要隔离旧上下文时请新建会话。
+- 从 Legacy 切换只能限制后续操作。加载过项目覆盖、MCP、扩展、指令、技能、记忆目录内容或完整追踪的实例可能拒绝切换。此时仍处于原权限，请按上面的方法重新启动。运行中的旧进程不会自动重新读取配置。
+
+## 受限启动的隐式访问
+
+| 入口 | Workspace 和 Read Only 的行为 |
+| --- | --- |
+| MCP、插件、脚本、浏览器工具 | 在注册、连接和发现前关闭。保留内置工具及受控 PTC。插件命令和内置 JS 命令（含 `/usage`、`/loop`）不可用 |
+| 自动上下文 | 不自动加载 `AGENTS.md`、`CLAUDE.md`、技能、记忆、Git 环境和差异统计。普通文件仍可通过受控工具按需读取。Desktop 禁用 Git 补丁和项目记忆操作 |
+| 文件补全与附件 | `@` 补全使用受控枚举，不解析项目忽略文件。路径附件、剪贴板文件列表、回答内本地图片及编辑器访问使用工作区检查。图片路径必须位于工作区内。远程回答图片不下载。用户粘贴的像素和文本属于显式输入 |
+| 历史图片 | 按会话资产目录、固定文件名、长度、摘要和格式读取，允许归档和分支共享已校验的不可变图片。工作区普通读取继续拒绝硬链接 |
+| 网页读取 | 只接受 HTTPS 域名和 443 端口。连接前逐跳检查审批、所有 DNS 候选、固定地址和连接对端，禁用系统代理、自动跳转和宿主凭据。混合公网与私网的解析结果整体拒绝。最多十次跳转，网络总预算 30 秒，响应上限 2 MiB。单次批准后即使同源跳转也重新询问 |
+| 诊断 | TUI 和 Desktop 显示权限等级、待处理数及当前 HTTPS 授权数。受限启动将完整追踪降为结构化摘要。审批诊断记录调用标识、决策和耗时，省略脚本、查询参数和工具输出。会话历史与诊断文件用途不同 |
 
 ## 本地试用
 
@@ -18,7 +46,7 @@
 | `/permissions revoke` | 清空所有 GET 授权 |
 | `/permissions retry` | 清除本轮已拒绝请求的记录。不会自动执行任何操作 |
 
-1. 先启用 Workspace，让模型调用 bash 打印工作目录并写一个普通文本文件。探测成功时目录指向临时副本，命令结束后原工作区出现新文件。用 `/permissions` 查看结果。若返回 `sandbox_unavailable`，仍可使用文件工具。确需本机执行时，启用 host-once 后重新发起调用。选“查看命令”只会产生一张新卡片。核对脚本、解释器、目录和超时后，再选“在本机执行一次”。两张卡都默认拒绝，Y 不能批准本机命令。批准将允许子进程访问宿主文件、凭据和网络。
+1. 先启用 Workspace，让模型调用 bash 打印工作目录并写一个普通文本文件。探测成功时目录指向临时副本，命令结束后原工作区出现新文件。用 `/permissions` 查看结果。若返回 `sandbox_unavailable`，仍可使用文件工具。确需本机执行且用户配置允许时，启用 host-once 后重新发起调用。选“查看命令”只会产生一张新卡片。核对脚本、解释器、目录和超时后，再选“在本机执行一次”。两张卡都默认拒绝，Y 不能批准本机命令。批准将允许子进程访问宿主文件、凭据和网络。
 2. 让模型用 web_fetch 读取一个公开 HTTPS 页面。选“本次”后，下一次调用仍需确认。选“本会话”后，同源不同路径自动通过。换域名、撤销、变更控制端或切换权限后需重新确认。会话权限不能用于 Shell、浏览器或其他工具。
 3. 在两个客户端打开同一会话。旁观者收到等待提示，不能响应。第一端退出后，新控制者得到新的请求 ID。全部离开时，尚未获批的请求按无人值守规则处理。
 4. 启用 Never 后重新申请本机执行或新的 GET，确认没有审批卡。切到 Read Only 后重试文件修改，确认文件未改变。手动输入的本机命令独立于模型权限，不会给模型授权。
@@ -72,7 +100,7 @@ cargo clippy --workspace --tests --locked --offline -- -D warnings
 | 主 Agent 的工具发现、执行前检查 | [Selection](../crates/oven-agent/src/core/selection.rs)、[step](../crates/oven-agent/src/runtime/agent/step.rs)、[纯策略](../crates/oven-proto/src/permission.rs) | `policy_is_an_intersection`、`permissions_are_rechecked_after_a_tool_gets_its_execution_slot` |
 | JS 内置工具、动态执行器、PTC 的 bash 和创建文件 | [宿主授权](../crates/oven-app/src/capabilities/services.rs)检查声明、实际参数、来源和权限版本。[Workspace](../crates/oven-host/src/workspace.rs)在授权后检查取消状态再执行 | `profile_executor_rechecks_each_actual_command_in_ask_mode`、[PTC 集成测试](../crates/oven-app/tests/ptc.rs)、`permissions_preview_binds_host_consent_to_the_next_command` |
 | 文件读写、搜索、PTC 批量编辑 | 受限档使用[统一文件边界](../crates/oven-sandbox/src/files.rs)、[文件工具适配](../crates/oven-host/src/guarded.rs)和 [PTC 写入门禁](../crates/oven-app/src/capabilities/ptc/edits.rs)。用户手动 Shell 走 [run_shell](../crates/oven-app/src/runtime/turn.rs) | [oven-host](../crates/oven-host/src/workspace.rs)、`ask_mode_bang_shell_runs_without_approval`、[假 runner](../crates/oven-agent/src/core/turn.rs) |
-| HTTP 与会话授权 | 受限档仅 Workspace 的内置 web_fetch 可申请。由[网络执行器](../crates/oven-host/src/http.rs)限制 HTTPS、443、域名、可用公网 IPv4，逐次解析并固定地址，关闭代理和跳转 | `scope_is_exact_and_transport_is_constrained`、`permissions_web_fetch_can_be_declined_before_dns`、`scoped_grants_recheck_the_queue_and_revoke_in_flight` |
+| HTTP 与会话授权 | 受限档仅 Workspace 的内置 web_fetch 可申请。由[网络执行器](../crates/oven-host/src/http.rs)限制 HTTPS、443、域名、可用公网 IPv4 或 IPv6，逐跳重新授权、解析并固定地址，关闭代理 | `scope_is_exact_and_transport_is_constrained`、`permissions_web_fetch_can_be_declined_before_dns`、`scoped_grants_recheck_the_queue_and_revoke_in_flight` |
 | 子 Agent、MCP、浏览器、扩展、记忆和技能 | 受限档允许[受约束的子 Agent](../crates/oven-app/src/capabilities/subagent.rs)，阻止 External 和未纳管的宿主操作，主 Agent 不加载扩展工具或回调。Legacy 保留原来的独立信任机制 | [权限策略](../crates/oven-proto/src/permission.rs)、[工具适配器](../crates/oven-app/src/runtime/plugins/adapters.rs) |
 | 多端会话、后台执行 | [Control](../crates/oven-app/src/runtime/control.rs) 串行处理决策，[Lifecycle](../crates/oven-app/src/runtime/lifecycle.rs) 持有队首，[审批表](../crates/oven-app/src/runtime/permissions.rs)仅在内存中。CLI 单次查询、计划任务和自动唤醒不安装交互通道 | [共享会话与调度](../crates/oven-server/tests/shared.rs)、`permissions_headless_does_not_prompt_or_run_a_host_exception`、`observers_receive_neither_live_nor_replayed_approval_cards` |
 
@@ -81,4 +109,5 @@ cargo clippy --workspace --tests --locked --offline -- -D warnings
 - 一张可见卡和最多 16 个等待项共用 FIFO。队列超限直接拒绝。相同命令的单次批准不能复用。已发出许可的回合在撤销或交接控制权时会保守地取消整轮，已经完成的操作不会回滚。
 - 预览的 Ask 禁止直接执行宿主命令。Legacy 的 Ask 仍允许逐条审批，新增两步确认。Full Access 仅保留策略类型，尚无开启入口。
 - 保护规则按路径匹配，无法识别普通源码和任意文件里的秘密。手动命令和经两步批准的宿主命令拥有当前用户的本机访问权。
-- 受限档停用回合前后的自动 Git 差异统计，避免在文件工具外扫描脏文件。阶段 D 还需覆盖启动时的 MCP 连接与插件激活、其他内部 Git 调用、附件和上下文的隐式访问，以及更完整的 HTTP 策略。请求卡按控制权分发，普通工具记录、历史和诊断仍可能保留原始输入，请勿在命令或 URL 中传递秘密。此版没有验证真实公网的端到端连通性。
+- 以上限制面向 Agent 及其隐式输入。用户显式运行的本机命令、手动启动的外部应用、用户配置的模型服务和 Oven 自身维护通信使用独立的信任边界。不要在脚本或 URL 中附带秘密，原始输入和工具输出可能进入普通会话记录及模型请求。
+- 阶段 C 的跨平台结果对应表中的提交。阶段 D 的回归包括本机离线测试、临时回环服务和可控 DNS 候选，未做公网端到端验收。

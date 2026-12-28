@@ -67,6 +67,7 @@ fn agents_from(agent: Agent) -> AppAgents {
         inbox: Arc::clone(&inbox),
     });
     AppAgents {
+        legacy_context: false,
         bundled_commands: oven_js::profile::load(true, "").unwrap().commands.clone(),
         plugin_runtime: Arc::new(oven_js::JsRuntime),
         main: agent,
@@ -10620,5 +10621,111 @@ async fn read_only_allows_only_an_investigation_role() {
     assert_eq!(app.prompt("delegate").await.unwrap(), "done");
     assert_eq!(app.subagents().len(), 1);
     assert_eq!(app.subagents()[0].role, "explore");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn startup_ceiling_applies_before_the_first_headless_turn_and_after_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = toml::from_str("[permissions]\nprofile='read_only'\napproval='never'").unwrap();
+    let builder = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let mock = MockProvider::new(vec![
+        tool_response(
+            "write",
+            "file_write",
+            serde_json::json!({"path":"ran","content":"bad"}),
+        ),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&builder, Box::new(mock)).await;
+    let policy = app.state().levels.permissions.settings;
+    assert_eq!(policy.profile, oven_proto::PermissionProfile::ReadOnly);
+    assert_eq!(policy.approval, oven_proto::ApprovalMode::Never);
+    for command in [
+        "/permissions workspace",
+        "/permissions on-request",
+        "/permissions host-once",
+    ] {
+        assert!(app.submit(app.classify(command)).await.is_err());
+    }
+    for text in [
+        "! echo unexpected > ran",
+        "/permissions workspace",
+        "/setup name=bad",
+        "/plugins",
+    ] {
+        assert!(app.prompt(text).await.is_err());
+    }
+    assert_eq!(app.prompt("write").await.unwrap(), "done");
+    assert!(!dir.path().join("ran").exists());
+    app.submit(app.classify("/clear")).await.unwrap();
+    app.wait_until_idle().await;
+    assert_eq!(app.state().levels.permissions.settings, policy);
+    assert!(app.state().plugins.is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn startup_host_ceiling_and_legacy_context_cannot_be_bypassed() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("AGENTS.md"), "legacy context").unwrap();
+    for restricted in [true, false] {
+        let cfg = AppConfig {
+            permissions: restricted.then(Default::default),
+            ..Default::default()
+        };
+        let builder = AppBuilder::new(dir.path()).with_config(cfg).await;
+        let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
+        let result = app.submit(app.classify("/permissions workspace")).await;
+        assert_eq!(result.is_ok(), restricted);
+        assert!(
+            app.submit(app.classify("/permissions host-once"))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            app.state().levels.permissions.settings.restricted(),
+            restricted
+        );
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn restricted_startup_skips_plugin_discovery_and_rejects_bundled_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("user");
+    let root = dir.path().join("workspace");
+    for base in [&home, &root.join(".oven")] {
+        let plugins = base.join("plugins");
+        std::fs::create_dir_all(&plugins).unwrap();
+        std::fs::write(plugins.join("demo.js"), "invalid plugin fixture").unwrap();
+    }
+    let config: AppConfig = toml::from_str("[permissions]").unwrap();
+    let builder = AppBuilder::new(&root).with_config(config.clone()).await;
+    let agents = builder
+        .build_agent_with_provider(Box::new(MockProvider::new(vec![])))
+        .await
+        .unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agents,
+        None,
+        root,
+        config,
+        Some(home.join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    assert!(app.state().plugins.is_empty());
+    assert!(app.state().plugin_notice.is_none());
+    for text in ["/usage week", "/loop task", "/plugins reload"] {
+        assert!(matches!(
+            app.classify(text),
+            oven_proto::Input::Slash { .. }
+        ));
+        assert!(app.prompt(text).await.is_err());
+    }
     app.shutdown().await;
 }

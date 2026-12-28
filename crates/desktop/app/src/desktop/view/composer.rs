@@ -457,7 +457,7 @@ impl Desktop {
             mode.push_str(" · Plan");
             help = Key::PlanHelp;
         }
-        mode.push_str(&levels.permissions.settings.status());
+        mode.push_str(&levels.permissions.status());
         let open = c.mode_cursor.is_some();
         let mut controls = bar().w_full().gap_1();
         if pending.is_none() {

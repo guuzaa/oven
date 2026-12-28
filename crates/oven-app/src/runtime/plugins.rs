@@ -285,6 +285,9 @@ impl Runtime {
     }
 
     pub(super) async fn load_plugins(&mut self) {
+        if self.control.selection().permissions().restricted() {
+            return;
+        }
         self.plugins.saved = None;
         let Some(home) = self.plugins.home.clone() else {
             return;
@@ -297,6 +300,9 @@ impl Runtime {
         {
             return;
         }
+        // drive() accepts controller commands while discovery runs. Mark
+        // the session before that await, not after activation has happened.
+        self.control.approvals.legacy_context = true;
         let config = home.clone();
         let backend = self.plugins.backend.clone();
         let result = self
@@ -524,6 +530,7 @@ impl Runtime {
     }
 
     pub(super) async fn manage_plugins(&mut self, args: &str) {
+        self.control.approvals.legacy_context = true;
         if args.trim() == "reload" {
             self.reload_plugins().await;
             return;
@@ -760,6 +767,7 @@ impl Runtime {
         args: &str,
         queued: &QueuedInput,
     ) {
+        self.control.approvals.legacy_context = true;
         let generation = queued.plugin_generation;
         // A bundled command is instantiated only on dequeue. It never joins the
         // installed plugin registry or receives callbacks on other turns.
@@ -925,6 +933,9 @@ impl Runtime {
     }
 
     pub(super) async fn check_session_plugins(&mut self) {
+        if self.control.selection().permissions().restricted() {
+            return;
+        }
         let Some(store) = &self.session else { return };
         if store.session_id().is_none() || self.plugins.home.is_none() {
             return;
@@ -962,6 +973,9 @@ impl Runtime {
     }
 
     pub(super) async fn save_session_plugins(&mut self) {
+        if self.control.selection().permissions().restricted() {
+            return;
+        }
         if self.plugins.home.is_none()
             || (self.plugins.entries.is_empty() && self.plugins.saved.is_none())
         {

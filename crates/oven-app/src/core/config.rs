@@ -58,6 +58,8 @@ fn pick<T: Clone>(slot: &mut Option<T>, incoming: &Option<T>, prefer: Prefer) {
 pub enum ConfigError {
     #[error("runtime.js is only allowed in the user config, found in {path}", path = oven_host::display_path(.0))]
     ProjectScript(PathBuf),
+    #[error("invalid permission override in {path}: {1}", path = oven_host::display_path(.0))]
+    Permission(PathBuf, &'static str),
     #[error("read config {path}: {1}", path = oven_host::display_path(.0))]
     Read(PathBuf, #[source] io::Error),
     #[error("parse config {path}: {1}", path = oven_host::display_path(.0))]
@@ -599,9 +601,48 @@ struct Filter {
     disable: Vec<String>,
 }
 
+/// Absence of the table keeps the pre-rollout profile. Its presence opts
+/// into a restricted boot, including for one-shot and scheduled sessions.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PermissionConfig {
+    pub profile: Option<StartupProfile>,
+    pub approval: Option<oven_proto::ApprovalMode>,
+    /// A ceiling only. Even when enabled, host prompts start disarmed.
+    pub allow_host_exception: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartupProfile {
+    ReadOnly,
+    Workspace,
+}
+
+impl PermissionConfig {
+    fn restrict(&mut self, project: Self, path: &Path) -> Result<(), ConfigError> {
+        use StartupProfile::*;
+        use oven_proto::ApprovalMode::*;
+        if project.allow_host_exception == Some(true)
+            || (self.profile == Some(ReadOnly) && project.profile == Some(Workspace))
+            || (self.approval == Some(Never) && project.approval == Some(OnRequest))
+        {
+            return Err(ConfigError::Permission(
+                path.into(),
+                "project cannot raise permissions",
+            ));
+        }
+        self.profile = project.profile.or(self.profile);
+        self.approval = project.approval.or(self.approval);
+        self.allow_host_exception = project.allow_host_exception.or(self.allow_host_exception);
+        Ok(())
+    }
+}
+
 /// Per-process behavioural knobs that are provider-agnostic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
+    pub permissions: Option<PermissionConfig>,
     /// Active provider, written as the root `active` key. The slug is also the
     /// `[providers.<slug>]` table key, so the saved file never repeats it.
     pub active_provider: ProviderSelection,
@@ -638,6 +679,7 @@ pub struct ProviderSelection {
 
 #[derive(Debug, Deserialize)]
 struct RawAppConfig {
+    permissions: Option<PermissionConfig>,
     #[serde(default)]
     active: Option<String>,
     /// Legacy `[provider]` block, whose `name` used to carry the selection.
@@ -678,6 +720,9 @@ impl Serialize for AppConfig {
         let mut map = serializer.serialize_map(None)?;
         if !self.active_provider.name.is_empty() {
             map.serialize_entry("active", &self.active_provider.name)?;
+        }
+        if let Some(policy) = &self.permissions {
+            map.serialize_entry("permissions", policy)?;
         }
         map.serialize_entry("request_timeout_secs", &self.request_timeout_secs)?;
         map.serialize_entry("max_retries", &self.max_retries)?;
@@ -769,6 +814,7 @@ impl<'de> Deserialize<'de> for AppConfig {
             None => Vec::new(),
         };
         let mut config = Self {
+            permissions: raw.permissions,
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
             request_timeout_secs: raw.request_timeout_secs,
@@ -880,6 +926,9 @@ impl AppConfig {
 
     /// Apply `overlay` on top of `self`. Non-default fields in `overlay` win.
     pub fn merge(&mut self, overlay: AppConfig) {
+        if let Some(policy) = overlay.permissions {
+            self.permissions = Some(policy);
+        }
         if !overlay.active_provider.name.is_empty() {
             self.active_provider = overlay.active_provider;
         }
@@ -1021,6 +1070,54 @@ impl AppConfig {
         Ok(())
     }
 
+    /// Resolve the initial ceiling before touching optional integrations.
+    pub fn startup_permissions(&self) -> oven_proto::PermissionSettings {
+        let Some(policy) = self.permissions else {
+            return Default::default();
+        };
+        oven_proto::PermissionSettings {
+            profile: match policy.profile {
+                Some(StartupProfile::ReadOnly) => oven_proto::PermissionProfile::ReadOnly,
+                _ => oven_proto::PermissionProfile::Workspace,
+            },
+            approval: policy.approval.unwrap_or_default(),
+            allow_host_exception: false,
+        }
+    }
+
+    async fn project_config(path: &Path) -> Result<Option<Self>, ConfigError> {
+        if path.file_name().is_none_or(|name| name != ".oven.toml") {
+            return Self::load_file(path).await;
+        }
+        let path = path.to_owned();
+        let file = path.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let root = file
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut data = String::new();
+            oven_host::GuardedRoot::new(root)?
+                .project_config()?
+                .take(1_048_577)
+                .read_to_string(&mut data)?;
+            if data.len() > 1_048_576 {
+                return Err(io::Error::other("project configuration exceeds 1 MiB"));
+            }
+            Ok(data)
+        })
+        .await
+        .map_err(|e| ConfigError::Read(path.clone(), io::Error::other(e)))?;
+        match result {
+            Ok(text) => toml::from_str(&text)
+                .map(Some)
+                .map_err(|e| ConfigError::Parse(path, e)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(ConfigError::Read(path, e)),
+        }
+    }
+
     /// Read one file on its own: no default merged in, so a caller that means
     /// to rewrite the file does not write another file's values into it.
     pub async fn load_file(path: &Path) -> Result<Option<AppConfig>, ConfigError> {
@@ -1035,31 +1132,59 @@ impl AppConfig {
         }
     }
 
-    /// Load configs from (user, project) files and merge them, with the
-    /// project file taking precedence. Missing files are silently ignored.
+    /// Merge user and project sources. Only Legacy uses project precedence.
+    /// Restricted profiles accept a small set of reductions only.
     pub async fn load(
         user_config: Option<&Path>,
         project_config: Option<&Path>,
     ) -> Result<Self, ConfigError> {
+        Self::load_scoped(user_config, project_config)
+            .await
+            .map(|(config, _)| config)
+    }
+
+    pub(crate) async fn load_scoped(
+        user_config: Option<&Path>,
+        project_config: Option<&Path>,
+    ) -> Result<(Self, bool), ConfigError> {
         let mut cfg = AppConfig::default();
+        let mut legacy_project = false;
         if let Some(path) = user_config
             && let Some(user) = Self::load_file(path).await?
         {
             cfg.merge(user);
         }
         if let Some(path) = project_config
-            && let Some(mut project) = Self::load_file(path).await?
+            && let Some(mut project) = Self::project_config(path).await?
         {
             if project.runtime.js.is_some() {
                 return Err(ConfigError::ProjectScript(path.into()));
             }
+            if let Some(policy) = project.permissions {
+                cfg.permissions
+                    .get_or_insert_default()
+                    .restrict(policy, path)?;
+            }
+            if cfg.permissions.is_some() {
+                // Do not merge project providers, endpoints, MCP commands,
+                // runtime defaults, trace settings or tool allowlists.
+                cfg.runtime
+                    .disable_tools
+                    .extend(project.runtime.disable_tools);
+                cfg.runtime
+                    .disable_modes
+                    .extend(project.runtime.disable_modes);
+                cfg.subagents.enabled &= project.subagents.enabled;
+                return Ok((cfg, false));
+            }
+            legacy_project = true;
             if cfg.runtime.defaults == Some(false) {
                 project.runtime.defaults = None;
                 project.tools.clear();
             }
             cfg.merge(project);
         }
-        Ok(cfg)
+        Ok((cfg, legacy_project))
     }
 
     /// Default user config location: `~/.oven/config.toml`.
@@ -1168,6 +1293,7 @@ impl AppConfig {
     /// `deepseek` entry, which must not be baked into a new file.
     pub fn empty() -> Self {
         Self {
+            permissions: None,
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
             request_timeout_secs: default_request_timeout_secs(),

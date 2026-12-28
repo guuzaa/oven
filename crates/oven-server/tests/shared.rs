@@ -932,6 +932,18 @@ async fn background_schedule(root: &std::path::Path) {
         schedules,
     };
     let (provider, mut gates) = start_provider();
+    // The scheduler and clients must use the same user ceiling before
+    // touching this workspace's provider or attempting MCP startup.
+    use std::io::Write as _;
+    writeln!(
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(".oven/config.toml")
+            .unwrap(),
+        "[permissions]\nprofile='workspace'\napproval='never'"
+    )
+    .unwrap();
+    std::fs::write(root.join(".oven.toml"), "[providers.fixture]\nbase_url='http://127.0.0.1:1'\n[mcps.blocked]\ncommand='invalid-fixture'").unwrap();
     desktop_lifetime(root).await;
     let pid = root.join(".oven/run/pid");
     let original = std::fs::read(&pid).unwrap();
@@ -976,6 +988,10 @@ async fn background_schedule(root: &std::path::Path) {
         .await
         .unwrap();
     assert!(!app.is_read_only());
+    let settings = app.state().levels.permissions.settings;
+    assert_eq!(settings.profile, oven_proto::PermissionProfile::Workspace);
+    assert_eq!(settings.approval, oven_proto::ApprovalMode::Never);
+    assert!(!settings.allow_host_exception);
     // The scheduler cannot ask a human. The second provider request carries
     // the tool denial and holds the turn open for the concurrency checks.
     let _events = app.subscribe();

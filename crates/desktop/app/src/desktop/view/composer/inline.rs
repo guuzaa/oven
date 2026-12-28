@@ -162,7 +162,22 @@ impl Desktop {
         self.text_preview = Some(pending);
         cx.notify();
         let source = path.clone();
-        let job = cx.background_spawn(async move { file_target(&root, &source) });
+        let restricted = self.sessions[&id]
+            .frame
+            .levels
+            .permissions
+            .settings
+            .restricted();
+        let job = cx.background_spawn(async move {
+            if restricted {
+                let relative = oven_host::project_relative(&source, &root)
+                    .ok_or(crate::i18n::error::Localized(Key::WorkspacePathOnly))?;
+                let file = oven_host::GuardedRoot::new(&root)?.open(relative)?;
+                crate::runtime::files::read_handle(file)?;
+                return Ok(FileTarget::Editor(relative.to_owned()));
+            }
+            file_target(&root, &source)
+        });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |s, w, cx| {

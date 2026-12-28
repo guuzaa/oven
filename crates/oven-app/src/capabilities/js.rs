@@ -127,10 +127,16 @@ impl JsTool {
                 .iter()
                 .find(|op| op.name() == name)
                 .ok_or_else(|| format!("undeclared operation {name}"))?;
-            self.resources
+            let start = std::time::Instant::now();
+            let result = self
+                .resources
                 .workspace
                 .invoke(host, *op, &input, &cx.cancellation)
-                .await
+                .await;
+            tracing::debug!(turn_id=?cx.turn_id,call_id=?cx.call_id,operation=op.name(),
+                elapsed_ms=start.elapsed().as_millis(),success=result.is_ok(),
+                cancelled=cx.cancellation.is_cancelled(),"host operation finished");
+            result
         };
         let (output, detail) = oven_js::tools::Tool {
             profile: &self.js,
