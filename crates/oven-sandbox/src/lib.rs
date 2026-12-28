@@ -22,6 +22,17 @@ pub fn status() -> Option<Result<(), String>> {
     PROBE.get().cloned()
 }
 
+/// A process-wide opt-in, fixed before the first probe. Never retry a
+/// command with a different UI policy or accept this from tool arguments.
+#[cfg(windows)]
+pub fn container_ui_enabled() -> bool {
+    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var_os("OVEN_MXC_WINDOWS_CONTAINER_UI").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+    });
+    *ENABLED
+}
+
 pub async fn probe() -> Result<(), String> {
     PROBE
         .get_or_init(|| async {

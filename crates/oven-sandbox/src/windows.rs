@@ -84,14 +84,14 @@ impl Directory {
     pub fn publish(
         &self,
         name: &OsStr,
-        old: Option<&File>,
+        replace: bool,
         _: bool,
         write: impl FnOnce(&File) -> io::Result<()>,
     ) -> io::Result<()> {
         let tmp = tempfile::NamedTempFile::new_in(&self.path)?;
         write(tmp.as_file())?;
         let path = self.path.join(name);
-        if old.is_some() {
+        if replace {
             tmp.persist(path)
         } else {
             tmp.persist_noclobber(path)

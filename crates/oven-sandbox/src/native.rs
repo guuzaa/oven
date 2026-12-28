@@ -12,6 +12,8 @@ fn message(e: impl std::fmt::Display) -> String {
     format!("MXC: {e}")
 }
 fn path(p: &Path) -> Result<String, String> {
+    #[cfg(windows)]
+    let p = dunce::simplified(p);
     p.to_str()
         .map(str::to_owned)
         .ok_or_else(|| "MXC requires UTF-8 paths".to_owned())
@@ -99,8 +101,10 @@ fn request(stage: &Stage, script: &str, timeout: Duration) -> Result<ContainerRe
             r"C:\Windows\System32;C:\Windows\System32\WindowsPowerShell\v1.0".into(),
         ));
         env.push(("USERPROFILE".into(), path(&stage.home)?));
+        env.push(("LOCALAPPDATA".into(), path(&stage.home)?));
+        env.push(("APPDATA".into(), path(&stage.home)?));
     }
-    Ok(ContainerRequest {
+    let request = ContainerRequest {
         working_directory: Some(work),
         environment: Some(env),
         inherit_default_environment: Some(false),
@@ -118,7 +122,20 @@ fn request(stage: &Stage, script: &str, timeout: Duration) -> Result<ContainerRe
             ..Default::default()
         }),
         ..ContainerRequest::new(shell(script))
-    })
+    };
+    #[cfg(windows)]
+    if container_ui_enabled() {
+        return Ok(ContainerRequest {
+            containment: v1::Containment::ProcessContainer(Default::default()),
+            ui: Some(v1::UiPolicy {
+                disable: false,
+                clipboard: v1::ClipboardPolicy::None,
+                allow_input_injection: false,
+            }),
+            ..request
+        });
+    }
+    Ok(request)
 }
 
 fn drain(mut pipe: impl Read) -> std::io::Result<(Vec<u8>, bool)> {
@@ -226,6 +243,14 @@ pub(super) fn probe() -> Result<(), String> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(message)?;
     listener.set_nonblocking(true).map_err(message)?;
     let port = listener.local_addr().map_err(message)?.port();
+    // Bubblewrap may supply a fresh tmpfs at the host temp path. Its
+    // private sibling is writable. Check the host and another launch below.
+    #[cfg(target_os = "linux")]
+    let outside_write = r#"if (printf bad > ../outside) 2>/dev/null; then
+    test "$(cat ../outside)" = bad || exit 43
+fi"#;
+    #[cfg(target_os = "macos")]
+    let outside_write = "(printf bad > ../outside) 2>/dev/null && exit 43";
     #[cfg(unix)]
     let script = format!(
         r#"set -e
@@ -235,7 +260,7 @@ test "$(cat readonly)" = visible
 (printf bad > readonly) 2>/dev/null && exit 46
 /bin/bash -c 'cat secret' 2>/dev/null && exit 41
 cat ../outside 2>/dev/null && exit 42
-(printf bad > ../outside) 2>/dev/null && exit 43
+{outside_write}
 (printf bad > secret) 2>/dev/null && exit 44
 (printf x >/dev/tcp/127.0.0.1/{port}) 2>/dev/null && exit 45
 printf stdout
@@ -260,6 +285,10 @@ try {{ [Net.Sockets.TcpClient]::new('127.0.0.1',{port}); exit 45 }} catch {{}}
     policy.denied_paths.push(path(&work.join("secret"))?);
     policy.readonly_paths.push(path(&work.join("readonly"))?);
     let output = execute(req, timeout, &CancellationToken::new())?;
+    #[cfg(windows)]
+    if output.code as u32 == 0xc0000142 && !container_ui_enabled() {
+        return Err("MXC: PowerShell initialization failed (0xC0000142) with UI disabled. Container UI requires explicit opt-in.".into());
+    }
     if output.code != 0
         || output.stdout != b"stdout"
         || output.stderr != b"stderr"
@@ -270,6 +299,14 @@ try {{ [Net.Sockets.TcpClient]::new('127.0.0.1',{port}); exit 45 }} catch {{}}
         || !matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
     {
         return Err(format!("MXC isolation probe failed (exit {})", output.code));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let check = request(&stage, "test ! -e ../outside && printf fresh", timeout)?;
+        let next = execute(check, timeout, &CancellationToken::new())?;
+        if next.code != 0 || next.stdout != b"fresh" || !next.stderr.is_empty() {
+            return Err("MXC sibling visible in fresh sandbox".into());
+        }
     }
     Ok(())
 }

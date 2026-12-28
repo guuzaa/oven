@@ -255,7 +255,7 @@ impl Root {
                 }
             }
         }
-        dir.publish(name, current.as_ref(), expected.executable, |mut tmp| {
+        dir.publish(name, current.is_some(), expected.executable, |mut tmp| {
             tmp.write_all(bytes)?;
             if let Some(old) = &current {
                 let permissions = old.metadata()?.permissions();
@@ -274,6 +274,11 @@ impl Root {
             {
                 return Err(io::Error::other("cancelled or parent changed"));
             }
+            // MoveFileExW may deny replacement while the destination is
+            // open. Hold the directory handles across the rename, and the
+            // file handle through the last identity check only.
+            #[cfg(windows)]
+            drop(current);
             Ok(())
         })
     }

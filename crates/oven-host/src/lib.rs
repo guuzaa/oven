@@ -16,6 +16,8 @@ mod search;
 mod time;
 mod walk;
 mod workspace;
+#[cfg(windows)]
+pub use oven_sandbox::container_ui_enabled;
 pub use oven_sandbox::{probe as probe_mxc, status as mxc_status};
 
 pub use command::{CommandError, CommandOutput, run_shell_command};

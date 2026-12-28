@@ -117,22 +117,44 @@ cargo test --lib --offline"#;
 
 #[cfg(windows)]
 #[tokio::test]
-#[ignore = "requires Windows MXC with PowerShell, without UI"]
+#[ignore = "requires Windows MXC with PowerShell"]
 async fn offline_powershell() {
     probe().await.unwrap();
     let base = tempfile::tempdir().unwrap();
     let project = base.path().join("demo 目录");
     fs::create_dir(&project).unwrap();
     fs::write(project.join(".env"), "dummy").unwrap();
+    fs::hard_link(project.join(".env"), project.join("hard")).unwrap();
+    fs::create_dir(project.join(".git")).unwrap();
+    fs::write(project.join(".git/HEAD"), "dummy").unwrap();
+    fs::write(project.join("data"), "before").unwrap();
+    let outside = base.path().join("outside");
+    fs::write(&outside, "secret").unwrap();
     let root = Root::new(&project).unwrap();
     let token = CancellationToken::new();
     let script = r#"$ErrorActionPreference='Stop'
-if ($env:OPENAI_API_KEY -or $env:SSH_AUTH_SOCK -or (Test-Path .env)) { exit 41 }
+$ProgressPreference='SilentlyContinue'
+if ($env:OPENAI_API_KEY -or $env:SSH_AUTH_SOCK -or !$env:LOCALAPPDATA) { exit 40 }
+foreach ($file in '.env','hard','.git/HEAD','__OUTSIDE__','__HOST_ENV__') {
+    try { [IO.File]::ReadAllText($file); exit 41 } catch {}
+}
+if ((cmd.exe /d /c 'type data') -ne 'before') { exit 42 }
+cmd.exe /d /c 'type "__OUTSIDE__" 2>nul'
+if ($LASTEXITCODE -eq 0) { exit 43 }
+[IO.File]::WriteAllText('data','after')
 [IO.File]::WriteAllText('created','汉字')
 [Console]::Write('out')
 [Console]::Error.Write('err')
-exit 7"#;
-    let output = run(root.clone(), script.into(), Duration::from_secs(12), &token)
+exit 7"#
+        .replace(
+            "__OUTSIDE__",
+            &outside.to_string_lossy().replace('\'', "''"),
+        )
+        .replace(
+            "__HOST_ENV__",
+            &project.join(".env").to_string_lossy().replace('\'', "''"),
+        );
+    let output = run(root.clone(), script, Duration::from_secs(12), &token)
         .await
         .unwrap();
     assert_eq!(
@@ -140,6 +162,8 @@ exit 7"#;
         (7, b"out".to_vec(), b"err".to_vec())
     );
     assert_eq!(fs::read_to_string(project.join("created")).unwrap(), "汉字");
+    assert_eq!(fs::read(project.join("data")).unwrap(), b"after");
+    assert_eq!(fs::read(outside).unwrap(), b"secret");
     let result = run(
         root.clone(),
         "[IO.File]::WriteAllText('.ENV','bad')".into(),

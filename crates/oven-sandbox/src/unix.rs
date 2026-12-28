@@ -70,7 +70,7 @@ impl Directory {
     pub fn publish(
         &self,
         name: &OsStr,
-        old: Option<&File>,
+        replace: bool,
         executable: bool,
         write: impl FnOnce(&File) -> io::Result<()>,
     ) -> io::Result<()> {
@@ -84,14 +84,14 @@ impl Directory {
             Mode::from_raw_mode(mode),
         )?);
         let result = write(&f).and_then(|_| {
-            if old.is_some() {
+            if replace {
                 at::renameat(dir, tmp.as_str(), dir, name)?;
             } else {
                 at::linkat(dir, tmp.as_str(), dir, name, AtFlags::empty())?;
             }
             Ok(())
         });
-        if old.is_none() || result.is_err() {
+        if !replace || result.is_err() {
             let _ = at::unlinkat(dir, tmp.as_str(), AtFlags::empty());
         }
         result

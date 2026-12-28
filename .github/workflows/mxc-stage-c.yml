@@ -31,12 +31,11 @@ jobs:
       - uses: ./.github/actions/rust-ci
         with:
           cache: cli-test
-      - name: Windows version and container support
+      - name: Windows version
         if: runner.os == 'Windows'
         run: |
           Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' |
             Select-Object ProductName, DisplayVersion, CurrentBuild, UBR | Format-List
-          "PSEC available: $(Test-Path $env:SystemRoot\System32\psec.dll)"
       - name: Linux prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -50,6 +49,11 @@ jobs:
       - name: Run all sandbox tests including real MXC
         id: native
         run: cargo test --locked -p oven-sandbox --no-fail-fast -- --include-ignored --nocapture
+      - name: Test separate opt-in Windows container UI profile
+        if: "!cancelled() && matrix.os == 'windows-11-arm' && steps.native.outcome != 'skipped'"
+        env:
+          OVEN_MXC_WINDOWS_CONTAINER_UI: '1'
+        run: cargo test --locked -p oven-sandbox --test real -- --ignored --nocapture
       - name: Verify guarded host operations independently
         if: "!cancelled() && steps.native.outcome != 'skipped'"
         run: cargo test --locked -p oven-host --lib guarded::tests -- --nocapture

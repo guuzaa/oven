@@ -5568,6 +5568,7 @@ name = "oven-sandbox"
 version = "0.4.3"
 dependencies = [
  "base64 0.23.1",
+ "dunce",
  "mxc-sdk",
  "rand 0.9.5",
  "rustix",

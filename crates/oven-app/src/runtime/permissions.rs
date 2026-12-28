@@ -188,6 +188,12 @@ impl Control {
             Some(Err(reason)) => format!("unavailable ({reason})"),
             None => "not yet probed".into(),
         };
+        #[cfg(windows)]
+        let backend = if oven_host::container_ui_enabled() {
+            format!("{backend} (container UI enabled, clipboard and input injection disabled)")
+        } else {
+            format!("{backend} (UI disabled)")
+        };
         self.shared.notify(format!("Permissions {:?} · {:?} · Ask {} · MXC {backend} · host exception {} · web_fetch grants {:?}",
             settings.profile,settings.approval,self.selection().ask(),settings.allow_host_exception,self.approvals.origins));
         Ok(())
