@@ -28,10 +28,18 @@ fn shell(script: &str) -> String {
 }
 #[cfg(windows)]
 fn shell(script: &str) -> String {
+    format!(
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe {}",
+        powershell_args(script)
+    )
+}
+
+#[cfg(windows)]
+fn powershell_args(script: &str) -> String {
     use base64::Engine;
     let bytes: Vec<_> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     format!(
-        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand {}",
+        "-NoLogo -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand {}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
 }
@@ -96,6 +104,10 @@ fn request(stage: &Stage, script: &str, timeout: Duration) -> Result<ContainerRe
     #[cfg(windows)]
     {
         env.push(("SystemRoot".into(), r"C:\Windows".into()));
+        env.push(("SystemDrive".into(), "C:".into()));
+        env.push(("WINDIR".into(), r"C:\Windows".into()));
+        env.push(("ComSpec".into(), r"C:\Windows\System32\cmd.exe".into()));
+        env.push(("PATHEXT".into(), ".COM;.EXE;.BAT;.CMD".into()));
         env.push((
             "PATH".into(),
             r"C:\Windows\System32;C:\Windows\System32\WindowsPowerShell\v1.0".into(),
@@ -353,24 +365,37 @@ mod tests {
         let stop = token.clone();
         let dir = stage.work.path().to_owned();
         let watcher = thread::spawn(move || {
-            for _ in 0..1000 {
+            while !stop.is_cancelled() {
                 if dir.join("started").exists() {
                     stop.cancel();
-                    return;
+                    return true;
                 }
                 thread::sleep(Duration::from_millis(10));
             }
-            panic!("child never started");
+            false
         });
         #[cfg(unix)]
         let script = "(touch started; sleep 0.6; echo bad > late) >/dev/null 2>&1 & wait";
         #[cfg(windows)]
-        let script = &shell(
-            "[IO.File]::WriteAllText('started','ok'); Start-Sleep -Milliseconds 600; [IO.File]::WriteAllText('late','bad')",
+        let script = &format!(
+            r#"$ErrorActionPreference='Stop'
+$start = [Diagnostics.ProcessStartInfo]::new()
+$start.FileName = "$PSHOME\powershell.exe"
+$start.Arguments = '{}'
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.WorkingDirectory = [Environment]::CurrentDirectory
+$child = [Diagnostics.Process]::Start($start)
+$child.WaitForExit()
+exit $child.ExitCode"#,
+            powershell_args(
+                "[IO.File]::WriteAllText('started','ok'); [Threading.Thread]::Sleep(600); [IO.File]::WriteAllText('late','bad')"
+            ),
         );
         let req = request(&stage, script, timeout).unwrap();
         let result = execute(req, timeout, &token);
-        watcher.join().unwrap();
+        token.cancel();
+        assert!(watcher.join().unwrap(), "child never started: {result:?}");
         assert_eq!(result.unwrap_err(), "cancelled");
         thread::sleep(Duration::from_millis(900));
         assert!(!stage.work.path().join("late").exists());

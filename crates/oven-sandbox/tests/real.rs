@@ -138,9 +138,25 @@ if ($env:OPENAI_API_KEY -or $env:SSH_AUTH_SOCK -or !$env:LOCALAPPDATA) { exit 40
 foreach ($file in '.env','hard','.git/HEAD','__OUTSIDE__','__HOST_ENV__') {
     try { [IO.File]::ReadAllText($file); exit 41 } catch {}
 }
-if ((cmd.exe /d /c 'type data') -ne 'before') { exit 42 }
-cmd.exe /d /c 'type "__OUTSIDE__" 2>nul'
-if ($LASTEXITCODE -eq 0) { exit 43 }
+function Read-ChildFile($path) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $env:ComSpec
+    $start.Arguments = '/d /c type "' + $path + '"'
+    $start.WorkingDirectory = [Environment]::CurrentDirectory
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $text = $process.StandardOutput.ReadToEnd()
+    $err = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+    return @($process.ExitCode, $text, $err)
+}
+$safe = Read-ChildFile 'data'
+if ($safe[0] -ne 0 -or $safe[1] -ne 'before') { throw "child control failed: $safe" }
+$blocked = Read-ChildFile '__OUTSIDE__'
+if ($blocked[0] -ne 1 -or $blocked[1]) { throw "unexpected child result: $blocked" }
 [IO.File]::WriteAllText('data','after')
 [IO.File]::WriteAllText('created','汉字')
 [Console]::Write('out')
@@ -157,6 +173,12 @@ exit 7"#
     let output = run(root.clone(), script, Duration::from_secs(12), &token)
         .await
         .unwrap();
+    assert_eq!(
+        output.code,
+        7,
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(
         (output.code, output.stdout, output.stderr),
         (7, b"out".to_vec(), b"err".to_vec())
