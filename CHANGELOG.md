@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.4] - Unreleased
+
+### Breaking changes
+- **Finish active work, quit all clients, and run `oven stop-server` before upgrading Desktop and the CLI together.** Saved chats need no conversion. New and resumed sessions default to Workspace, including when your old configuration has no permissions section.
+- Workspace allows changes to ordinary project files. Commands run offline and may be unavailable on some systems. File tools remain available. Choose Read Only to prevent changes. Public web requests require approval.
+- Project settings can restrict access but can no longer override providers. Review trusted endpoints in your user configuration. Automatic project context, memory, plugins, MCP and browser tools are disabled. See the [upgrade guide](docs/permissions-preview.md).
+
+### Desktop
+- Open **Mode and permissions** to switch between Agent and PTC, review access, change approval policy or revoke temporary grants. Set defaults in Settings. The model and reasoning effort controls sit together and open independently.
+- Start a side chat from selected text, revisit a highlighted passage and open the conversation on its own page. Resize the sidebar and drag scrollbars in long fields.
+- Review the net file changes for each turn. Settings lists configuration and command-line tools separately in disk usage.
+
+### Runtime and TUI
+- Use `/permissions` to check access and `/mode ptc` to process files in batches with verified edits. Subagents stay within the parent session's permissions.
+
+### Fixed
+- Editing and resending a message preserves the current draft. Approval actions stay with the correct session.
+- Expanding replies and jumping between headings keep scrolling responsive. Saved conversations show activity above the corresponding reply.
+- Failed Git commits no longer create success cards. Older API key rejection messages now show recovery guidance.
+
 ## [0.4.3] - 2026-12-27
 
 ### Shared sessions
