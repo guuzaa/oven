@@ -21,6 +21,7 @@ pub(super) fn permission(access: Access) -> ToolPermission {
         Access::Write => ToolPermission::Write,
         Access::Execute => ToolPermission::Execute,
         Access::External => ToolPermission::External,
+        Access::Delegate => ToolPermission::Delegate,
     }
 }
 

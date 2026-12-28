@@ -19,7 +19,10 @@ fn main() {
             .unwrap()
             .block_on(async {
                 session().await;
-                batch().await;
+                batch(false).await;
+                if oven_host::probe_mxc().await.is_ok() {
+                    batch(true).await;
+                }
                 single().await;
             });
     }
@@ -282,7 +285,7 @@ protocol="ollama"
     }
 }
 
-async fn batch() {
+async fn batch(restricted: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_owned();
     for i in 0..100 {
@@ -340,6 +343,11 @@ protocol="ollama"
         .await
         .unwrap();
     app.set_mode(AgentMode::Ptc).await.unwrap();
+    if restricted {
+        app.submit(app.classify("/permissions workspace"))
+            .await
+            .unwrap();
+    }
     assert_eq!(app.prompt("batch conflict").await.unwrap(), "conflict");
     for i in 0..99 {
         assert_eq!(

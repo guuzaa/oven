@@ -457,6 +457,12 @@ impl TurnContext {
         self.mode() == AgentMode::Ptc
             && (!self.ask_restricted()
                 || !matches!(name, "file_write" | "file_edit" | oven_proto::APPLY_EDITS))
+            && !(self.permissions().profile == oven_proto::PermissionProfile::ReadOnly
+                && matches!(
+                    name,
+                    "file_write" | "file_edit" | "bash" | oven_proto::APPLY_EDITS
+                ))
+            && !(self.permissions().restricted() && self.ask_restricted() && name == "bash")
             && self.selection.permits(name)
             && self
                 .host_scope

@@ -72,6 +72,7 @@ impl Control {
             state.levels.phase = self.lifecycle.phase();
             state.pending_request = self.lifecycle.pending();
             let p = &mut state.levels.permissions;
+            p.sandbox_available = matches!(oven_host::mxc_status(), Some(Ok(())));
             p.controller_epoch = self.approvals.controller_epoch;
             p.pending = usize::from(state.pending_request.is_some()) + self.approvals.queue.len();
             p.web_origins = self.approvals.origins.iter().cloned().collect();
@@ -293,12 +294,18 @@ impl Control {
     pub(super) fn controller_changed(&mut self, connected: bool) {
         self.approvals.controller_epoch += 1;
         self.approvals.disconnected = !connected;
+        let restricted = self.selection().permissions().restricted();
+        if restricted && !self.approvals.unattended {
+            self.shared.subagents.cancel_all();
+        }
         self.approvals.origins.clear();
         if let Lifecycle::Running {
             turn_id, awaiting, ..
         } = &mut self.lifecycle
         {
-            if self.approvals.issued {
+            if self.approvals.issued
+                || restricted && awaiting.is_none() && !self.approvals.unattended
+            {
                 let id = *turn_id;
                 self.cancel(id);
             } else if let Some(mut old) = awaiting.take() {

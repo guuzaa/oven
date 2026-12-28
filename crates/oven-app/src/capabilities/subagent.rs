@@ -150,6 +150,23 @@ impl Subagents {
         true
     }
 
+    // Use the registry lock for both parent changes and child admission. A
+    // pending follow-up cannot slip through with a stale policy after a stop.
+    pub(crate) fn set_parent(&self, next: &oven_agent::Selection) {
+        let mut registry = self.lock();
+        if registry.parent.as_ref().is_some_and(|old| {
+            old.epoch() != next.epoch()
+                && (old.permissions().restricted()
+                    || next.permissions().restricted()
+                    || old.ask() != next.ask())
+        }) {
+            for entry in &mut registry.entries {
+                entry.stop();
+            }
+        }
+        registry.parent = Some(next.clone());
+    }
+
     pub(crate) fn cancel_all(&self) {
         for entry in &mut self.lock().entries {
             entry.stop();
@@ -329,11 +346,20 @@ impl Subagents {
                 .position(|e| e.info.id == id)
                 .ok_or_else(|| AgentError::from("subagent no longer available"))?,
         };
+        let parent = registry.parent.clone();
         let entry = &mut registry.entries[index];
         let read_only = self
             .roles
             .iter()
             .any(|role| role.name() == entry.info.role && role.spec.read_only);
+        if parent.as_ref().is_some_and(|s| {
+            s.ask()
+                || ((s.planning()
+                    || s.permissions().profile == oven_proto::PermissionProfile::ReadOnly)
+                    && !read_only)
+        }) {
+            return Err("subagent role exceeds parent permissions".into());
+        }
         if cx.planning() && !read_only {
             return Err(AgentError::from("role not allowed in plan mode"));
         }
@@ -345,6 +371,8 @@ impl Subagents {
         }
         let turn = ChildTurn {
             id: handle.turn_id,
+            parent,
+            read_only,
             request,
             from_user: matches!(target, Target::User(_)),
             session_id: cx.session_id.clone(),
@@ -396,11 +424,22 @@ impl SubagentSpawner for Subagents {
         if self.root.is_cancelled() || request.cancellation.is_cancelled() {
             return Err(AgentError::cancelled());
         }
+        let parent = registry.parent.clone();
+        if parent.as_ref().is_some_and(|s| {
+            s.ask()
+                || ((s.planning()
+                    || s.permissions().profile == oven_proto::PermissionProfile::ReadOnly)
+                    && !role.spec.read_only)
+        }) {
+            return Err("subagent role exceeds parent permissions".into());
+        }
         let name = registry.next_name(&request.role);
         let (done, outcome) = oneshot::channel();
         let handle = NodeHandle::new(id, name.clone(), outcome);
         let turn = ChildTurn {
             id: handle.turn_id,
+            parent,
+            read_only: role.spec.read_only,
             request: FollowUp {
                 prompt: request.prompt,
                 background: request.background,
@@ -516,6 +555,7 @@ impl SubagentSpawner for Subagents {
 
 #[derive(Default)]
 struct Registry {
+    parent: Option<oven_agent::Selection>,
     counters: BTreeMap<String, u32>,
     entries: Vec<Entry>,
     /// Bumped on every change, including a status or counter update.
@@ -604,6 +644,8 @@ struct Entry {
 }
 
 struct ChildTurn {
+    parent: Option<oven_agent::Selection>,
+    read_only: bool,
     id: TurnId,
     request: FollowUp,
     from_user: bool,
@@ -634,6 +676,11 @@ impl Entry {
             .idle
             .take()
             .expect("only an idle agent can start a turn");
+        if let Some(parent) = &turn.parent {
+            let mut selection = agent.selection();
+            selection.restrict_child(parent, turn.read_only);
+            agent.set_selection(selection);
+        }
         if let Some(model) = turn.request.model.take() {
             agent.set_model(model);
         }

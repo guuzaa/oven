@@ -18,6 +18,7 @@ pub enum Access {
     Write,
     Execute,
     External,
+    Delegate,
 }
 
 macro_rules! operations {
@@ -36,10 +37,16 @@ operations! {
     Glob:"search.glob"=>Read,Grep:"search.grep"=>Read,Run:"process.run"=>Execute,
     Get:"http.get"=>Read,
     Skill:"skills.read"=>Read, Ask:"ui.ask"=>Read, Todos:"todo.replace"=>Write,
-    Spawn:"agent.spawn"=>External, Control:"agent.control"=>External,
+    Spawn:"agent.spawn"=>Delegate, Control:"agent.control"=>Delegate,
     Reports:"agent.reports"=>Read, Models:"models.list"=>Read,
     Browse:"memory.list"=>Read, Recall:"memory.read"=>Read, Find:"memory.search"=>Read,
     Put:"memory.put"=>Write, Forget:"memory.forget"=>Write,
+}
+
+/// Returned only by trusted host services for the exact borrowed operation.
+pub enum Execution {
+    Direct,
+    Restricted,
 }
 
 /// The embedding application owns live session objects and approval channels.
@@ -48,13 +55,14 @@ pub trait Services: Sync {
     fn public_get_only(&self) -> bool {
         false
     }
-    async fn authorize(&self, op: Operation, args: &Value) -> Result<(), String>;
+    async fn authorize(&self, op: Operation, args: &Value) -> Result<Execution, String>;
     async fn session(&self, op: Operation, args: &Value) -> Result<Value, String>;
 }
 
 #[derive(Debug, Clone)]
 pub struct Workspace {
     pub(crate) root: PathBuf,
+    pub(crate) boundary: Result<oven_sandbox::files::Root, String>,
     pub(crate) scan_budget: Option<Arc<AtomicU64>>,
 }
 
@@ -69,8 +77,10 @@ fn version(bytes: &[u8]) -> String {
 }
 impl Workspace {
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
         Self {
-            root: root.into(),
+            boundary: oven_sandbox::files::Root::new(&root).map_err(|e| e.to_string()),
+            root,
             scan_budget: None,
         }
     }
@@ -132,9 +142,17 @@ impl Workspace {
         if cancel.is_cancelled() {
             return Err("cancelled".into());
         }
-        services.authorize(op, args).await?;
+        let execution = services.authorize(op, args).await?;
         if cancel.is_cancelled() {
             return Err("cancelled".into());
+        }
+        if matches!(execution, Execution::Restricted)
+            && matches!(
+                op,
+                Read | Stat | List | Snapshot | Write | Glob | Grep | Run
+            )
+        {
+            return self.guarded(op, args, cancel).await;
         }
         match op {
             Read | Stat | List | Snapshot | Write => {

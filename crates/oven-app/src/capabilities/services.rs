@@ -88,7 +88,7 @@ impl Services for Invocation<'_> {
         self.cx.permissions().profile == PermissionProfile::Workspace
     }
 
-    async fn authorize(&self, op: Operation, args: &Value) -> Result<(), String> {
+    async fn authorize(&self, op: Operation, args: &Value) -> Result<oven_host::Execution, String> {
         if !self.tool.operations.contains(&op) {
             return Err(format!("undeclared operation {}", op.name()));
         }
@@ -119,18 +119,44 @@ impl Services for Invocation<'_> {
             cx.principal()
         };
         use Operation::*;
+        let mut execution = if settings.restricted() {
+            oven_host::Execution::Restricted
+        } else {
+            oven_host::Execution::Direct
+        };
         let action = match op {
             Read | List | Stat | Snapshot | Glob | Grep | Batch | Ask | Models => {
                 ResolvedAction::Read
             }
             Write | Todos => ResolvedAction::Write,
+            Run if settings.profile == PermissionProfile::Workspace => {
+                let epoch = cx.ptc_epoch();
+                let probe = oven_host::probe_mxc().await;
+                cx.check_operation(name, permission)?;
+                if epoch != cx.ptc_epoch() {
+                    return Err("permission expired during sandbox probe".into());
+                }
+                match probe {
+                    Ok(()) => ResolvedAction::OfflineProcess,
+                    Err(reason)
+                        if settings.allow_host_exception
+                            && principal == Principal::Agent
+                            && cx.has_user() =>
+                    {
+                        tracing::warn!(%reason,"MXC unavailable before launch; requesting host review");
+                        execution = oven_host::Execution::Direct;
+                        ResolvedAction::Process
+                    }
+                    Err(reason) => return Err(format!("sandbox_unavailable: {reason}")),
+                }
+            }
             Run => ResolvedAction::Process,
+            Spawn | Control => ResolvedAction::Delegate,
+            Reports => ResolvedAction::Read,
             Get if self.public_get_only() && name == "web_fetch" => ResolvedAction::PublicGet {
                 origin: oven_host::public_get_origin(args["url"].as_str().ok_or("missing url")?)?,
             },
-            Get | Spawn | Control | Reports | Skill | Browse | Recall | Find | Put | Forget => {
-                ResolvedAction::Unmanaged
-            }
+            Get | Skill | Browse | Recall | Find | Put | Forget => ResolvedAction::Unmanaged,
         };
         let decision = settings.decide(principal, action, cx.ask_restricted(), cx.has_user());
         tracing::debug!(?principal, operation=op.name(), tool=%name, policy_epoch=cx.ptc_epoch(), decision=match &decision {PermissionDecision::Allow=>"allow",PermissionDecision::Ask(_)=>"ask",PermissionDecision::Deny(reason)=>*reason}, "host authorization");
@@ -173,7 +199,7 @@ impl Services for Invocation<'_> {
                 }
             }
         }
-        Ok(())
+        Ok(execution)
     }
 
     async fn session(&self, op: Operation, args: &Value) -> Result<Value, String> {
@@ -245,6 +271,9 @@ async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, S
         .as_array()
         .and_then(|roles| roles.iter().find(|role| role["name"] == args["role"]))
         .ok_or("unknown role")?;
+    if cx.permissions().profile == PermissionProfile::ReadOnly && role["read_only"] != true {
+        return Err("read-only sessions require a read-only role".into());
+    }
     if cx.planning() && role["read_only"] != true {
         return Err("role not allowed in plan mode".into());
     }

@@ -134,13 +134,18 @@ impl Runtime {
         } else {
             ctx = ctx.with_principal(oven_proto::Principal::Automation);
         }
-        let baseline = self
-            .control
-            .drive(super::turn_diff::Baseline::start(
-                &self.root,
-                self.session.as_deref(),
-            ))
-            .await;
+        // The Git baseline runs host Git and reads dirty files outside the
+        // guarded workspace API. Do not collect it for restricted turns.
+        let baseline = if ctx.permissions().restricted() {
+            None
+        } else {
+            self.control
+                .drive(super::turn_diff::Baseline::start(
+                    &self.root,
+                    self.session.as_deref(),
+                ))
+                .await
+        };
         let has_command = command_owner.is_some();
         let hooks = if ctx.permissions().restricted() {
             self.agent.set_extension_tools(Vec::new());
@@ -241,6 +246,7 @@ impl Runtime {
         let editing = edit.is_some();
         let commit = result.is_ok() || keep_prefix && self.agent.history().len() > start;
         if commit
+            && !self.control.selection().permissions().restricted()
             && self.agent.history().len() > start
             && let Some(baseline) = baseline
         {

@@ -10368,6 +10368,17 @@ async fn permissions_preview_binds_host_consent_to_the_next_command() {
     for text in ["/permissions workspace", "/permissions host-once", "run"] {
         app.submit(app.classify(text)).await.unwrap();
     }
+    if oven_host::probe_mxc().await.is_ok() {
+        wait_state(&app, |s| s.levels.phase.is_idle() && !s.history.is_empty()).await;
+        assert!(app.state().pending_request.is_none());
+        assert!(app.state().levels.permissions.sandbox_available);
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(APPROVED_FILE)).unwrap(),
+            APPROVED_CONTENT
+        );
+        app.shutdown().await;
+        return;
+    }
     wait_state(&app, |s| s.pending_request.is_some()).await;
     let Some((
         _,
@@ -10441,7 +10452,11 @@ async fn permissions_headless_does_not_prompt_or_run_a_host_exception() {
             !matches!(&event.kind,AppEventKind::Agent(env) if matches!(env.event,AgentEvent::Tool(ToolEvent::ApprovalRequested{..})))
         );
     }
-    assert!(!tmp.path().join(APPROVED_FILE).exists());
+    // Headless may run the offline plan. It never approves fallback to the host.
+    assert_eq!(
+        tmp.path().join(APPROVED_FILE).exists(),
+        oven_host::probe_mxc().await.is_ok()
+    );
     app.shutdown().await;
 }
 
@@ -10488,5 +10503,118 @@ async fn permissions_web_fetch_can_be_declined_before_dns() {
         .await
     );
     wait_state(&app, |s| s.levels.phase.is_idle()).await;
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn workspace_subagent_and_followup_use_parent_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join(".env"), "DO_NOT_LOAD_715").unwrap();
+    let mock = MockProvider::new(vec![
+        tool_response(
+            "delegate",
+            "task",
+            serde_json::json!({"role":"general","description":"inspect","prompt":"check files"}),
+        ),
+        tool_response("private", "file_read", serde_json::json!({"path":".env"})),
+        tool_response(
+            "child-offline",
+            "bash",
+            serde_json::json!({
+                "command": if cfg!(windows) {
+                    "if (!(Test-Path .env)) { [IO.File]::WriteAllText('proof','isolated') }"
+                } else {
+                    "test ! -e .env && printf isolated > proof"
+                }
+            }),
+        ),
+        tool_response(
+            "safe",
+            "file_write",
+            serde_json::json!({"path":"regular.txt","content":"changed"}),
+        ),
+        tool_response(
+            "protected",
+            "file_write",
+            serde_json::json!({"path":".oven.toml","content":"bad"}),
+        ),
+        text_response("inspected"),
+        tool_response(
+            "continue",
+            "task",
+            serde_json::json!({"name":"general#1","prompt":"check again"}),
+        ),
+        tool_response(
+            "again",
+            "file_write",
+            serde_json::json!({"path":".env","content":"bad"}),
+        ),
+        text_response("rechecked"),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(mock)).await;
+    app.submit(app.classify("/permissions workspace"))
+        .await
+        .unwrap();
+    assert_eq!(app.prompt("delegate").await.unwrap(), "done");
+    assert_eq!(app.subagents().len(), 1);
+    assert_eq!(
+        std::fs::read(tmp.path().join("regular.txt")).unwrap(),
+        b"changed"
+    );
+    assert_eq!(
+        std::fs::read(tmp.path().join(".env")).unwrap(),
+        b"DO_NOT_LOAD_715"
+    );
+    assert!(!tmp.path().join(".oven.toml").exists());
+    if oven_host::probe_mxc().await.is_ok() {
+        assert_eq!(
+            std::fs::read(tmp.path().join("proof")).unwrap(),
+            b"isolated"
+        );
+    } else {
+        assert!(!tmp.path().join("proof").exists());
+    }
+    assert!(!format!("{:?}", app.subagents()[0].dialog).contains("DO_NOT_LOAD_715"));
+    app.submit(app.classify("/permissions read-only"))
+        .await
+        .unwrap();
+    let result = app
+        .apply(Command::FollowUpSubagent {
+            id: app.subagents()[0].id,
+            prompt: "again".into(),
+            interrupt: false,
+        })
+        .await;
+    assert!(result.is_err());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn read_only_allows_only_an_investigation_role() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("note.txt"), "fixture").unwrap();
+    let mock = MockProvider::new(vec![
+        tool_response(
+            "blocked",
+            "task",
+            serde_json::json!({"role":"general","description":"modify","prompt":"modify"}),
+        ),
+        tool_response(
+            "explore",
+            "task",
+            serde_json::json!({"role":"explore","description":"read","prompt":"read"}),
+        ),
+        tool_response("read", "file_read", serde_json::json!({"path":"note.txt"})),
+        text_response("read note"),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(mock)).await;
+    app.submit(app.classify("/permissions read-only"))
+        .await
+        .unwrap();
+    assert_eq!(app.prompt("delegate").await.unwrap(), "done");
+    assert_eq!(app.subagents().len(), 1);
+    assert_eq!(app.subagents()[0].role, "explore");
     app.shutdown().await;
 }

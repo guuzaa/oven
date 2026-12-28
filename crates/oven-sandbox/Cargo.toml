@@ -1,0 +1,29 @@
+[package]
+name = "oven-sandbox"
+description = "Oven workspace filesystem and offline MXC process runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+tempfile = "3"
+sha2 = "0.10"
+tokio = { workspace = true, features = ["rt", "sync"] }
+tokio-util.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rand = "0.9"
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu", any(target_arch = "x86_64", target_arch = "aarch64")), all(windows, target_env = "msvc", any(target_arch = "x86_64", target_arch = "aarch64"))))'.dependencies]
+mxc-sdk = "=1.3.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+base64.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "time"] }

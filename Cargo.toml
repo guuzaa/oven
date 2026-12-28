@@ -12,6 +12,7 @@ members = [
     "crates/desktop/ui",
     "crates/desktop/icons",
     "crates/oven-host",
+    "crates/oven-sandbox",
     "crates/oven-store",
     "crates/oven-llm",
     "crates/oven-js",
@@ -30,6 +31,7 @@ default-members = [
     "crates/oven-client",
     "crates/oven-server",
     "crates/oven-host",
+    "crates/oven-sandbox",
     "crates/oven-store",
     "crates/oven-llm",
     "crates/oven-js",
@@ -67,6 +69,7 @@ oven-js = { path = "./crates/oven-js" }
 oven-tui = { path = "./crates/oven-tui" }
 oven-app = { path = "./crates/oven-app" }
 oven-agent = { path = "./crates/oven-agent" }
+oven-sandbox = { path = "./crates/oven-sandbox" }
 oven-host = { path = "./crates/oven-host" }
 oven-mem = { path = "./crates/oven-mem" }
 oven-proto = { path = "./crates/oven-proto" }

@@ -12,6 +12,7 @@ pub enum ToolPermission {
     Write,
     Execute,
     External,
+    Delegate,
 }
 
 use crate::{ApprovalDecision, UserRequestId};
@@ -69,6 +70,8 @@ pub enum ResolvedAction {
     Read,
     Write,
     Process,
+    OfflineProcess,
+    Delegate,
     PublicGet { origin: String },
     Unmanaged,
 }
@@ -151,8 +154,8 @@ impl PermissionSettings {
         label
     }
 
-    /// The mode, declaration and role gates run first. No backend is installed
-    /// in A/B, so the only new process plan is an explicit host exception.
+    /// The mode, declaration and role gates run first. OfflineProcess is
+    /// constructed by the host only after an MXC capability probe.
     pub fn decide(
         self,
         principal: Principal,
@@ -164,16 +167,25 @@ impl PermissionSettings {
         use PermissionProfile::*;
         use ResolvedAction::*;
         let restricted = self.restricted();
-        if restricted && !matches!(principal, Principal::Agent | Principal::Automation) {
+        if restricted
+            && !matches!(
+                principal,
+                Principal::Agent | Principal::Automation | Principal::Subagent
+            )
+        {
             return Deny("unmanaged_principal");
         }
         let scope = match action {
             Read => return Allow,
+            Delegate if principal == Principal::Subagent || ask => {
+                return Deny("delegation_unavailable");
+            }
+            Delegate => return Allow,
             _ if self.profile == ReadOnly => return Deny("read_only"),
             _ if ask && self.profile != Legacy => return Deny("ask_restricted"),
             Process if ask => ApprovalScope::HostOnce,
             _ if !restricted => return Allow,
-            Write => return Allow,
+            Write | OfflineProcess => return Allow,
             Process if self.allow_host_exception => ApprovalScope::HostOnce,
             Process => return Deny("sandbox_unavailable"),
             PublicGet { origin } => ApprovalScope::WebGet { origin },
@@ -224,7 +236,20 @@ mod tests {
         );
         assert_eq!(workspace.decide(Agent, Write, false, true), Allow);
         assert_eq!(read_only.decide(Agent, Read, false, false), Allow);
-        for action in [Write, Process, web.clone(), Unmanaged] {
+        assert_eq!(
+            workspace.decide(Subagent, OfflineProcess, false, false),
+            Allow
+        );
+        assert_eq!(
+            workspace.decide(Automation, OfflineProcess, false, false),
+            Allow
+        );
+        assert_eq!(read_only.decide(Agent, Delegate, false, false), Allow);
+        assert!(matches!(
+            workspace.decide(Subagent, Delegate, false, true),
+            Deny(_)
+        ));
+        for action in [Write, Process, OfflineProcess, web.clone(), Unmanaged] {
             assert!(matches!(
                 read_only.decide(Agent, action.clone(), false, true),
                 Deny(_)

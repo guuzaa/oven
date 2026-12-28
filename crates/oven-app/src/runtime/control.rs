@@ -76,6 +76,7 @@ impl Control {
         selection: Selection,
         commands: mpsc::UnboundedReceiver<Envelope>,
     ) -> Self {
+        shared.subagents.set_parent(&selection);
         Self {
             shared,
             config,
@@ -177,7 +178,7 @@ impl Control {
                     self.selection(),
                 );
                 cx.session_id = self.shared.state.borrow().levels.session.id.clone();
-                cx.check_operation("task", ToolPermission::External)
+                cx.check_operation("task", ToolPermission::Delegate)
                     .map_err(AppError::Runtime)?;
                 self.shared.subagents.ask(id, prompt, interrupt, &cx)?;
                 self.sync_subagents();

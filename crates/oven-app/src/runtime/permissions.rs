@@ -121,11 +121,13 @@ impl Approvals {
 impl Control {
     pub(super) fn change_policy(&mut self, next: Selection) {
         if next.epoch() != self.selection().epoch() {
+            self.shared.subagents.set_parent(&next);
             self.approvals.origins.clear();
             if let Lifecycle::Running {
                 turn_id, awaiting, ..
             } = &self.lifecycle
-                && (awaiting.is_some()
+                && (next.permissions().restricted()
+                    || awaiting.is_some()
                     || self.approvals.issued
                     || next.permissions() != self.selection().permissions())
             {
@@ -170,7 +172,6 @@ impl Control {
             _ => return Err(AppError::Runtime("Use /permissions [read-only | workspace | host-once (Workspace only) | never | on-request | revoke [origin] | retry]. Read Only lasts until this session ends.".into())),
         }
         if previous != settings {
-            self.shared.subagents.cancel_all();
             next.set_permissions(settings);
             self.change_policy(next);
         } else if args.trim().starts_with("revoke") {
@@ -182,7 +183,12 @@ impl Control {
             }
             self.publish_lifecycle();
         }
-        self.shared.notify(format!("Permissions {:?} · {:?} · Ask {} · MXC unavailable (preview) · host exception {} · web_fetch grants {:?}",
+        let backend = match oven_host::mxc_status() {
+            Some(Ok(())) => "ready (offline staging)".to_owned(),
+            Some(Err(reason)) => format!("unavailable ({reason})"),
+            None => "not yet probed".into(),
+        };
+        self.shared.notify(format!("Permissions {:?} · {:?} · Ask {} · MXC {backend} · host exception {} · web_fetch grants {:?}",
             settings.profile,settings.approval,self.selection().ask(),settings.allow_host_exception,self.approvals.origins));
         Ok(())
     }

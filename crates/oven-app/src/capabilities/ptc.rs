@@ -182,11 +182,16 @@ struct Host<'a>(&'a TurnContext);
 
 #[async_trait]
 impl Services for Host<'_> {
-    async fn authorize(&self, op: Operation, args: &Value) -> Result<(), String> {
+    async fn authorize(&self, op: Operation, args: &Value) -> Result<oven_host::Execution, String> {
         if !FUNCTIONS.iter().any(|(_, permitted, _)| *permitted == op) {
             return Err("unavailable PTC operation".into());
         }
-        self.0.authorize_ptc(gate(op.name()), args).await
+        self.0.authorize_ptc(gate(op.name()), args).await?;
+        Ok(if self.0.permissions().restricted() {
+            oven_host::Execution::Restricted
+        } else {
+            oven_host::Execution::Direct
+        })
     }
     async fn session(&self, _: Operation, _: &Value) -> Result<Value, String> {
         Err("session operation unavailable".into())
@@ -246,7 +251,10 @@ impl Record {
     fn scoped_glob(&mut self, args: &Value, result: &Result<Value, String>) {
         self.scope = None;
         let Ok(found) = result else { return };
-        if args.get("path").is_some() || found["truncated"] != false {
+        if args.get("path").is_some()
+            || found["truncated"] != false
+            || found["omitted"].as_u64().is_some_and(|n| n > 0)
+        {
             return;
         }
         if let (Some(pattern), Some(paths)) =
