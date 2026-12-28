@@ -39,7 +39,31 @@ cargo test -p oven-sandbox --locked --offline -- --ignored --nocapture
 cargo clippy --workspace --tests --locked --offline -- -D warnings
 ```
 
-第二条命令要求本机允许启动 MXC 和绑定临时回环监听器。它会对不可用的后端显式报错。常规工作区测试则同时覆盖不可用时的拒绝路径。当前在 macOS ARM64 上实际运行了 Seatbelt 和离线 Rust 夹具。Linux GNU 与 Windows MSVC 的 x64、ARM64 编译路径接入 SDK，仍需逐平台实机验收。Windows 使用无 UI 的 PowerShell，失败时不切换 CMD 或打开容器 UI。Windows GNU、Linux musl 和其他不支持的目标保留文件工具并返回后端不可用。
+第二条命令要求本机允许启动 MXC 和绑定临时回环监听器。它会对不可用的后端显式报错。macOS ARM64 已在开发机验证 Seatbelt 和离线 Rust 夹具。Windows GNU、Linux musl 和其他不支持的目标保留文件工具并返回后端不可用。
+
+### 阶段 C 跨平台验收
+
+[工作流](../.github/workflows/mxc-stage-c.yml)在功能分支运行真实探测。[本轮验收](https://github.com/guuzaa/oven/actions/runs/52297830483)使用提交 `ce55200e`。默认配置通过探测后，CI 才对该配置执行进程隔离用例。对已知不兼容的镜像，CI 明确标记 `MXC_UNAVAILABLE`，并验证命令被拒绝、工作区没有产生执行标记。未知错误、隔离失败或文件工具失败都会使任务失败。Windows 11 单独验证显式开启容器 UI 的配置。
+
+| Actions 运行环境 | 进程结果 | 说明 |
+| --- | --- | --- |
+| Ubuntu 22.04 x64，Bubblewrap 0.6.1 | [通过](https://github.com/guuzaa/oven/actions/runs/52297830483/job/161736950418) | Bash、离线 Cargo、工作区读写、回环阻断、超时和后代回收。私有临时目录内写入同名文件时，额外核验宿主文件未变、新沙箱不可见 |
+| Ubuntu 24.04 x64，Bubblewrap 0.9.0 | [无法启动](https://github.com/guuzaa/oven/actions/runs/52297830483/job/161736950894) | 建立回环接口时 `RTM_NEWADDR` 被拒绝。保留宿主安全设置 |
+| Windows Server 2025 x64，构建 26100 | [无法启动](https://github.com/guuzaa/oven/actions/runs/52297830483/job/161736950808) | SDK 报告 PSEC 未启用 |
+| Windows 11 ARM64，构建 26200，默认禁用 UI | [无法启动](https://github.com/guuzaa/oven/actions/runs/52297830483/job/161736950704) | Windows PowerShell 初始化失败，退出码 `0xC0000142` |
+| Windows 11 ARM64，构建 26200，启用容器 UI | [通过](https://github.com/guuzaa/oven/actions/runs/52297830483/job/161736950704) | PowerShell、受保护路径、子进程读取边界、回环阻断、取消后代进程 |
+
+四个任务都通过了受限文件读写、活动锁排除、子 Agent 权限继承和追问、只读角色及无人值守测试。Ubuntu 22.04 和显式启用容器 UI 的 Windows 11 ARM64 验证了子 Agent 可在沙箱内执行命令且看不到工作区的 `.env`。Ubuntu 24.04 和 Windows Server 2025 验证了子 Agent 无法启动命令，无人值守时也不会批准宿主执行。
+
+**Windows 容器 UI 需显式选择。** 在启动 Oven 会话服务的 PowerShell 中设置 `$env:OVEN_MXC_WINDOWS_CONTAINER_UI = "1"`。该设置允许使用 ProcessContainer 隔离桌面上的 UI 功能，保留禁用剪贴板、输入注入和网络的策略。它对该服务进程中的会话生效。通过 `/permissions` 查看状态。清除变量并重启服务即可恢复默认值。Oven 不会自动切换配置、改用 CMD 或继承宿主用户环境。`LOCALAPPDATA` 和 `APPDATA` 均指向单次执行的私有目录。
+
+**修复记录。** [首轮](https://github.com/guuzaa/oven/actions/runs/52291535909)暴露了 Linux 临时目录误判、Windows 环境缺项和覆盖已有文件时的访问错误。Windows 现在会在最终身份校验后释放目标文件句柄，保留父目录句柄直至替换结束。[第二轮](https://github.com/guuzaa/oven/actions/runs/52292251185)中 Windows 网络探测超时，已改用有界连接等待，宿主继续检查监听器。[第三轮](https://github.com/guuzaa/oven/actions/runs/52293021784)发现 Windows 子进程正向对照失败，补全固定系统路径变量，并在测试里显式传入工作目录、核验退出码。只有子进程读到普通文件后，才会检查它能否读到宿主文件。
+
+[应用层复测](https://github.com/guuzaa/oven/actions/runs/52293841185/job/161723682461)发现，.NET 可以写入文件时，PowerShell 的 `Set-Content`、`Test-Path` 仍可能失败。[显式切换目录](https://github.com/guuzaa/oven/actions/runs/52295088067/job/161727852467)也会超时。[七组对照](https://github.com/guuzaa/oven/actions/runs/52295876717/job/161730431210)中，显式导入系统自带的 `Microsoft.PowerShell.Management` 模块可以完成文件命令和子进程读取。Windows PowerShell 5.1 适配器采用该方式，探测时也使用真实文件命令。命令按 PowerShell 片段执行，前置模块导入会增加冷启动开销。其他模块和要求位于脚本第一行的语法尚未验收。
+
+[Windows 应用层日志](https://github.com/guuzaa/oven/actions/runs/52296533101/job/161732617485)还揭示了工作区内运行记录的文件锁冲突。受限文件工具和临时副本会在打开文件前排除 `.prune.lock`，以及文件名由 12 位十六进制运行 ID 和 `.jsonl`、`.pending` 或 `.lock` 构成的文件。此规则也会隐藏其他同名项目文件。普通 `Cargo.lock` 仍可使用。
+
+以上只覆盖对应运行镜像和 SDK 1.3.0。回环测试没有访问公网。这些测试也没有验证窗口、桌面和剪贴板隔离的全部行为。
 
 ## 边界与回归入口
 
