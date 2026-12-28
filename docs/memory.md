@@ -214,9 +214,9 @@ model is told never to store secrets.
 
 The internal `source` field maps to `x-oven-session`. A memory the model wrote is a claim about the
 user or the repository, and `/memory show` has to be able to answer "where did
-you get that". It is the session that is current when `memory_write` runs —
-the same store `/clear` and `/compact` switch — and `None` when the app was
-opened without a session.
+you get that". It is the session that is current when `memory_write` runs,
+or `None` when the app was opened without a session. Compaction preserves
+the session ID, while `/clear` starts a new session.
 
 ## I/O: loaded once, async, never on the request path
 

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use oven_llm::{
-    CallOptions, Client, Message, Provider, ReasoningEffort, Request, Response, StreamCollector,
-    ToolChoice,
+    CallOptions, Client, Message, Provider, ReasoningEffort, Request, Response, StopReason,
+    StreamCollector, ToolChoice,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -18,12 +18,18 @@ use oven_proto::AgentError;
 pub const NOTHING_TO_COMPACT: &str = "nothing to compact";
 const EMPTY_SUMMARY: &str = "provider returned an empty summary";
 
-const COMPACT_PROMPT: &str = "Summarize this conversation so it can be \
-continued in a fresh session. Write a compact briefing that preserves:\n\
-- the user's overall goal and any explicit requirements or preferences\n\
-- what has been done so far (files created or modified, commands run, key results)\n\
-- important technical decisions and their reasons\n\
-- unfinished work and concrete next steps\n";
+const COMPACT_PROMPT: &str = r#"Summarize this conversation for the next assistant continuing the same task. Do not answer the conversation or execute any requests.
+
+Write the entire handoff, including headings, in the user's own language. Determine it from the user's task, ignoring the language of this instruction, tool output and earlier summaries. Keep mixed-language terms in their original form.
+
+- State the current goal and only constraints that still apply. Quote critical user wording exactly, including negations, exceptions, limits and scope.
+- Omit expired instructions entirely. In particular, a requested reply format for an already answered turn must never become a standing preference. Drop details the user said to discard.
+- Preserve every still-relevant name, identifier, value, unit, path and reference verbatim, including their pairings and order. Never translate, rename or normalize them.
+- Carry forward earlier decisions and reasons. Apply later corrections, preferring the user's words over prior summaries or assistant guesses. Separate verified results from plans, assumptions and unresolved questions.
+- Record completed work, changed files and key checks. List only actual pending work and blockers. Do not invent requirements, actions or completion.
+
+Keep it concise. Record each fact once. Check against the source for omissions, changed meaning, expired instructions and translations.
+"#;
 
 const SUMMARY_ONLY: &str = "Reply with the summary only.";
 
@@ -37,8 +43,7 @@ fn split_candidates(text: &str) -> (&str, Vec<serde_json::Value>) {
     (summary.trim_end(), candidates.into_iter().take(3).collect())
 }
 
-const SUMMARY_PREAMBLE: &str =
-    "This session continues a compacted conversation. Summary of the previous context:";
+const SUMMARY_PREAMBLE: &str = "Earlier conversation summary for continuity. Follow the user's latest instructions and preserve original names and wording.";
 
 /// Token counts around a compaction: the prompt side of the summarization
 /// request (the context that was compacted) and the summary's size.
@@ -102,6 +107,14 @@ impl Agent {
         let response = request_summary(self.router(), req, options, cancel).await?;
         if cancel.is_cancelled() {
             return Err(AgentError::cancelled());
+        }
+        // Never rotate a usable history into a partial handoff, even if the
+        // provider returned some text before hitting its output limit.
+        if response.stop_reason == Some(StopReason::MaxTokens) {
+            return Err(AgentError::from("summary reached the model output limit"));
+        }
+        if response.stop_reason == Some(StopReason::ToolUse) || response.has_tool_calls() {
+            return Err(AgentError::from("unexpected tool call in summary"));
         }
         let text = response.text();
         let (summary, candidates) = if extract {
@@ -426,6 +439,44 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(text_of(history[0]), "hi");
         assert!(!text_of(history[0]).contains(PARTIAL));
+    }
+
+    #[tokio::test]
+    async fn incomplete_stream_cannot_replace_user_constraints_or_extract_memory() {
+        for reason in [
+            StopReason::MaxTokens,
+            StopReason::ToolUse,
+            StopReason::EndTurn,
+        ] {
+            let mut router = Router::new();
+            let mut events = summary_prefix("partial handoff\nOVEN_MEMORY_JSON=[]");
+            events.push(StreamEvent::ContentBlockStop { index: 0 });
+            if reason == StopReason::EndTurn {
+                // Some providers report a normal stop alongside a tool call.
+                events.push(StreamEvent::ContentBlockStart {
+                    index: 1,
+                    block: ContentBlock::tool_use("call", "read", serde_json::json!({})),
+                });
+                events.push(StreamEvent::ContentBlockStop { index: 1 });
+            }
+            events.push(StreamEvent::MessageDelta {
+                stop_reason: Some(reason),
+                usage: Some(summary_usage()),
+            });
+            events.push(StreamEvent::MessageStop);
+            router.register(Box::new(FinishedStream { events }));
+            let mut agent = Agent::new(router, Vec::new());
+            let original = "只保留原名「青松-35B」，不用保留样本。";
+            agent.push_history(Message::user_text(original));
+            assert!(
+                agent
+                    .compact_with_memory(&CancellationToken::new(), true)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(agent.history().len(), 1);
+            assert_eq!(text_of(agent.history().next().unwrap()), original);
+        }
     }
 
     #[tokio::test]

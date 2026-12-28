@@ -315,10 +315,20 @@ Persistence is incremental: `persist_turn` appends only the records past
 conversation is. A structural reset (`clear`, restoring a session) bumps the
 history revision, which drops `persisted_messages` back to 0 and re-syncs
 `persisted_rev`, so the next write re-syncs from the start of history instead of
-skipping the reset. `rewind` rewrites the file outright (`overwrite` truncates
-it), while `/compact` and `/clear` start a *new* session file holding only the
-compacted history or a fresh todo snapshot; the recent-session index is updated
-so `oven --continue` lands on it next time.
+skipping the reset. `rewind` rewrites the file outright. `/clear` starts a
+new session with a fresh todo snapshot.
+
+Manual and automatic compaction keep the session ID. Each successful
+compaction archives the previous JSONL in a read-only segment and starts
+the active context with one summary. Browsing older messages does not
+send the archived turns back to the model.
+
+The [summary request](../crates/oven-agent/src/runtime/compact.rs) asks the
+model to use the user's language, keep names and identifiers paired exactly
+as written, and preserve the scope of constraints and later corrections.
+Summaries can still omit details. Use the archive to confirm exact wording.
+If the provider reports an output limit or requests a tool during
+summarization, Oven keeps the current history so the user can retry.
 
 `SessionStore` is shared behind a `Mutex` so the runtime can point it at a new
 file mid-session, and reports the session id only once the file has content —
@@ -406,7 +416,7 @@ queue. `SlashRegistry::run_shared` runs a command with no driver at all, and
 | `/loop <goal>` | starts the [bundled review workflow](runtime.md#bundled-commands) in the default profile |
 | `/model [id] [effort]` | switches (or reports) the model and reasoning effort; writes the overlay to the user config |
 | `/setup name=… api_key=… [model=… base_url=… protocol=…]` | merges a provider overlay and rebuilds routing around it |
-| `/compact` | summarizes history into a fresh session file |
+| `/compact` | archives the current context and continues the same session with a summary |
 | `/clear` | clears history, todos and session |
 | `/exit` | emits `goodbye` and `Exited` |
 | `/mode [name]` | lists or selects a mode, including [PTC](ptc-mode.md) when available |

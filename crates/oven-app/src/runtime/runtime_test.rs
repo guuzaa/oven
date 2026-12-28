@@ -10230,6 +10230,43 @@ async fn compact_twice_resume_and_branch_leave_only_the_latest_summary_in_reques
 }
 
 #[tokio::test]
+async fn truncated_compaction_keeps_original_records_until_a_complete_retry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = AppBuilder::legacy_fixture(tmp.path());
+    let session = Session::open(tmp.path(), "retry").await.unwrap();
+    let mut partial = text_response("保留全部");
+    partial.stop_reason = Some(StopReason::MaxTokens);
+    let summary = "只保留「采集 → 青松-35B」，无需保留样本。";
+    let mock = MockProvider::new(vec![
+        text_response("已登记"),
+        partial,
+        text_response(summary),
+    ]);
+    let handle = spawn_app_session(&app, Box::new(mock), session.clone()).await;
+    handle
+        .prompt("采集 → 青松-35B。无需保留样本。")
+        .await
+        .unwrap();
+    let before = std::fs::read(session.path()).unwrap();
+    let original = replay_shape(&history(&handle));
+    let err = handle.prompt("/compact").await.unwrap_err();
+    assert!(err.to_string().contains("output limit"), "{err}");
+    assert_eq!(std::fs::read(session.path()).unwrap(), before);
+    assert_eq!(replay_shape(&history(&handle)), original);
+    assert!(handle.state().levels.session.archive.is_none());
+
+    handle.prompt("/compact").await.unwrap();
+    assert_eq!(handle.state().levels.session.archive.unwrap().segments, 1);
+    assert_eq!(
+        std::fs::read(session.path().with_extension("assets").join("contexts/1/0")).unwrap(),
+        before
+    );
+    assert_eq!(history(&handle).len(), 1);
+    assert!(history(&handle)[0].text().ends_with(summary));
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn compact_save_failure_keeps_the_original_file_and_model_context() {
     let tmp = tempfile::tempdir().unwrap();
     let app = AppBuilder::legacy_fixture(tmp.path());

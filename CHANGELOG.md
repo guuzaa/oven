@@ -1,11 +1,11 @@
 # Changelog
 
-## [0.4.4] - Unreleased
+## [0.4.4] - 2026-12-29
 
 ### Breaking changes
 - **Finish active work, quit all clients, and run `oven stop-server` before upgrading Desktop and the CLI together.** Saved chats need no conversion. New and resumed sessions default to Workspace, including when your old configuration has no permissions section.
 - Workspace allows changes to ordinary project files. Commands run offline and may be unavailable on some systems. File tools remain available. Choose Read Only to prevent changes. Public web requests require approval.
-- Project settings can restrict access but can no longer override providers. Review trusted endpoints in your user configuration. Automatic project context, memory, plugins, MCP and browser tools are disabled. See the [upgrade guide](docs/permissions-preview.md).
+- Project settings can restrict access but can no longer override providers. Review trusted endpoints in your user configuration. Automatic project context, memory, plugins, MCP and browser tools are disabled. See the [upgrade guide](https://github.com/guuzaa/oven/blob/v0.4.4/docs/permissions-preview.md).
 
 ### Desktop
 - Open **Mode and permissions** to switch between Agent and PTC, review access, change approval policy or revoke temporary grants. Set defaults in Settings. The model and reasoning effort controls sit together and open independently.
@@ -14,6 +14,7 @@
 
 ### Runtime and TUI
 - Use `/permissions` to check access and `/mode ptc` to process files in batches with verified edits. Subagents stay within the parent session's permissions.
+- Context compaction now asks the model to keep your language, original names, identifiers and active constraints. If a summary hits the output limit or requests a tool, Oven keeps the current conversation intact so you can retry.
 
 ### Fixed
 - Editing and resending a message preserves the current draft. Approval actions stay with the correct session.
