@@ -1277,6 +1277,54 @@ fn edit_long_paste_in_history_preserves_the_original_draft(cx: &mut TestAppConte
     assert!(rx.try_recv().is_err());
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppContext) {
+    let (mut ui, mut rx) = editable_message(cx);
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.session(|s, _, _| {
+        s.frame.levels.models.push(oven_app::ModelChoice {
+            id: "openai/next".into(),
+            provider: "openai".into(),
+            supports_vision: Some(true),
+            effort_support: Default::default(),
+        });
+    });
+    let compact = ui.cx.debug_bounds("composer").unwrap();
+    ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    ui.cx.simulate_keystrokes("x");
+    let model = ui.cx.debug_bounds("model").unwrap();
+    let status = ui.cx.debug_bounds("editing-message").unwrap();
+    let cancel = ui.cx.debug_bounds("back-message-edit").unwrap();
+    let resend = ui.cx.debug_bounds("confirm-message-edit").unwrap();
+    assert!(status.contains(&cancel.center()));
+    assert!(model.size.width > px(0.) && status.right() <= model.left());
+    assert!(model.right() <= resend.left() && resend.right() <= compact.right());
+    assert_eq!(ui.cx.debug_bounds("composer").unwrap().size, compact.size);
+    ui.cx.simulate_click(model.center(), Default::default());
+    ui.cx.simulate_keystrokes("down enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+        input: oven_app::Input::Slash { name, args }
+    }) if name == "model" && args == "openai/next"));
+    ui.session(|s, _, cx| {
+        assert_eq!(s.composer.input().read(cx).text, "originalx");
+        assert_eq!(s.composer.draft.read(cx).text, "draft");
+        let mut frame = s.frame.clone();
+        frame.levels.model = "openai/next".into();
+        frame.commands_processed += 1;
+        s.update(frame, cx);
+    });
+    ui.cx.simulate_keystrokes("enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+        input: oven_app::Input::Edit { index: 0, text, .. }
+    }) if text == "originalx"));
+    assert!(ui.cx.debug_bounds("editing-message").is_none());
+    ui.session(|s, _, cx| {
+        assert_eq!(s.frame.levels.model, "openai/next");
+        assert_eq!(s.composer.input().read(cx).text, "draft");
+    });
+}
+
 #[gpui::test]
 fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut TestAppContext) {
     let (mut ui, mut rx) = editable_message(cx);

@@ -259,7 +259,7 @@ impl Session {
                         .py_2()
                         .child(t.muted(lang.get(Key::Skipped)))
                 } else {
-                    self.reading.user_message(
+                    self.user_message(
                         (index, position),
                         row,
                         slice,

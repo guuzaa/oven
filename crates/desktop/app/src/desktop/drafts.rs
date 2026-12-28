@@ -16,16 +16,11 @@ use std::{sync::Arc, time::Duration};
 pub(super) struct Backup {
     key: DraftKey,
     data: Arc<Fragment>,
-    recovered: bool,
     dirty: bool,
     write: Option<Task<()>>,
 }
 
 impl Session {
-    pub(super) fn draft_recovered(&self) -> bool {
-        self.backup.as_ref().is_some_and(|b| b.recovered)
-    }
-
     pub(super) fn orphaned_side_draft(&self) -> bool {
         self.saved_id().is_none()
             && self.chat.origin.is_none()
@@ -55,8 +50,7 @@ impl Session {
             .iter()
             .filter_map(|a| self.resolve_anchor(a, theme))
             .collect();
-        let recovered = !data.text.is_empty();
-        if recovered {
+        if !data.text.is_empty() {
             for entry in &mut data.items {
                 if let Item::Quote(q) = &mut entry.item
                     && let Some(anchor) = &q.anchor
@@ -74,7 +68,6 @@ impl Session {
         self.backup = Some(Backup {
             key,
             data: Arc::new(data),
-            recovered,
             dirty: false,
             write: None,
         });
@@ -83,7 +76,6 @@ impl Session {
     pub(super) fn discard_draft(&mut self, workers: &super::Workers) {
         if let Some(backup) = &mut self.backup {
             backup.write = None;
-            backup.recovered = false;
             backup.dirty = false;
             backup.data = Default::default();
             drop(workers.save(Preference::Draft(Job::Save(
@@ -126,7 +118,6 @@ impl Desktop {
             ))));
         }
         backup.key = key.clone();
-        backup.recovered = false;
         backup.write = None;
         backup.data = Arc::new(field.fragment(0..field.text.len()));
         if moved && field.text.is_empty() {
@@ -181,6 +172,31 @@ mod tests {
     use oven_store::chat::{Anchor, MessageKey};
     use std::sync::Arc;
     use tokio::sync::watch;
+
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    fn restored_draft_uses_the_same_space_as_typed_text(cx: &mut TestAppContext) {
+        let mut ui = Ui::new(cx);
+        ui.cx.simulate_input("follow up");
+        let typed = ui.cx.debug_bounds("composer").unwrap();
+        ui.step(|d, _, cx| {
+            let c = d.sessions.get_mut(&d.active.unwrap()).unwrap();
+            let key = DraftKey {
+                root: c.root.clone(),
+                session: None,
+                origin: None,
+            };
+            let mut recovery = Recovery::default();
+            recovery.data.text = "follow up".into();
+            c.composer
+                .draft
+                .update(cx, |f, cx| f.set(String::new(), cx));
+            c.restore_draft(key, Some(recovery), d.theme, cx);
+            assert_eq!(c.composer.draft.read(cx).text, "follow up");
+            assert!(!c.draft_unsaved(cx));
+        });
+        assert_eq!(ui.cx.debug_bounds("composer"), Some(typed));
+    }
 
     #[gpui::test]
     fn detached_first_save_moves_follow_up_out_of_the_workspace_slot(cx: &mut TestAppContext) {

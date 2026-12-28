@@ -800,6 +800,36 @@ fn copying_selected_text_dismisses_actions_and_restarts_feedback(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn expanded_composer_floats_over_the_new_session_intro(cx: &mut TestAppContext) {
+    for reduced_motion in [false, true] {
+        let mut ui = Ui::new(cx);
+        ui.cx.simulate_resize(crate::minimum_size());
+        ui.step(|_, _, cx| cx.set_reduce_motion(reduced_motion));
+        ui.advance_frame(320);
+        let intro = ui.cx.debug_bounds("intro").unwrap();
+        let compact = ui.cx.debug_bounds("composer").unwrap();
+        click(&mut ui, "expand-composer");
+        for ms in [48, 320] {
+            ui.advance_frame(ms);
+            let card = ui.cx.debug_bounds("composer").unwrap();
+            assert!(card.top() < compact.top());
+            assert_eq!(card.bottom(), compact.bottom());
+            assert_eq!(ui.cx.debug_bounds("intro"), Some(intro));
+        }
+        assert!(ui.cx.debug_bounds("composer").unwrap().top() < intro.top());
+        ui.cx.simulate_input("one\ntwo\nthree");
+        ui.advance_frame(32);
+        assert_eq!(ui.cx.debug_bounds("intro"), Some(intro));
+        ui.cx.simulate_keystrokes("secondary-a backspace escape");
+        for ms in [48, 320] {
+            ui.advance_frame(ms);
+            assert_eq!(ui.cx.debug_bounds("intro"), Some(intro));
+        }
+        assert_eq!(ui.cx.debug_bounds("composer"), Some(compact));
+    }
+}
+
+#[gpui::test]
 fn rich_draft_formats_and_sends_the_same_markdown_when_expanded(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

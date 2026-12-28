@@ -460,7 +460,7 @@ fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContex
                 });
                 if restarted() {
                     assert_eq!(c.composer.draft.read(cx).text, "parent");
-                    assert!(c.draft_recovered());
+                    assert!(!c.draft_unsaved(cx));
                     assert_eq!(c.reading.recovered_sides[0].anchor.as_ref(), Some(&anchor));
                 } else {
                     c.composer
@@ -479,7 +479,7 @@ fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContex
                 assert!(matches!(&f.items[0].item,Item::File {path,bytes:Some(17)} if path.to_str()==Some("文档.md")));
                 let image = oven_app::images::from_bytes(include_bytes!("button.png")).unwrap();
                 assert_eq!(f.images().next().unwrap().read().unwrap(),image.read().unwrap());
-                assert!(c.draft_recovered());
+                assert!(!c.draft_unsaved(cx));
                 c.composer.draft.update(cx,|f,cx| f.set(String::new(),cx));
             } else {
                 c.composer.draft.update(cx,|f,cx| {

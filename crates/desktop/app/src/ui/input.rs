@@ -177,17 +177,26 @@ impl Field {
             .map_or(px(24.), |layout| layout.height().clamp(px(24.), px(112.)))
     }
 
-    fn single_line_search(&self) -> bool {
+    fn enter_inserts_newline(&self) -> bool {
         matches!(
             self.hint,
-            Key::Search
-                | Key::SearchSettings
-                | Key::SearchFonts
-                | Key::ShortcutSearch
-                | Key::NoteSearch
-                | Key::FilterModels
-                | Key::FilterProviders
+            Key::FileContents
+                | Key::SchedulePrompt
+                | Key::NoteBody
+                | Key::SkillBody
+                | Key::McpArgsExample
+                | Key::McpToml
         )
+    }
+
+    fn single_line(&self) -> bool {
+        !self.enter_inserts_newline()
+            && !matches!(self.hint, Key::Draft | Key::AnswerHint | Key::SubagentHint)
+    }
+
+    fn flatten_lines(&self, text: &str) -> Option<String> {
+        (self.single_line() && text.contains(['\r', '\n']))
+            .then(|| text.replace("\r\n", " ").replace(['\r', '\n'], " "))
     }
 
     pub fn bounds(&self) -> Bounds<Pixels> {
@@ -274,7 +283,7 @@ impl Field {
         self.source_mode = false;
         self.heading_menu = None;
         self.preferred_x = None;
-        self.text = text;
+        self.text = self.flatten_lines(&text).unwrap_or(text);
         self.cursor = self.text.len();
         self.anchor = self.cursor;
         self.marked = None;
@@ -416,17 +425,11 @@ impl Field {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let converted;
-        let text = if self.single_line_search() && text.contains(['\r', '\n']) {
-            converted = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
-            &converted
-        } else if self.crlf && text.contains('\n') {
-            converted = text.replace("\r\n", "\n").replace('\n', "\r\n");
-            &converted
-        } else {
-            text
-        };
-        self.replace_exact(range, text, typing, w, cx);
+        let converted = self.flatten_lines(text).or_else(|| {
+            (self.crlf && text.contains('\n'))
+                .then(|| text.replace("\r\n", "\n").replace('\n', "\r\n"))
+        });
+        self.replace_exact(range, converted.as_deref().unwrap_or(text), typing, w, cx);
     }
 
     pub(crate) fn replace_file_contents(
@@ -792,17 +795,9 @@ impl Field {
                 self.select(line_range(&self.text, self.cursor).end, shift, w, cx)
             }
             (false, "up" | "down")
-                if matches!(
-                    self.hint,
-                    Key::Draft
-                        | Key::FileContents
-                        | Key::SchedulePrompt
-                        | Key::NoteBody
-                        | Key::SkillBody
-                        | Key::McpArgsExample
-                        | Key::McpToml
-                ) || (matches!(self.hint, Key::AnswerHint | Key::SubagentHint)
-                    && !self.text.is_empty()) =>
+                if !self.single_line()
+                    && (!matches!(self.hint, Key::AnswerHint | Key::SubagentHint)
+                        || !self.text.is_empty()) =>
             {
                 if let Some(layout) = &self.layout
                     && let Some(mut point) = layout.position_for_index(self.visual(self.cursor))
@@ -844,15 +839,8 @@ impl Field {
                 self.delete_adjacent(k.key == "delete", false, w, cx)
             }
             (false, "enter")
-                if matches!(
-                    self.hint,
-                    Key::FileContents
-                        | Key::SchedulePrompt
-                        | Key::NoteBody
-                        | Key::SkillBody
-                        | Key::McpArgsExample
-                        | Key::McpToml
-                ) || shift && matches!(self.hint, Key::AnswerHint | Key::SubagentHint) =>
+                if self.enter_inserts_newline()
+                    || shift && matches!(self.hint, Key::AnswerHint | Key::SubagentHint) =>
             {
                 self.replace_text_in_range(None, "\n", w, cx)
             }
@@ -940,6 +928,8 @@ impl EntityInputHandler for Field {
             self.history
                 .begin_composition(&self.text, self.anchor, self.cursor, &self.items);
         }
+        let flattened = self.flatten_lines(s);
+        let s = flattened.as_deref().unwrap_or(s);
         let start = range.start;
         self.rebase(range.clone(), s.len());
         self.text.replace_range(range, s);
@@ -988,7 +978,7 @@ impl Field {
     fn reveal_cursor(&self, p: Point<Pixels>, cursor: usize, height: Pixels, w: &mut Window) {
         let scroll = &self.scroll;
         let viewport = scroll.bounds();
-        let delta = if self.single_line_search() {
+        let delta = if self.single_line() {
             let dx = if cursor == 0 {
                 -scroll.offset().x
             } else {
@@ -1039,7 +1029,7 @@ impl Render for Field {
                 !self.fill_height.get() && self.hint != Key::FileContents,
                 |b| b.max_h(px(112.)),
             )
-            .when(self.single_line_search(), |b| {
+            .when(self.single_line(), |b| {
                 b.flex()
                     .whitespace_nowrap()
                     .h(px(24.))
@@ -1093,7 +1083,7 @@ impl Render for Field {
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_drag))
-            .child(if self.single_line_search() {
+            .child(if self.single_line() {
                 div()
                     .flex_shrink_0()
                     .pr(px(2.))
@@ -1134,7 +1124,7 @@ impl Render for Field {
                 .absolute()
                 .inset_0(),
             );
-        if self.single_line_search() {
+        if self.single_line() {
             field.into_any_element()
         } else {
             field.scrollable_with(&self.scroll).into_any_element()

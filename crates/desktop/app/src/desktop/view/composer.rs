@@ -553,11 +553,52 @@ impl Desktop {
     fn edit_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
+        let cancel = t
+            .icon_button(
+                "back-message-edit",
+                self.t(Key::CancelEdit),
+                Icon::Close.draw(14.).text_color(rgb(t.brand)),
+            )
+            .debug_selector(|| "back-message-edit".into())
+            .size(px(26.))
+            .rounded_full()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active == session {
+                    s.cancel_message_edit(cx);
+                }
+            }));
+        let status = bar()
+            .debug_selector(|| "editing-message".into())
+            .h(px(ACTION_SIZE))
+            .rounded_full()
+            .pl_3()
+            .pr(px(3.))
+            .gap_1()
+            .bg(rgb(t.brand).opacity(0.09))
+            .text_color(rgb(t.brand))
+            .text_size(px(ui::LABEL))
+            .child(Icon::New.draw(15.).text_color(rgb(t.brand)))
+            .child(self.t(Key::EditingMessage))
+            .child(cancel);
         let enabled = self.can_confirm_edit(c, cx);
+        let foreground = rgb(if enabled { t.page } else { t.muted });
         let confirm = t
-            .button("confirm-message-edit", self.t(Key::ConfirmEdit), true)
+            .base_control(
+                "confirm-message-edit",
+                if enabled { t.send_hover } else { t.selected },
+            )
             .debug_selector(|| "confirm-message-edit".into())
-            .flex_shrink_0();
+            .aria_label(self.t(Key::ConfirmEdit))
+            .aria_description(self.t(Key::EditHint))
+            .rounded_full()
+            .h(px(ACTION_SIZE))
+            .px_3()
+            .gap_1()
+            .bg(rgb(if enabled { t.send } else { t.selected }))
+            .text_color(foreground)
+            .font_weight(FontWeight::MEDIUM)
+            .child(self.t(Key::ConfirmEdit))
+            .child(Icon::Send.draw(16.).text_color(foreground));
         let confirm = if enabled {
             confirm.on_click(cx.listener(move |s, _, _, cx| {
                 if s.active == session {
@@ -565,22 +606,15 @@ impl Desktop {
                 }
             }))
         } else {
-            confirm.opacity(0.5).cursor_default()
+            confirm.cursor_default()
         };
         bar()
             .w_full()
-            .gap_2()
-            .child(t.muted(self.t(Key::EditHint)).flex_1().min_w_0())
-            .child(
-                t.button("back-message-edit", self.t(Key::CancelEdit), false)
-                    .debug_selector(|| "back-message-edit".into())
-                    .flex_shrink_0()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.active == session {
-                            s.cancel_message_edit(cx);
-                        }
-                    })),
-            )
+            .h(px(ui::CONTROL))
+            .gap_1()
+            .child(status)
+            .child(div().flex_1().min_w_0())
+            .child(self.model_controls(c, cx))
             .child(confirm)
     }
 
@@ -612,8 +646,11 @@ impl Desktop {
             footer
         };
         let workspace = c.background_panel() == Panel::Session && c.show_empty_session();
+        let workspace_height = self.session_layout.workspace_composer_height.clone();
+        let reserved = workspace_height.get().unwrap_or(compact + px(ui::CONTROL));
         let content = column()
             .w_full()
+            .flex_shrink_0()
             .max_w(px(ui::READING_WIDTH))
             .when(workspace && progress < 1., |b| {
                 let picker = self.regions.workspace.element(
@@ -632,6 +669,12 @@ impl Desktop {
             })
             .child(footer)
             .on_children_prepainted(move |children, _, cx| {
+                if workspace
+                    && progress == 0.
+                    && let [picker, footer] = children.as_slice()
+                {
+                    workspace_height.set(Some(footer.bottom() - picker.top()));
+                }
                 // Sample only settled layouts so pixel rounding cannot feed
                 // back into the spring during an interrupted transition.
                 if (progress == 0. || (progress == 1. && toolbar))
@@ -644,6 +687,10 @@ impl Desktop {
         column()
             .flex_shrink_0()
             .px_6()
+            .when(workspace && progress > 0., |b| {
+                // Reserve the compact footprint and let the editor grow over the intro.
+                b.h(reserved).justify_end()
+            })
             .when(!workspace && c.background_panel() == Panel::Session, |b| {
                 // Expanding the editor overlays the session without moving the reading position.
                 let page = rgb(self.theme.page);
@@ -716,9 +763,6 @@ impl Desktop {
                         card.on_drop(cx.listener(move |s, paths, w, cx| {
                             s.drop_attachments(session, paths, w, cx)
                         }))
-                        .when(c.draft_recovered(), |card| {
-                            card.child(t.muted(self.t(Key::DraftRecovered)))
-                        })
                         .when(c.composer.draft.read(cx).importing(), |card| {
                             card.child(self.t(Key::Importing))
                         })

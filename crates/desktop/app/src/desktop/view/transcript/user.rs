@@ -291,7 +291,9 @@ impl Reading {
             content.into_any_element()
         }
     }
+}
 
+impl Session {
     pub(super) fn user_message(
         &self,
         (index, position): (usize, usize),
@@ -302,9 +304,15 @@ impl Reading {
         actions: impl IntoElement,
     ) -> Div {
         let t = style.theme;
-        let expanded = self.user_slices.get(&index).copied();
+        let expanded = self.reading.user_slices.get(&index).copied();
+        let editing = self.composer.edit.as_ref().is_some_and(|edit| {
+            edit.index == index && edit.history.same_generation(&self.frame.history)
+        });
         let bubble = t
             .user_bubble()
+            .when(editing, |b| {
+                b.bg(rgb(t.bubble).blend(rgb(t.brand).opacity(0.09)))
+            })
             .when(expanded.is_none() && slice.end < row.body.len(), |b| {
                 b.max_h(px((t.session_size + 9.) * LINES as f32 + 18.))
                     .overflow_hidden()
@@ -326,7 +334,9 @@ impl Reading {
                     .items_end()
                     .gap_2()
                     .when(!row.body.is_empty() || !row.images.is_empty(), |b| {
-                        let text = self.user_content(index, row, slice, bubble, &view, style);
+                        let text = self
+                            .reading
+                            .user_content(index, row, slice, bubble, &view, style);
                         if expanded.is_some() && row.body.len() > PAGE_BYTES {
                             b.child(
                                 div()

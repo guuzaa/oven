@@ -24,6 +24,7 @@ pub(in crate::desktop) struct SessionLayout {
     editor_field: Option<EntityId>,
     pub(super) editor: PanelMotion,
     pub(super) footer_base: Rc<Cell<Pixels>>,
+    pub(super) workspace_composer_height: Rc<Cell<Option<Pixels>>>,
     pub(super) composer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) effort_center: Rc<Cell<Pixels>>,
     drag: Option<Drag>,
@@ -183,6 +184,9 @@ impl Desktop {
             .sidebar
             .advance(show_sidebar, snap || settings, now, w);
         // A new session or incoming question has its own field and layout.
+        if layout.editor_field != editor {
+            layout.workspace_composer_height.set(None);
+        }
         layout.editor.advance(
             expanded,
             cx.reduce_motion() || layout.editor_field != editor,

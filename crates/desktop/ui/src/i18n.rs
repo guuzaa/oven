@@ -137,7 +137,6 @@ catalog! {
     DiscardEdits:"放弃更改","Discard edits","変更を破棄","변경 삭제";
     UnsentMessage:"未发送的消息","Unsent message","未送信のメッセージ","보내지 않은 메시지";
     UnsavedForm:"未保存的表单","Unsaved form","未保存のフォーム","저장하지 않은 양식";
-    DraftRecovered:"已恢复上次的草稿","Draft restored","下書きを復元しました","초안을 복원했습니다";
     DraftSaveFailed:"未能保存草稿","Could not save draft","下書きを保存できませんでした","초안을 저장하지 못했습니다";
     DraftLoadFailed:"未能恢复草稿","Could not restore draft","下書きを復元できませんでした","초안을 복원하지 못했습니다";
     UnsavedEdits:"有未保存的更改","Unsaved edits","未保存の変更","저장하지 않은 변경 사항";
@@ -456,6 +455,7 @@ catalog! {
     HideWorkbench:"收起工作台","Hide workbench","ワークベンチを隠す","작업대 숨기기";
     WorkspaceActions:"工作区操作","Workspace actions","ワークスペース操作","작업 공간 메뉴";
     EditSend:"编辑并重新发送","Edit and resend","編集して再送信","수정 후 다시 보내기";
+    EditingMessage:"编辑中","Editing","編集中","편집 중";
     CancelEdit:"取消编辑","Cancel edit","編集をキャンセル","수정 취소";
     ConfirmEdit:"重新发送","Resend","再送信","다시 보내기";
     EditHint:"重新发送将替换此消息并移除后续消息。已修改的文件不会回退","Resending replaces this message and removes later messages. File changes remain.","再送信するとメッセージが置き換わり、以降のメッセージが削除されます。ファイルの変更は残ります。","다시 보내면 이 메시지가 교체되고 이후 메시지가 삭제됩니다. 파일 변경 사항은 유지됩니다.";

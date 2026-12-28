@@ -133,9 +133,13 @@ async fn cancelling_ime_restores_selected_text_and_direction(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-async fn pasted_search_terms_stay_on_one_line(cx: &mut TestAppContext) {
+async fn pasted_form_values_stay_on_one_line(cx: &mut TestAppContext) {
     let (field, mut cx) = field(cx, false).await;
     for hint in [
+        Key::Search,
+        Key::Endpoint,
+        Key::ModelId,
+        Key::WebAddress,
         Key::ShortcutSearch,
         Key::NoteSearch,
         Key::FilterModels,
@@ -173,29 +177,34 @@ async fn dragging_to_the_far_half_of_a_character_includes_it(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-async fn search_keeps_long_pastes_and_caret_on_one_line(cx: &mut TestAppContext) {
-    let (field, mut cx) = field(cx, false).await;
-    cx.update(|w, cx| {
-        field.update(cx, |f, cx| {
-            f.hint = Key::Search;
-            f.paste(&"长文本 abc\r\n".repeat(160), w, cx);
+async fn single_line_fields_scroll_long_values_to_the_caret(cx: &mut TestAppContext) {
+    for hint in [
+        Key::Search,
+        Key::ApiCredential,
+        Key::Endpoint,
+        Key::ModelId,
+        Key::RenameSession,
+    ] {
+        let (field, mut cx) = field(cx, hint == Key::ApiCredential).await;
+        cx.update(|w, cx| {
+            field.update(cx, |f, cx| {
+                f.hint = hint;
+                f.paste(&"长文本abc0123456789".repeat(160), w, cx);
+            });
         });
-    });
-    cx.update(|w, _| w.refresh());
-    field.read_with(&cx, |f, _| {
-        assert_eq!(f.text, "长文本 abc ".repeat(160));
-        let caret = f
-            .layout
-            .as_ref()
-            .unwrap()
-            .position_for_index(f.cursor)
-            .unwrap();
-        assert!(f.scroll.offset().x < px(0.), "{caret:?} {:?}", f.bounds());
-        assert!(caret.x >= f.bounds().left() && caret.x <= f.bounds().right());
-        assert!(caret.y >= f.bounds().top() && caret.y + px(21.) <= f.bounds().bottom());
-    });
-    cx.simulate_keystrokes("home");
-    field.read_with(&cx, |f, _| assert_eq!(f.scroll.offset().x, px(0.)));
+        cx.update(|w, _| w.refresh());
+        field.read_with(&cx, |f, _| {
+            assert_eq!(f.text, "长文本abc0123456789".repeat(160));
+            let layout = f.layout.as_ref().unwrap();
+            let caret = layout.position_for_index(f.visual(f.cursor)).unwrap();
+            assert_eq!(caret.y, layout.position_for_index(0).unwrap().y);
+            assert!(f.scroll.offset().x < px(0.), "{caret:?} {:?}", f.bounds());
+            assert!(caret.x >= f.bounds().left() && caret.x <= f.bounds().right());
+            assert!(caret.y >= f.bounds().top() && caret.y + px(21.) <= f.bounds().bottom());
+        });
+        cx.simulate_keystrokes("home");
+        field.read_with(&cx, |f, _| assert_eq!(f.scroll.offset().x, px(0.)));
+    }
 }
 
 #[gpui::test]

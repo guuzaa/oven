@@ -227,6 +227,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn cancel_message_edit(&mut self, cx: &mut Context<Self>) {
         if let Some(c) = self.active_session_mut() {
+            c.close_pickers();
             c.composer.edit = None;
             c.composer.expanded = false;
             self.refocus = true;
