@@ -24,9 +24,11 @@ mode = args.add_mutually_exclusive_group()
 mode.add_argument('--takeover', action='store_true',
                   help='Check replay in a second TUI using a Desktop-hosted runtime')
 mode.add_argument('--grace', action='store_true',
-                  help='Crash the terminal during a stream and check actual expiry')
+                  help='Verify prompt cancellation when the last Workspace controller disconnects')
 options = args.parse_args()
-release = threading.Event()
+if options.n < 1:
+    args.error('sample count must be positive')
+cancelled = threading.Event()
 exe = (options.directory / 'oven').resolve()
 clock = time.monotonic
 samples = []
@@ -43,23 +45,29 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b'{"data":[]}')
 
     def do_POST(self):
-        self.rfile.read(int(self.headers['Content-Length']))
+        body = self.rfile.read(int(self.headers['Content-Length']))
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
+        # A controller change cancels interactive Workspace work. Hold the
+        # first request open until the runtime actually closes the stream.
+        initial = options.grace or (options.takeover and b'promoted probe' not in body)
         for i in range(options.n):
-            word = f'Lat{i:04}'
+            word = 'ReplayProbe' if initial else f'Lat{i:04}'
             chunk = {'id': 'response', 'model': 'local', 'choices': [
                 {'index': 0, 'delta': {'content': word + ' '}, 'finish_reason': None}]}
             data = ('data: ' + json.dumps(chunk) + '\n\n').encode()
             times[word] = clock()
             self.wfile.write(data)
-            # Space writes so a single render tick rarely spans two samples.
-            if options.grace:
-                release.wait(75)
+            if initial:
+                self.connection.settimeout(10)
+                try:
+                    if not self.connection.recv(1):
+                        cancelled.set()
+                except ConnectionResetError:
+                    cancelled.set()
                 return
-            if options.takeover and i == 0:
-                assert release.wait(15)
+            # Space writes so a single render tick rarely spans two samples.
             time.sleep(.095)
         self.wfile.write(b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
 
@@ -86,9 +94,9 @@ api_key="fixture"
     output = b''
     sent = False
     joined = False
-    end = clock() + 15
+    end = clock() + 15 + options.n * .095
     try:
-        required = 1 if options.grace else options.n
+        required = 1 if options.grace else options.n + int(options.takeover)
         while len(samples) < required and clock() < end:
             if not select.select([master], [], [], 1)[0]:
                 continue
@@ -98,14 +106,14 @@ api_key="fixture"
                 os.write(master, b'latency probe\r')
                 sent = True
             plain = re.sub(rb'\x1b\[[0-9?;:]*[a-zA-Z]', b'', output)
-            if options.takeover and not joined and b'Lat0000' in plain:
+            if options.takeover and not joined and b'ReplayProbe' in plain:
                 other, slave = pty.openpty()
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 200, 0, 0))
                 observer = subprocess.Popen([exe, '-c'], cwd=home, env=env,
                                             stdin=slave, stdout=slave, stderr=slave)
                 os.close(slave)
                 previous = b''
-                while b'Lat0000' not in previous or b'Read-only' not in previous:
+                while b'ReplayProbe' not in previous or b'Read-only' not in previous:
                     if not select.select([other], [], [], 3)[0] or clock() > end:
                         observer.kill()
                         observer.wait()
@@ -116,16 +124,20 @@ api_key="fixture"
                 os.close(master)
                 master, proc, output = other, observer, previous
                 joined = True
-                release.set()
+                assert cancelled.wait(3), 'old stream still open after controller change'
+                os.write(master, b'promoted probe\r')
+            # The PTY inserts the transcript margin inside a wrapped marker.
+            # Our synthetic markers never contain spaces.
+            markers = plain.replace(b' ', b'')
             for word in list(times):
-                if word.encode() in plain:
+                if word.encode() in markers:
                     samples.append((stamp-times.pop(word))*1000)
         if len(samples) != required:
-            raise RuntimeError((len(samples), output[-500:]))
+            raise RuntimeError((len(samples), list(times), output[-500:]))
         if options.grace:
             run = Path(home, '.oven/run')
             with socket.socket(socket.AF_UNIX) as directory:
-                directory.settimeout(70)
+                directory.settimeout(5)
                 directory.connect(str(run / 'sessions'))
                 reader = directory.makefile('rb')
 
@@ -142,8 +154,9 @@ api_key="fixture"
                 while receive()['Directory']:
                     pass
                 elapsed = clock() - start
-                print('crash_to_expiry_s', round(elapsed, 3), flush=True)
-                assert 59.9 <= elapsed <= 65
+                assert cancelled.wait(3), 'stream still open after disconnect'
+                print('crash_to_removal_ms', round(elapsed * 1000, 2), flush=True)
+                assert elapsed < 5
                 reader.close()
             deadline = clock() + 3
             while (run / 'pid').exists():
@@ -159,7 +172,6 @@ api_key="fixture"
             print('stream_ms', len(samples), *[
                 round(samples[math.ceil(len(samples)*q)-1], 2) for q in (.5, .95)])
     finally:
-        release.set()
         server.shutdown()
         if proc.poll() is None:
             os.write(master, b'\x03')

@@ -40,8 +40,12 @@ python3 scripts/profile-window.py target/release
 ```
 
 For shared sessions, add `--handoff` to `profile-sessions.py` to check promotion
-after a client crashes. Run `profile-stream.py` with `--takeover` to check replay
-and control transfer or `--grace` to check expiry after the last client leaves.
+after a client crashes. With `--takeover`, `profile-stream.py` checks replay,
+cancellation of the original Workspace stream and a fresh request from the
+promoted terminal. With `--grace`, it checks that the interactive stream closes
+and the session leaves the directory promptly after the last client disconnects.
+The 60-second grace period applies to work that remains active after disconnect,
+such as explicitly unattended turns.
 
 ## macOS arm64 measurements
 

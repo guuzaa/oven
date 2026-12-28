@@ -112,4 +112,4 @@ Each sample sends an update to an in-memory byte buffer and reads it back throug
 
 On macOS arm64 with Rust 1.100.1 the release CLI grew from 41,207,904 bytes at `200f4f36` to 41,403,168 bytes (+0.47%). Empty sessions still use JSON. Measure [startup](startup.md) separately from these codec timings.
 
-To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks the v4 greeting, stream replay and transfer of control to another terminal.
+To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks replay, cancellation of the previous interactive Workspace stream and a new turn from the promoted terminal. Use `--grace` to check the v4 greeting, stream cancellation and removal from the directory after the last controller disconnects.
