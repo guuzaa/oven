@@ -37,11 +37,12 @@ fn shell(script: &str) -> String {
 #[cfg(windows)]
 fn powershell_args(script: &str) -> String {
     use base64::Engine;
-    // The PowerShell provider location and the OS working directory can
-    // differ in a container. Resolve relative cmdlet paths in the same
-    // private directory as native executables and System.IO.
+    // Windows PowerShell 5.1 can stall on implicit module discovery in
+    // ProcessContainer. Import the system manifest before using cmdlets.
     let script = format!(
-        "Set-Location -LiteralPath ([Environment]::CurrentDirectory) -ErrorAction Stop\n{script}"
+        r#"$ProgressPreference='SilentlyContinue'
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1" -ErrorAction Stop
+{script}"#
     );
     let bytes: Vec<_> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     format!(
@@ -114,9 +115,27 @@ fn request(stage: &Stage, script: &str, timeout: Duration) -> Result<ContainerRe
         env.push(("WINDIR".into(), r"C:\Windows".into()));
         env.push(("ComSpec".into(), r"C:\Windows\System32\cmd.exe".into()));
         env.push(("PATHEXT".into(), ".COM;.EXE;.BAT;.CMD".into()));
+        env.push(("ProgramFiles".into(), r"C:\Program Files".into()));
+        env.push(("ProgramFiles(x86)".into(), r"C:\Program Files (x86)".into()));
+        env.push(("ProgramW6432".into(), r"C:\Program Files".into()));
+        env.push(("ProgramData".into(), r"C:\ProgramData".into()));
+        env.push(("ALLUSERSPROFILE".into(), r"C:\ProgramData".into()));
         env.push((
-            "PSModulePath".into(),
-            r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules".into(),
+            "CommonProgramFiles".into(),
+            r"C:\Program Files\Common Files".into(),
+        ));
+        env.push(("OS".into(), "Windows_NT".into()));
+        let arch = if cfg!(target_arch = "aarch64") {
+            "ARM64"
+        } else {
+            "AMD64"
+        };
+        env.push(("PROCESSOR_ARCHITECTURE".into(), arch.into()));
+        env.push((
+            "NUMBER_OF_PROCESSORS".into(),
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .to_string(),
         ));
         env.push((
             "PATH".into(),
@@ -313,7 +332,8 @@ try {{
 }}
 [Console]::Write('stdout');[Console]::Error.Write('stderr')"#
     );
-    let timeout = Duration::from_secs(6);
+    // Allow a cold Windows module import plus the bounded network probe.
+    let timeout = Duration::from_secs(if cfg!(windows) { 15 } else { 6 });
     let mut req = request(&stage, &script, timeout)?;
     let policy = req.filesystem.as_mut().unwrap();
     policy.denied_paths.push(path(&work.join("secret"))?);
@@ -394,7 +414,7 @@ if (![IO.File]::Exists('approved.txt') -or !(Test-Path proof)) { exit 49 }"#;
     #[ignore = "requires actual MXC backend"]
     fn kills_descendants() {
         let stage = Stage::empty().unwrap();
-        let timeout = Duration::from_secs(15);
+        let timeout = Duration::from_secs(30);
         let token = CancellationToken::new();
         let stop = token.clone();
         let dir = stage.work.path().to_owned();
