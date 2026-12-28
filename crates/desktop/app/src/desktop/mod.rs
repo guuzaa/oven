@@ -2,6 +2,7 @@
 pub(crate) mod commands;
 mod drafts;
 mod onboarding;
+mod permissions;
 mod preferences;
 mod schedules;
 mod session;

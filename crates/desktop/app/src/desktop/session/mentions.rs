@@ -292,7 +292,7 @@ impl Desktop {
         let Some(c) = self.sessions.get_mut(&id) else {
             return;
         };
-        if c.mode_cursor.is_some() {
+        if c.mode_cursor.is_some() || c.permission_menu.is_some() {
             return;
         }
         let m = &mut c.composer.mentions;

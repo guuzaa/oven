@@ -19,8 +19,12 @@ requests only after the controlling client opts in with `DesktopBrowser(true)`.
 
 Use the same protocol version on both ends. Each snapshot carries
 `levels.permissions` with the current settings, sandbox availability,
-controller epoch, grant origins and pending count. Only the controller
-gets the active request body. Observer events keep their sequence number
+controller epoch, grant origins and pending count. Desktop uses the startup
+limits and probe status to disable unsupported choices. Missing capability
+flags default to false. Only the controller receives the active request body,
+grant origins and the live Full Access challenge in the permission snapshot.
+The driver checks the one-use confirmation against its own 60-second deadline
+and invalidates it when control changes. Observer events keep their sequence number
 with a waiting notice. Replay omits request cards. The live snapshot
 supplies the active card on connection.
 

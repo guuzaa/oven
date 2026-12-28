@@ -159,6 +159,7 @@ impl Desktop {
 pub(super) struct ConfigForm {
     pub fields: [Entity<Field>; settings::LABELS.len()],
     initial: Values,
+    pub permissions: oven_app::config::PermissionConfig,
     pub defaults: [String; settings::LABELS.len()],
 }
 
@@ -183,6 +184,7 @@ impl ConfigForm {
         Self {
             fields,
             defaults: Values::defaults().inputs(),
+            permissions: initial.permissions,
             initial,
         }
     }
@@ -578,7 +580,7 @@ impl Desktop {
             let Some(form) = &prefs.config else { return };
             let old = form.initial;
             let inputs = form.fields.each_ref().map(|f| f.read(cx).text.as_str());
-            let new = match settings::validate(inputs) {
+            let mut new = match settings::validate(inputs) {
                 Ok(values) => values,
                 Err(key) => {
                     prefs.status = Some(key);
@@ -586,6 +588,7 @@ impl Desktop {
                     return;
                 }
             };
+            new.permissions = form.permissions;
             self.workers.background(async move {
                 tokio::task::spawn_blocking(move || settings::save(old, new))
                     .await
@@ -609,6 +612,7 @@ impl Desktop {
                 Ok(values) => {
                     let form = p.config.get_or_insert_with(|| ConfigForm::new(values, cx));
                     form.initial = values;
+                    form.permissions = values.permissions;
                     for (field, value) in form.fields.iter().zip(values.inputs()) {
                         field.update(cx, |f, cx| f.set(value, cx))
                     }

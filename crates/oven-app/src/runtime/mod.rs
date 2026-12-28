@@ -120,6 +120,7 @@ impl Runtime {
                 .ok()
                 .map(|guard| (root.clone(), guard));
         }
+        control.publish_lifecycle();
         Self {
             plugins: plugins::Plugins::new(
                 &root,

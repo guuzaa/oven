@@ -89,6 +89,11 @@ fn composer_pickers_share_surface_and_selection(cx: &mut TestAppContext) {
                 let button = ui.cx.debug_bounds(button).unwrap();
                 ui.cx.simulate_click(button.center(), Default::default());
                 ui.advance_frame(160);
+                if menu == "mode-menu" {
+                    let modes = ui.cx.debug_bounds("permission-modes").unwrap();
+                    ui.cx.simulate_click(modes.center(), Default::default());
+                    ui.advance_frame(160);
+                }
                 let bounds = ui.cx.debug_bounds(menu).unwrap();
                 if menu == "mode-menu" {
                     let agent = ui.cx.debug_bounds("mode-option-agent").unwrap();

@@ -10814,6 +10814,42 @@ async fn workspace_default_preserves_old_config_without_loading_ambient_access()
 }
 
 #[tokio::test]
+async fn desktop_permission_controls_use_live_policy_and_one_time_confirmation() {
+    use oven_proto::PermissionProfile::{FullAccess, Workspace};
+    let root = tempfile::tempdir().unwrap();
+    let cfg = toml::from_str("[permissions]\nallow_full_access=true").unwrap();
+    let builder = AppBuilder::new(root.path()).with_config(cfg).await;
+    let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
+    let submit = |args: &str| Command::Submit {
+        input: Input::Slash {
+            name: "permissions".into(),
+            args: args.into(),
+        },
+    };
+    assert!(app.state().levels.permissions.full_access_allowed);
+    assert!(app.prompt("/permissions full-access-ui").await.is_err());
+    app.apply(submit("full-access-ui")).await.unwrap();
+    let state = app.state().levels.permissions;
+    assert_eq!(state.settings.profile, Workspace);
+    let token = state.full_access_challenge.unwrap();
+    let confirm = format!("confirm-full {token}");
+    app.apply(submit(&confirm)).await.unwrap();
+    assert_eq!(app.state().levels.permissions.settings.profile, FullAccess);
+    assert!(
+        app.state()
+            .levels
+            .permissions
+            .full_access_challenge
+            .is_none()
+    );
+    app.apply(submit("revoke")).await.unwrap();
+    assert_eq!(app.state().levels.permissions.settings.profile, Workspace);
+    assert!(app.apply(submit(&confirm)).await.is_err());
+    assert!(app.state().history.is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn full_access_allows_only_explicit_controller_turns() {
     use oven_proto::PermissionProfile::{FullAccess, Workspace};
     let dir = tempfile::tempdir().unwrap();

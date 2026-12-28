@@ -2,7 +2,7 @@ mod hover;
 mod hover_toggle;
 use hover_toggle::{HoverMenu, HoverToggle, ToggleIcon, branch_arrow, menu_arrow};
 mod composer;
-pub(super) use composer::TextPreview;
+pub(super) use composer::{TextPreview, mode_info};
 mod glass;
 mod header;
 pub(super) mod layout;

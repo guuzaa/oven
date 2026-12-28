@@ -416,3 +416,42 @@ fn storage_accessibility_tracks_categories_across_reordering(cx: &mut TestAppCon
         previous = Some(meters);
     }
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn permission_defaults_are_editable_separately_from_session_grants(cx: &mut TestAppContext) {
+    use crate::desktop::preferences::ConfigForm;
+    use crate::runtime::settings::Values;
+    let (view, mut window) = desktop(cx);
+    window.simulate_resize(size(px(1100.), px(1200.)));
+    window.simulate_keystrokes("secondary-,");
+    view.update(&mut window, |d, cx| {
+        let form = ConfigForm::new(Values::defaults(), cx);
+        for (field, value) in form.fields.iter().zip(&form.defaults) {
+            field.update(cx, |f, cx| f.set(value.clone(), cx));
+        }
+        d.preferences.config = Some(form);
+        d.show_section(Section::Config, cx);
+    });
+    for id in [
+        "default-read-only",
+        "default-never",
+        "default-host-once",
+        "default-full-access",
+    ] {
+        let pos = window
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        window.simulate_click(pos, Default::default());
+    }
+    view.read_with(&window, |d, cx| {
+        let form = d.preferences.config.as_ref().unwrap();
+        let p = form.permissions;
+        assert!(form.dirty(cx));
+        assert_eq!(p.profile, Some(oven_app::config::StartupProfile::ReadOnly));
+        assert_eq!(p.approval, Some(oven_app::ApprovalMode::Never));
+        assert_eq!(p.allow_host_exception, Some(true));
+        assert_eq!(p.allow_full_access, Some(true));
+    });
+}

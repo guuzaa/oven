@@ -93,7 +93,21 @@ impl Control {
     /// Consume a catalog update or one command. Dropping this future in
     /// select is safe: no await separates a command from its acknowledgement.
     pub(super) async fn next(&mut self) {
+        let expires = self
+            .approvals
+            .challenge
+            .as_ref()
+            .map(|(_, at)| *at + std::time::Duration::from_secs(60));
         let command = tokio::select! {
+            _ = async {
+                if let Some(deadline) = expires {
+                    tokio::time::sleep_until(deadline.into()).await;
+                }
+            }, if expires.is_some() => {
+                self.approvals.challenge = None;
+                self.publish_lifecycle();
+                return;
+            }
             _ = self.catalog.changed() => {
                 self.reload_model_metadata();
                 // Also repaint open pickers when only an output limit changed.
@@ -505,6 +519,25 @@ mod tests {
             .permissions
             .get_or_insert_default()
             .allow_full_access = Some(true);
+        c.permissions_command("full-access-ui").unwrap();
+        let published = c.shared.state.borrow().levels.permissions.clone();
+        assert!(published.full_access_allowed);
+        let token = published.full_access_challenge.unwrap();
+        assert_eq!(published.settings.profile, Workspace);
+        c.permissions_command("cancel-full").unwrap();
+        assert!(
+            c.shared
+                .state
+                .borrow()
+                .levels
+                .permissions
+                .full_access_challenge
+                .is_none()
+        );
+        assert!(
+            c.permissions_command(&format!("confirm-full {token}"))
+                .is_err()
+        );
         let request = |c: &mut Control| {
             c.permissions_command("full-access").unwrap();
             assert_eq!(c.selection().permissions().profile, Workspace);

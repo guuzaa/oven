@@ -289,7 +289,22 @@ impl Desktop {
                     .child(self.t(Key::Start).replace("{workspace}", &workspace)),
             )
             .when_some(
-                session.frame.levels.permissions.settings.startup_notice(),
+                match session.frame.levels.permissions.settings.profile {
+                    oven_app::PermissionProfile::Workspace => Some(format!(
+                        "{} {}",
+                        self.t(Key::PermissionWorkspaceHint),
+                        self.t(Key::PermissionPrivacy)
+                    )),
+                    oven_app::PermissionProfile::ReadOnly => Some(format!(
+                        "{} {}",
+                        self.t(Key::PermissionReadHint),
+                        self.t(Key::PermissionPrivacy)
+                    )),
+                    oven_app::PermissionProfile::FullAccess => {
+                        Some(self.t(Key::PermissionFullHint).to_owned())
+                    }
+                    oven_app::PermissionProfile::Legacy => None,
+                },
                 |panel, notice| {
                     panel.child(
                         t.muted(notice)

@@ -152,7 +152,7 @@ impl Services for Invocation<'_> {
                         execution = oven_host::Execution::Direct;
                         ResolvedAction::Process
                     }
-                    Err(reason) => return Err(format!("sandbox_unavailable: {reason}")),
+                    Err(_) => return Err("sandbox_unavailable: workspace commands are unavailable. File tools still work.".into()),
                 }
             }
             Run => ResolvedAction::Process,

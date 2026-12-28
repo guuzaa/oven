@@ -74,7 +74,12 @@ impl Session {
 }
 
 impl Desktop {
-    pub(super) fn effort_trigger(&self, c: &Session, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn effort_trigger(
+        &self,
+        c: &Session,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let levels = &c.frame.levels;
         let support = levels.effort_support();
         if levels.model.is_empty() || support.choices().is_empty() {
@@ -103,11 +108,15 @@ impl Desktop {
             .rounded_full()
             .text_size(px(ui::LABEL))
             .text_color(rgb(t.muted))
-            .pl_2()
-            .pr_3()
             .gap_1()
-            .when(!open, |b| b.tooltip(ui::hint(t, self.t(hint))))
-            .child(label)
+            .when(!open, |b| {
+                b.tooltip(ui::hint(t, format!("{} · {label}", self.t(hint))))
+            })
+            .when_else(
+                compact,
+                |b| b.px_1().child(Icon::Brain.draw(16.)),
+                |b| b.pl_2().pr_3().child(label),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {

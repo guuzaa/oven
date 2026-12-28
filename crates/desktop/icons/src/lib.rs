@@ -114,6 +114,7 @@ icons! {
     Send => "icons/ui/send.svg",
     Server => "icons/ui/server.svg",
     Settings => "icons/ui/settings.svg",
+    Shield => "icons/ui/shield.svg",
     Sidebar => "icons/ui/sidebar.svg",
     SidebarOpen => "icons/ui/sidebar-open.svg",
     Skill => "icons/ui/skill.svg",

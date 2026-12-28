@@ -615,6 +615,10 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
         {
             let button = ui.cx.debug_bounds(selector).unwrap();
             ui.cx.simulate_click(button.center(), Default::default());
+            if selector == "mode" {
+                let modes = ui.cx.debug_bounds("permission-modes").unwrap();
+                ui.cx.simulate_click(modes.center(), Default::default());
+            }
         }
         #[cfg(not(debug_assertions))]
         if selector == "mode" {

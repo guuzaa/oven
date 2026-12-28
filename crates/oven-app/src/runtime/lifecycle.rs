@@ -72,7 +72,19 @@ impl Control {
             state.levels.phase = self.lifecycle.phase();
             state.pending_request = self.lifecycle.pending();
             let p = &mut state.levels.permissions;
-            p.sandbox_available = matches!(oven_host::mxc_status(), Some(Ok(())));
+            let backend = oven_host::mxc_status();
+            p.sandbox_probed = backend.is_some();
+            p.sandbox_available = matches!(backend, Some(Ok(())));
+            let policy = self.config.permissions.unwrap_or_default();
+            p.approval_locked = policy.approval == Some(oven_proto::ApprovalMode::Never);
+            p.host_exception_allowed = policy.allow_host_exception == Some(true);
+            p.full_access_allowed = self.approvals.full_root.is_some();
+            p.full_access_challenge = self
+                .approvals
+                .challenge
+                .as_ref()
+                .filter(|(_, at)| at.elapsed().as_secs() < 60)
+                .map(|(token, _)| token.clone());
             p.controller_epoch = self.approvals.controller_epoch;
             p.pending = usize::from(state.pending_request.is_some()) + self.approvals.queue.len();
             p.web_origins = self.approvals.origins.iter().cloned().collect();

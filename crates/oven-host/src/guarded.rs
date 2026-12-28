@@ -13,6 +13,29 @@ fn error(e: std::io::Error) -> String {
     format!("workspace: {e}")
 }
 
+// Backend diagnostics can include host paths and platform internals. Return
+// only actionable outcomes, including any partial file publication.
+fn command_error(reason: String) -> String {
+    let message = reason.strip_prefix("MXC: ").unwrap_or(&reason);
+    let message = message.strip_prefix("MXC ").unwrap_or(message);
+    if message == "cancelled"
+        || [
+            "command timed out after ",
+            "workspace exceeds ",
+            "output includes protected ",
+            "publication conflict: ",
+            "unsafe or existing destination: ",
+            "published ",
+            "preview does not publish ",
+        ]
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
+    {
+        return message.to_owned();
+    }
+    "Workspace command failed. Check for partial changes before retrying.".into()
+}
+
 impl Workspace {
     pub(crate) async fn guarded(
         &self,
@@ -32,10 +55,11 @@ impl Workspace {
                 Duration::from_millis(ms),
                 cancel,
             )
-            .await?;
+            .await
+            .map_err(command_error)?;
             let mut stderr = crate::decode_command_output(&result.stderr);
             if result.truncated {
-                stderr.push_str("\n[MXC output truncated]");
+                stderr.push_str("\n[command output truncated]");
             }
             return Ok(
                 json!({"code":result.code,"stdout":crate::decode_command_output(&result.stdout),"stderr":stderr,"truncated":result.truncated}),
@@ -166,6 +190,20 @@ fn file(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn command_errors_keep_actionable_results_without_platform_diagnostics() {
+        assert_eq!(
+            command_error("MXC command timed out after 500 ms".into()),
+            "command timed out after 500 ms"
+        );
+        assert_eq!(
+            command_error("MXC: MXC published 1/3 files; stopped at a.txt: denied".into()),
+            "published 1/3 files; stopped at a.txt: denied"
+        );
+        let error = command_error("MXC: failed to start internal runtime /private/path".into());
+        assert!(!error.contains("MXC") && !error.contains("private/path"));
+    }
 
     #[tokio::test]
     async fn nested_secrets_are_excluded_before_reads_scans_and_writes() {

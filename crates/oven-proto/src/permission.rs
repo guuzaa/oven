@@ -45,12 +45,19 @@ pub struct PermissionSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PermissionState {
     pub settings: PermissionSettings,
     pub controller_epoch: u64,
     pub pending: usize,
     pub web_origins: Vec<String>,
     pub sandbox_available: bool,
+    pub sandbox_probed: bool,
+    pub approval_locked: bool,
+    pub host_exception_allowed: bool,
+    pub full_access_allowed: bool,
+    /// Only the current controller receives an outstanding one-shot challenge.
+    pub full_access_challenge: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,7 +174,7 @@ impl PermissionSettings {
     pub fn startup_notice(self) -> Option<&'static str> {
         match self.profile {
             PermissionProfile::Workspace => Some(
-                "Workspace allows file edits. MXC commands are offline. File contents may reach the model. /permissions",
+                "Workspace allows file edits. Commands have no network access. File contents may reach the model. /permissions",
             ),
             PermissionProfile::ReadOnly => Some(
                 "Read Only: file contents may reach the model. No agent writes or commands. /permissions",

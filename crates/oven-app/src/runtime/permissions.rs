@@ -178,7 +178,14 @@ impl Control {
         let previous = settings;
         let args = args.trim();
         let challenge = self.approvals.challenge.take();
-        if args == "full-access" || args.starts_with("confirm-full ") {
+        if challenge.is_some() {
+            self.publish_lifecycle();
+        }
+        if args == "cancel-full" {
+            return Ok(());
+        }
+        let request_full = matches!(args, "full-access" | "full-access-ui");
+        if request_full || args.starts_with("confirm-full ") {
             let Some((path, guard)) = self.approvals.full_root.as_ref() else {
                 return Err(AppError::Runtime("Full Access disabled. Requires allow_full_access=true in user configuration and a valid workspace.".into()));
             };
@@ -196,12 +203,15 @@ impl Control {
             {
                 return Err(AppError::Runtime("Full Access requires user allow_full_access=true, an idle controller in Workspace Agent mode, On Request and the original workspace.".into()));
             }
-            if args == "full-access" {
+            if request_full {
                 let token = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
-                self.shared.notify(format!(
+                if args == "full-access" {
+                    self.shared.notify(format!(
                     "Full Access for {:?}. The primary agent can run unsandboxed commands, access any file, credentials and network as you. Effects cannot be undone. To enable until revocation or controller change, type /permissions confirm-full {token} within 60 seconds. Cancel with /permissions revoke.",
                     guard.path()));
+                }
                 self.approvals.challenge = Some((token, std::time::Instant::now()));
+                self.publish_lifecycle();
                 return Ok(());
             }
             if !challenge.is_some_and(|(token, at)| {
@@ -284,20 +294,15 @@ impl Control {
         let policy = self.config.permissions.unwrap_or_default();
         let selection = self.selection();
         let settings = selection.permissions();
-        let backend = match oven_host::mxc_status() {
-            Some(Ok(())) => "ready (offline staging)".to_owned(),
-            Some(Err(reason)) => format!("unavailable ({reason})"),
-            None => "not yet probed".into(),
-        };
-        #[cfg(windows)]
-        let backend = if oven_host::container_ui_enabled() {
-            format!("{backend} (container UI enabled, clipboard and input injection disabled)")
-        } else {
-            format!("{backend} (UI disabled)")
-        };
         let boundary = match settings.profile {
+            PermissionProfile::Workspace if selection.ask() => {
+                "Ask is active. Agent writes and commands are disabled."
+            }
+            PermissionProfile::Workspace if matches!(oven_host::mxc_status(), Some(Err(_))) => {
+                "Workspace commands are unavailable. File tools still work. Public web requests need approval."
+            }
             PermissionProfile::Workspace => {
-                "Ordinary workspace files can be overwritten. Protected paths omitted. Commands require MXC and run in an offline copy. Public HTTPS GET needs approval."
+                "Ordinary workspace files can be overwritten. Commands have no network access. Public web requests need approval."
             }
             PermissionProfile::ReadOnly => {
                 "Ordinary workspace reads only. No model commands, writes or web requests."
@@ -328,7 +333,6 @@ impl Control {
         } else {
             "off"
         };
-        let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
         let access = if settings.profile == PermissionProfile::FullAccess {
             "active, /permissions revoke to return to Workspace"
         } else if policy.allow_full_access == Some(true)
@@ -343,7 +347,7 @@ impl Control {
             "disabled by policy or mode"
         };
         self.shared.notify(format!(
-            "Permissions {:?} · {:?} · Ask {} · {startup}\n{boundary}\n{disabled}Model requests may include file and tool output. Manual shell commands use the host.\nMXC {backend} · {target} · host exception {host} · Full Access {access} · pending {} · web_fetch grants {:?}",
+            "Permissions {:?} · {:?} · Ask {} · {startup}\n{boundary}\n{disabled}Model requests may include file and tool output. Manual shell commands use the host.\nOne-time host commands {host} · Full Access {access} · pending {} · web_fetch grants {:?}",
             settings.profile,settings.approval,selection.ask(),self.shared.state.borrow().levels.permissions.pending,self.approvals.origins));
     }
 }

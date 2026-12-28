@@ -1406,3 +1406,154 @@ fn custom_draft_keys_replace_old_dispatch_and_preserve_editing(cx: &mut TestAppC
         matches!(rx.try_recv(), Ok(Command::Submit{input:oven_app::Input::Chat(text)}) if text=="One\nTwo")
     );
 }
+
+fn permission_fixture(
+    cx: &mut TestAppContext,
+) -> (Ui, tokio::sync::mpsc::UnboundedReceiver<Command>) {
+    let mut ui = Ui::new(cx);
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.session(|c, _, cx| {
+        c.tx = tx;
+        c.frame.levels.permissions.full_access_allowed = true;
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set("unfinished".into(), cx));
+    });
+    (ui, rx)
+}
+
+fn assert_permission(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>, expected: &str) {
+    let Command::Submit {
+        input: oven_app::Input::Slash { name, args },
+    } = rx.try_recv().unwrap()
+    else {
+        panic!("expected a local slash command")
+    };
+    assert_eq!(name, "permissions");
+    assert_eq!(args, expected);
+}
+
+#[gpui::test]
+fn permissions_picker_preserves_mode_draft_and_separates_grants(cx: &mut TestAppContext) {
+    let (mut ui, mut rx) = permission_fixture(cx);
+    assert!(ui.cx.debug_bounds("permissions").is_none());
+    click(&mut ui, "mode");
+    assert!(ui.cx.debug_bounds("permission-modes").is_some());
+    assert!(ui.cx.debug_bounds("permission-access").is_some());
+    ui.cx.simulate_keystrokes("escape");
+    click(&mut ui, "mode");
+    click(&mut ui, "permission-info");
+    assert!(ui.cx.debug_bounds("permission-current").is_some());
+    assert!(rx.try_recv().is_err());
+    click(&mut ui, "permission-back");
+    click(&mut ui, "permission-approval");
+    click(&mut ui, "permission-never");
+    assert_permission(&mut rx, "never");
+    ui.session(|c, _, cx| {
+        let mut frame = c.frame.clone();
+        frame.levels.permissions.web_origins =
+            vec!["https://one.example".into(), "https://two.example".into()];
+        c.update(frame, cx);
+    });
+    click(&mut ui, "mode");
+    click(&mut ui, "permission-grants");
+    click(&mut ui, "permission-revoke-origin-3");
+    assert_permission(&mut rx, "revoke https://two.example");
+    click(&mut ui, "mode");
+    click(&mut ui, "permission-grants");
+    click(&mut ui, "permission-revoke-all");
+    assert_permission(&mut rx, "revoke");
+    click(&mut ui, "mode");
+    click(&mut ui, "permission-access");
+    click(&mut ui, "permission-read");
+    assert!(rx.try_recv().is_err());
+    click(&mut ui, "permission-confirm-read");
+    assert_permission(&mut rx, "read-only");
+    ui.session(|c, _, cx| {
+        assert_eq!(c.composer.draft.read(cx).text, "unfinished");
+        assert_eq!(c.frame.levels.mode, oven_app::AgentMode::Agent);
+        assert!(c.mode_cursor.is_none());
+    });
+}
+
+#[gpui::test]
+fn permissions_full_challenge_requires_a_fresh_click_and_cancels_on_escape(
+    cx: &mut TestAppContext,
+) {
+    let (mut ui, mut rx) = permission_fixture(cx);
+    for confirm in [false, true] {
+        click(&mut ui, "mode");
+        click(&mut ui, "permission-access");
+        click(&mut ui, "permission-full");
+        assert_permission(&mut rx, "full-access-ui");
+        assert!(ui.cx.debug_bounds("permission-confirm-full").is_none());
+        ui.session(|c, _, cx| {
+            let mut frame = c.frame.clone();
+            frame.levels.permissions.full_access_challenge = Some(format!("token-{confirm}"));
+            c.update(frame, cx);
+        });
+        assert!(rx.try_recv().is_err());
+        if confirm {
+            click(&mut ui, "permission-confirm-full");
+            assert_permission(&mut rx, "confirm-full token-true");
+        } else {
+            ui.cx.simulate_keystrokes("escape");
+            assert_permission(&mut rx, "cancel-full");
+        }
+    }
+}
+
+#[gpui::test]
+fn permissions_picker_respects_the_startup_ceiling_and_controller_change(cx: &mut TestAppContext) {
+    let (mut ui, mut rx) = permission_fixture(cx);
+    ui.session(|c, _, _| {
+        let p = &mut c.frame.levels.permissions;
+        p.settings.profile = oven_app::PermissionProfile::ReadOnly;
+        p.settings.approval = oven_app::ApprovalMode::Never;
+        p.approval_locked = true;
+    });
+    click(&mut ui, "mode");
+    click(&mut ui, "permission-access");
+    click(&mut ui, "permission-workspace");
+    click(&mut ui, "permission-full");
+    click(&mut ui, "permission-back");
+    click(&mut ui, "permission-approval");
+    click(&mut ui, "permission-on-request");
+    ui.session(|c, _, cx| {
+        let mut frame = c.frame.clone();
+        frame.levels.permissions.controller_epoch += 1;
+        c.update(frame, cx);
+        assert!(c.permission_menu.is_none());
+    });
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
+fn permission_levels_keep_model_and_effort_clickable_in_narrow_windows(cx: &mut TestAppContext) {
+    use oven_app::PermissionProfile::*;
+    let mut ui = Ui::new(cx);
+    for lang in Locale::ALL {
+        for profile in [Workspace, ReadOnly, FullAccess] {
+            ui.step(|d, _, cx| {
+                cx.set_global(lang);
+                d.lang = lang;
+                let levels = &mut d.active_session_mut().unwrap().frame.levels;
+                levels.model = "deepseek/deepseek-v4-flash:responses".into();
+                levels.reasoning_effort = Some(oven_llm::ReasoningEffort::Medium);
+                levels.permissions.settings.profile = profile;
+            });
+            ui.advance_frame(16);
+            let controls = ["mode", "model", "effort"].map(|id| ui.cx.debug_bounds(id).unwrap());
+            for pair in controls.windows(2) {
+                assert!(
+                    pair[0].right() <= pair[1].left(),
+                    "{lang:?} {profile:?} {controls:?}"
+                );
+            }
+            assert!(
+                controls.iter().all(|b| b.size.width >= px(30.)),
+                "{lang:?} {profile:?} {controls:?}"
+            );
+        }
+    }
+}

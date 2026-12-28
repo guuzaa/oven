@@ -2,9 +2,9 @@ use super::*;
 use oven_llm::ModelId;
 
 impl Desktop {
-    pub(super) fn model_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
+    pub(super) fn model_controls(&self, c: &Session, compact: bool, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let effort = self.effort_trigger(c, cx);
+        let effort = self.effort_trigger(c, compact, cx);
         let open = c.model_menu;
         let session = self.active.unwrap();
         let name = &c.frame.levels.model;

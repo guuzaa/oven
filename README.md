@@ -82,13 +82,19 @@ oven --amnesia                        # Skip durable memory for this run
 ```
 
 Use `/model` to switch models and `/permissions` to check the current session.
+In Desktop, open the combined mode and permissions menu to change modes,
+manage access and approvals, or revoke grants. Model and reasoning effort
+remain separate controls. Set defaults for new sessions under **Settings →
+User configuration → Default permissions**. Full Access always requires a
+separate confirmation in the current session.
+
 Use `oven mem` in a terminal to manage saved memories explicitly.
 
 ## Configuration
 
 **Workspace is the default for new and resumed sessions, including old configs.**
-The agent can overwrite ordinary workspace files. Commands run in an offline
-MXC working copy. A failed sandbox probe blocks commands. File contents and
+The agent can overwrite ordinary workspace files. Commands have no network access.
+If they cannot run safely, Oven keeps file tools available. File contents and
 tool output can still reach the configured model provider.
 
 Upgrade the CLI and Desktop together. Finish active work, quit old clients and

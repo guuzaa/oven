@@ -27,6 +27,7 @@ fn is_request(event: &AppEventKind) -> bool {
 fn redact(state: &mut AppState) {
     state.pending_request = None;
     state.levels.permissions.web_origins.clear();
+    state.levels.permissions.full_access_challenge = None;
 }
 
 type Output = mpsc::Sender<Arc<Update>>;
@@ -498,12 +499,13 @@ mod tests {
         assert!(
             matches!(observer.try_recv().unwrap().as_ref(),Update::Ready{live,..} if live.is_empty())
         );
+        state.levels.permissions.full_access_challenge = Some("controller-only".into());
         members.state(&state, true);
         assert!(
-            matches!(observer.try_recv().unwrap().as_ref(),Update::State{state,..} if state.pending_request.is_none())
+            matches!(observer.try_recv().unwrap().as_ref(),Update::State{state,..} if state.pending_request.is_none() && state.levels.permissions.full_access_challenge.is_none())
         );
         assert!(
-            matches!(controller.try_recv().unwrap().as_ref(),Update::State{state,..} if state.pending_request.is_some())
+            matches!(controller.try_recv().unwrap().as_ref(),Update::State{state,..} if state.pending_request.is_some() && state.levels.permissions.full_access_challenge.as_deref()==Some("controller-only"))
         );
         members.broadcast(update);
         assert!(

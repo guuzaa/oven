@@ -1,5 +1,6 @@
 mod mcp;
 mod memory;
+mod permissions;
 mod providers;
 mod shortcuts;
 mod storage;
@@ -1139,7 +1140,8 @@ impl Desktop {
                 .child(self.group_title(Key::RequestGroup))
                 .child(self.settings_card([row(0), row(1)]))
                 .child(self.group_title(Key::ExecutionGroup).mt_4())
-                .child(self.settings_card((2..form.fields.len()).map(row)));
+                .child(self.settings_card((2..form.fields.len()).map(row)))
+                .child(self.permission_defaults(form.permissions, cx));
         }
         if let Some(status) = p.status {
             let status = if status == Key::ConfigChanged {
