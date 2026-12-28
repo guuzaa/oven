@@ -10,7 +10,8 @@ for exe in /usr/bin/oven /usr/bin/oven-desktop; do
     if grep -Eq 'not found|undefined symbol' <<< "$deps"; then exit 1; fi
 done
 oven --version
-oven -Q '/usage week' | grep 'Last 7 days'
+oven usage week | grep 'Last 7 days'
+oven -Q /permissions | grep 'Workspace'
 if oven desktop 2> /tmp/headless.log; then exit 1; fi
 grep -F 'graphical session' /tmp/headless.log
 

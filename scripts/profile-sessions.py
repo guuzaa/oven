@@ -90,7 +90,7 @@ if args.handoff:
     with tempfile.TemporaryDirectory(dir='/tmp') as home:
         env = dict(HOME=home, PATH=os.environ['PATH'], OVEN_API_KEY='fixture',
                    OVEN_BASE_URL='http://127.0.0.1:1')
-        for options in [['--help'], ['--version'], ['-Q', '/plugins']]:
+        for options in [['--help'], ['--version'], ['-Q', '/permissions']]:
             subprocess.run([exe, *options], cwd=home, env=env, timeout=10,
                            stdout=subprocess.DEVNULL, check=True)
             assert not pathlib.Path(home, '.oven/run/server.lock').exists()
