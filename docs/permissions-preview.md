@@ -69,6 +69,25 @@ cargo clippy --workspace --tests --locked --offline -- -D warnings
 
 第二条命令要求本机允许启动 MXC 和绑定临时回环监听器。它会对不可用的后端显式报错。macOS ARM64 已在开发机验证 Seatbelt 和离线 Rust 夹具。Windows GNU、Linux musl 和其他不支持的目标保留文件工具并返回后端不可用。
 
+### 阶段 D 跨平台验收
+
+[阶段 D 工作流](../.github/workflows/mxc-stage-d.yml)分别记录原生探测、隔离测试和应用层回归。只有原生测试实际执行并通过，才能确认该配置下的进程隔离。已知不兼容的环境必须拒绝执行，不能退回宿主 Shell。
+
+[首轮](https://github.com/guuzaa/oven/actions/runs/52302239122)在四个镜像上验证了项目配置降权、MCP 和插件启动限制、隐式上下文、图片和补全、HTTP 授权、CLI 单次查询、审批可见性、共享会话及定时任务。HTTP 测试使用可控 DNS 候选和本地回环服务，未连接公网。模型返回由夹具生成，文件工具和可用的 MXC 后端实际执行。
+
+子 Agent 测试覆盖从 `.oven.toml` 受限启动和进入会话后切换权限两条路径。命令只能在看不到 `.env` 和 `.oven.toml` 时写出验证文件。应用层的探测结果必须与独立探测一致。后端不可用时，测试要求验证文件不存在。两种情况下都要检查普通文件写入、敏感文件保护及收紧至只读后的追问限制。
+
+[复测](https://github.com/guuzaa/oven/actions/runs/52304141742)使用提交 `99cd79f8`。各镜像的结果如下。
+
+| 运行环境与日志 | 原生进程隔离 | 应用层结果 |
+| --- | --- | --- |
+| [Ubuntu 22.04 x64](https://github.com/guuzaa/oven/actions/runs/52304141742/job/161758114016) | 通过，Bubblewrap 0.6.1 | 子 Agent 离线执行并回写验证文件。PTC 拒绝冲突提案，随后完成 100 个文件的批量编辑与验证 |
+| [Ubuntu 24.04 x64](https://github.com/guuzaa/oven/actions/runs/52304141742/job/161758114128) | 无法启动，Bubblewrap 0.9.0 配置回环接口被拒绝 | 子 Agent 未执行命令，受控文件工具仍可用 |
+| [Windows Server 2025 x64](https://github.com/guuzaa/oven/actions/runs/52304141742/job/161758113977) | 无法启动，PSEC 未启用 | 子 Agent 未执行命令，受控文件工具仍可用 |
+| [Windows 11 ARM64](https://github.com/guuzaa/oven/actions/runs/52304141742/job/161758113346) | 默认配置下 PowerShell 初始化失败。显式启用容器 UI 后通过 | 分别启动测试进程验证默认拒绝和启用后的隔离执行。未自动切换配置 |
+
+首轮发现 PTC 测试在不支持的平台上会直接成功退出。复测只在通过 MXC 探测的 Linux 镜像运行该项，并检查受限批量测试完成后输出的 `MXC_PTC_BATCH_VERIFIED`。Windows 的 PTC 仍不可用。测试未放宽宿主机安全设置。
+
 ### 阶段 C 跨平台验收
 
 [工作流](https://github.com/guuzaa/oven/blob/ce55200e/.github/workflows/mxc-stage-c.yml)在功能分支运行真实探测。[本轮验收](https://github.com/guuzaa/oven/actions/runs/52297830483)使用提交 `ce55200e`。默认配置通过探测后，CI 才对该配置执行进程隔离用例。对已知不兼容的镜像，CI 明确标记 `MXC_UNAVAILABLE`，并验证命令被拒绝、工作区没有产生执行标记。未知错误、隔离失败或文件工具失败都会使任务失败。Windows 11 单独验证显式开启容器 UI 的配置。
@@ -110,4 +129,4 @@ cargo clippy --workspace --tests --locked --offline -- -D warnings
 - 预览的 Ask 禁止直接执行宿主命令。Legacy 的 Ask 仍允许逐条审批，新增两步确认。Full Access 仅保留策略类型，尚无开启入口。
 - 保护规则按路径匹配，无法识别普通源码和任意文件里的秘密。手动命令和经两步批准的宿主命令拥有当前用户的本机访问权。
 - 以上限制面向 Agent 及其隐式输入。用户显式运行的本机命令、手动启动的外部应用、用户配置的模型服务和 Oven 自身维护通信使用独立的信任边界。不要在脚本或 URL 中附带秘密，原始输入和工具输出可能进入普通会话记录及模型请求。
-- 阶段 C 的跨平台结果对应表中的提交。阶段 D 的回归包括本机离线测试、临时回环服务和可控 DNS 候选，未做公网端到端验收。
+- 跨平台结果只覆盖对应提交、运行镜像和配置。阶段 D 未做公网端到端验收及 Desktop 原生窗口自动化测试。
