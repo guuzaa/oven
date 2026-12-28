@@ -113,9 +113,13 @@ impl Desktop {
                 b.tooltip(ui::hint(t, format!("{} · {label}", self.t(hint))))
             })
             .when_else(
-                compact,
-                |b| b.px_1().child(Icon::Brain.draw(16.)),
-                |b| b.pl_2().pr_3().child(label),
+                compact && label.chars().count() > 2,
+                |b| b.pl(px(1.)).pr_1().child(Icon::Brain.draw(16.)),
+                |b| {
+                    b.pl(px(1.))
+                        .when_else(compact, |b| b.pr_1(), |b| b.pr_2())
+                        .child(div().debug_selector(|| "effort-label".into()).child(label))
+                },
             )
             .on_mouse_down(
                 MouseButton::Left,

@@ -25,16 +25,45 @@ impl Desktop {
                 b.tooltip(ui::hint(t, full))
             })
             .when_some(c.frame.levels.provider.name.as_deref(), |b, provider| {
-                b.child(Icon::provider(provider).draw(15.).text_color(rgb(t.muted)))
+                b.child(
+                    Icon::provider(provider)
+                        .draw(15.)
+                        .mr(px(2.))
+                        .text_color(rgb(t.muted)),
+                )
             })
-            .child(div().min_w_0().truncate().child(t.marquee(label)))
+            .child(
+                div()
+                    .debug_selector(|| "model-label".into())
+                    .min_w_0()
+                    .truncate()
+                    .child(t.marquee(label)),
+            )
+            // Reuse the arrow's reserved space for the separator. Neither hit
+            // target moves when hover replaces the dot with the chevron.
+            .relative()
+            .when(effort.is_some() && !open, |b| {
+                b.child(
+                    bar()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .h_full()
+                        .w(px(ui::LABEL))
+                        .justify_center()
+                        .text_color(rgb(t.muted))
+                        .group_hover(MODEL_CONTROLS, |dot| dot.invisible())
+                        .debug_selector(|| "model-effort-separator".into())
+                        .child("·"),
+                )
+            })
             .aria_expanded(open)
             .flex_shrink(1.)
             .min_w_0()
             .max_w(px(260.))
             .pl_3()
-            .pr_2()
-            .gap_1()
+            .when(effort.is_none(), |b| b.pr_2())
+            .gap(px(2.))
             .text_color(rgb(t.muted))
             .on_mouse_down(
                 MouseButton::Left,
@@ -56,18 +85,7 @@ impl Desktop {
                 theme: t,
                 hover_group: Some(MODEL_CONTROLS),
             })
-            .when_some(effort, |bar, effort| {
-                bar.child(
-                    div()
-                        .flex_shrink_0()
-                        .w(px(1.))
-                        .h(px(14.))
-                        .group_hover(MODEL_CONTROLS, move |line| {
-                            line.bg(rgb(t.muted).opacity(0.25))
-                        }),
-                )
-                .child(effort)
-            })
+            .when_some(effort, |bar, effort| bar.gap(px(1.)).child(effort))
     }
 
     pub(super) fn model_menu(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {

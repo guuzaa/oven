@@ -219,6 +219,32 @@ fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut Test
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn composer_model_and_effort_share_a_compact_separator(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| {
+        cx.set_global(Locale::Zh);
+        d.lang = Locale::Zh;
+        let levels = &mut d.active_session_mut().unwrap().frame.levels;
+        levels.model = "deepseek/deepseek-v4-flash".into();
+        levels.reasoning_effort = Some(oven_llm::ReasoningEffort::High);
+    });
+    for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+        ui.cx.simulate_resize(size);
+        ui.advance_frame(16);
+        let label = ui.cx.debug_bounds("model-label").unwrap();
+        let effort = ui.cx.debug_bounds("effort-label").unwrap();
+        let dot = ui.cx.debug_bounds("model-effort-separator").unwrap();
+        assert!(label.right() <= dot.left() && dot.right() <= effort.left());
+        assert!(effort.left() - label.right() <= px(18.));
+        assert_eq!(
+            dot.center().y,
+            ui.cx.debug_bounds("model").unwrap().center().y
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn composer_model_hides_vendor_until_hover(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let mut button = |id: &str| {
