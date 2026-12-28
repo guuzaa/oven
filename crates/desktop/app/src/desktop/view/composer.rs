@@ -304,6 +304,30 @@ impl Desktop {
         }
     }
 
+    fn send_button(&self, id: &'static str, label: Key, enabled: bool) -> Stateful<Div> {
+        let t = self.theme;
+        let stop = label == Key::Stop;
+        let icon = if stop { Icon::Stop } else { Icon::Send };
+        let (background, hover) = if stop {
+            (t.primary, t.pressed)
+        } else if enabled {
+            (t.send, t.send_hover)
+        } else {
+            (t.selected, t.selected)
+        };
+        t.base_control(id, hover)
+            .debug_selector(move || id.into())
+            .size(px(ACTION_SIZE))
+            .flex_shrink_0()
+            .rounded_full()
+            .aria_label(self.t(label))
+            .bg(rgb(background))
+            .child(
+                icon.draw(18.)
+                    .text_color(rgb(if enabled { t.page } else { t.muted })),
+            )
+    }
+
     fn composer_action(&self, c: &Session, stop: bool, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
@@ -313,40 +337,21 @@ impl Desktop {
                 .debug_selector(|| "choose-provider".into());
         }
         let enabled = !c.read_only() && (stop || c.can_submit_message(cx));
-        let (id, label, hint, icon) = if c.read_only() {
-            ("send", Key::Send, Key::ReadOnlySession, Icon::Send)
+        let (id, label, hint) = if c.read_only() {
+            ("send", Key::Send, Key::ReadOnlySession)
         } else if stop {
-            ("cancel", Key::Stop, Key::Stop, Icon::Stop)
+            ("cancel", Key::Stop, Key::Stop)
         } else {
-            ("send", Key::Send, Key::Keys, Icon::Send)
+            ("send", Key::Send, Key::Keys)
         };
-        let (background, hover) = if stop {
-            (t.primary, t.pressed)
-        } else if enabled {
-            (t.send, t.send_hover)
-        } else {
-            (t.selected, t.selected)
-        };
-        let button = t
-            .base_control(id, hover)
-            .debug_selector(move || id.into())
-            .size(px(ACTION_SIZE))
-            .flex_shrink_0()
-            .rounded_full()
-            .aria_label(self.t(label))
-            .tooltip(ui::hint(
-                t,
-                if hint == Key::Keys && c.pending().is_none() {
-                    self.editor_keys(c.composer.expanded, cx)
-                } else {
-                    self.t(hint).to_owned()
-                },
-            ))
-            .bg(rgb(background))
-            .child(
-                icon.draw(18.)
-                    .text_color(rgb(if enabled { t.page } else { t.muted })),
-            );
+        let button = self.send_button(id, label, enabled).tooltip(ui::hint(
+            t,
+            if hint == Key::Keys && c.pending().is_none() {
+                self.editor_keys(c.composer.expanded, cx)
+            } else {
+                self.t(hint).to_owned()
+            },
+        ));
         if !enabled {
             return button.cursor_default();
         }
@@ -581,24 +586,10 @@ impl Desktop {
             .child(self.t(Key::EditingMessage))
             .child(cancel);
         let enabled = self.can_confirm_edit(c, cx);
-        let foreground = rgb(if enabled { t.page } else { t.muted });
-        let confirm = t
-            .base_control(
-                "confirm-message-edit",
-                if enabled { t.send_hover } else { t.selected },
-            )
-            .debug_selector(|| "confirm-message-edit".into())
-            .aria_label(self.t(Key::ConfirmEdit))
+        let confirm = self
+            .send_button("confirm-message-edit", Key::ConfirmEdit, enabled)
             .aria_description(self.t(Key::EditHint))
-            .rounded_full()
-            .h(px(ACTION_SIZE))
-            .px_3()
-            .gap_1()
-            .bg(rgb(if enabled { t.send } else { t.selected }))
-            .text_color(foreground)
-            .font_weight(FontWeight::MEDIUM)
-            .child(self.t(Key::ConfirmEdit))
-            .child(Icon::Send.draw(16.).text_color(foreground));
+            .tooltip(ui::hint(t, self.t(Key::ConfirmEdit)));
         let confirm = if enabled {
             confirm.on_click(cx.listener(move |s, _, _, cx| {
                 if s.active == session {

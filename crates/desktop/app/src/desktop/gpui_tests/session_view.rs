@@ -1283,6 +1283,7 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
     let (mut ui, mut rx) = editable_message(cx);
     ui.cx.simulate_resize(crate::minimum_size());
     ui.session(|s, _, _| {
+        s.frame.levels.provider.has_api_key = true;
         s.frame.levels.models.push(oven_app::ModelChoice {
             id: "openai/next".into(),
             provider: "openai".into(),
@@ -1290,6 +1291,7 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
             effort_support: Default::default(),
         });
     });
+    let send = ui.cx.debug_bounds("send").unwrap();
     let compact = ui.cx.debug_bounds("composer").unwrap();
     ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
     ui.cx.simulate_keystrokes("x");
@@ -1297,6 +1299,7 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
     let status = ui.cx.debug_bounds("editing-message").unwrap();
     let cancel = ui.cx.debug_bounds("back-message-edit").unwrap();
     let resend = ui.cx.debug_bounds("confirm-message-edit").unwrap();
+    assert_eq!(resend, send);
     assert!(status.contains(&cancel.center()));
     assert!(model.size.width > px(0.) && status.right() <= model.left());
     assert!(model.right() <= resend.left() && resend.right() <= compact.right());
@@ -1314,7 +1317,11 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
         frame.commands_processed += 1;
         s.update(frame, cx);
     });
-    ui.cx.simulate_keystrokes("enter");
+    ui.cx
+        .simulate_mouse_move(resend.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_some());
+    ui.cx.simulate_click(resend.center(), Default::default());
     assert!(matches!(rx.try_recv(), Ok(Command::Submit {
         input: oven_app::Input::Edit { index: 0, text, .. }
     }) if text == "originalx"));
