@@ -179,7 +179,7 @@ fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn reply_time_stays_visible_while_user_time_follows_hover_without_reflow(cx: &mut TestAppContext) {
+fn message_times_follow_hover_without_reflow(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|session, _, cx| {
         let mut frame = session.frame.clone();
@@ -194,8 +194,7 @@ fn reply_time_stays_visible_while_user_time_follows_hover_without_reflow(cx: &mu
     let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
     let code = ui.cx.debug_bounds("code-block-1-0").unwrap();
     assert!(ui.cx.debug_bounds("message-time-0").is_none());
-    let time = ui.cx.debug_bounds("message-time-1").unwrap();
-    assert!(time.top() >= code.bottom());
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
     assert!(ui.cx.debug_bounds("message-more-1").is_none());
 
     ui.cx
@@ -206,7 +205,7 @@ fn reply_time_stays_visible_while_user_time_follows_hover_without_reflow(cx: &mu
     assert_eq!(user_time.right(), bubble.right());
     assert!(ui.cx.debug_bounds("reply-model-0").is_none());
     assert!(ui.cx.debug_bounds("reply-model-1").is_none());
-    assert_eq!(ui.cx.debug_bounds("message-time-1"), Some(time));
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
 
     ui.cx
         .simulate_mouse_move(code.center(), None, Default::default());
@@ -214,15 +213,22 @@ fn reply_time_stays_visible_while_user_time_follows_hover_without_reflow(cx: &mu
     assert!(ui.cx.debug_bounds("message-time-0").is_some());
     ui.advance_frame(60);
     assert!(ui.cx.debug_bounds("message-time-0").is_none());
+    let time = ui.cx.debug_bounds("message-time-1").unwrap();
+    assert!(time.top() >= code.bottom());
     let more = ui.cx.debug_bounds("message-more-1").unwrap();
     assert!(time.right() <= more.left());
     assert!(more.top() >= code.bottom() && more.right() <= code.right());
+    ui.cx
+        .simulate_mouse_move(time.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_some());
     assert_eq!(ui.cx.debug_bounds("message-time-1"), Some(time));
     ui.cx
         .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
     ui.advance_frame(120);
     assert!(ui.cx.debug_bounds("reply-model-1").is_none());
-    assert_eq!(ui.cx.debug_bounds("message-time-1"), Some(time));
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+    assert!(ui.cx.debug_bounds("message-more-1").is_none());
     assert_eq!(ui.cx.debug_bounds("user-bubble-0"), Some(bubble));
     assert_eq!(ui.cx.debug_bounds("code-block-1-0"), Some(code));
 }

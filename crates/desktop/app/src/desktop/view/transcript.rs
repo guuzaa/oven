@@ -335,6 +335,9 @@ impl Session {
                 let final_reply = self.activity.is_final_reply(index);
                 let actions = bar()
                     .gap_0()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .when(final_reply, |b| b.children(answer_time(index, row, style)))
                     .child(copy)
                     .child(actions)
                     .when(final_reply, |b| {
@@ -344,8 +347,7 @@ impl Session {
                     .gap_0()
                     .min_w_0()
                     .when(final_reply, |b| {
-                        b.children(answer_time(index, row, style))
-                            .children(self.answer_fold(index, view.clone(), style))
+                        b.children(self.answer_fold(index, view.clone(), style))
                     })
                     .children(self.retry_stopped(index, can_branch, style, view.clone()))
                     .child(hover.controls(actions));

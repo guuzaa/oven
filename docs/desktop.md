@@ -731,11 +731,11 @@ Hold Shift to scroll the options independently.
 
 ### Read and export answers
 
-Completed answers show their age for 24 hours, then the local weekday and
-time for the rest of the first week, then the date and time. Hover over
-the time for the full timestamp. Hover over the answer for actions such
-as **Copy** and **Fork**. The **⋯** menu offers additional actions such
-as **Export Markdown**. Right-click for the full menu.
+Hover over a completed answer to see its time and actions such as **Copy**
+and **Fork**. The time shows the answer's age for 24 hours, then the local
+weekday and time for the rest of the first week, then the date and time.
+Hover over the time for the full timestamp. The **⋯** menu offers additional
+actions such as **Export Markdown**. Right-click for the full menu.
 
 Answers with at least 12
 lines or more than 600 characters can collapse to a three-line preview
