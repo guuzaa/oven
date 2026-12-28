@@ -38,6 +38,11 @@ pub enum Delivery {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedInput {
+    /// Only stamped by the local driver. A replay cannot create a manual shell grant.
+    #[serde(skip)]
+    pub manual_controller: Option<u64>,
+    #[serde(default)]
+    pub unattended: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_generation: Option<u64>,
     pub id: InputId,
@@ -48,6 +53,8 @@ impl QueuedInput {
     pub fn new(input: Input) -> Self {
         Self {
             id: InputId::next(),
+            manual_controller: None,
+            unattended: false,
             plugin_generation: None,
             input,
         }

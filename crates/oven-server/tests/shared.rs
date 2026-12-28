@@ -140,6 +140,7 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
             json!({"tool_calls":[{"index":0,"id":"one","type":"function","function":{"name":"answer","arguments":r#"{"question":"Proceed?","options":[{"label":"proceed"}]}"#}}]})
         } else {
             let expected = match step {
+                1 if scheduled => "no user is available",
                 1 => "proceed",
                 3 => "hold open",
                 _ => "data:image/png;base64,",
@@ -149,7 +150,7 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
             if step == 4 {
                 assert!(body.contains("after detach"));
             }
-            if step >= 2 {
+            if step >= 2 || scheduled {
                 let (release, wait) = oneshot::channel();
                 gates.send(release).unwrap();
                 wait.blocking_recv().unwrap();
@@ -206,6 +207,63 @@ async fn observer_handoff(root: &std::path::Path, id: &str, a: &oven_app::App) {
         .wait_for(|s| !s.levels.session.read_only)
         .await
         .unwrap();
+}
+
+async fn answer_after_takeover(
+    root: &std::path::Path,
+    id: &str,
+    b: oven_app::App,
+    request: oven_proto::UserRequestId,
+) -> oven_app::App {
+    let Some((
+        _,
+        AgentEvent::Tool(ToolEvent::QuestionAsked {
+            request_id: second, ..
+        }),
+    )) = b.state().pending_request
+    else {
+        panic!()
+    };
+    assert_ne!(second, request);
+    let c = oven_client::open(root, Some(id), false).await.unwrap();
+    let _events = c.subscribe();
+    let mut state = c.watch_state();
+    b.shutdown().await;
+    state
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    let Some((
+        _,
+        AgentEvent::Tool(ToolEvent::QuestionAsked {
+            request_id: current,
+            ..
+        }),
+    )) = c.state().pending_request
+    else {
+        panic!()
+    };
+    assert_ne!(current, second);
+    for old in [request, second] {
+        assert!(
+            !c.respond(old, UserResponse::Answer(AnswerResponse::Declined))
+                .await
+        );
+    }
+    assert!(
+        c.respond(
+            current,
+            UserResponse::Answer(AnswerResponse::Answered {
+                answer: "proceed".into()
+            })
+        )
+        .await
+    );
+    state
+        .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
+        .await
+        .unwrap();
+    c
 }
 
 async fn run() {
@@ -273,7 +331,8 @@ async fn run() {
     let b = oven_client::open(&root, Some(&id), false).await.unwrap();
     let _events = b.subscribe();
     assert!(b.is_read_only());
-    assert!(b.state().pending_request.is_some());
+    assert!(b.state().pending_request.is_none());
+    assert_eq!(b.state().levels.permissions.pending, 1);
     assert!(b.state().queued_inputs.iter().any(|row| row.id == queued));
     assert!(b.apply(Command::Rewind).await.is_err());
     // Rename travels through the transport even from a read-only client.
@@ -299,27 +358,7 @@ async fn run() {
     let returning = oven_client::open(&root, Some(&id), false).await.unwrap();
     assert!(returning.is_read_only());
     returning.shutdown().await;
-    b.shutdown().await;
-    let c = oven_client::open(&root, Some(&id), false).await.unwrap();
-    let _events = c.subscribe();
-    let mut state = c.watch_state();
-    state
-        .wait_for(|s| !s.levels.session.read_only)
-        .await
-        .unwrap();
-    assert!(
-        c.respond(
-            request,
-            UserResponse::Answer(AnswerResponse::Answered {
-                answer: "proceed".into()
-            })
-        )
-        .await
-    );
-    state
-        .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
-        .await
-        .unwrap();
+    let c = answer_after_takeover(&root, &id, b, request).await;
     desktop_browser(&root).await;
     check_images(&root, &mut gates).await;
     queued_image_after_detach(&root, &mut gates).await;
@@ -892,7 +931,7 @@ async fn background_schedule(root: &std::path::Path) {
         schedule::{Operation, Outcome, Task, Timing},
         schedules,
     };
-    let (provider, _) = start_provider();
+    let (provider, mut gates) = start_provider();
     desktop_lifetime(root).await;
     let pid = root.join(".oven/run/pid");
     let original = std::fs::read(&pid).unwrap();
@@ -937,17 +976,14 @@ async fn background_schedule(root: &std::path::Path) {
         .await
         .unwrap();
     assert!(!app.is_read_only());
-    // The question may arrive after the initial snapshot. Start the remote update stream.
+    // The scheduler cannot ask a human. The second provider request carries
+    // the tool denial and holds the turn open for the concurrency checks.
     let _events = app.subscribe();
-    app.watch_state()
-        .wait_for(|s| s.pending_request.is_some())
+    let release = tokio::time::timeout(Duration::from_secs(5), gates.recv())
         .await
+        .unwrap()
         .unwrap();
-    let Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id, .. }))) =
-        app.state().pending_request
-    else {
-        panic!("scheduled chat should be waiting for the user")
-    };
+    assert!(app.state().pending_request.is_none());
     assert!(schedules(Operation::Run(id.clone())).await.is_err());
     assert!(schedules(Operation::Delete(id.clone())).await.is_err());
     assert!(
@@ -958,15 +994,7 @@ async fn background_schedule(root: &std::path::Path) {
         .await
         .is_err()
     );
-    assert!(
-        app.respond(
-            request_id,
-            UserResponse::Answer(AnswerResponse::Answered {
-                answer: "proceed".into()
-            })
-        )
-        .await
-    );
+    release.send(()).unwrap();
     app.watch_state()
         .wait_for(|s| s.levels.phase.is_idle())
         .await

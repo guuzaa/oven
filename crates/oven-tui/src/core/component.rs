@@ -49,6 +49,7 @@ pub(crate) fn idle_levels() -> oven_app::AppLevels {
     use oven_llm::Usage;
 
     AppLevels {
+        permissions: Default::default(),
         phase: AppPhase::Idle,
         agent_id: AgentId(1),
         subagents: Arc::default(),

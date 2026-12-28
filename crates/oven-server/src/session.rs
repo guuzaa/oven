@@ -15,6 +15,20 @@ use std::{
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+// Request bodies only travel to the live controller. Replay is presentation
+// history; a reconnect gets its one actionable request from the fresh state.
+fn is_request(event: &AppEventKind) -> bool {
+    use oven_proto::{AgentEvent, ToolEvent, TurnEvent};
+    matches!(event, AppEventKind::Agent(env) if matches!(env.event,
+        AgentEvent::Tool(ToolEvent::ApprovalRequested {..} | ToolEvent::QuestionAsked {..})
+        | AgentEvent::Turn(TurnEvent::LoopLimitReached {..})))
+}
+
+fn redact(state: &mut AppState) {
+    state.pending_request = None;
+    state.levels.permissions.web_origins.clear();
+}
+
 type Output = mpsc::Sender<Arc<Update>>;
 pub enum Request {
     Join(u64, Output),
@@ -68,11 +82,65 @@ impl Members {
         Some(*self.deadline.get_or_insert_with(|| Instant::now() + GRACE))
     }
     fn broadcast(&mut self, msg: Update) {
+        let controller = self.controller();
+        let observer = match &msg {
+            Update::Event { seq, event } if is_request(event) => Some(Arc::new(Update::Event {
+                seq: *seq,
+                event: AppEventKind::Notification {
+                    text: "Waiting for the session controller".into(),
+                },
+            })),
+            _ => None,
+        };
         let msg = Arc::new(msg);
-        self.peers
-            .retain(|(_, out)| out.try_send(msg.clone()).is_ok());
+        self.peers.retain(|(id, out)| {
+            let update = if Some(*id) == controller {
+                &msg
+            } else {
+                observer.as_ref().unwrap_or(&msg)
+            };
+            out.try_send(update.clone()).is_ok()
+        });
     }
+    // A state update can itself evict a slow controller. Finish the
+    // handover before accepting another command from the socket.
+    async fn publish_changes(
+        &mut self,
+        app: &App,
+        directory: &crate::Directory,
+        last: &mut AppState,
+        end: Option<TurnEnd>,
+        previous: Option<u64>,
+        mut changed: bool,
+    ) -> bool {
+        let mut owner = previous;
+        while changed || owner != self.controller() {
+            changed = false;
+            if owner != self.controller() {
+                owner = self.controller();
+                if !app.is_connected()
+                    && !app.is_read_only()
+                    && app
+                        .apply(oven_app::Command::ControllerChanged {
+                            connected: owner.is_some(),
+                        })
+                        .await
+                        .is_err()
+                {
+                    return false;
+                }
+            }
+            let state = snapshot(app, false);
+            let same = Arc::ptr_eq(&last.history, &state.history);
+            self.state(&state, same);
+            directory.publish(app, &state, end);
+            *last = state;
+        }
+        true
+    }
+
     fn state(&mut self, state: &AppState, same_history: bool) {
+        let controller = self.controller();
         let mut assigned = false;
         self.peers.retain(|(id, out)| {
             let observer = self.observing.contains(id);
@@ -82,6 +150,9 @@ impl Members {
                 next.turn_changes = Default::default();
             }
             next.levels.session.read_only |= assigned || observer;
+            if next.levels.session.read_only || controller != Some(*id) {
+                redact(&mut next);
+            }
             // The first successful send is the controller, including when
             // a previous controller was evicted for falling behind.
             let sent = out
@@ -99,6 +170,9 @@ impl Members {
 fn snapshot(app: &App, observer: bool) -> AppState {
     let mut state = app.state();
     state.levels.session.read_only = observer || app.is_read_only();
+    if state.levels.session.read_only {
+        redact(&mut state);
+    }
     state.levels.session.id = app.live_id();
     state
 }
@@ -133,7 +207,7 @@ impl Members {
         };
         let ready = Update::Ready {
             supports_browser: true,
-            live,
+            live: live.into_iter().filter(|e| !is_request(e)).collect(),
             state: Box::new(snapshot(app, self.controller().is_some())),
             seq: stream.seq,
             notice: app.startup_notice().map(str::to_owned),
@@ -315,7 +389,7 @@ pub async fn run(
                 None => break,
                 Some(Request::Scheduled(prompt, done)) => {
                     started = true;
-                    match app.submit(Input::Chat(prompt)).await {
+                    match app.apply(oven_app::Command::SubmitHeadless {input:Input::Chat(prompt)}).await {
                         Ok(_) => {
                             scheduled.done = Some(done);
                             members.background = true;
@@ -348,12 +422,11 @@ pub async fn run(
                 Some(Request::Call(id, action, desktop)) => members.call(id, &app, action, desktop).await,
             },
         }
-        if changed || previous != members.controller() {
-            let state = snapshot(&app, false);
-            let same = Arc::ptr_eq(&last.history, &state.history);
-            members.state(&state, same);
-            directory.publish(&app, &state, end);
-            last = state;
+        if !members
+            .publish_changes(&app, &directory, &mut last, end, previous, changed)
+            .await
+        {
+            break;
         }
         desktops.retain(|id| members.peers.iter().any(|(peer, _)| peer == id));
         let owner = members
@@ -388,6 +461,77 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn observers_receive_neither_live_nor_replayed_approval_cards() {
+        use oven_proto::{
+            AgentEvent, AgentEventEnvelope, ToolEvent, ToolView, TurnId, UserRequestId,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let app = oven_app::AppBuilder::new(root.path())
+            .open_interactive()
+            .await
+            .unwrap();
+        let mut members = Members::default();
+        let (tx, mut controller) = mpsc::channel(8);
+        members.peers.push_back((1, tx));
+        let mut state = app.state();
+        let turn_id = TurnId::next();
+        let approval = AgentEvent::Tool(ToolEvent::ApprovalRequested {
+            request_id: UserRequestId::next(),
+            spec: None,
+            call_id: oven_proto::ToolCallId::next(),
+            name: "bash".into(),
+            view: ToolView::named("private command"),
+        });
+        state.pending_request = Some((turn_id, approval.clone()));
+        let event = AppEventKind::Agent(AgentEventEnvelope {
+            agent_id: state.levels.agent_id,
+            turn_id,
+            at: 0,
+            elapsed_ms: 0,
+            event: approval,
+        });
+        let mut stream = crate::stream::Stream::default();
+        let update = stream.push(&event, true);
+        let (tx, mut observer) = mpsc::channel(8);
+        members.join(2, tx, &app, &stream);
+        assert!(
+            matches!(observer.try_recv().unwrap().as_ref(),Update::Ready{live,..} if live.is_empty())
+        );
+        members.state(&state, true);
+        assert!(
+            matches!(observer.try_recv().unwrap().as_ref(),Update::State{state,..} if state.pending_request.is_none())
+        );
+        assert!(
+            matches!(controller.try_recv().unwrap().as_ref(),Update::State{state,..} if state.pending_request.is_some())
+        );
+        members.broadcast(update);
+        assert!(
+            matches!(observer.try_recv().unwrap().as_ref(),Update::Event{seq:1,event} if !is_request(event))
+        );
+        assert!(
+            matches!(controller.try_recv().unwrap().as_ref(),Update::Event{seq:1,event} if is_request(event))
+        );
+        members
+            .call(
+                2,
+                &app,
+                Action::Apply(oven_app::Command::Respond {
+                    request_id: UserRequestId::next(),
+                    response: oven_proto::UserResponse::Approval(
+                        oven_proto::ApprovalDecision::Approved,
+                    ),
+                }),
+                false,
+            )
+            .await;
+        assert!(matches!(
+            observer.try_recv().unwrap().as_ref(),
+            Update::Rejected(_)
+        ));
+        app.shutdown().await;
+    }
+
     #[test]
     fn observing_preserves_subagents_without_claiming_control() {
         let mut members = Members::default();

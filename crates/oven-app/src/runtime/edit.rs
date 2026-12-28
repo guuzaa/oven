@@ -19,6 +19,7 @@ impl Runtime {
         text: String,
         images: Option<Vec<oven_llm::ImageRef>>,
     ) -> Result<(), Report> {
+        self.control.reset_grants();
         let Some((message, _, _)) = self
             .agent
             .history_timed()

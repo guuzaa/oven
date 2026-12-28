@@ -152,6 +152,7 @@ pub struct TurnContext {
     pub cancellation: CancellationToken,
     pub(crate) images: TurnImages,
     selection: Selection,
+    principal: oven_proto::Principal,
     updates: Option<watch::Receiver<Selection>>,
     policy: RunPolicy,
     /// Absent when nobody can answer: a subagent, or a headless run.
@@ -176,6 +177,7 @@ impl TurnContext {
             cancellation,
             images: TurnImages::default(),
             selection,
+            principal: oven_proto::Principal::Agent,
             updates: None,
             policy: RunPolicy::default(),
             requests: None,
@@ -245,6 +247,15 @@ impl TurnContext {
         self.policy
     }
 
+    pub fn with_principal(mut self, principal: oven_proto::Principal) -> Self {
+        self.principal = principal;
+        self
+    }
+
+    pub fn principal(&self) -> oven_proto::Principal {
+        self.principal
+    }
+
     pub fn with_requests(mut self, requests: Arc<dyn RequestSink>) -> Self {
         self.requests = Some(requests);
         self
@@ -296,11 +307,28 @@ impl TurnContext {
         "tool execution was not performed: the user declined permission";
 
     /// Ask about one concrete operation inside an already running tool.
-    pub async fn approve_operation(&self, name: &str, view: ToolView) -> Result<(), AgentError> {
+    pub fn permissions(&self) -> oven_proto::PermissionSettings {
+        self.selection.permissions()
+    }
+
+    pub async fn approve_operation(
+        &self,
+        name: &str,
+        view: ToolView,
+        principal: oven_proto::Principal,
+        scope: oven_proto::ApprovalScope,
+    ) -> Result<(), AgentError> {
         let id = self.call_id.ok_or("approval requires a running call")?;
-        match self.approve(id, name.to_owned(), view).await {
-            Some(ApprovalDecision::Approved) => Ok(()),
-            Some(ApprovalDecision::Rejected) => {
+        match self
+            .approve_scoped(id, name.to_owned(), view, principal, scope)
+            .await
+        {
+            Some(
+                ApprovalDecision::Approved
+                | ApprovalDecision::ConfirmHostOnce
+                | ApprovalDecision::AllowSessionOrigin,
+            ) => Ok(()),
+            Some(ApprovalDecision::Rejected | ApprovalDecision::ReviewHost) => {
                 if let Some(reason) = &self.rejection {
                     let _ = reason.set(Self::DECLINED.into());
                 }
@@ -318,16 +346,52 @@ impl TurnContext {
         name: String,
         view: ToolView,
     ) -> Option<ApprovalDecision> {
+        self.approve_scoped(
+            call_id,
+            name,
+            view,
+            self.principal(),
+            oven_proto::ApprovalScope::Once,
+        )
+        .await
+    }
+
+    async fn approve_scoped(
+        &self,
+        call_id: ToolCallId,
+        name: String,
+        view: ToolView,
+        principal: oven_proto::Principal,
+        scope: oven_proto::ApprovalScope,
+    ) -> Option<ApprovalDecision> {
+        if self.permissions().approval == oven_proto::ApprovalMode::Never {
+            return Some(ApprovalDecision::Rejected);
+        }
         let Some(requests) = &self.requests else {
             return Some(ApprovalDecision::Rejected);
         };
         let reply = self.put(requests, |responder| UserRequest::ApproveTool {
+            spec: Box::new(oven_proto::ApprovalSpec {
+                operation_id: UserRequestId::next(),
+                principal,
+                scope: scope.clone(),
+                policy_epoch: self.selection.epoch(),
+                controller_epoch: 0,
+            }),
             call_id,
             name,
             view,
             responder,
         })?;
-        self.wait(reply).await
+        let decision = self.wait(reply).await?;
+        let mut current = self.clone();
+        current.refresh().ok()?;
+        if current.selection.epoch() != self.selection.epoch()
+            || !scope.choices().contains(&decision)
+        {
+            return Some(ApprovalDecision::Rejected);
+        }
+        Some(decision)
     }
 
     /// Puts `question` to the user and waits for the reply, giving up as
@@ -565,5 +629,98 @@ mod ptc_tests {
                 .await
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod permission_runner {
+    use super::*;
+    use oven_proto::{
+        ApprovalScope, ExecutionOutcome, PermissionDecision, PermissionSettings, Principal,
+        ResolvedAction, UserResponse,
+    };
+
+    /// A counted side effect at the same final gate as a host operation.
+    #[derive(Default)]
+    struct FakeRunner(usize);
+    fn failure(error: AgentError) -> ExecutionOutcome<()> {
+        if error.is_cancelled() {
+            ExecutionOutcome::Cancelled
+        } else {
+            ExecutionOutcome::Denied("declined")
+        }
+    }
+    impl FakeRunner {
+        async fn run(&mut self, mut cx: TurnContext) -> ExecutionOutcome<()> {
+            if cx
+                .check_operation("bash", oven_proto::ToolPermission::Execute)
+                .is_err()
+            {
+                return ExecutionOutcome::Denied("unavailable");
+            }
+            let principal = Principal::Agent;
+            let epoch = cx.ptc_epoch();
+            match cx.permissions().decide(
+                principal,
+                ResolvedAction::Process,
+                cx.ask_restricted(),
+                cx.has_user(),
+            ) {
+                PermissionDecision::Deny(reason) => return ExecutionOutcome::Denied(reason),
+                PermissionDecision::Ask(scope) => {
+                    assert_eq!(scope, ApprovalScope::HostOnce);
+                    if let Err(e) = cx
+                        .approve_operation("bash", ToolView::named("test"), principal, scope)
+                        .await
+                    {
+                        return failure(e);
+                    }
+                }
+                PermissionDecision::Allow => {}
+            }
+            if cx.refresh().is_err() || cx.ptc_epoch() != epoch {
+                return ExecutionOutcome::Cancelled;
+            }
+            self.0 += 1;
+            ExecutionOutcome::Completed(())
+        }
+    }
+
+    #[tokio::test]
+    async fn fake_runner_never_starts_after_cancel_or_policy_change() {
+        for change in ["cancel", "policy", "allow"] {
+            let token = CancellationToken::new();
+            let mut sel = Selection::new(AgentMode::Agent, oven_llm::ModelId::new("test"), None);
+            sel.set_permissions(PermissionSettings {
+                profile: oven_proto::PermissionProfile::Workspace,
+                allow_host_exception: true,
+                ..Default::default()
+            });
+            let (updates, rx) = watch::channel(sel);
+            let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+            let cx = TurnContext::new(TurnId::next(), token.clone(), updates.borrow().clone())
+                .with_selection_updates(rx)
+                .with_requests(Arc::new(tx))
+                .for_tool(ToolCallId::next());
+            let mut runner = FakeRunner::default();
+            let (outcome, ()) = tokio::join!(runner.run(cx), async {
+                let (_, pending) = requests.recv().await.unwrap();
+                assert!(
+                    pending
+                        .respond(UserResponse::Approval(ApprovalDecision::ConfirmHostOnce))
+                        .is_ok()
+                );
+                match change {
+                    "cancel" => token.cancel(),
+                    "policy" => updates.send_modify(|s| s.set_ask(true)),
+                    _ => {}
+                }
+            });
+            assert_eq!(runner.0, usize::from(change == "allow"));
+            assert_eq!(
+                matches!(outcome, ExecutionOutcome::Completed(())),
+                change == "allow"
+            );
+        }
     }
 }

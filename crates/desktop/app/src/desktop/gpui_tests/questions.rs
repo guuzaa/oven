@@ -33,6 +33,7 @@ pub(super) fn request_approval(ui: &mut Ui, session: LocalSessionId) -> UserRequ
         };
         frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
             oven_app::ToolEvent::ApprovalRequested {
+                spec: None,
                 request_id: request,
                 call_id: oven_app::ToolCallId::next(),
                 name: "example".into(),
@@ -425,6 +426,7 @@ fn approval_requires_an_explicit_choice(cx: &mut TestAppContext) {
         let mut frame = session.frame.clone();
         frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
             oven_app::ToolEvent::ApprovalRequested {
+                spec: None,
                 request_id: approval,
                 call_id: oven_app::ToolCallId::next(),
                 name: "example".into(),

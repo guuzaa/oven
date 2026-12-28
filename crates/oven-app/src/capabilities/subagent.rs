@@ -690,6 +690,7 @@ async fn run_subagent(owner: Arc<Subagents>, mut agent: Box<Agent>, mut turn: Ch
             }),
         );
         let ctx = TurnContext::new(turn_id, turn.cancel, agent.selection())
+            .with_principal(oven_proto::Principal::Subagent)
             .with_policy(RunPolicy::default().with_max_iters(owner.max_iters));
         let permit = tokio::select! {
             biased;

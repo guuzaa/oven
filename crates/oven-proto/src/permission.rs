@@ -13,3 +13,276 @@ pub enum ToolPermission {
     Execute,
     External,
 }
+
+use crate::{ApprovalDecision, UserRequestId};
+
+/// Legacy is the pre-MXC rollout state. It cannot be selected by a tool or
+/// restored from a transcript. FullAccess activation is reserved for a trusted UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionProfile {
+    #[default]
+    Legacy,
+    ReadOnly,
+    Workspace,
+    FullAccess,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    #[default]
+    OnRequest,
+    Never,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PermissionSettings {
+    pub profile: PermissionProfile,
+    pub approval: ApprovalMode,
+    pub allow_host_exception: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PermissionState {
+    pub settings: PermissionSettings,
+    pub controller_epoch: u64,
+    pub pending: usize,
+    pub web_origins: Vec<String>,
+    pub sandbox_available: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Principal {
+    Agent,
+    Plugin,
+    Subagent,
+    Automation,
+    ManualShell,
+    Maintenance,
+}
+
+/// Derived by the host, never deserialized from model arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedAction {
+    Read,
+    Write,
+    Process,
+    PublicGet { origin: String },
+    Unmanaged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecutionOutcome<T> {
+    Completed(T),
+    Denied(&'static str),
+    Failed(String),
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PermissionDecision {
+    Allow,
+    Ask(ApprovalScope),
+    Deny(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ApprovalScope {
+    Once,
+    HostReview,
+    HostOnce,
+    WebGet { origin: String },
+}
+
+impl ApprovalScope {
+    pub fn choices(&self) -> &'static [ApprovalDecision] {
+        use ApprovalDecision::*;
+        match self {
+            Self::Once => &[Rejected, Approved],
+            Self::HostReview => &[Rejected, ReviewHost],
+            Self::HostOnce => &[Rejected, ConfirmHostOnce],
+            Self::WebGet { .. } => &[Rejected, Approved, AllowSessionOrigin],
+        }
+    }
+
+    pub fn warning(&self) -> String {
+        match self {
+            Self::Once => "Allow only this operation?".into(),
+            Self::HostReview => "Host execution requested. Review the full command before deciding. Nothing has started.".into(),
+            Self::HostOnce => "Unsandboxed host command and children can access your files, credentials and network.".into(),
+            Self::WebGet { origin } => format!("Send HTTPS GET to {origin}. Session access covers all paths on this origin for web_fetch."),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalSpec {
+    pub operation_id: UserRequestId,
+    pub principal: Principal,
+    pub policy_epoch: u64,
+    pub controller_epoch: u64,
+    pub scope: ApprovalScope,
+}
+
+impl PermissionSettings {
+    pub fn restricted(self) -> bool {
+        matches!(
+            self.profile,
+            PermissionProfile::ReadOnly | PermissionProfile::Workspace
+        )
+    }
+
+    pub fn status(self) -> String {
+        let mut label = match self.profile {
+            PermissionProfile::Legacy => String::new(),
+            PermissionProfile::Workspace => " · Workspace preview".into(),
+            PermissionProfile::ReadOnly => " · Read Only preview".into(),
+            PermissionProfile::FullAccess => " · Full Access".into(),
+        };
+        if self.allow_host_exception {
+            label.push_str(" · Host prompts");
+        }
+        if self.approval == ApprovalMode::Never {
+            label.push_str(" · Never");
+        }
+        label
+    }
+
+    /// The mode, declaration and role gates run first. No backend is installed
+    /// in A/B, so the only new process plan is an explicit host exception.
+    pub fn decide(
+        self,
+        principal: Principal,
+        action: ResolvedAction,
+        ask: bool,
+        interactive: bool,
+    ) -> PermissionDecision {
+        use PermissionDecision::*;
+        use PermissionProfile::*;
+        use ResolvedAction::*;
+        let restricted = self.restricted();
+        if restricted && !matches!(principal, Principal::Agent | Principal::Automation) {
+            return Deny("unmanaged_principal");
+        }
+        let scope = match action {
+            Read => return Allow,
+            _ if self.profile == ReadOnly => return Deny("read_only"),
+            _ if ask && self.profile != Legacy => return Deny("ask_restricted"),
+            Process if ask => ApprovalScope::HostOnce,
+            _ if !restricted => return Allow,
+            Write => return Allow,
+            Process if self.allow_host_exception => ApprovalScope::HostOnce,
+            Process => return Deny("sandbox_unavailable"),
+            PublicGet { origin } => ApprovalScope::WebGet { origin },
+            Unmanaged => return Deny("unmanaged_operation"),
+        };
+        if self.approval == ApprovalMode::Never
+            || !interactive
+            || !matches!(principal, Principal::Agent | Principal::Plugin)
+        {
+            Deny("approval_unavailable")
+        } else {
+            Ask(scope)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use PermissionDecision::*;
+    use Principal::*;
+    use ResolvedAction::*;
+
+    #[test]
+    fn policy_is_an_intersection() {
+        let workspace = PermissionSettings {
+            profile: PermissionProfile::Workspace,
+            ..Default::default()
+        };
+        let read_only = PermissionSettings {
+            profile: PermissionProfile::ReadOnly,
+            ..workspace
+        };
+        let exception = PermissionSettings {
+            allow_host_exception: true,
+            ..workspace
+        };
+        let web = PublicGet {
+            origin: "https://docs.rs".into(),
+        };
+        assert_eq!(
+            workspace.decide(Agent, Process, false, true),
+            Deny("sandbox_unavailable")
+        );
+        assert_eq!(
+            exception.decide(Agent, Process, false, true),
+            Ask(ApprovalScope::HostOnce)
+        );
+        assert_eq!(workspace.decide(Agent, Write, false, true), Allow);
+        assert_eq!(read_only.decide(Agent, Read, false, false), Allow);
+        for action in [Write, Process, web.clone(), Unmanaged] {
+            assert!(matches!(
+                read_only.decide(Agent, action.clone(), false, true),
+                Deny(_)
+            ));
+            assert!(matches!(
+                exception.decide(Agent, action, true, true),
+                Deny(_)
+            ));
+        }
+        for principal in [Automation, Subagent, Plugin, Maintenance, ManualShell] {
+            assert!(matches!(
+                exception.decide(principal, Process, false, false),
+                Deny(_)
+            ));
+            assert!(matches!(
+                workspace.decide(principal, web.clone(), false, false),
+                Deny(_)
+            ));
+        }
+        let never = PermissionSettings {
+            approval: ApprovalMode::Never,
+            ..exception
+        };
+        assert_eq!(
+            never.decide(Agent, Process, false, true),
+            Deny("approval_unavailable")
+        );
+        assert_eq!(
+            never.decide(Agent, web, false, true),
+            Deny("approval_unavailable")
+        );
+    }
+
+    #[test]
+    fn old_approval_events_decode_without_grant_metadata() {
+        let event = crate::ToolEvent::ApprovalRequested {
+            request_id: UserRequestId::next(),
+            call_id: crate::ToolCallId::next(),
+            name: "legacy".into(),
+            view: crate::ToolView::named("example"),
+            spec: None,
+        };
+        let wire = serde_json::to_string(&event).unwrap();
+        assert!(!wire.contains("spec"));
+        assert!(matches!(
+            serde_json::from_str::<crate::ToolEvent>(&wire).unwrap(),
+            crate::ToolEvent::ApprovalRequested { spec: None, .. }
+        ));
+    }
+
+    #[test]
+    fn server_membership_is_not_a_wire_command() {
+        assert!(
+            serde_json::from_str::<crate::Command>(
+                r#"{"kind":"controller_changed","connected":true}"#
+            )
+            .is_err()
+        );
+        assert_eq!(crate::local::VERSION, 3);
+    }
+}

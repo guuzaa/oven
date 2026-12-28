@@ -17,21 +17,46 @@ impl Prompt {
             AgentEvent::Tool(ToolEvent::ApprovalRequested {
                 request_id,
                 name,
+                spec,
                 view,
                 ..
             }) => Some(Self {
                 id: request_id,
                 text: Caption::Approval(
                     name,
-                    match view.detail.filter(|s| !s.is_empty()) {
-                        Some(detail) => format!("{}\n{detail}", view.summary),
-                        None => view.summary,
-                    },
+                    format!(
+                        "{}{}",
+                        spec.as_ref()
+                            .map(|s| format!("{:?} · {}\n", s.principal, s.scope.warning()))
+                            .unwrap_or_default(),
+                        match view.detail.filter(|s| !s.is_empty()) {
+                            Some(detail) => format!("{}\n{detail}", view.summary),
+                            None => view.summary,
+                        }
+                    ),
                 ),
-                options: vec![
-                    (Key::Reject.into(), Approval(ApprovalDecision::Rejected)),
-                    (Key::Approve.into(), Approval(ApprovalDecision::Approved)),
-                ],
+                options: spec
+                    .as_ref()
+                    .map_or(&oven_app::ApprovalScope::Once, |s| &s.scope)
+                    .choices()
+                    .iter()
+                    .map(|&choice| {
+                        let label = match choice {
+                            ApprovalDecision::Rejected => Key::Reject.into(),
+                            ApprovalDecision::Approved => Key::Approve.into(),
+                            ApprovalDecision::ReviewHost => {
+                                Caption::Original("Review host command".into())
+                            }
+                            ApprovalDecision::ConfirmHostOnce => {
+                                Caption::Original("Run on host once".into())
+                            }
+                            ApprovalDecision::AllowSessionOrigin => {
+                                Caption::Original("Allow GET for this origin this session".into())
+                            }
+                        };
+                        (label, Approval(choice))
+                    })
+                    .collect(),
                 free: false,
             }),
             AgentEvent::Tool(ToolEvent::QuestionAsked {

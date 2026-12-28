@@ -204,7 +204,10 @@ macro_rules! impl_js_tool {
                     && self.inner().source == self.inner().name
             }
             fn approval_at_host(&self) -> bool {
-                self.inner().operations.contains(&Operation::Run)
+                self.inner()
+                    .operations
+                    .iter()
+                    .any(|op| matches!(op, Operation::Run | Operation::Get))
             }
             fn view(&self, input: &Value) -> ToolView {
                 if self.inner().scripted() {

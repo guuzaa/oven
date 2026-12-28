@@ -6,6 +6,7 @@ pub mod environment;
 mod filesystem;
 mod frontmatter;
 mod http;
+pub use http::public_get_origin;
 mod matching;
 mod paths;
 mod read_range;

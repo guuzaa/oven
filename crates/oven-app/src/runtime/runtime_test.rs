@@ -467,6 +467,7 @@ async fn handle_exposes_slash_commands() {
             "agents",
             "memory",
             "trace",
+            "permissions",
             "mode",
             "plugins",
             "loop",
@@ -3875,6 +3876,38 @@ fn tool_response(id: &str, name: &str, input: serde_json::Value) -> Response {
     }
 }
 
+async fn review_host(
+    app: &App,
+    old: oven_proto::UserRequestId,
+) -> (oven_proto::UserRequestId, oven_proto::ToolView) {
+    assert!(
+        !app.respond(
+            old,
+            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce)
+        )
+        .await
+    );
+    assert!(
+        app.respond(old, UserResponse::Approval(ApprovalDecision::ReviewHost))
+            .await
+    );
+    let Some((
+        _,
+        AgentEvent::Tool(ToolEvent::ApprovalRequested {
+            request_id,
+            view,
+            spec: Some(spec),
+            ..
+        }),
+    )) = app.state().pending_request
+    else {
+        panic!()
+    };
+    assert_ne!(old, request_id);
+    assert_eq!(spec.scope, oven_proto::ApprovalScope::HostOnce);
+    (request_id, view)
+}
+
 #[tokio::test]
 async fn repro_ask_mode_bash_requests_approval() {
     let tmp = tempdir::TempDir::new("app-runtime-approval").unwrap();
@@ -3915,10 +3948,11 @@ async fn repro_ask_mode_bash_requests_approval() {
     assert!(
         matches!(handle.state().pending_request, Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }))) if id == request_id)
     );
+    let (request_id, _) = review_host(&handle, request_id).await;
     handle
         .respond(
             request_id,
-            UserResponse::Approval(ApprovalDecision::Approved),
+            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce),
         )
         .await;
     assert!(handle.state().pending_request.is_none());
@@ -3962,7 +3996,7 @@ async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
         settle_timeout(),
         handle.respond(
             request_id,
-            UserResponse::Approval(ApprovalDecision::Approved),
+            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce),
         ),
     )
     .await
@@ -4002,9 +4036,10 @@ async fn answering_a_closed_request_is_refused() {
         }
     }
     let request_id = request_id.expect("approval requested");
+    let (request_id, _) = review_host(&handle, request_id).await;
     let approval = || Command::Respond {
         request_id,
-        response: UserResponse::Approval(ApprovalDecision::Approved),
+        response: UserResponse::Approval(ApprovalDecision::ConfirmHostOnce),
     };
 
     let applied = handle.apply(approval()).await.unwrap();
@@ -9680,7 +9715,7 @@ oven.registerTool({
     app.submit(app.classify("inspect")).await.unwrap();
     let mut previous = None;
     for (command, decision) in [
-        ("echo first", ApprovalDecision::Approved),
+        ("echo first", ApprovalDecision::ConfirmHostOnce),
         ("echo second > unapproved.txt", ApprovalDecision::Rejected),
     ] {
         wait_state(&app,|s|matches!(&s.pending_request,Some((_,AgentEvent::Tool(ToolEvent::ApprovalRequested{request_id,..}))) if Some(*request_id)!=previous)).await;
@@ -9693,6 +9728,8 @@ oven.registerTool({
         else {
             panic!("missing approval")
         };
+        assert!(!view.summary.contains(command));
+        let (request_id, view) = review_host(&app, request_id).await;
         assert_eq!(view.summary, format!("run {command}"));
         previous = Some(request_id);
         assert!(
@@ -10312,5 +10349,144 @@ async fn turn_changes_cancelled_writes_do_not_leak_to_queued_prompt() {
     );
     let next = results.next().unwrap();
     assert_eq!(next.files, 0, "{next:?}");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn permissions_preview_binds_host_consent_to_the_next_command() {
+    let tmp = tempdir::TempDir::new("oven-permissions-host").unwrap();
+    let builder = AppBuilder::new(tmp.path());
+    let provider = MockProvider::new(vec![
+        tool_response(
+            "host",
+            "bash",
+            serde_json::json!({"command":write_approved_command()}),
+        ),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    for text in ["/permissions workspace", "/permissions host-once", "run"] {
+        app.submit(app.classify(text)).await.unwrap();
+    }
+    wait_state(&app, |s| s.pending_request.is_some()).await;
+    let Some((
+        _,
+        AgentEvent::Tool(ToolEvent::ApprovalRequested {
+            request_id,
+            spec: Some(spec),
+            ..
+        }),
+    )) = app.state().pending_request
+    else {
+        panic!()
+    };
+    assert_eq!(spec.scope, oven_proto::ApprovalScope::HostReview);
+    let (request_id, _) = review_host(&app, request_id).await;
+    assert!(
+        !app.respond(
+            request_id,
+            UserResponse::Approval(ApprovalDecision::Approved)
+        )
+        .await
+    );
+    assert!(!tmp.path().join(APPROVED_FILE).exists());
+    assert!(
+        app.respond(
+            request_id,
+            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce)
+        )
+        .await
+    );
+    assert!(
+        !app.respond(
+            request_id,
+            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce)
+        )
+        .await
+    );
+    wait_state(&app, |s| s.levels.phase.is_idle()).await;
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join(APPROVED_FILE)).unwrap(),
+        APPROVED_CONTENT
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn permissions_headless_does_not_prompt_or_run_a_host_exception() {
+    let tmp = tempdir::TempDir::new("oven-permissions-headless").unwrap();
+    let builder = AppBuilder::new(tmp.path());
+    let provider = MockProvider::new(vec![
+        tool_response(
+            "host",
+            "bash",
+            serde_json::json!({"command":write_approved_command()}),
+        ),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    let mut events = app.subscribe();
+    for text in ["/permissions workspace", "/permissions host-once"] {
+        app.submit(app.classify(text)).await.unwrap();
+    }
+    assert_eq!(
+        tokio::time::timeout(settle_timeout(), app.prompt("run"))
+            .await
+            .unwrap()
+            .unwrap(),
+        "done"
+    );
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(&event.kind,AppEventKind::Agent(env) if matches!(env.event,AgentEvent::Tool(ToolEvent::ApprovalRequested{..})))
+        );
+    }
+    assert!(!tmp.path().join(APPROVED_FILE).exists());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn permissions_web_fetch_can_be_declined_before_dns() {
+    let tmp = tempdir::TempDir::new("oven-permissions-web").unwrap();
+    let builder = AppBuilder::new(tmp.path());
+    let provider = MockProvider::new(vec![
+        tool_response(
+            "web",
+            "web_fetch",
+            serde_json::json!({"url":"https://docs.example.invalid/a"}),
+        ),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    app.submit(app.classify("/permissions workspace"))
+        .await
+        .unwrap();
+    app.submit(app.classify("fetch")).await.unwrap();
+    wait_state(&app, |s| s.pending_request.is_some()).await;
+    let Some((
+        _,
+        AgentEvent::Tool(ToolEvent::ApprovalRequested {
+            request_id,
+            spec: Some(spec),
+            ..
+        }),
+    )) = app.state().pending_request
+    else {
+        panic!()
+    };
+    assert_eq!(
+        spec.scope,
+        oven_proto::ApprovalScope::WebGet {
+            origin: "https://docs.example.invalid".into()
+        }
+    );
+    assert!(
+        app.respond(
+            request_id,
+            UserResponse::Approval(ApprovalDecision::Rejected)
+        )
+        .await
+    );
+    wait_state(&app, |s| s.levels.phase.is_idle()).await;
     app.shutdown().await;
 }

@@ -126,10 +126,14 @@ impl Runtime {
         let (requests, mut request_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut ctx = TurnContext::new(turn_id, cancel.clone(), self.agent.selection())
             .with_policy(self.policy)
-            .with_requests(Arc::new(requests))
             .with_selection_updates(self.control.selection_updates())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
+        if !self.control.approvals.unattended && !self.control.approvals.disconnected {
+            ctx = ctx.with_requests(Arc::new(requests));
+        } else {
+            ctx = ctx.with_principal(oven_proto::Principal::Automation);
+        }
         let baseline = self
             .control
             .drive(super::turn_diff::Baseline::start(
@@ -138,7 +142,12 @@ impl Runtime {
             ))
             .await;
         let has_command = command_owner.is_some();
-        let hooks = self.plugins.prepare_turn(command_owner, &mut self.agent);
+        let hooks = if ctx.permissions().restricted() {
+            self.agent.set_extension_tools(Vec::new());
+            None
+        } else {
+            self.plugins.prepare_turn(command_owner, &mut self.agent)
+        };
         if let Some(h) = &hooks {
             ctx.hooks = Some(h.clone());
         }
@@ -284,6 +293,7 @@ impl Runtime {
         }));
 
         let root = self.root.clone();
+        tracing::info!(principal = ?oven_proto::Principal::ManualShell, "manual host command");
         let run = run_shell_command(&command, &root, shell::HOST_SHELL_TIMEOUT, Some(&cancel));
         tokio::pin!(run);
 

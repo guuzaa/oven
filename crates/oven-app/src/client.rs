@@ -37,7 +37,14 @@ impl Headless {
         self.drain();
         let main = self.app.state().levels.agent_id;
         let input = self.app.classify(text);
-        self.app.submit(input).await?;
+        if !matches!(
+            self.app
+                .apply(oven_proto::Command::SubmitHeadless { input })
+                .await?,
+            oven_proto::CommandResult::Submitted(_)
+        ) {
+            return Err(AppError::Runtime("unavailable in headless mode".into()));
+        }
         self.collect(main).await
     }
 
@@ -82,6 +89,27 @@ impl Headless {
                     AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
                         self.app.wait_until_idle().await;
                         return Err(AppError::Reported(error.clone().into()));
+                    }
+                    AgentEvent::Tool(oven_proto::ToolEvent::ApprovalRequested {
+                        request_id,
+                        ..
+                    }) => {
+                        self.app
+                            .respond(
+                                *request_id,
+                                UserResponse::Approval(oven_proto::ApprovalDecision::Rejected),
+                            )
+                            .await;
+                    }
+                    AgentEvent::Tool(oven_proto::ToolEvent::QuestionAsked {
+                        request_id, ..
+                    }) => {
+                        self.app
+                            .respond(
+                                *request_id,
+                                UserResponse::Answer(oven_proto::AnswerResponse::Declined),
+                            )
+                            .await;
                     }
                     AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id, .. }) => {
                         self.app

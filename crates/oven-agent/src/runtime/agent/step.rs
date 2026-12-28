@@ -813,7 +813,7 @@ async fn gate_tool(
                     tool,
                     approved: true,
                 },
-                Some(ApprovalDecision::Rejected) => Gate::Refused(ToolResult::Rejected {
+                Some(_) => Gate::Refused(ToolResult::Rejected {
                     reason: TurnContext::DECLINED.into(),
                 }),
                 None => Gate::Refused(ToolResult::Rejected {

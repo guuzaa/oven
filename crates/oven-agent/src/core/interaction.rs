@@ -19,6 +19,7 @@ pub const NO_USER_TO_ANSWER: &str = "no user is available to answer the question
 /// request, so the reply needs no id lookup on its way back.
 pub enum UserRequest {
     ApproveTool {
+        spec: Box<oven_proto::ApprovalSpec>,
         call_id: ToolCallId,
         name: String,
         view: oven_proto::ToolView,
@@ -55,12 +56,35 @@ impl RequestSink for mpsc::UnboundedSender<(TurnId, PendingRequest)> {
 }
 
 impl PendingRequest {
+    pub async fn wait_closed(&mut self) {
+        match &mut self.request {
+            UserRequest::ApproveTool { responder, .. } => responder.closed().await,
+            UserRequest::Question { responder, .. } => responder.closed().await,
+            UserRequest::LoopLimit { responder, .. } => responder.closed().await,
+        }
+    }
+
+    pub fn closed(&self) -> bool {
+        match &self.request {
+            UserRequest::ApproveTool { responder, .. } => responder.is_closed(),
+            UserRequest::LoopLimit { responder, .. } => responder.is_closed(),
+            UserRequest::Question { responder, .. } => responder.is_closed(),
+        }
+    }
+
     /// Replies to the waiting turn. A response of the wrong kind is handed
     /// back with the request, so the oneshot stays open for the reply that
     /// actually answers it.
     pub fn respond(self, response: UserResponse) -> Result<(), Self> {
         match (self.request, response) {
-            (UserRequest::ApproveTool { responder, .. }, UserResponse::Approval(decision)) => {
+            (
+                UserRequest::ApproveTool {
+                    responder,
+                    ref spec,
+                    ..
+                },
+                UserResponse::Approval(decision),
+            ) if spec.scope.choices().contains(&decision) => {
                 let _ = responder.send(decision);
                 Ok(())
             }

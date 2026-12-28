@@ -180,6 +180,7 @@ impl Runtime {
             });
             match input {
                 Some((input, deferred)) => {
+                    self.control.approvals.unattended = input.unattended;
                     self.input_started(&input, deferred);
                     self.handle(input).await;
                     self.control.finish_input();
@@ -187,7 +188,10 @@ impl Runtime {
                         .events
                         .replay_boundary(|| crate::SessionEvent::InputFinished);
                 }
-                None => self.start_turn(None).await,
+                None => {
+                    self.control.approvals.unattended = true;
+                    self.start_turn(None).await
+                }
             }
         }
         self.shutdown();
@@ -216,6 +220,25 @@ impl Runtime {
 
     async fn handle(&mut self, queued: QueuedInput) {
         tracing::debug!(kind = queued.input.kind(), "runtime input");
+        if self.control.selection().permissions().restricted()
+            && let Input::Slash { name, .. } = &queued.input
+            && (name == "plugins"
+                || queued.plugin_generation.is_some()
+                || self.shared.state.borrow().has_bundled_command(name))
+        {
+            self.shared
+                .notify("Plugin commands are unavailable in the permissions preview".into());
+            return;
+        }
+        if self.control.selection().permissions().restricted()
+            && matches!(queued.input, Input::Shell(_))
+            && (queued.unattended
+                || queued.manual_controller != Some(self.control.approvals.controller_epoch))
+        {
+            self.shared
+                .notify("Manual command expired after permissions or control changed".into());
+            return;
+        }
         match queued.input {
             Input::Rewind => self.rewind().await,
             Input::Edit {
@@ -648,6 +671,7 @@ impl Runtime {
     }
 
     async fn clear_session(&mut self) {
+        self.control.reset_grants();
         match self
             .control
             .drive(Self::prepare_session(self.session.as_deref()))
@@ -820,6 +844,7 @@ impl Runtime {
     }
 
     async fn rewind(&mut self) {
+        self.control.reset_grants();
         if self.agent.archive().is_some() && self.agent.history().len() == 1 {
             return;
         }
@@ -1148,6 +1173,7 @@ mod edit;
 mod lifecycle;
 pub(crate) mod mailbox;
 mod model;
+mod permissions;
 mod plugins;
 pub(crate) mod scheduler;
 pub(crate) mod shared;

@@ -507,7 +507,7 @@ async fn ask_commands(app: &App) {
     app.submit(app.classify("two commands")).await.unwrap();
     let mut previous = None;
     for (command, decision) in [
-        ("echo first", ApprovalDecision::Approved),
+        ("echo first", ApprovalDecision::ConfirmHostOnce),
         ("echo second > blocked.txt", ApprovalDecision::Rejected),
     ] {
         let state = states
@@ -529,6 +529,23 @@ async fn ask_commands(app: &App) {
         )) = state.pending_request
         else {
             panic!("missing approval")
+        };
+        assert!(!view.summary.contains(command));
+        assert!(
+            app.respond(
+                request_id,
+                UserResponse::Approval(ApprovalDecision::ReviewHost)
+            )
+            .await
+        );
+        let Some((
+            _,
+            AgentEvent::Tool(ToolEvent::ApprovalRequested {
+                request_id, view, ..
+            }),
+        )) = app.state().pending_request
+        else {
+            panic!()
         };
         assert_eq!(view.summary, format!("run {command}"));
         previous = Some(request_id);

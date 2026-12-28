@@ -30,6 +30,7 @@ pub(super) struct Control {
     commands: mpsc::UnboundedReceiver<Envelope>,
     pub(super) writer: Option<OverlayWriter>,
     pub(super) lifecycle: Lifecycle,
+    pub(super) approvals: super::permissions::Approvals,
     subagent_revision: u64,
 }
 
@@ -83,6 +84,7 @@ impl Control {
             commands,
             writer: None,
             lifecycle: Lifecycle::Idle,
+            approvals: Default::default(),
             subagent_revision: 0,
         }
     }
@@ -95,6 +97,10 @@ impl Control {
                 self.reload_model_metadata();
                 // Also repaint open pickers when only an output limit changed.
                 self.update_selection(self.selection(), |_| true);
+                return;
+            }
+            request_id = self.lifecycle.wait_closed() => {
+                self.advance(Some(request_id));
                 return;
             }
             command = self.commands.recv() => command,
@@ -123,6 +129,19 @@ impl Control {
 
     fn handle(&mut self, command: Command) -> Result<CommandResult, AppError> {
         match command {
+            Command::ControllerChanged { connected } => self.controller_changed(connected),
+            Command::SubmitHeadless { input } => {
+                if matches!(&input, Input::Slash {name,..} if name=="permissions")
+                    || (self.selection().permissions().restricted()
+                        && matches!(input, Input::Shell(_)))
+                {
+                    return Ok(CommandResult::Refused);
+                }
+                let mut queued = QueuedInput::new(input);
+                queued.unattended = true;
+                self.dispatch(queued.clone(), Delivery::NextTurn, false)?;
+                return Ok(CommandResult::Submitted(queued));
+            }
             Command::Submit { input } => {
                 let queued = QueuedInput::new(input);
                 self.dispatch(queued.clone(), Delivery::NextTurn, false)?;
@@ -200,6 +219,22 @@ impl Control {
         delivery: Delivery,
         deferred: bool,
     ) -> Result<(), AppError> {
+        if let Input::Slash { name, args } = &queued.input
+            && name == "permissions"
+        {
+            return self.permissions_command(args);
+        }
+        if self.selection().permissions().restricted()
+            && matches!(queued.input, Input::Shell(_))
+            && (deferred || self.lifecycle.phase().is_active() || self.approvals.disconnected)
+        {
+            return Err(AppError::Runtime(
+                "Manual host commands require an idle controller".into(),
+            ));
+        }
+        if matches!(queued.input, Input::Shell(_)) && self.selection().permissions().restricted() {
+            queued.manual_controller = Some(self.approvals.controller_epoch);
+        }
         if let Input::Slash { name, .. } = &queued.input {
             if let Some(id) = super::plugins::disable_id(&queued.input) {
                 self.disable_plugin_handles(id);
@@ -294,6 +329,7 @@ impl Control {
         let mode = next.mode();
         let planning = next.planning();
         let ask = next.ask();
+        let permissions = next.permissions();
         let changed = self.selection.send_if_modified(|current| {
             if *current == next {
                 return false;
@@ -307,6 +343,7 @@ impl Control {
             if !changed && !provider_changed && levels.context_window == window {
                 return false;
             }
+            levels.permissions.settings = permissions;
             levels.mode = mode;
             levels.planning = planning;
             levels.ask_restricted = ask;
@@ -317,7 +354,7 @@ impl Control {
         });
     }
 
-    pub(super) fn mode_command(&self, args: &str) -> Result<(), AppError> {
+    pub(super) fn mode_command(&mut self, args: &str) -> Result<(), AppError> {
         let modes = self.shared.state.borrow().modes.clone();
         let name = args.trim();
         if name.is_empty() {
@@ -342,7 +379,7 @@ impl Control {
         Ok(())
     }
 
-    pub(super) fn apply_policy(&self, outcome: CommandOutcome) -> Result<(), AppError> {
+    pub(super) fn apply_policy(&mut self, outcome: CommandOutcome) -> Result<(), AppError> {
         let mut next = self.selection();
         let (name, on) = match outcome {
             CommandOutcome::Planning(enabled) => {
@@ -355,13 +392,13 @@ impl Control {
             }
             _ => return Err(AppError::Runtime("unexpected policy".into())),
         };
-        self.update_selection(next, |_| false);
+        self.change_policy(next);
         self.shared
             .notify(format!("{name} {}", if on { "on" } else { "off" }));
         Ok(())
     }
 
-    pub(super) fn set_mode(&self, mode: AgentMode) -> Result<(), AppError> {
+    pub(super) fn set_mode(&mut self, mode: AgentMode) -> Result<(), AppError> {
         let mut next = self.selection();
         if !self.shared.state.borrow().modes.contains(&mode) {
             match mode {
@@ -388,7 +425,7 @@ impl Control {
             }
             next.set_mode(mode);
         }
-        self.update_selection(next, |_| false);
+        self.change_policy(next);
         Ok(())
     }
 }
@@ -449,6 +486,182 @@ mod tests {
             }
         }
         ids
+    }
+
+    fn web(
+        control: &Control,
+        origin: &str,
+    ) -> (PendingRequest, oneshot::Receiver<ApprovalDecision>) {
+        let (responder, reply) = oneshot::channel();
+        let request = PendingRequest {
+            request_id: UserRequestId::next(),
+            request: UserRequest::ApproveTool {
+                spec: Box::new(oven_proto::ApprovalSpec {
+                    operation_id: UserRequestId::next(),
+                    policy_epoch: control.selection().epoch(),
+                    controller_epoch: 0,
+                    principal: oven_proto::Principal::Agent,
+                    scope: oven_proto::ApprovalScope::WebGet {
+                        origin: origin.into(),
+                    },
+                }),
+                call_id: oven_proto::ToolCallId::next(),
+                name: "web_fetch".into(),
+                view: oven_proto::ToolView::named(format!("GET {origin}/")),
+                responder,
+            },
+        };
+        (request, reply)
+    }
+
+    #[test]
+    fn scoped_grants_recheck_the_queue_and_revoke_in_flight() {
+        let mut c = control();
+        c.permissions_command("workspace").unwrap();
+        let id = TurnId::next();
+        let token = CancellationToken::new();
+        c.begin_turn(id, token.clone());
+        let mut pending = Vec::new();
+        for origin in [
+            "https://docs.rs",
+            "https://docs.rs",
+            "https://docs.rs",
+            "https://example.org",
+        ] {
+            let (req, rx) = web(&c, origin);
+            pending.push((req.request_id, rx));
+            assert!(c.submit(id, req));
+        }
+        assert_eq!(c.shared.state.borrow().levels.permissions.pending, 4);
+        let answer = UserResponse::Approval;
+        assert!(!c.respond(pending[0].0, answer(ApprovalDecision::ConfirmHostOnce)));
+        assert!(c.respond(pending[0].0, answer(ApprovalDecision::Approved)));
+        assert_eq!(pending[0].1.try_recv().unwrap(), ApprovalDecision::Approved);
+        assert!(pending[1].1.try_recv().is_err());
+        assert!(c.respond(pending[1].0, answer(ApprovalDecision::AllowSessionOrigin)));
+        assert_eq!(pending[2].1.try_recv().unwrap(), ApprovalDecision::Approved);
+        assert!(pending[3].1.try_recv().is_err());
+        assert_eq!(c.shared.state.borrow().levels.permissions.pending, 1);
+        assert!(c.respond(pending[3].0, answer(ApprovalDecision::Rejected)));
+        let (req, mut rx) = web(&c, "https://example.org");
+        assert!(c.submit(id, req));
+        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Rejected);
+        c.end_turn();
+        let id = TurnId::next();
+        c.begin_turn(id, token.clone());
+        let (req, mut rx) = web(&c, "https://docs.rs");
+        assert!(c.submit(id, req));
+        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Approved);
+        c.permissions_command("revoke https://docs.rs").unwrap();
+        assert!(token.is_cancelled());
+        assert!(c.approvals.origins.is_empty());
+    }
+
+    #[test]
+    fn takeover_reissues_only_the_pending_request_and_disconnect_declines() {
+        let mut c = control();
+        c.permissions_command("workspace").unwrap();
+        let id = TurnId::next();
+        c.begin_turn(id, CancellationToken::new());
+        let (req, mut rx) = web(&c, "https://docs.rs");
+        let first = req.request_id;
+        c.submit(id, req);
+        let (limit, mut answer) = loop_limit();
+        c.submit(id, limit);
+        c.controller_changed(true);
+        let Some((
+            _,
+            oven_proto::AgentEvent::Tool(oven_proto::ToolEvent::ApprovalRequested {
+                request_id,
+                spec: Some(spec),
+                ..
+            }),
+        )) = c.shared.state.borrow().pending_request.clone()
+        else {
+            panic!()
+        };
+        assert_ne!(first, request_id);
+        assert_eq!(spec.controller_epoch, 1);
+        assert!(!c.respond(first, UserResponse::Approval(ApprovalDecision::Approved)));
+        c.controller_changed(false);
+        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Rejected);
+        assert_eq!(answer.try_recv().unwrap(), LoopLimitDecision::Exit);
+        assert!(c.shared.state.borrow().pending_request.is_none());
+        assert!(!c.respond(
+            request_id,
+            UserResponse::Approval(ApprovalDecision::Approved)
+        ));
+    }
+
+    #[tokio::test]
+    async fn dropped_waiter_cannot_create_a_grant_or_block_the_queue() {
+        let mut c = control();
+        c.permissions_command("workspace").unwrap();
+        let turn = TurnId::next();
+        c.begin_turn(turn, CancellationToken::new());
+        let (request, rx) = web(&c, "https://docs.rs");
+        let old = request.request_id;
+        c.submit(turn, request);
+        let (next, mut answer) = loop_limit();
+        let active = next.request_id;
+        c.submit(turn, next);
+        drop(rx);
+        let closed = c.lifecycle.wait_closed().await;
+        assert_eq!(closed, old);
+        c.advance(Some(closed));
+        assert!(!c.respond(
+            old,
+            UserResponse::Approval(ApprovalDecision::AllowSessionOrigin)
+        ));
+        assert!(c.approvals.origins.is_empty());
+        assert!(c.respond(active, UserResponse::LoopLimit(LoopLimitDecision::Exit)));
+        assert_eq!(answer.try_recv().unwrap(), LoopLimitDecision::Exit);
+    }
+
+    #[test]
+    fn policy_change_invalidates_visible_and_queued_requests() {
+        let mut c = control();
+        c.permissions_command("workspace").unwrap();
+        let turn = TurnId::next();
+        let token = CancellationToken::new();
+        c.begin_turn(turn, token.clone());
+        let (request, mut rx) = web(&c, "https://docs.rs");
+        let old = request.request_id;
+        c.submit(turn, request);
+        let (next, mut answer) = loop_limit();
+        c.submit(turn, next);
+        c.permissions_command("read-only").unwrap();
+        assert!(token.is_cancelled());
+        assert!(rx.try_recv().is_err() && answer.try_recv().is_err());
+        assert!(!c.respond(
+            old,
+            UserResponse::Approval(ApprovalDecision::AllowSessionOrigin)
+        ));
+        assert!(c.permissions_command("workspace").is_err());
+        assert_eq!(c.shared.state.borrow().levels.permissions.pending, 0);
+    }
+
+    #[test]
+    fn queue_is_bounded_and_cancellation_drops_all_responders() {
+        let mut c = control();
+        let id = TurnId::next();
+        c.begin_turn(id, CancellationToken::new());
+        let mut replies = Vec::new();
+        for _ in 0..17 {
+            let (req, rx) = loop_limit();
+            assert!(c.submit(id, req));
+            replies.push(rx);
+        }
+        let (req, mut rx) = loop_limit();
+        assert!(!c.submit(id, req));
+        assert_eq!(rx.try_recv().unwrap(), LoopLimitDecision::Exit);
+        c.cancel(id);
+        assert!(
+            replies
+                .iter_mut()
+                .all(|r| matches!(r.try_recv(), Err(oneshot::error::TryRecvError::Closed)))
+        );
+        assert_eq!(c.shared.state.borrow().levels.permissions.pending, 0);
     }
 
     fn loop_limit() -> (PendingRequest, oneshot::Receiver<LoopLimitDecision>) {
@@ -655,7 +868,7 @@ mod tests {
     }
 
     #[test]
-    fn a_later_request_resolves_the_one_it_replaces() {
+    fn a_later_request_waits_for_the_head() {
         let mut control = control();
         let turn_id = TurnId::next();
         control.begin_turn(turn_id, CancellationToken::new());
@@ -668,8 +881,14 @@ mod tests {
 
         assert!(control.submit(turn_id, second));
 
+        assert!(resolved_ids(&mut events).is_empty());
+        let exit = UserResponse::LoopLimit(LoopLimitDecision::Exit);
+        assert!(!control.respond(second_id, exit.clone()));
+        assert!(control.respond(first_id, exit.clone()));
         assert_eq!(resolved_ids(&mut events), vec![first_id]);
-        assert_ne!(first_id, second_id);
+        assert!(!control.respond(first_id, exit.clone()));
+        assert!(control.respond(second_id, exit));
+        assert_eq!(resolved_ids(&mut events), vec![second_id]);
     }
 
     #[test]

@@ -37,6 +37,7 @@ pub struct StatusBar {
     context_tokens: u32,
     context_window: Option<u32>,
     policy: &'static str,
+    permissions: String,
     compacting: bool,
     cancelling: bool,
     activity: Marquee,
@@ -57,6 +58,7 @@ impl StatusBar {
             context_tokens: 0,
             context_window: None,
             policy: "",
+            permissions: String::new(),
             compacting: false,
             cancelling: false,
             activity: Marquee::default(),
@@ -81,6 +83,7 @@ impl StatusBar {
     pub fn sync(&mut self, levels: &AppLevels) {
         self.cancelling = matches!(levels.phase, oven_app::AppPhase::Cancelling { .. });
         self.model.clone_from(&levels.model);
+        self.permissions = levels.permissions.settings.status();
         self.policy = if levels.ask_restricted {
             " · Ask"
         } else if levels.planning {
@@ -187,13 +190,14 @@ impl StatusBar {
             (self.model_label(), theme::model()),
             (
                 format!(
-                    "{}{}",
+                    "{}{}{}",
                     if mode == AgentMode::Ptc {
                         "PTC"
                     } else {
                         mode.label()
                     },
-                    self.policy
+                    self.policy,
+                    self.permissions
                 ),
                 mode_style(mode, gray),
             ),
@@ -595,6 +599,7 @@ mod tests {
         state.busy = true;
         let area = Rect::new(0, 0, 60, 3);
         bar.sync(&AppLevels {
+            permissions: Default::default(),
             phase: AppPhase::Cancelling {
                 turn_id: TurnId::next(),
             },
@@ -616,6 +621,7 @@ mod tests {
         let mut bar = bar();
         bar.usage = usage();
         bar.sync(&AppLevels {
+            permissions: Default::default(),
             phase: AppPhase::Running {
                 turn_id: TurnId::next(),
             },

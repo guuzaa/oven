@@ -34,7 +34,9 @@ fn event(value: &mut AppEventKind) -> Option<&mut [ImageRef]> {
 fn action_images(action: &mut Action) -> Option<&mut [ImageRef]> {
     match action {
         Action::Apply(
-            Command::Submit { input: value } | Command::Schedule { input: value, .. },
+            Command::Submit { input: value }
+            | Command::SubmitHeadless { input: value }
+            | Command::Schedule { input: value, .. },
         ) => input(value),
         _ => None,
     }

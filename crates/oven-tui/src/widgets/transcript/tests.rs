@@ -1581,6 +1581,7 @@ fn an_approval_starts_a_new_activity_below_the_notice() {
     ));
     t.on_event(&tool_end(1, true, "ok"));
     t.on_event(&agent(AgentEvent::Tool(ToolEvent::ApprovalRequested {
+        spec: None,
         request_id: UserRequestId(1),
         call_id: ToolCallId(2),
         name: "bash".into(),
@@ -1615,6 +1616,7 @@ fn an_approval_notice_is_drawn_above_the_call_it_asks_about() {
     t.start_user_turn("run it");
     t.on_event(&thinking("the shell needs a hand"));
     t.on_event(&agent(AgentEvent::Tool(ToolEvent::ApprovalRequested {
+        spec: None,
         request_id: UserRequestId(1),
         call_id: ToolCallId(2),
         name: "bash".into(),
@@ -1651,6 +1653,7 @@ fn an_approval_notice_wears_its_own_colour() {
     wide(&mut t);
     t.start_user_turn("run it");
     t.on_event(&agent(AgentEvent::Tool(ToolEvent::ApprovalRequested {
+        spec: None,
         request_id: UserRequestId(1),
         call_id: ToolCallId(2),
         name: "bash".into(),

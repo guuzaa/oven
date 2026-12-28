@@ -20,6 +20,7 @@ pub struct Selection {
     planning: bool,
     can_plan: bool,
     epoch: u64,
+    permissions: oven_proto::PermissionSettings,
     modes: Option<Arc<Vec<ModeSpec>>>,
     model: ModelId,
     reasoning_effort: Option<ReasoningEffort>,
@@ -34,6 +35,7 @@ impl Selection {
             planning: false,
             can_plan: false,
             epoch: 0,
+            permissions: Default::default(),
             model,
             reasoning_effort,
         }
@@ -109,6 +111,9 @@ impl Selection {
         if enabled && self.modes.is_some() && !self.can_plan {
             return Err("planning requires todo_write".into());
         }
+        if self.planning != enabled {
+            self.epoch += 1;
+        }
         self.planning = enabled;
         Ok(())
     }
@@ -118,13 +123,35 @@ impl Selection {
         }
         self.ask = enabled;
     }
-    pub(crate) fn epoch(&self) -> u64 {
+    pub fn permissions(&self) -> oven_proto::PermissionSettings {
+        self.permissions
+    }
+    pub fn set_permissions(&mut self, settings: oven_proto::PermissionSettings) {
+        self.permissions = settings;
+        self.epoch += 1;
+    }
+    pub fn epoch(&self) -> u64 {
         self.epoch
     }
     pub(crate) fn offer_plan_tools(&self) -> bool {
         self.planning() || self.mode_spec().is_some_and(|s| s.offer_plan_tools)
     }
     pub(crate) fn tool_access(&self, permission: ToolPermission) -> ToolAccess {
+        use oven_proto::PermissionProfile::*;
+        match (self.permissions.profile, permission) {
+            (
+                ReadOnly,
+                ToolPermission::Write | ToolPermission::Execute | ToolPermission::External,
+            )
+            | (Workspace, ToolPermission::External) => return ToolAccess::Hidden,
+            (Workspace, ToolPermission::Execute)
+                if !self.permissions.allow_host_exception || self.ask() =>
+            {
+                return ToolAccess::Hidden;
+            }
+            (Workspace, ToolPermission::Execute) => return ToolAccess::RequiresApproval,
+            _ => {}
+        }
         if self.ask() {
             AgentMode::Ask.tool_access(permission)
         } else {

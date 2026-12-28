@@ -45,6 +45,9 @@ operations! {
 /// The embedding application owns live session objects and approval channels.
 #[async_trait]
 pub trait Services: Sync {
+    fn public_get_only(&self) -> bool {
+        false
+    }
     async fn authorize(&self, op: Operation, args: &Value) -> Result<(), String>;
     async fn session(&self, op: Operation, args: &Value) -> Result<Value, String>;
 }
@@ -70,6 +73,9 @@ impl Workspace {
             root: root.into(),
             scan_budget: None,
         }
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
     }
     pub fn with_scan_budget(mut self, bytes: u64) -> Self {
         self.scan_budget = Some(Arc::new(AtomicU64::new(bytes)));
@@ -166,7 +172,7 @@ impl Workspace {
             }
             Get => tokio::select! {
                 ()=cancel.cancelled()=>Err("cancelled".into()),
-                result=crate::http::get(field(args,"url")?)=>result
+                result=crate::http::get(field(args,"url")?,services.public_get_only())=>result
             },
             _ => services.session(op, args).await,
         }

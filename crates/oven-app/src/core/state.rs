@@ -29,6 +29,7 @@ pub(crate) fn app_state(
         pending_request: None,
         queued_inputs: Default::default(),
         levels: AppLevels {
+            permissions: Default::default(),
             phase: AppPhase::Idle,
             agent_id: agent.id(),
             subagents: Arc::new(Vec::new()),

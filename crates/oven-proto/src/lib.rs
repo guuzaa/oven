@@ -45,7 +45,7 @@ pub use interaction::{
 };
 pub use mode::{APPLY_EDITS, AgentMode, PTC_TOOL, ToolAccess};
 pub use oven_errors::{Code, Report};
-pub use permission::ToolPermission;
+pub use permission::*;
 pub use record::{
     ContextArchive, Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta,
 };
