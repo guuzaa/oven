@@ -102,7 +102,8 @@ jobs:
           OVEN_MXC_CI_EXPECT_READY: ${{ matrix.os == 'windows-11-arm' && 'true' || steps.probe.outputs.ready }}
         run: >-
           cargo test --locked -p oven-app --lib --
-          workspace_default_preserves_old_config_without_loading_ambient_access
+          workspace_default_
+          permissions_preview_binds_host_consent_to_the_next_command
           desktop_permission_controls_use_live_policy_and_one_time_confirmation
           full_access_requires_fresh_local_confirmation_and_is_revocable
           full_access_allows_only_explicit_controller_turns
@@ -117,7 +118,11 @@ jobs:
         env:
           OVEN_MXC_WINDOWS_CONTAINER_UI: '0'
           OVEN_MXC_CI_EXPECT_READY: ${{ steps.probe.outputs.ready }}
-        run: cargo test --locked -p oven-app --lib restricted_startup_isolates_subagent_and_followup
+        run: >-
+          cargo test --locked -p oven-app --lib --
+          workspace_default_command_is_isolated_or_refused
+          permissions_preview_binds_host_consent_to_the_next_command
+          restricted_startup_isolates_subagent_and_followup
       - name: Check Legacy migration and project overrides
         if: "!cancelled() && steps.probe.outcome == 'success'"
         run: cargo test --locked -p oven-app --test config

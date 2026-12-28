@@ -82,7 +82,8 @@ jobs:
             streaming_updates_preserve_mode settings_and_extensions \
             | tr -d '\r' | tee desktop-permissions.log
           # A filtered Rust test run can succeed with zero tests.
-          for test in permissions_picker_preserves_mode_draft_and_separates_grants \
+          for test in composer_model_and_effort_share_a_compact_separator \
+            permissions_picker_preserves_mode_draft_and_separates_grants \
             permissions_full_challenge_requires_a_fresh_click_and_cancels_on_escape \
             permissions_picker_respects_the_startup_ceiling_and_controller_change \
             permission_levels_keep_model_and_effort_clickable_in_narrow_windows \

@@ -10527,6 +10527,54 @@ async fn permissions_web_fetch_can_be_declined_before_dns() {
 }
 
 #[tokio::test]
+async fn workspace_default_command_is_isolated_or_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::write(root.join(".env"), "private fixture").unwrap();
+    std::fs::write(root.join("ordinary"), "visible").unwrap();
+    // Record every launch, including an accidental host fallback. A command
+    // seeing the original .env must never produce the successful result.
+    let script = if cfg!(windows) {
+        "[IO.File]::WriteAllText('result','started'); if ((Test-Path ordinary) -and !(Test-Path .env)) { [IO.File]::WriteAllText('result','isolated') }"
+    } else {
+        "printf started > result; test -f ordinary && test ! -e .env && printf isolated > result"
+    };
+    let provider = MockProvider::new(vec![
+        tool_response("first-run", "bash", serde_json::json!({"command":script})),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&AppBuilder::new(root), Box::new(provider)).await;
+    assert_eq!(
+        app.state().levels.permissions.settings,
+        oven_proto::PermissionSettings::default()
+    );
+    assert_eq!(app.prompt("run").await.unwrap(), "done");
+    let permissions = app.state().levels.permissions;
+    assert!(permissions.sandbox_probed);
+    let ready = oven_host::probe_mxc().await.is_ok();
+    if let Ok(expected) = std::env::var("OVEN_MXC_CI_EXPECT_READY") {
+        assert_eq!(ready.to_string(), expected);
+    }
+    assert_eq!(permissions.sandbox_available, ready);
+    assert_eq!(
+        permissions.settings.profile,
+        oven_proto::PermissionProfile::Workspace
+    );
+    assert!(!permissions.settings.allow_host_exception);
+    let result = root.join("result");
+    if ready {
+        assert_eq!(std::fs::read_to_string(result).unwrap(), "isolated");
+    } else {
+        assert!(!result.try_exists().unwrap());
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join(".env")).unwrap(),
+        "private fixture"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn workspace_subagent_and_followup_use_parent_boundary() {
     check_subagent_boundary(false).await;
 }
@@ -10591,11 +10639,7 @@ async fn check_subagent_boundary(restricted_boot: bool) {
         assert!(builder.mcps().is_empty());
     }
     let app = spawn_app(&builder, Box::new(mock)).await;
-    if !restricted_boot {
-        app.submit(app.classify("/permissions workspace"))
-            .await
-            .unwrap();
-    }
+    // With no permission table this must be true before any UI command.
     assert_eq!(
         app.state().levels.permissions.settings.profile,
         oven_proto::PermissionProfile::Workspace
