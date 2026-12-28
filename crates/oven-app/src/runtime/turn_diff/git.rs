@@ -96,8 +96,11 @@ impl Status {
             .retain(|p| !dirs.iter().any(|dir| Path::new(p).starts_with(dir)));
     }
 
-    pub async fn scan(root: &Path, baseline: bool) -> io::Result<Self> {
-        let deadline = std::time::Instant::now() + super::TIME_LIMIT;
+    pub async fn scan(
+        root: &Path,
+        baseline: bool,
+        deadline: std::time::Instant,
+    ) -> io::Result<Self> {
         let (location, (records, ignored), mut index, check_names, sparse, precompose, mut crlf) =
             tokio::try_join!(
                 run(

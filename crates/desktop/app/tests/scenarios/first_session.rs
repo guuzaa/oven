@@ -194,7 +194,8 @@ fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
                 panic!("unexpected Selected state");
             }
             assert!(session.can_submit_message(cx));
-            desktop.groups(cx);
+            // Startup history loads independently of the active conversation.
+            desktop.groups(cx).first()?;
             Some(())
         },
     )?;

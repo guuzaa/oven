@@ -9,7 +9,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 // Each capture starts several Git processes. Bound parallel fixtures so
 // they exercise the production deadline without saturating the process pool.
 async fn repository() -> (SemaphorePermit<'static>, TempDir) {
-    static SLOTS: Semaphore = Semaphore::const_new(3);
+    static SLOTS: Semaphore = Semaphore::const_new(if cfg!(windows) { 1 } else { 3 });
     let slot = SLOTS.acquire().await.unwrap();
     (slot, tempfile::tempdir().unwrap())
 }

@@ -18,6 +18,13 @@ use tokio::time::timeout;
 
 const MAX_PATHS: usize = 5000;
 const TIME_LIMIT: Duration = Duration::from_millis(500);
+// Windows Git process startup and opening hundreds of files for rename
+// detection can exceed the pre-turn budget. Keep first-token latency bounded.
+const FINISH_LIMIT: Duration = if cfg!(windows) {
+    Duration::from_secs(2)
+} else {
+    TIME_LIMIT
+};
 
 pub(super) struct Baseline {
     status: Status,
@@ -45,7 +52,7 @@ impl Baseline {
             .collect::<Vec<_>>();
         let now = Instant::now();
         let result = timeout(TIME_LIMIT, async {
-            let mut status = Status::scan(root, true).await?;
+            let mut status = Status::scan(root, true, now + TIME_LIMIT).await?;
             status.exclude(&excluded);
             if status.incomplete == Some(Incomplete::Limit) {
                 return Err(io::ErrorKind::Unsupported.into());
@@ -80,7 +87,7 @@ impl Baseline {
         evidence: Evidence,
         deadline: Instant,
     ) -> io::Result<(Vec<ChangedFile>, Option<Incomplete>)> {
-        let mut end = Status::scan(root, false).await?;
+        let mut end = Status::scan(root, false, deadline).await?;
         end.include_committed(root, &self.status).await?;
         end.exclude(&self.excluded);
         let mut incomplete = self.status.incomplete.or(end.incomplete);
@@ -120,12 +127,16 @@ impl Baseline {
         let now = Instant::now();
         let message_count = messages.len();
         let evidence = Evidence::collect(root, messages);
-        let (files, incomplete) =
-            match timeout(TIME_LIMIT, self.finish(root, evidence, now + TIME_LIMIT)).await {
-                Ok(Ok(result)) => result,
-                Ok(Err(_)) => (vec![], Some(Incomplete::ScanFailed)),
-                Err(_) => (vec![], Some(Incomplete::Limit)),
-            };
+        let (files, incomplete) = match timeout(
+            FINISH_LIMIT,
+            self.finish(root, evidence, now + FINISH_LIMIT),
+        )
+        .await
+        {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => (vec![], Some(Incomplete::ScanFailed)),
+            Err(_) => (vec![], Some(Incomplete::Limit)),
+        };
         let mut changes = TurnChanges {
             id: uuid::Uuid::now_v7().to_string(),
             message_count,

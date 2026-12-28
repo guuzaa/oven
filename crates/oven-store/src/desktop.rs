@@ -5,6 +5,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Read the transaction's schema even if another connection migrated it
+/// between opening the database and acquiring the transaction lock.
+pub fn has_schedule_finish_time(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('schedule_runs') WHERE name='finished')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 /// Session IDs and serialized outcomes, including earlier runs of recurring tasks.
 pub fn scheduled_results(home: &Path, since: i64) -> Result<Vec<(String, String)>> {
     if !state_path(home).try_exists()? {
@@ -12,7 +22,7 @@ pub fn scheduled_results(home: &Path, since: i64) -> Result<Vec<(String, String)
     }
     access(home, Some(("schedules", "")), |tx| {
         // Desktop may start before the scheduler has upgraded an older database.
-        let sql = if tx.column_exists(None, "schedule_runs", "finished")? {
+        let sql = if has_schedule_finish_time(tx)? {
             "SELECT session,outcome FROM schedule_runs WHERE coalesce(finished,started)>=?1 AND session IS NOT NULL"
         } else {
             "SELECT session,outcome FROM schedule_runs WHERE started>=?1 AND session IS NOT NULL"

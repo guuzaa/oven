@@ -486,10 +486,14 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                     ui.run
                         .app
                         .simulate_click(gpui::point(px(12.), px(450.)), Default::default());
-                    ui.run.step("outside click dismisses popup", |d, _, _| {
-                        assert!(d.side_id().is_none());
-                        Some(())
-                    })?;
+                    ui.run
+                        .step("dismiss popup and restore sidebar rows", |d, _, cx| {
+                            assert!(d.side_id().is_none());
+                            d.groups(cx)
+                                .iter()
+                                .any(|group| group.sessions.len() >= 2)
+                                .then_some(())
+                        })?;
                     let row = ["side-chat-row-0", "side-chat-row-1"]
                         .into_iter()
                         .find_map(|id| ui.run.app.debug_bounds(id))

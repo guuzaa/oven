@@ -210,6 +210,25 @@ mod tests {
     use tempdir::TempDir;
 
     #[test]
+    fn schedule_schema_is_rechecked_after_another_connection_upgrades() {
+        let tmp = TempDir::new("schedule-upgrade").unwrap();
+        let path = state_path(tmp.path());
+        let mut db = open(&path, include_str!("state.sql")).unwrap();
+        db.execute("ALTER TABLE schedule_runs DROP COLUMN finished", [])
+            .unwrap();
+        assert!(!desktop::has_schedule_finish_time(&db.transaction().unwrap()).unwrap());
+        state(tmp.path(), |tx| {
+            tx.execute("ALTER TABLE schedule_runs ADD COLUMN finished INTEGER", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        assert!(desktop::has_schedule_finish_time(&tx).unwrap());
+    }
+
+    #[test]
     fn failed_import_is_retryable_and_deletion_does_not_resurrect_legacy_state() {
         let tmp = TempDir::new("state-import").unwrap();
         let home = tmp.path();

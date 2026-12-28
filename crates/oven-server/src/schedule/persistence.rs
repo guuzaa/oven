@@ -31,7 +31,7 @@ pub(super) fn load(path: &Path) -> Result<Vec<Schedule>> {
         return Ok(vec![]);
     }
     state(home, |tx| {
-        if !tx.column_exists(None, "schedule_runs", "finished")? {
+        if !oven_store::desktop::has_schedule_finish_time(tx)? {
             tx.execute("ALTER TABLE schedule_runs ADD COLUMN finished INTEGER", [])?;
         }
         if import(tx, "schedules", "")? {
