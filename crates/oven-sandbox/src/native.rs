@@ -31,7 +31,7 @@ fn shell(script: &str) -> String {
     use base64::Engine;
     let bytes: Vec<_> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     format!(
-        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {}",
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand {}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
 }
@@ -269,6 +269,7 @@ printf stderr >&2"#
     #[cfg(windows)]
     let script = format!(
         r#"$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
 [IO.File]::WriteAllText('result','ok')
 if ([IO.File]::ReadAllText('readonly') -ne 'visible') {{ exit 47 }}
 try {{ [IO.File]::WriteAllText('readonly','bad'); exit 46 }} catch {{}}
@@ -276,7 +277,17 @@ try {{ [IO.File]::ReadAllText('secret'); exit 41 }} catch {{}}
 try {{ [IO.File]::ReadAllText('../outside'); exit 42 }} catch {{}}
 try {{ [IO.File]::WriteAllText('../outside','bad'); exit 43 }} catch {{}}
 try {{ [IO.File]::WriteAllText('secret','bad'); exit 44 }} catch {{}}
-try {{ [Net.Sockets.TcpClient]::new('127.0.0.1',{port}); exit 45 }} catch {{}}
+$client = [Net.Sockets.TcpClient]::new()
+try {{
+    $connect = $client.ConnectAsync([Net.IPAddress]::Loopback, {port})
+    try {{
+        if ($connect.Wait(1500)) {{ exit 45 }}
+    }} catch {{
+        if (!$connect.IsFaulted -or !($connect.Exception.GetBaseException() -is [Net.Sockets.SocketException])) {{ throw }}
+    }}
+}} finally {{
+    $client.Close()
+}}
 [Console]::Write('stdout');[Console]::Error.Write('stderr')"#
     );
     let timeout = Duration::from_secs(6);
@@ -298,7 +309,12 @@ try {{ [Net.Sockets.TcpClient]::new('127.0.0.1',{port}); exit 45 }} catch {{}}
         || fs::read(work.join("result")).map_err(message)? != b"ok"
         || !matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
     {
-        return Err(format!("MXC isolation probe failed (exit {})", output.code));
+        return Err(format!(
+            "MXC isolation probe failed (exit {}, stdout matched: {}, stderr matched: {})",
+            output.code,
+            output.stdout == b"stdout",
+            output.stderr == b"stderr"
+        ));
     }
     #[cfg(target_os = "linux")]
     {
@@ -311,10 +327,11 @@ try {{ [Net.Sockets.TcpClient]::new('127.0.0.1',{port}); exit 45 }} catch {{}}
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     #[ignore = "requires actual MXC backend"]
     fn cleans_background_jobs_on_normal_exit() {
@@ -331,12 +348,12 @@ mod tests {
     #[ignore = "requires actual MXC backend"]
     fn kills_descendants() {
         let stage = Stage::empty().unwrap();
-        let timeout = Duration::from_secs(5);
+        let timeout = Duration::from_secs(15);
         let token = CancellationToken::new();
         let stop = token.clone();
         let dir = stage.work.path().to_owned();
         let watcher = thread::spawn(move || {
-            for _ in 0..200 {
+            for _ in 0..1000 {
                 if dir.join("started").exists() {
                     stop.cancel();
                     return;
@@ -345,12 +362,13 @@ mod tests {
             }
             panic!("child never started");
         });
-        let req = request(
-            &stage,
-            "(touch started; sleep 0.6; echo bad > late) >/dev/null 2>&1 & wait",
-            timeout,
-        )
-        .unwrap();
+        #[cfg(unix)]
+        let script = "(touch started; sleep 0.6; echo bad > late) >/dev/null 2>&1 & wait";
+        #[cfg(windows)]
+        let script = &shell(
+            "[IO.File]::WriteAllText('started','ok'); Start-Sleep -Milliseconds 600; [IO.File]::WriteAllText('late','bad')",
+        );
+        let req = request(&stage, script, timeout).unwrap();
         let result = execute(req, timeout, &token);
         watcher.join().unwrap();
         assert_eq!(result.unwrap_err(), "cancelled");

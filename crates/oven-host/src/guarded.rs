@@ -273,14 +273,21 @@ mod tests {
         assert!(ws.guarded(Operation::Write, &update, &token).await.is_err());
         let target = root.join("src/regular");
         assert_eq!(fs::read(&target).unwrap(), b"after");
+        fs::rename(root.join("src"), root.join(".oven")).unwrap();
         #[cfg(unix)]
-        {
-            fs::rename(root.join("src"), root.join(".oven")).unwrap();
-            std::os::unix::fs::symlink(".oven", root.join("src")).unwrap();
-            let args = json!({"path":"src/regular","content":"bad"});
-            assert!(ws.guarded(Operation::Write, &args, &token).await.is_err());
-            assert!(ws.guarded(Operation::Read, &args, &token).await.is_err());
-            assert_eq!(fs::read(&target).unwrap(), b"after");
-        }
+        std::os::unix::fs::symlink(".oven", root.join("src")).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd.exe")
+                .current_dir(root)
+                .args(["/d", "/c", "mklink", "/J", "src", ".oven"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let args = json!({"path":"src/regular","content":"bad"});
+        assert!(ws.guarded(Operation::Write, &args, &token).await.is_err());
+        assert!(ws.guarded(Operation::Read, &args, &token).await.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"after");
     }
 }

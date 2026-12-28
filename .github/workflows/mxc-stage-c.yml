@@ -6,6 +6,8 @@ on:
       - .github/workflows/mxc-stage-c.yml
       - crates/oven-sandbox/**
       - crates/oven-host/src/guarded.rs
+      - crates/oven-app/src/capabilities/subagent.rs
+      - crates/oven-app/src/runtime/permissions.rs
       - Cargo.lock
   workflow_dispatch:
 
@@ -46,14 +48,40 @@ jobs:
           fi
           bwrap --version
           cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
-      - name: Run all sandbox tests including real MXC
-        id: native
-        run: cargo test --locked -p oven-sandbox --no-fail-fast -- --include-ignored --nocapture
+      - name: Probe default profile and verify refusal on unsupported hosts
+        id: probe
+        shell: bash
+        env:
+          OVEN_MXC_CI_RUNNER: ${{ matrix.os }}
+        run: |
+          set -eo pipefail
+          cargo test --locked -p oven-sandbox --test availability -- --ignored --nocapture | tr -d '\r' | tee probe.log
+          if grep -Fxq MXC_READY probe.log; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            reason=$(grep '^MXC_UNAVAILABLE:' probe.log)
+            echo "::warning::$reason"
+            echo "Default profile — $reason No isolation result." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run native isolation and process cleanup tests
+        if: steps.probe.outputs.ready == 'true'
+        run: cargo test --locked -p oven-sandbox --lib --test real --no-fail-fast -- --include-ignored --nocapture
+      - name: Verify staging without a process backend
+        if: steps.probe.outputs.ready != 'true'
+        run: cargo test --locked -p oven-sandbox --lib
       - name: Test separate opt-in Windows container UI profile
-        if: "!cancelled() && matrix.os == 'windows-11-arm' && steps.native.outcome != 'skipped'"
+        if: "!cancelled() && matrix.os == 'windows-11-arm' && steps.probe.outcome != 'skipped'"
         env:
           OVEN_MXC_WINDOWS_CONTAINER_UI: '1'
-        run: cargo test --locked -p oven-sandbox --test real -- --ignored --nocapture
+        run: cargo test --locked -p oven-sandbox --lib --test real --no-fail-fast -- --include-ignored --nocapture
       - name: Verify guarded host operations independently
-        if: "!cancelled() && steps.native.outcome != 'skipped'"
+        if: "!cancelled() && steps.probe.outcome != 'skipped'"
         run: cargo test --locked -p oven-host --lib guarded::tests -- --nocapture
+      - name: Verify subagent execution and follow-up permissions
+        env:
+          OVEN_MXC_WINDOWS_CONTAINER_UI: ${{ matrix.os == 'windows-11-arm' && '1' || '0' }}
+        run: >-
+          cargo test --locked -p oven-app --lib --
+          workspace_subagent_and_followup_use_parent_boundary
+          read_only_allows_only_an_investigation_role
+          permissions_headless_does_not_prompt_or_run_a_host_exception
