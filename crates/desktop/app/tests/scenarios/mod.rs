@@ -16,6 +16,7 @@ mod language;
 mod memory;
 pub(super) mod observation;
 mod onboarding;
+mod parallel;
 mod projects;
 mod settings;
 #[cfg(debug_assertions)]
