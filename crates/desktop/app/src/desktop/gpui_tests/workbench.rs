@@ -31,8 +31,20 @@ fn open_with_preserves_unsaved_document(cx: &mut TestAppContext) {
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     let dir = open_file(&mut ui, "saved");
     ui.cx.simulate_keystrokes("x");
-    let button = ui.cx.debug_bounds("open-with-document").unwrap();
-    ui.cx.simulate_click(button.center(), Default::default());
+    let open = |ui: &mut Ui, selector| {
+        if cfg!(debug_assertions) {
+            let button = ui.cx.debug_bounds(selector).unwrap();
+            let dock = ui.cx.debug_bounds("workbench").unwrap();
+            assert!(
+                button.is_contained_within(&dock),
+                "{button:?} outside {dock:?}"
+            );
+            ui.cx.simulate_click(button.center(), Default::default());
+        } else {
+            ui.step(|s, w, cx| s.open_with(s.active.unwrap(), DOCUMENT.into(), w, cx));
+        }
+    };
+    open(&mut ui, "open-with-document");
     ui.session(|c, _, cx| assert!(c.dock.docs[Path::new(DOCUMENT)].dirty(cx)));
     assert_eq!(
         std::fs::read_to_string(dir.path().join(DOCUMENT)).unwrap(),
@@ -40,13 +52,7 @@ fn open_with_preserves_unsaved_document(cx: &mut TestAppContext) {
     );
     ui.step(|s, w, cx| s.select_tool(Some(Tool::Files), w, cx));
     ui.cx.run_until_parked();
-    let button = ui.cx.debug_bounds("open-with-entry-0").unwrap();
-    let dock = ui.cx.debug_bounds("workbench").unwrap();
-    assert!(
-        button.is_contained_within(&dock),
-        "{button:?} outside {dock:?}"
-    );
-    ui.cx.simulate_click(button.center(), Default::default());
+    open(&mut ui, "open-with-entry-0");
     ui.step(|s, _, _| assert_eq!(s.error, Some(Key::SaveBeforeOpen.into())));
     ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Files)));
 }

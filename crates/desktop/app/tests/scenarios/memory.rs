@@ -168,15 +168,17 @@ fn restore_note_draft(run: &mut Scenario) -> anyhow::Result<()> {
         assert_eq!(session.panel(), Panel::Session);
         Some(())
     })?;
-    let index = Section::available(true)
-        .position(|item| item == Section::Memory)
-        .unwrap();
-    let header = if cfg!(windows) { 0. } else { crate::ui::HEADER };
-    run.click_setting(
-        "settings-section-Memory",
-        100.,
-        header + 60. + (crate::ui::CONTROL + 2.) * index as f32,
-    );
+    #[cfg(debug_assertions)]
+    run.click_setting("settings-section-Memory");
+    #[cfg(not(debug_assertions))]
+    run.step("When selecting Memory", |desktop, _, cx| {
+        let result = desktop
+            .settings_results(cx)
+            .into_iter()
+            .find(|r| r.section == Section::Memory)?;
+        desktop.select_setting(result, cx);
+        Some(())
+    })?;
     run.step("Then the draft and focus survive", |desktop, w, cx| {
         let active = desktop.active?;
         let session = desktop.sessions.get_mut(&active)?;

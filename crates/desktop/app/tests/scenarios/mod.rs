@@ -142,19 +142,10 @@ struct Scenario {
 }
 
 impl Scenario {
-    fn click_setting(&mut self, selector: &'static str, x: f32, y: f32) {
+    #[cfg(debug_assertions)]
+    fn click_setting(&mut self, selector: &'static str) {
         self.app.update(|w, cx| w.simulate_next_frame(cx));
-        // Release builds do not record GPUI debug selectors.
-        let position = if cfg!(debug_assertions) {
-            self.app.debug_bounds(selector).expect(selector).center()
-        } else {
-            let inset = if cfg!(windows) {
-                super::app_menu::TITLE_HEIGHT
-            } else {
-                0.
-            };
-            gpui::point(px(x), px(y + inset))
-        };
+        let position = self.app.debug_bounds(selector).expect(selector).center();
         self.app.simulate_click(position, Default::default());
     }
 

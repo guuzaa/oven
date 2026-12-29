@@ -128,7 +128,14 @@ mod tests {
             session.update(frame, cx);
             session.list.scroll_to(Default::default());
         });
-        let before = ui.cx.debug_bounds("text-0-0-0").unwrap();
+        let bounds = |ui: &mut Ui| {
+            if cfg!(debug_assertions) {
+                ui.cx.debug_bounds("text-0-0-0")
+            } else {
+                ui.session(|s, _, _| s.list.bounds_for_item(0))
+            }
+        };
+        let before = bounds(ui).unwrap();
         ui.session(|session, _, _| {
             let reading = &mut session.reading;
             for i in 0..56 {
@@ -149,7 +156,7 @@ mod tests {
             }
             reading.revision += 1;
         });
-        assert_eq!(ui.cx.debug_bounds("text-0-0-0"), Some(before));
+        assert_eq!(bounds(ui), Some(before));
         ui.step(|desktop, w, _| {
             for color in [
                 desktop.theme.quote_marker(),
