@@ -1,7 +1,7 @@
 const NO_SUBAGENTS: &str = "no subagents have run in this session";
 const PLAN_MODE_NOTE: &str = " In plan mode only the read-only roles may run.";
-const MODEL_NOTE: &str = " By default a subagent runs on your model; pass `model` to run it on \
-                          another, and ask `list_models` which models exist.";
+const MODEL_NOTE: &str = " New subagents inherit your model. Follow-ups keep the subagent's \
+                          model. Use `list_models` to choose an override.";
 const DETACH_NOTE: &str = " If the user writes to you while you wait on one, it moves to the \
                            background so you can answer, and its report reaches you when it \
                            finishes.";
@@ -301,16 +301,29 @@ async fn a_model_argument_overrides_the_callers_model() {
 }
 
 #[tokio::test]
-async fn a_blank_model_argument_falls_back_to_the_callers_model() {
+async fn task_model_defaults_to_the_current_parent_only_for_bare_default_or_blank() {
     let spawner = MockSpawner::new(completed());
-    tool(spawner.clone())
-        .run(
-            &json!({"description": "find it", "prompt": "go", "model": "  "}),
-            &test_context(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(spawner.seen.lock().unwrap()[0].model.as_str(), "default");
+    let task = tool(spawner.clone());
+    let cx = test_context_with_model(AgentMode::Agent, "split/driver-a");
+    for (model, expected) in [
+        (None, "split/driver-a"),
+        (Some("   "), "split/driver-a"),
+        (Some("default"), "split/driver-a"),
+        (Some(" default "), "split/driver-a"),
+        (Some(" vendor/default "), "vendor/default"),
+        (Some("Default"), "Default"),
+    ] {
+        let mut args = json!({"description": "find it", "prompt": "go"});
+        if let Some(model) = model {
+            args["model"] = model.into();
+        }
+        task.run(&args, &cx).await.unwrap();
+        assert_eq!(
+            spawner.seen.lock().unwrap().pop().unwrap().model.as_str(),
+            expected,
+            "{model:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -323,6 +336,7 @@ async fn invalid_subagent_commands_never_spawn() {
         json!({"name":"  ","prompt":"go"}),
         json!({"name":"explore#1","interrupt":true,"prompt":"  "}),
         json!({"name":"explore#1","interrupt":true,"model":"another"}),
+        json!({"name":"explore#1","interrupt":true,"model":"default","reasoning_effort":"default"}),
     ] {
         tool(spawner.clone())
             .run(&args, &test_context())

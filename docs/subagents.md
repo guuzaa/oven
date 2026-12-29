@@ -11,7 +11,11 @@ Each session has one driver. It can delegate independent work to subagents and c
 | Interrupt and redirect | `{"name":"explore#1","interrupt":true,"prompt":"Focus on reconnects.","reasoning_effort":"high"}` |
 | Stop without sending a new prompt | `{"name":"explore#1","interrupt":true}` |
 
-Use the name returned by `task`. Call `task_output` to list names or give it a name to check the latest turn. By default the driver waits for the answer. A new subagent inherits the driver's model and reasoning effort. A follow-up inherits the subagent's settings. Pass either option to override it, or use `reasoning_effort: "default"` for the provider default. Available levels depend on the model.
+Use the name returned by `task`. Call `task_output` to list names or give it a name to check the latest turn. By default the driver waits for the answer.
+
+Omitting `model`, leaving it blank, and passing `"default"` have the same effect. A new subagent inherits the driver's current model. Follow-ups and redirects retain the subagent's model even after the driver switches models. Any other model ID, including a qualified name such as `vendor/default`, requests that specific model. Only the lowercase word `default` has special meaning after trimming whitespace.
+
+Reasoning effort also carries over on spawn and follow-up. Set `reasoning_effort: "default"` to use the provider default. Available levels depend on the model.
 
 A busy subagent processes follow-ups in order. Interrupting cancels its current turn and discards all waiting prompts for that subagent, including user questions. The replacement starts when the previous turn exits.
 

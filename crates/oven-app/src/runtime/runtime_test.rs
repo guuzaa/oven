@@ -41,6 +41,9 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
 
+#[path = "subagent_queue_test.rs"]
+mod subagent_queue;
+
 fn agent_from(provider: Box<dyn Provider>) -> AppAgents {
     let mut router = Router::new();
     router.register(provider);
@@ -5577,6 +5580,65 @@ fn has_text(handle: &App, wanted: impl Fn(&str) -> bool) -> bool {
 }
 
 #[tokio::test]
+async fn task_model_default_keeps_the_child_model_after_a_driver_switch() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let follow = |id: &str, model: Option<&str>| {
+        let mut args = json!({"name":"explore#1", "prompt":id});
+        if let Some(model) = model {
+            args["model"] = model.into();
+        }
+        tool_response(id, "task", args)
+    };
+    let mut provider = SplitProvider::new(
+        vec![
+            tool_response(
+                "start",
+                "task",
+                json!({
+                    "role":"explore", "description":"Read a note", "prompt":"first",
+                    "model":"split/child-b", "reasoning_effort":"low"
+                }),
+            ),
+            text_response("started"),
+            follow("omitted", None),
+            follow("blank", Some("  ")),
+            follow("bare", Some(" default ")),
+            follow("invalid", Some("unknown/model")),
+            follow("qualified", Some("split/default")),
+            text_response("finished"),
+        ],
+        (0..5).map(|_| text_response("report")).collect(),
+        None,
+    );
+    provider.captured = Some(tx);
+    let app = spawn_split(tmp.path(), provider, AppConfig::default()).await;
+    app.prompt("/model split/driver-a").await.unwrap();
+    assert_eq!(app.state().levels.model, "split/driver-a");
+    assert_eq!(app.prompt("start").await.unwrap(), "started");
+    app.prompt("/model split/driver-c").await.unwrap();
+    assert_eq!(app.state().levels.model, "split/driver-c");
+    assert_eq!(app.prompt("follow up").await.unwrap(), "finished");
+    assert!(has_text(&app, |s| s.contains("unknown model 'unknown/model'")));
+    for prompt in ["first", "omitted", "blank", "bare", "qualified"] {
+        let (messages, model, effort) = rx.try_recv().unwrap();
+        assert_eq!(messages.last().unwrap(), prompt);
+        assert_eq!(
+            model.as_str(),
+            if prompt == "qualified" {
+                "split/default"
+            } else {
+                "split/child-b"
+            }
+        );
+        assert_eq!(effort, Some(ReasoningEffort::Low));
+    }
+    assert!(rx.try_recv().is_err());
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn subagent_follow_ups_keep_context_and_use_the_requested_model_and_effort() {
     let tmp = tempdir::TempDir::new("oven-follow-up").unwrap();
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -5672,7 +5734,7 @@ async fn subagent_driver_can_redirect_and_stop_a_background_turn() {
             tool_response(
                 "stop",
                 "task",
-                serde_json::json!({"name":"explore#1","interrupt":true}),
+                serde_json::json!({"name":"explore#1","interrupt":true,"model":" default "}),
             ),
             text_response("stopped"),
         ],
