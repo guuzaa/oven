@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 
 #[gpui::test]
 fn local_send_is_not_replayed_after_switching_or_recycling_a_row(cx: &mut TestAppContext) {
-    for switch_before_ack in [false, true] {
+    for (switch_before_ack, reading) in [(false, false), (true, false), (false, true)] {
         let mut ui = Ui::new(cx);
         let mut state = fixture::state();
         state.levels.provider.has_api_key = true;
@@ -64,6 +64,11 @@ fn local_send_is_not_replayed_after_switching_or_recycling_a_row(cx: &mut TestAp
         if switch_before_ack {
             round_trip(&mut ui);
         }
+        let anchor = reading.then(|| {
+            ui.session(|s, _, _| s.list.scroll_to(Default::default()));
+            ui.advance_frame(16);
+            ui.cx.debug_bounds("user-bubble-0").unwrap()
+        });
         let queued = QueuedInput::new(Input::Chat(text));
         projection.applied(Ok(CommandResult::Submitted(queued)));
         state.levels.phase = AppPhase::Running {
@@ -75,10 +80,17 @@ fn local_send_is_not_replayed_after_switching_or_recycling_a_row(cx: &mut TestAp
             s.list.clone()
         });
         ui.advance_frame(0);
+        if let Some(before) = anchor {
+            assert!(!list.is_following_tail());
+            assert_eq!(ui.cx.debug_bounds("user-bubble-0"), Some(before));
+            assert!(ui.cx.debug_bounds("user-bubble-40").is_none());
+            ui.session(|_, _, _| list.scroll_to_end());
+            ui.advance_frame(16);
+        }
         assert!(ui.cx.debug_bounds("user-bubble-40").is_some());
         assert_eq!(
             ui.cx.debug_bounds("sending-bubble-40").is_some(),
-            !switch_before_ack
+            !switch_before_ack && !reading
         );
         assert!(ui.cx.debug_bounds("sending-bubble-38").is_none());
         round_trip(&mut ui);
