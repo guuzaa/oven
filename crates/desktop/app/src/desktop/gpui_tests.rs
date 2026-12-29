@@ -1,5 +1,7 @@
 #[cfg(debug_assertions)]
 mod activity_details;
+#[cfg(debug_assertions)]
+mod agent_workbench;
 mod cache;
 mod draft_recovery;
 mod events;
