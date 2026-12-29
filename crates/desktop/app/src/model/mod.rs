@@ -51,7 +51,9 @@ impl Frame {
     }
 
     pub fn can_detach(&self) -> bool {
-        self.settled() && self.pending.is_none() && !self.has_active_subagents()
+        // A read-only peer can still inherit control if the writer exits.
+        self.levels.session.read_only
+            || self.settled() && self.pending.is_none() && !self.has_active_subagents()
     }
 
     pub fn archived_segments(&self) -> u32 {

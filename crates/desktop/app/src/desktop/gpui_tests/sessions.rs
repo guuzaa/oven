@@ -694,6 +694,44 @@ fn hidden_session_waits_for_local_receipts_and_remote_work(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn hiding_a_busy_reader_yields_control_but_preserves_remote_work(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let id = d.active.unwrap();
+        let session = d.sessions.get_mut(&id).unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (visible, _visibility) = watch::channel(true);
+        session.tx = tx;
+        session.visible = Some(visible);
+        session.frame.levels.session.id = Some("terminal".into());
+        session.frame.levels.session.persisted = true;
+        session.frame.levels.session.read_only = true;
+        session.frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        let root = session.root.clone();
+        d.apply_directory(
+            vec![oven_client::Summary {
+                end: None,
+                message_count: 0,
+                root,
+                id: "terminal".into(),
+                title: None,
+                persisted: true,
+                active: true,
+                waiting: false,
+            }],
+            cx,
+        );
+        assert!(!d.sidebar.can_evict(&d.sessions[&id], cx));
+        d.set_active(None, cx);
+        assert!(d.sessions[&id].detached());
+        assert!(!d.sidebar.can_evict(&d.sessions[&id], cx));
+        d.apply_directory(vec![], cx);
+        assert!(d.sidebar.can_evict(&d.sessions[&id], cx));
+    });
+}
+
+#[gpui::test]
 fn switching_workspaces_keeps_pending_and_running_turns_attached(cx: &mut TestAppContext) {
     use oven_app::{InputId, QueuedInputView};
     let mut ui = Ui::new(cx);

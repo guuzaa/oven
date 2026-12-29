@@ -363,7 +363,9 @@ impl Sidebar {
     // the directory can tell us whether the session is still busy.
     pub(super) fn idle(&self, session: &Session) -> bool {
         if !session.detached() {
-            return session.can_detach();
+            return session.idle()
+                && !session.frame.has_active_subagents()
+                && !session.pending_citations();
         }
         session.locally_idle()
             && session
