@@ -1,7 +1,9 @@
 //! Exercise the actual model protocol and subprocess in the same executable.
 use oven_app::{
-    AgentEvent, AgentMode, App, AppBuilder, AppEventKind, ToolEvent, config::AppConfig,
+    AgentEvent, AgentMode, App, AppBuilder, AppEventKind, PtcIsolation, ToolEvent,
+    config::AppConfig,
     init_plugin_processes,
+    ptc::{self, Isolation},
 };
 use serde_json::{Value, json};
 use std::{
@@ -10,20 +12,25 @@ use std::{
 };
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
+#[path = "../../../tests/ptc_home.rs"]
+mod ptc_home;
+
 fn main() {
     init_plugin_processes();
-    if oven_js::ptc::SUPPORTED {
+    if (oven_js::ptc::SUPPORTED || cfg!(windows)) && ptc_home::enter() {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
             .block_on(async {
                 session().await;
-                if oven_host::probe_mxc().await.is_ok() {
-                    batch().await;
-                    println!("MXC_PTC_BATCH_VERIFIED");
+                if oven_js::ptc::SUPPORTED {
+                    if oven_host::probe_mxc().await.is_ok() {
+                        batch().await;
+                        println!("MXC_PTC_BATCH_VERIFIED");
+                    }
+                    single().await;
                 }
-                single().await;
             });
     }
 }
@@ -164,8 +171,38 @@ protocol="ollama"
         server.uri()
     ))
     .unwrap();
+    assert_eq!(ptc::configured().unwrap(), Isolation::Auto);
+    if cfg!(windows) {
+        for isolation in [None, Some(Isolation::Process)] {
+            let mut supplied = cfg.clone();
+            supplied.ptc = isolation.map(|isolation| ptc::Settings { isolation });
+            let app = AppBuilder::new(root)
+                .with_config(supplied)
+                .await
+                .open()
+                .await
+                .unwrap();
+            assert_eq!(app.state().levels.ptc_isolation, None);
+            assert!(!app.state().modes.contains(&AgentMode::Ptc));
+            assert!(app.set_mode(AgentMode::Ptc).await.is_err());
+            app.shutdown().await;
+        }
+        println!("PTC_PROCESS_DEFAULT_DENIAL_VERIFIED");
+    }
+    ptc::set_isolation(Isolation::Process).unwrap();
+    let consent = oven_js::ptc::ProcessConsent::read().unwrap();
+    ptc::set_isolation(Isolation::Required).unwrap();
+    ptc::set_isolation(Isolation::Process).unwrap();
+    assert!(!consent.valid());
+    assert!(oven_js::ptc::ProcessConsent::read().unwrap().valid());
     let builder = AppBuilder::new(root).with_config(cfg.clone()).await;
     let app = builder.open().await.unwrap();
+    let actual = if oven_js::ptc::SUPPORTED {
+        PtcIsolation::System
+    } else {
+        PtcIsolation::Process
+    };
+    assert_eq!(app.state().levels.ptc_isolation, Some(actual));
     assert_eq!(app.state().levels.mode, AgentMode::Agent);
     app.set_mode(AgentMode::Ptc).await.unwrap();
     app.submit(app.classify("/plan on")).await.unwrap();
@@ -200,6 +237,21 @@ protocol="ollama"
     switch_while_running(&app).await;
     app.set_mode(AgentMode::Ptc).await.unwrap();
     assert_eq!(app.prompt("diagnose").await.unwrap(), "diagnosed");
+    if cfg!(windows) {
+        ptc::set_isolation(Isolation::Required).unwrap();
+        app.submit(app.classify("/mode")).await.unwrap();
+        app.watch_state()
+            .wait_for(|state| state.levels.ptc_isolation.is_none())
+            .await
+            .unwrap();
+        assert_eq!(app.state().levels.mode, AgentMode::Agent);
+        assert!(app.set_mode(AgentMode::Ptc).await.is_err());
+        assert_eq!(app.state().levels.ptc_isolation, None);
+        assert!(!app.state().modes.contains(&AgentMode::Ptc));
+        ptc::set_isolation(Isolation::Process).unwrap();
+        assert!(app.set_mode(AgentMode::Ptc).await.is_err());
+        println!("PTC_PROCESS_REVOCATION_VERIFIED");
+    }
     app.shutdown().await;
     let requests: Vec<Value> = server
         .received_requests()
@@ -286,8 +338,12 @@ protocol="ollama"
             .open()
             .await
             .unwrap();
+        assert_eq!(app.state().levels.ptc_isolation, None);
         assert!(app.set_mode(AgentMode::Ptc).await.is_err());
         app.shutdown().await;
+    }
+    if cfg!(windows) {
+        println!("PTC_PROCESS_APP_VERIFIED");
     }
 }
 

@@ -22,7 +22,8 @@ fn open(name: &str) -> Option<RotatingFile> {
         eprintln!("{LOG_HOME_MISSING}");
         return None;
     };
-    RotatingFile::open(dir.join(name))
+    dirs::create_private_dir(&dir)
+        .and_then(|()| RotatingFile::open(dir.join(name)))
         .inspect_err(|error| eprintln!("{LOG_OPEN_FAILED} {error}"))
         .ok()
 }

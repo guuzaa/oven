@@ -116,7 +116,7 @@ impl Program {
                 description.push_str(signature);
             }
         }
-        if functions.is_empty() || !ptc::SUPPORTED {
+        if functions.is_empty() || !ptc::available() {
             return None;
         }
         if functions.iter().any(|(n, _)| *n == "read")
@@ -351,6 +351,10 @@ impl Record {
 
 #[async_trait]
 impl Tool for Program {
+    fn available(&self) -> bool {
+        ptc::available()
+    }
+
     fn name(&self) -> &str {
         PTC_TOOL
     }
@@ -374,6 +378,14 @@ impl Tool for Program {
     }
     async fn run(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
         let code = args["code"].as_str().ok_or("expected code string")?;
+        #[cfg(windows)]
+        let cx = {
+            let consent = ptc::ProcessConsent::read()
+                .map_err(|_| "PTC authorization is no longer available")?;
+            cx.for_ptc(move || consent.valid())
+        };
+        #[cfg(windows)]
+        let cx = &cx;
         let mut allowed: Vec<_> = self
             .functions
             .iter()

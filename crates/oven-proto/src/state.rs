@@ -98,9 +98,19 @@ pub struct AppState {
     pub history: Arc<[HistoryEntry]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PtcIsolation {
+    System,
+    Process,
+}
+
 /// Everything about the system that is not the conversation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppLevels {
+    /// Isolation of the PTC tool mounted in this runtime. Absent on older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ptc_isolation: Option<PtcIsolation>,
     #[serde(default)]
     pub permissions: crate::PermissionState,
     pub phase: AppPhase,
@@ -387,6 +397,7 @@ mod tests {
             pending_request: None,
             queued_inputs: Default::default(),
             levels: AppLevels {
+                ptc_isolation: None,
                 permissions: Default::default(),
                 phase: AppPhase::Idle,
                 agent_id: AgentId(1),
@@ -423,6 +434,15 @@ mod tests {
         };
         let json = serde_json::to_string(&state).unwrap();
         let decoded: AppState = serde_json::from_str(&json).unwrap();
+        assert!(!json.contains("ptc_isolation"));
+        assert_eq!(decoded.levels.ptc_isolation, None);
+        for isolation in [PtcIsolation::System, PtcIsolation::Process] {
+            let mut levels = decoded.levels.clone();
+            levels.ptc_isolation = Some(isolation);
+            let payload = serde_json::to_string(&levels).unwrap();
+            let levels: AppLevels = serde_json::from_str(&payload).unwrap();
+            assert_eq!(levels.ptc_isolation, Some(isolation));
+        }
         assert_eq!(decoded.levels.model, "deepseek-chat");
         assert_eq!(decoded.levels.phase, AppPhase::Idle);
         assert_eq!(decoded.levels.configured_providers, vec!["deepseek"]);

@@ -132,6 +132,15 @@ impl Debug for TurnImages {
     }
 }
 
+#[derive(Clone)]
+struct PtcAuthorization(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl Debug for PtcAuthorization {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PtcAuthorization")
+    }
+}
+
 /// Tools receive read-only updates to permissions and the model to inherit
 /// when starting a subagent, even while the turn holds `&mut Agent`.
 #[derive(Debug, Clone)]
@@ -151,6 +160,7 @@ pub struct TurnContext {
     pub(crate) continuation: Option<Arc<str>>,
     pub cancellation: CancellationToken,
     pub(crate) images: TurnImages,
+    ptc_authorized: Option<PtcAuthorization>,
     selection: Selection,
     principal: oven_proto::Principal,
     updates: Option<watch::Receiver<Selection>>,
@@ -176,6 +186,7 @@ impl TurnContext {
             session_id: None,
             cancellation,
             images: TurnImages::default(),
+            ptc_authorized: None,
             selection,
             principal: oven_proto::Principal::Agent,
             updates: None,
@@ -195,11 +206,26 @@ impl TurnContext {
         if self.cancellation.is_cancelled() {
             return Err(AgentError::cancelled());
         }
+        if self
+            .ptc_authorized
+            .as_ref()
+            .is_some_and(|check| !(check.0)())
+        {
+            return Err("PTC authorization is no longer available".into());
+        }
         if let Some(updates) = &self.updates {
             updates.has_changed().map_err(|_| AgentError::cancelled())?;
             self.selection.clone_from(&updates.borrow());
         }
         Ok(())
+    }
+
+    /// Propagate the parent's live isolation check to nested host calls.
+    pub fn for_ptc(&self, authorized: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            ptc_authorized: Some(PtcAuthorization(Arc::new(authorized))),
+            ..self.clone()
+        }
     }
 
     /// Recheck immediately before dispatch, including after an approval wait.
@@ -699,9 +725,16 @@ mod permission_runner {
 
     #[tokio::test]
     async fn fake_runner_never_starts_after_cancel_or_policy_change() {
-        for change in ["cancel", "policy", "allow"] {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static AUTHORIZED: AtomicBool = AtomicBool::new(true);
+        for change in ["cancel", "policy", "ptc", "allow"] {
             let token = CancellationToken::new();
-            let mut sel = Selection::new(AgentMode::Agent, oven_llm::ModelId::new("test"), None);
+            let mode = if change == "ptc" {
+                AgentMode::Ptc
+            } else {
+                AgentMode::Agent
+            };
+            let mut sel = Selection::new(mode, oven_llm::ModelId::new("test"), None);
             sel.set_permissions(PermissionSettings {
                 profile: oven_proto::PermissionProfile::Workspace,
                 allow_host_exception: true,
@@ -713,6 +746,11 @@ mod permission_runner {
                 .with_selection_updates(rx)
                 .with_requests(Arc::new(tx))
                 .for_tool(ToolCallId::next());
+            let cx = if change == "ptc" {
+                cx.for_ptc(|| AUTHORIZED.load(Ordering::Relaxed))
+            } else {
+                cx
+            };
             let mut runner = FakeRunner::default();
             let (outcome, ()) = tokio::join!(runner.run(cx), async {
                 let (_, pending) = requests.recv().await.unwrap();
@@ -724,6 +762,7 @@ mod permission_runner {
                 match change {
                     "cancel" => token.cancel(),
                     "policy" => updates.send_modify(|s| s.set_ask(true)),
+                    "ptc" => AUTHORIZED.store(false, Ordering::Relaxed),
                     _ => {}
                 }
             });

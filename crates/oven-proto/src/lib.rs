@@ -52,7 +52,8 @@ pub use record::{
 pub use sink::{EventSink, NullSink, VecEventSink};
 pub use state::{
     AppLevels, AppPhase, AppState, HistoryChangeReason, HistoryEntry, ModelChoice, ModelSettings,
-    PluginInfo, PluginReview, ProviderSettings, ProviderView, SessionState, workflow_label,
+    PluginInfo, PluginReview, ProviderSettings, ProviderView, PtcIsolation, SessionState,
+    workflow_label,
 };
 pub use subagent::{NodeDialog, NodeExchange, NodeInfo, NodeStatus, progress};
 pub use todo::{TodoItem, TodoList, TodoStatus};

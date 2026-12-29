@@ -69,9 +69,12 @@ search, edit and verify changes across files in one step. Switch back with
 `/mode agent` for delegation or checklist tools. Use `/plan on` for planning
 and `/ask on` to block agent writes and commands. Each setting
 stays active across mode changes until you turn it off.
+On Windows, PTC starts disabled. Review [PTC isolation](docs/ptc-mode.md#ptc-isolation)
+before enabling process compatibility.
 
 ```bash
 oven tui                              # Start the TUI (same as oven)
+oven ptc status                       # Show local PTC isolation and preference
 oven desktop                          # Open the current workspace in Desktop
 oven desktop -C /path/to/project       # Open another directory in Desktop
 oven -Q "What does this project do?"  # Ask a single question

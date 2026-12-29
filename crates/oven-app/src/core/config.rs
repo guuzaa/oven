@@ -649,6 +649,7 @@ impl PermissionConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
     pub permissions: Option<PermissionConfig>,
+    pub ptc: Option<oven_js::ptc::Settings>,
     /// Active provider, written as the root `active` key. The slug is also the
     /// `[providers.<slug>]` table key, so the saved file never repeats it.
     pub active_provider: ProviderSelection,
@@ -686,6 +687,7 @@ pub struct ProviderSelection {
 #[derive(Debug, Deserialize)]
 struct RawAppConfig {
     permissions: Option<PermissionConfig>,
+    ptc: Option<oven_js::ptc::Settings>,
     #[serde(default)]
     active: Option<String>,
     /// Legacy `[provider]` block, whose `name` used to carry the selection.
@@ -729,6 +731,9 @@ impl Serialize for AppConfig {
         }
         if let Some(policy) = &self.permissions {
             map.serialize_entry("permissions", policy)?;
+        }
+        if let Some(ptc) = &self.ptc {
+            map.serialize_entry("ptc", ptc)?;
         }
         map.serialize_entry("request_timeout_secs", &self.request_timeout_secs)?;
         map.serialize_entry("max_retries", &self.max_retries)?;
@@ -821,6 +826,7 @@ impl<'de> Deserialize<'de> for AppConfig {
         };
         let mut config = Self {
             permissions: raw.permissions,
+            ptc: raw.ptc,
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
             request_timeout_secs: raw.request_timeout_secs,
@@ -932,6 +938,9 @@ impl AppConfig {
 
     /// Apply `overlay` on top of `self`. Non-default fields in `overlay` win.
     pub fn merge(&mut self, overlay: AppConfig) {
+        if let Some(ptc) = overlay.ptc {
+            self.ptc = Some(ptc);
+        }
         if let Some(policy) = overlay.permissions {
             self.permissions = Some(policy);
         }
@@ -1153,6 +1162,12 @@ impl AppConfig {
             if project.runtime.js.is_some() {
                 return Err(ConfigError::ProjectScript(path.into()));
             }
+            if project.ptc.is_some() {
+                return Err(ConfigError::Permission(
+                    path.into(),
+                    "PTC isolation is a user-only setting",
+                ));
+            }
             if let Some(policy) = project.permissions {
                 cfg.permissions
                     .get_or_insert_default()
@@ -1189,17 +1204,8 @@ impl AppConfig {
     }
 
     async fn ensure_user_config_at(path: &Path) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(|e| ConfigError::Write(path.to_path_buf(), e))?;
-        }
-        let mut file = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .await
-        {
+        config_dir(path).await?;
+        let mut file = match create_private_file(path).await {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(()),
             Err(e) => return Err(ConfigError::Write(path.to_path_buf(), e)),
@@ -1218,11 +1224,7 @@ impl AppConfig {
         path: &Path,
         overlay: &ProviderConfig,
     ) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(|e| ConfigError::Write(path.to_owned(), e))?;
-        }
+        config_dir(path).await?;
         let _lock = oven_host::update_guard(path)
             .await
             .map_err(|e| ConfigError::Write(path.to_owned(), e))?;
@@ -1245,11 +1247,7 @@ impl AppConfig {
     /// parent directory when it does not exist yet. The bytes land in a
     /// temporary file in the same directory and are renamed into place.
     pub async fn save_at(path: &Path, config: &AppConfig) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(|e| ConfigError::Write(path.to_path_buf(), e))?;
-        }
+        config_dir(path).await?;
         let text = toml::to_string_pretty(config)
             .map_err(|e| ConfigError::Serialize(path.to_path_buf(), e))?;
         write_atomic(path, &text)
@@ -1276,6 +1274,7 @@ impl AppConfig {
     pub fn empty() -> Self {
         Self {
             permissions: None,
+            ptc: None,
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
             request_timeout_secs: default_request_timeout_secs(),
@@ -1340,14 +1339,34 @@ fn config_temp_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.{pid}.{seq}.{CONFIG_TMP_EXTENSION}"))
 }
 
+async fn config_dir(path: &Path) -> Result<(), ConfigError> {
+    if let Some(parent) = path.parent() {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder
+            .recursive(true)
+            .create(parent)
+            .await
+            .map_err(|e| ConfigError::Write(path.to_owned(), e))?;
+    }
+    Ok(())
+}
+
+async fn create_private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.write(true).create_new(true).open(path).await
+}
+
 async fn write_atomic(path: &Path, text: &str) -> Result<(), io::Error> {
     let tmp = config_temp_path(path);
+    let mut file = create_private_file(&tmp).await?;
     let write = async {
-        {
-            let mut file = File::create(&tmp).await?;
-            file.write_all(text.as_bytes()).await?;
-            file.sync_all().await?;
-        }
+        file.write_all(text.as_bytes()).await?;
+        file.sync_all().await?;
+        drop(file);
         fs::rename(&tmp, path).await
     };
     if let Err(err) = write.await {
@@ -1441,6 +1460,20 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
         let tmp = tempdir::TempDir::new("oven-config").unwrap();
         let path = tmp.path().join(SAVED_CONFIG_FILE);
         AppConfig::ensure_user_config_at(&path).await.unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o600);
+            let nested = path.with_file_name(".oven").join("config.toml");
+            AppConfig::ensure_user_config_at(&nested).await.unwrap();
+            assert_eq!(mode(nested.parent().unwrap()), 0o700);
+            assert_eq!(mode(&nested), 0o600);
+            AppConfig::save_at(&nested, &AppConfig::default())
+                .await
+                .unwrap();
+            assert_eq!(mode(&nested), 0o600);
+        }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_USER_CONFIG);
         let cfg = AppConfig::load(Some(&path), None).await.unwrap();
         let mut expected = AppConfig::default();

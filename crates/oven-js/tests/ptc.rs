@@ -1,18 +1,132 @@
 use oven_js::{init_plugin_processes, ptc};
 use serde_json::json;
-use std::time::Duration;
+use std::{fs, time::Duration};
 use tokio::sync::Barrier;
+
+#[path = "../../../tests/ptc_home.rs"]
+mod ptc_home;
 
 fn main() {
     init_plugin_processes();
-    if ptc::SUPPORTED {
+    if (ptc::SUPPORTED || cfg!(windows)) && ptc_home::enter() {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(check());
+            .block_on(async {
+                let path = ptc::user_config().unwrap();
+                let mut builder = fs::DirBuilder::new();
+                let mut file = fs::OpenOptions::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+                    builder.mode(0o700);
+                    file.mode(0o600);
+                }
+                builder
+                    .recursive(false)
+                    .create(path.parent().unwrap())
+                    .unwrap();
+                assert_eq!(ptc::configured().unwrap(), ptc::Isolation::Auto);
+                assert_eq!(ptc::available(), ptc::SUPPORTED);
+                file.write(true).create_new(true).open(&path).unwrap();
+                fs::write(&path, "[ptc]\nisolation='required'").unwrap();
+                assert_eq!(ptc::available(), ptc::SUPPORTED);
+                #[cfg(windows)]
+                denied().await;
+                fs::write(&path, "[ptc]\nisolation='typo'").unwrap();
+                assert!(ptc::configured().is_err());
+                assert_eq!(ptc::available(), ptc::SUPPORTED);
+                fs::write(&path, "[ptc]\nisolation='process'").unwrap();
+                let old = ptc::ProcessConsent::read().unwrap();
+                assert!(old.valid());
+                replace("required");
+                replace("process");
+                assert!(!old.valid());
+                assert!(ptc::ProcessConsent::read().unwrap().valid());
+                check().await;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o660)).unwrap();
+                    assert_eq!(
+                        ptc::configured().unwrap_err().kind(),
+                        std::io::ErrorKind::PermissionDenied
+                    );
+                }
+                #[cfg(windows)]
+                revoked().await;
+            });
     }
 }
+
+#[cfg(windows)]
+async fn denied() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let error = ptc::run("return 1", &[], |_, _| async { unreachable!() })
+        .await
+        .unwrap_err();
+    assert!(error.contains("authorized isolation"));
+    for input in [b"".as_slice(), b"OPTC\x01\x00", b"\0\0\0\x04null"] {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--oven-ptc-worker")
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout[4..]).unwrap();
+        assert!(
+            reply["Done"]["Err"]
+                .as_str()
+                .unwrap()
+                .contains("authorization")
+        );
+    }
+    println!("PTC_PROCESS_STARTUP_DENIAL_VERIFIED");
+}
+
+fn replace(preference: &str) {
+    use std::io::Write;
+    let path = ptc::user_config().unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+    write!(file, "[ptc]\nisolation='{preference}'").unwrap();
+    file.persist(path).unwrap();
+}
+
+#[cfg(windows)]
+async fn revoked() {
+    use std::cell::Cell;
+    for restore in [true, false] {
+        let calls = Cell::new(0);
+        let error = ptc::run(
+            "await read('a'); return await read('b')",
+            &["read"],
+            |_, _| {
+                calls.set(calls.get() + 1);
+                replace("required");
+                if restore {
+                    replace("process");
+                }
+                std::future::ready(Ok(json!({})))
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls.get(), 1);
+        assert!(error.contains("authorization"));
+        assert_eq!(ptc::available(), restore);
+    }
+    println!("PTC_PROCESS_STALE_BATCH_DENIED");
+    println!("PTC_PROCESS_WORKER_VERIFIED");
+}
+
 async fn check() {
     check_single().await;
     check_local_binding().await;

@@ -1,5 +1,15 @@
 use std::path::{Path, PathBuf};
 
+pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.recursive(true).create(path)
+}
+
 fn oven_home() -> Option<PathBuf> {
     std::env::home_dir().map(|h| h.join(".oven"))
 }

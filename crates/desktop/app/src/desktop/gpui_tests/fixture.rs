@@ -15,6 +15,7 @@ pub(super) fn state() -> AppState {
         pending_request: None,
         queued_inputs: Default::default(),
         levels: AppLevels {
+            ptc_isolation: None,
             permissions: Default::default(),
             phase: AppPhase::Idle,
             agent_id: AgentId(1),

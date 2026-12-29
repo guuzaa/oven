@@ -131,7 +131,7 @@ Desktop 使用 GPUI 测试窗口和临时配置，覆盖模式与权限菜单、
 | [Windows Server 2025 x64](https://github.com/guuzaa/oven/actions/runs/52304141742/job/161758113977) | 无法启动，PSEC 未启用 | 子 Agent 未执行命令，受控文件工具仍可用 |
 | [Windows 11 ARM64](https://github.com/guuzaa/oven/actions/runs/52304141742/job/161758113346) | 默认配置下 PowerShell 初始化失败。显式启用容器 UI 后通过 | 分别启动测试进程验证默认拒绝和启用后的隔离执行。未自动切换配置 |
 
-首轮发现 PTC 测试在不支持的平台上会直接成功退出。复测只在通过 MXC 探测的 Linux 镜像运行该项，并检查受限批量测试完成后输出的 `MXC_PTC_BATCH_VERIFIED`。Windows 的 PTC 仍不可用。测试未放宽宿主机安全设置。
+首轮发现 PTC 测试在不支持的平台上会直接成功退出。复测只在通过 MXC 探测的 Linux 镜像运行该项，并检查受限批量测试完成后输出的 `MXC_PTC_BATCH_VERIFIED`。当时的版本 `99cd79f8` 尚不支持 Windows PTC。现行 Windows 策略见 [PTC 隔离与用户授权](ptc-mode.md#ptc-isolation)。测试未放宽宿主机安全设置。
 
 ### 阶段 C 跨平台验收
 

@@ -1,4 +1,9 @@
 //! Single-use QuickJS process. The parent treats every frame as untrusted.
+mod policy;
+pub use policy::{
+    Isolation, ProcessConsent, Revision, Settings, available, configured, user_config,
+};
+#[cfg(not(windows))]
 mod sandbox;
 
 use crate::{Budget, engine, err};
@@ -47,7 +52,7 @@ enum Message {
 pub(crate) fn init() {
     INITIALIZED.store(true, Ordering::Relaxed);
     if std::env::args_os().nth(1).is_some_and(|arg| arg == WORKER) {
-        let result = sandbox::restrict().and_then(|()| evaluate());
+        let result = policy::start().and_then(|()| evaluate());
         let sent = send(Message::Done(result));
         std::process::exit(i32::from(sent.is_err()));
     }
@@ -179,9 +184,12 @@ where
     Fut: Future<Output = Result<Value>>,
 {
     size(code.len(), MAX_CODE)?;
-    if !SUPPORTED || !INITIALIZED.load(Ordering::Relaxed) {
-        return Err("PTC requires an initialized, sandbox-capable executable".into());
+    const UNAVAILABLE: &str = "PTC requires an initialized executable and authorized isolation";
+    if !INITIALIZED.load(Ordering::Relaxed) || !(SUPPORTED || cfg!(windows)) {
+        return Err(UNAVAILABLE.into());
     }
+    #[cfg(windows)]
+    let consent = ProcessConsent::read().map_err(|_| UNAVAILABLE)?;
     let mut child = Command::new(std::env::current_exe().map_err(err)?)
         .arg(WORKER)
         .current_dir(std::env::temp_dir())
@@ -195,6 +203,8 @@ where
     let mut input = child.stdin.take().ok_or("PTC stdin unavailable")?;
     let mut output = child.stdout.take().ok_or("PTC stdout unavailable")?;
     let mut deadline = tokio::time::Instant::now() + DEADLINE;
+    #[cfg(windows)]
+    input.write_all(policy::PROCESS_START).await.map_err(err)?;
     let mut reply = serde_json::to_vec(&(code, allowed)).map_err(err)?;
     let mut remaining = MAX_TOTAL;
     let mut calls = 0;
@@ -224,6 +234,10 @@ where
                 });
             }
             Message::Batch(batch) => {
+                #[cfg(windows)]
+                if !consent.valid() {
+                    return Err("PTC authorization is no longer available".into());
+                }
                 calls += batch.len();
                 if batch.is_empty() || calls > MAX_HOST_REQUESTS {
                     return Err("PTC host request limit exceeded".into());
