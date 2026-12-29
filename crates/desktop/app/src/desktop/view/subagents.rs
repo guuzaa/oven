@@ -299,7 +299,7 @@ impl Desktop {
             );
             let answer = match &exchange.status {
                 NodeStatus::Failed { error } => div().text_color(rgb(t.bad)).child(error.clone()),
-                NodeStatus::Completed => read_only::body(&exchange.answer, t)
+                NodeStatus::Completed => read_only::agent_answer(&exchange.answer, t)
                     .text_size(px(t.session_size))
                     .line_height(px(t.session_size + 10.)),
                 NodeStatus::Running { .. } => div().child(self.answer_spinner()),

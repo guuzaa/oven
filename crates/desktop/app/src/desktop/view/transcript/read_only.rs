@@ -10,9 +10,13 @@ const PREVIEW_LINE_HEIGHT: f32 = 19.;
 const PREVIEW_LINES: usize = 3;
 const PREVIEW_COLUMNS: usize = 4;
 const PREVIEW_BYTES: usize = 4096;
+const AGENT_TABLE_CELLS: usize = 512;
 
 fn preview_source(text: &str) -> &str {
-    let source = &text[..text.floor_char_boundary(PREVIEW_SOURCE_BYTES)];
+    table_prefix(&text[..text.floor_char_boundary(PREVIEW_SOURCE_BYTES)])
+}
+
+fn table_prefix(source: &str) -> &str {
     if !source.contains('|') {
         return source;
     }
@@ -133,7 +137,33 @@ impl Preview {
 }
 
 pub(in crate::desktop::view) fn body(text: &str, t: Theme) -> Div {
+    full_body(text, markdown(text, t), t)
+}
+
+// A dialogue renders all retained exchanges together. Check sparse tables
+// before parsing and dense tables before building one element per cell.
+fn agent_blocks(text: &str, t: Theme) -> Vec<RenderBlock> {
+    if table_prefix(text).len() != text.len() {
+        return vec![];
+    }
     let blocks = markdown(text, t);
+    let mut cells = 0;
+    for block in &blocks {
+        if let RenderBlock::Table(table) = block {
+            cells += table.rows.iter().map(Vec::len).sum::<usize>();
+            if cells > AGENT_TABLE_CELLS {
+                return vec![];
+            }
+        }
+    }
+    blocks
+}
+
+pub(in crate::desktop::view) fn agent_answer(text: &str, t: Theme) -> Div {
+    full_body(text, agent_blocks(text, t), t)
+}
+
+fn full_body(text: &str, blocks: Vec<RenderBlock>, t: Theme) -> Div {
     let empty = blocks.is_empty();
     content(blocks, t, false)
         .gap_3()
@@ -326,6 +356,27 @@ mod tests {
             assert_eq!(table.rows[2][0].text, "一");
             assert_eq!(table.rows[2].len(), PREVIEW_COLUMNS);
         }
+    }
+
+    #[test]
+    fn agent_dialogue_uses_full_source_for_extreme_tables_and_keeps_regular_markdown() {
+        let t = Theme::new(WindowAppearance::Light);
+        let header = format!("{}|\n{}|\n", "|h".repeat(512), "|---".repeat(512));
+        let sparse = format!("{header}{}最后一行", "|x|\n".repeat(512));
+        let dense = format!("{header}{}|\n", "|x".repeat(512));
+        assert!(super::agent_blocks(&sparse, t).is_empty());
+        assert!(super::agent_blocks(&dense, t).is_empty());
+        let ordinary = format!("~~~txt\n{sparse}\n~~~\n\n|甲|乙|\n|---|---|\n|**一**|二|\n");
+        let blocks = super::agent_blocks(&ordinary, t);
+        let [RenderBlock::Code(_, code), RenderBlock::Table(table)] = blocks.as_slice() else {
+            panic!("expected full code and formatted table");
+        };
+        assert!(code.text.contains("最后一行"));
+        assert_eq!(table.rows[1][0].text, "一");
+        assert_eq!(
+            table.rows[1][0].styles[0].1.font_weight,
+            Some(FontWeight::SEMIBOLD)
+        );
     }
 
     #[test]
