@@ -37,6 +37,15 @@ fn assert_still_reading(ui: &mut Ui, expected: (usize, usize, Pixels)) {
 
 #[gpui::test]
 fn delayed_history_page_keeps_the_current_streamed_slice(cx: &mut TestAppContext) {
+    reveal_while_reading(cx, false);
+}
+
+#[gpui::test]
+fn backfill_when_stream_commits_keeps_the_finalized_slice(cx: &mut TestAppContext) {
+    reveal_while_reading(cx, true);
+}
+
+fn reveal_while_reading(cx: &mut TestAppContext, settled: bool) {
     let mut ui = Ui::new(cx);
     let mut state = fixture::state();
     let turn_id = TurnId::next();
@@ -79,11 +88,21 @@ fn delayed_history_page_keeps_the_current_streamed_slice(cx: &mut TestAppContext
     assert_eq!(anchor.0, state.history.len());
     Arc::make_mut(&mut state.history)[1] = entry(Message::assistant_text(original));
     state.deferred_history = Arc::default();
+    let tail = "另一段追加内容。\n\n".repeat(32);
+    if settled {
+        state.levels.phase = AppPhase::Idle;
+        let body = projection.snapshot().live[0].body.clone() + &tail;
+        let mut rows = state.history.to_vec();
+        rows.push(entry(Message::assistant_text(body)));
+        state.history = rows.into();
+    }
     projection.reconcile(&state);
-    projection.event(&delta("另一段追加内容。\n\n".repeat(32)));
+    if !settled {
+        projection.event(&delta(tail));
+    }
     ui.session(|s, _, cx| {
         let frame = projection.snapshot();
-        assert!(s.frame.history.same_generation(&frame.history));
+        assert_eq!(s.frame.history.same_generation(&frame.history), !settled);
         assert!(frame.history.deferred.is_empty());
         s.update(frame, cx);
     });
@@ -159,4 +178,80 @@ fn precise_scroll_and_composer_growth_respect_reader_and_tail(cx: &mut TestAppCo
         s.update(frame, cx);
     });
     assert_tail(&mut ui, &list);
+}
+
+#[gpui::test]
+fn automatic_archive_prepend_keeps_the_visible_question(cx: &mut TestAppContext) {
+    let module = module_path!().split_once("::").unwrap().1;
+    let test = format!("{module}::{}", cx.test_function_name().unwrap());
+    if !super::runtime::tests::in_test_home(&test) {
+        return;
+    }
+    use oven_app::ContextArchive;
+    let folder = oven_app::dirs::sessions_dir()
+        .unwrap()
+        .join("scroll.assets/contexts/1");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("last"), 0u32.to_le_bytes()).unwrap();
+    let older = [
+        Message::user_text("earlier question"),
+        Message::assistant_text("Older **Markdown** paragraph.\n\n".repeat(128)),
+    ]
+    .into_iter()
+    .map(|message| {
+        let mut row = serde_json::to_value(message).unwrap();
+        row["timestamp"] = 1.into();
+        row["type"] = "message".into();
+        row.to_string()
+    })
+    .collect::<Vec<_>>()
+    .join("\n");
+    std::fs::write(folder.join("0"), older).unwrap();
+    let mut ui = Ui::new(cx);
+    let mut state = fixture::state();
+    state.levels.session.id = Some("scroll".into());
+    state.levels.session.persisted = true;
+    state.levels.session.archive = Some(ContextArchive {
+        segments: 1,
+        first_prompt: "earlier question".into(),
+    });
+    state.history = (0..81)
+        .map(|i| {
+            entry(if i == 0 {
+                Message::user_text("summary")
+            } else if i % 2 == 1 {
+                Message::user_text(format!("Question {i}"))
+            } else {
+                Message::assistant_text(format!("Answer {i}"))
+            })
+        })
+        .collect();
+    let list = ui.session(|s, _, cx| {
+        s.update(Projection::new(state, None).snapshot(), cx);
+        let item_ix = s.activity.turns[9].item;
+        s.list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: px(-crate::ui::HEADER),
+        });
+        s.list.clone()
+    });
+    let question_top = |ui: &mut Ui| {
+        ui.session(|s, _, _| {
+            let ix = s.list.logical_scroll_top().item_ix;
+            let Item::Block(raw) = s.activity.item(ix) else {
+                panic!("wrong anchor {ix}");
+            };
+            assert_eq!(s.frame.history.blocks[raw].body, "Question 19");
+            s.list.bounds_for_item(ix).unwrap().top()
+        })
+    };
+    let before = question_top(&mut ui);
+    ui.step(|d, _, cx| d.read_archive(d.active.unwrap(), false, true, cx));
+    ui.cx.run_until_parked();
+    ui.session(|s, _, _| {
+        assert_eq!(s.frame.history.blocks[0].body, "earlier question");
+        assert!(!list.is_following_tail());
+    });
+    let after = question_top(&mut ui);
+    assert!((after - before).abs() <= px(2.), "{before:?} vs {after:?}");
 }
