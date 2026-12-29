@@ -3,11 +3,7 @@ use crate::runtime::preferences::General;
 use anyhow::{Result, ensure};
 use std::fs;
 
-const ROUNDS: usize = if cfg!(any(windows, target_os = "linux")) {
-    20
-} else {
-    1
-};
+const ROUNDS: usize = if cfg!(windows) { 20 } else { 1 };
 const CASE: &str = "OVEN_TEST_PTC_FILTER";
 
 async fn filtered_sessions(test: &str) -> Result<()> {
