@@ -14,7 +14,7 @@ use crate::{
     model::*,
 };
 use oven_app::*;
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{
     broadcast::{Receiver, error::TryRecvError},
     mpsc, watch,
@@ -70,8 +70,8 @@ pub struct Connection {
     pub visible: watch::Sender<bool>,
     pub viewport: watch::Sender<usize>,
     pub rename: mpsc::UnboundedSender<Rename>,
-    pub memory: Option<std::sync::Arc<oven_mem::MemoryStore>>,
-    pub retry_writer: std::sync::Arc<tokio::sync::Notify>,
+    pub memory: Option<Arc<oven_mem::MemoryStore>>,
+    pub retry_writer: Arc<tokio::sync::Notify>,
     pub send: mpsc::UnboundedSender<Command>,
     pub frames: watch::Receiver<Frame>,
 }
@@ -92,7 +92,7 @@ fn validate_workspace(root: &std::path::Path) -> anyhow::Result<()> {
 
 type InitialSession = (
     App,
-    Option<std::sync::Arc<oven_mem::MemoryStore>>,
+    Option<Arc<oven_mem::MemoryStore>>,
     Option<(AppBuilder, String)>,
 );
 
@@ -129,6 +129,23 @@ async fn wait_visible(
     }
 }
 
+fn subscribe(
+    app: &App,
+) -> (
+    Receiver<Arc<AppEvent>>,
+    watch::Receiver<AppState>,
+    Projection,
+) {
+    let events = app.subscribe_bounded();
+    let mut state = app.watch_state();
+    let initial = state.borrow_and_update().clone();
+    (
+        events,
+        state,
+        Projection::new(initial, app.startup_notice()),
+    )
+}
+
 async fn connect_with(
     root: PathBuf,
     id: Option<String>,
@@ -154,11 +171,8 @@ async fn connect_with(
             return;
         }
     };
-    let retry_writer = std::sync::Arc::new(tokio::sync::Notify::new());
-    let mut events = app.subscribe_bounded();
-    let mut state = app.watch_state();
-    let initial = state.borrow_and_update().clone();
-    let mut projection = Projection::new(initial, app.startup_notice());
+    let retry_writer = Arc::new(tokio::sync::Notify::new());
+    let (mut events, mut state, mut projection) = subscribe(&app);
     let (send, mut commands) = mpsc::unbounded_channel();
     let (rename, mut renames) = mpsc::unbounded_channel::<Rename>();
     let (tx, frames) = watch::channel(projection.snapshot());
@@ -216,9 +230,7 @@ async fn connect_with(
                         app.shutdown().await;
                         app = writer;
                         reader = None;
-                        events = app.subscribe_bounded();
-                        state = app.watch_state();
-                        projection = Projection::new(state.borrow_and_update().clone(), app.startup_notice());
+                        (events, state, projection) = subscribe(&app);
                     }
                 }
                 pending = false;
@@ -254,10 +266,10 @@ async fn connect_with(
             continue;
         }
         drain_events(&mut events, &mut projection);
-        let current = state.borrow_and_update().clone();
-        projection.reconcile(&current);
+        projection.reconcile(&state.borrow_and_update());
         let frame = projection.snapshot();
         let release = release_requested && frame.can_detach() && !*visibility.borrow();
+        let has_children = !frame.levels.subagents.is_empty();
         tx.send_replace(frame);
         next_frame = tokio::time::Instant::now() + Duration::from_millis(16);
         pending = false;
@@ -266,7 +278,7 @@ async fn connect_with(
         }
         release_requested = false;
         // Keep completed child conversations in memory without holding control.
-        if !current.levels.subagents.is_empty() && app.set_observing(true).await.is_ok() {
+        if has_children && app.set_observing(true).await.is_ok() {
             observing = true;
             continue;
         }
@@ -341,7 +353,7 @@ fn classify_command(app: &App, command: Command) -> Command {
     }
 }
 
-fn drain_events(events: &mut Receiver<std::sync::Arc<AppEvent>>, projection: &mut Projection) {
+fn drain_events(events: &mut Receiver<Arc<AppEvent>>, projection: &mut Projection) {
     loop {
         match events.try_recv() {
             Ok(e) => projection.event(&e.kind),
