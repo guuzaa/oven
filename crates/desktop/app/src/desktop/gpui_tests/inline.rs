@@ -1210,6 +1210,32 @@ fn attachment_reopens_workspace_file_without_overwriting_edits(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn inline_code_never_opens_a_matching_file(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("std.mem"), "local").unwrap();
+    ui.session(|c, _, cx| {
+        c.root = tmp.path().into();
+        let mut frame = c.frame.clone();
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "`std.mem`"))];
+        c.update(frame, cx);
+    });
+    for saved in [false, true] {
+        if saved {
+            ui.session(|c, _, cx| {
+                let mut frame = c.frame.clone();
+                Arc::make_mut(&mut frame.history).blocks = std::mem::take(&mut frame.live);
+                c.update(frame, cx);
+            });
+        }
+        let pos = ui.cx.debug_bounds("text-0-0-0").unwrap().origin + point(px(5.), px(8.));
+        ui.cx.simulate_click(pos, Default::default());
+        ui.cx.run_until_parked();
+        ui.session(|c, _, _| assert!(c.dock.docs.is_empty()));
+    }
+}
+
+#[gpui::test]
 fn answer_links_open_workspace_documents(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let tmp = tempfile::tempdir().unwrap();
