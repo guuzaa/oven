@@ -2,6 +2,8 @@ use crate::{Result, database::access, import, legacy, store_root};
 use rusqlite::{OptionalExtension, Transaction};
 use std::{collections::BTreeMap, path::Path};
 
+const LEGACY_RECENT: &str = "cwd_latest.json";
+
 pub type Map = BTreeMap<String, String>;
 
 fn recent<T>(dir: &Path, read: bool, f: impl FnOnce(&Transaction<'_>) -> Result<T>) -> Result<T> {
@@ -10,7 +12,7 @@ fn recent<T>(dir: &Path, read: bool, f: impl FnOnce(&Transaction<'_>) -> Result<
         read.then_some(("recent", "")),
         |tx| {
             if import(tx, "recent", "")? {
-                for (root, id) in legacy::<Map>(&dir.join("cwd_latest.json"))? {
+                for (root, id) in legacy::<Map>(&dir.join(LEGACY_RECENT))? {
                     tx.execute("INSERT INTO recent_sessions VALUES(?1,?2)", [root, id])?;
                 }
             }
@@ -20,6 +22,10 @@ fn recent<T>(dir: &Path, read: bool, f: impl FnOnce(&Transaction<'_>) -> Result<
 }
 
 pub fn all(dir: &Path) -> Result<Map> {
+    let home = store_root(dir, "sessions");
+    if !crate::state_path(home).try_exists()? && !dir.join(LEGACY_RECENT).try_exists()? {
+        return Ok(Map::new());
+    }
     recent(dir, true, |tx| {
         Ok(tx
             .prepare("SELECT root,session FROM recent_sessions")?

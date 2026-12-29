@@ -233,11 +233,14 @@ mod tests {
         let tmp = TempDir::new("state-import").unwrap();
         let home = tmp.path();
         let dir = home.join("sessions");
+        assert!(sessions::all(&dir).unwrap().is_empty());
+        assert!(!state_path(home).try_exists().unwrap());
         fs::create_dir(&dir).unwrap();
         let old = dir.join("cwd_latest.json");
         fs::write(&old, "broken").unwrap();
-        assert!(sessions::all(&dir).is_err());
+        assert!(matches!(sessions::all(&dir), Err(Error::Legacy(path, _)) if path == old));
         fs::write(&old, r#"{"root":"a","other":"b"}"#).unwrap();
+        assert_eq!(sessions::all(&dir).unwrap()["root"], "a");
         fs::write(home.join("desktop-pins.json"), r#"["a","b"]"#).unwrap();
         fs::write(dir.join("a.plugins.json"), r#"{"demo":"old"}"#).unwrap();
         assert_eq!(
@@ -251,7 +254,10 @@ mod tests {
         assert!(desktop::pins(home).unwrap().contains("a"));
         sessions::remove(&dir, "a", || Ok(true)).unwrap();
         assert_eq!(sessions::latest(&dir, "root").unwrap(), None);
-        assert_eq!(sessions::all(&dir).unwrap()["other"], "b");
+        assert_eq!(
+            sessions::all(&dir).unwrap(),
+            [("other".into(), "b".into())].into()
+        );
         assert!(sessions::plugins(&dir, "a", None).unwrap().is_empty());
         assert_eq!(desktop::pins(home).unwrap(), ["b".to_string()].into());
         assert_eq!(
@@ -264,9 +270,12 @@ mod tests {
     fn migrated_reads_use_a_snapshot_while_a_writer_is_open() {
         let tmp = TempDir::new("state-read").unwrap();
         let home = tmp.path();
+        assert!(sessions::all(home).unwrap().is_empty());
+        assert!(!state_path(home).try_exists().unwrap());
         sessions::record(home, "root", "first").unwrap();
         state(home, |tx| {
             tx.execute("UPDATE recent_sessions SET session='next'", [])?;
+            assert_eq!(sessions::all(home)?["root"], "first");
             assert_eq!(sessions::latest(home, "root")?.as_deref(), Some("first"));
             Ok(())
         })
