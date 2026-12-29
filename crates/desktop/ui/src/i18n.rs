@@ -371,6 +371,11 @@ catalog! {
     PermissionGrants:"临时授权","Temporary grants","一時的な許可","임시 권한";
     PermissionEmpty:"当前没有临时授权","No temporary grants","一時的な許可はありません","임시 권한 없음";
     PermissionRevoke:"撤销","Revoke","取り消す","취소";
+    PermissionFullEnabled:"已开启完全访问 · 主 Agent 可操作本机","Full Access enabled. The primary agent can run host commands.","フルアクセス有効。メインエージェントがホストで実行できます。","전체 접근 활성화. 기본 에이전트가 호스트 명령을 실행할 수 있습니다.";
+    PermissionHostEnabled:"已开启本机申请 · 请重新提出命令并逐条审批","Host review enabled. Request the command again for approval.","ホスト申請有効。もう一度コマンドを依頼して個別に承認してください。","호스트 요청 활성화. 명령을 다시 요청하고 개별 승인하세요.";
+    PermissionRetry:"已清除拒绝记录，可重新提出请求","Refusals cleared. Request the operation again.","拒否履歴を消去しました。もう一度依頼してください。","거부 기록을 지웠습니다. 다시 요청하세요.";
+    PermissionRevoked:"已撤销临时授权","Temporary grants revoked","一時的な許可を取り消しました","임시 권한을 취소했습니다";
+    PermissionOriginRevoked:"已撤销网站授权","Website grant revoked","ウェブサイトへの許可を取り消しました","웹사이트 권한을 취소했습니다";
     PermissionRevokeAll:"撤销全部临时授权","Revoke all grants","すべての許可を取り消す","모두 취소";
     PermissionConfirm:"确认开启完全访问","Enable Full Access","フルアクセスを有効にする","전체 접근 활성화";
     PermissionRisk:"请核对工作区。命令将绕过沙箱和逐条审批，后果无法撤回。确认在 60 秒后失效。","Check the workspace. Commands bypass the sandbox and individual approval. Effects cannot be undone. Confirm within 60 seconds.","場所を確認してください。サンドボックスと個別の承認を省略し、結果は元に戻せません。60秒以内に確認してください。","작업 공간을 확인하세요. 샌드박스와 개별 승인 없이 실행되며 되돌릴 수 없습니다. 60초 이내에 확인하세요.";

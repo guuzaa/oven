@@ -550,6 +550,73 @@ mod tests {
     }
 
     #[test]
+    fn permissions_receipts_keep_queries_and_confirmations_complete() {
+        use oven_proto::{PermissionReceipt as Receipt, PermissionSettings};
+        use std::time::Duration;
+        let mut c = control();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("workspace-name-".repeat(4));
+        std::fs::create_dir(&root).unwrap();
+        c.approvals.full_root = Some((root.clone(), oven_host::GuardedRoot::new(&root).unwrap()));
+        let policy = c.config.permissions.get_or_insert_default();
+        policy.allow_full_access = Some(true);
+        policy.allow_host_exception = Some(true);
+        let mut events = subscribe(&c.shared);
+        let mut submit = |c: &mut Control, arg: &str| {
+            c.permissions_command(arg).unwrap();
+            let mut notices = Vec::new();
+            while let Ok(event) = events.try_recv() {
+                if let AppEventKind::Notification { text } = &event.kind {
+                    notices.push(text.clone());
+                }
+            }
+            assert_eq!(notices.len(), 1);
+            notices.pop().unwrap()
+        };
+        for i in 0..40 {
+            c.approvals
+                .origins
+                .insert(format!("https://site{i}.example"));
+        }
+        let report = submit(&mut c, "");
+        assert!(report.contains("https://site0.example"));
+        assert!(report.contains("https://site39.example"));
+        assert_eq!(
+            PermissionSettings::notice_duration(&report),
+            Some(Duration::from_secs(20))
+        );
+        assert_eq!(
+            submit(&mut c, "revoke https://site1.example"),
+            Receipt::RevokeOrigin.text()
+        );
+        let challenge = submit(&mut c, "full-access");
+        let confirm = format!("confirm-full {}", c.approvals.challenge.as_ref().unwrap().0);
+        assert!(challenge.contains(&"workspace-name-".repeat(4)));
+        assert!(challenge.contains("credentials and network"));
+        assert!(challenge.contains(&format!("/permissions {confirm} within 60 seconds")));
+        assert_eq!(
+            PermissionSettings::notice_duration(&challenge),
+            Some(Duration::from_secs(60))
+        );
+        for (arg, receipt) in [
+            (confirm.as_str(), Receipt::FullAccess),
+            ("workspace", Receipt::Workspace),
+            ("host-once", Receipt::HostReview),
+            ("revoke", Receipt::Revoke),
+            ("never", Receipt::Never),
+            ("on-request", Receipt::OnRequest),
+            ("retry", Receipt::Retry),
+            ("read-only", Receipt::ReadOnly),
+        ] {
+            let text = submit(&mut c, arg);
+            assert_eq!(Receipt::from_notice(&text), Some(receipt));
+            assert_eq!(PermissionSettings::notice_duration(&text), None);
+            assert_eq!(text.lines().count(), 1);
+            assert!(text.len() <= 96);
+        }
+    }
+
+    #[test]
     fn full_access_requires_fresh_local_confirmation_and_is_revocable() {
         use oven_proto::PermissionProfile::{FullAccess, Workspace};
         let mut c = control();

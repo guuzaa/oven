@@ -57,12 +57,12 @@ pub use oven_proto::{
     ApprovalScope, ApprovalSpec, COMPACTION_CANCELLED, CallOutcome, ChangeIndex, ChangeKind,
     ChangedFile, Command, CommandResult, CompactionEvent, ContextArchive, Delivery,
     HistoryChangeReason, HistoryEntry, Incomplete, Input, InputId, LoopLimitDecision, ModelChoice,
-    ModelSettings, NodeInfo, NodeStatus, PTC_TOOL, PermissionProfile, PermissionSettings,
-    PermissionState, PluginInfo, PluginReview, Principal, ProviderSettings, ProviderView, Question,
-    QuestionOption, QueuedInput, QueuedInputView, SessionState, ShellEvent, StepStop, StreamEvent,
-    SubagentEvent, TodoItem, TodoList, TodoStatus, ToolCallId, ToolEvent, ToolOutputStream,
-    ToolResult, ToolView, TurnChanges, TurnEvent, TurnId, UserRequestId, UserResponse,
-    workflow_label,
+    ModelSettings, NodeInfo, NodeStatus, PTC_TOOL, PermissionProfile, PermissionReceipt,
+    PermissionSettings, PermissionState, PluginInfo, PluginReview, Principal, ProviderSettings,
+    ProviderView, Question, QuestionOption, QueuedInput, QueuedInputView, SessionState, ShellEvent,
+    StepStop, StreamEvent, SubagentEvent, TodoItem, TodoList, TodoStatus, ToolCallId, ToolEvent,
+    ToolOutputStream, ToolResult, ToolView, TurnChanges, TurnEvent, TurnId, UserRequestId,
+    UserResponse, workflow_label,
 };
 pub use platform::shell::{LocalShell, ShellInput, display_shell_line};
 pub use platform::{dirs, log, trace};

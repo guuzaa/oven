@@ -44,6 +44,58 @@ pub struct PermissionSettings {
     pub allow_host_exception: bool,
 }
 
+/// Protocol v4 carries plain-text notices. Old clients and TUI can display the
+/// entire receipt. The exact match below is for presentation only; authority
+/// always comes from the current permission snapshot and controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionReceipt {
+    ReadOnly,
+    Workspace,
+    HostReview,
+    FullAccess,
+    Never,
+    OnRequest,
+    Retry,
+    Revoke,
+    RevokeOrigin,
+}
+
+impl PermissionReceipt {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "Read Only enabled for this session.",
+            Self::Workspace => "Workspace access enabled.",
+            Self::HostReview => {
+                "Host review enabled. Request a command again for one-time approval."
+            }
+            Self::FullAccess => {
+                "Full Access enabled. The primary agent can run host commands. /permissions revoke"
+            }
+            Self::Never => "Requests requiring approval will be denied.",
+            Self::OnRequest => "On-request approval enabled.",
+            Self::Retry => "Prior refusals cleared. Request the operation again.",
+            Self::Revoke => "Temporary grants revoked.",
+            Self::RevokeOrigin => "Website grant revoked.",
+        }
+    }
+
+    pub fn from_notice(text: &str) -> Option<Self> {
+        [
+            Self::ReadOnly,
+            Self::Workspace,
+            Self::HostReview,
+            Self::FullAccess,
+            Self::Never,
+            Self::OnRequest,
+            Self::Retry,
+            Self::Revoke,
+            Self::RevokeOrigin,
+        ]
+        .into_iter()
+        .find(|v| v.text() == text)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PermissionState {

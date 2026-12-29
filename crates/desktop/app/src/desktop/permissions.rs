@@ -2,7 +2,9 @@
 use super::{Key, Locale, Panel, Session, commands::keyboard::next_index};
 use crate::model::Frame;
 use gpui::{Keystroke, ScrollHandle};
-use oven_app::{AgentMode, ApprovalMode, PermissionProfile as Profile, PermissionState};
+use oven_app::{
+    AgentMode, ApprovalMode, PermissionProfile as Profile, PermissionReceipt, PermissionState,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -91,6 +93,52 @@ fn approval_key(p: &PermissionState) -> Key {
         ApprovalMode::Never => Key::PermissionNever,
         ApprovalMode::OnRequest => Key::PermissionAsk,
     }
+}
+
+pub(super) fn receipt_label(
+    c: &Session,
+    receipt: PermissionReceipt,
+    lang: Locale,
+) -> Option<String> {
+    use PermissionReceipt::*;
+    let p = &c.frame.levels.permissions;
+    let settings = p.settings;
+    let t = |key| lang.get(key);
+    // A receipt can precede the snapshot, outlive a grant or be ordinary plugin
+    // text. Do not announce access based on a matching string alone.
+    if c.read_only() || c.detached() {
+        return None;
+    }
+    let host = settings.approval == ApprovalMode::OnRequest
+        && !c.frame.levels.ask_restricted
+        && !c.frame.levels.planning;
+    Some(match receipt {
+        FullAccess if host && settings.profile == Profile::FullAccess => {
+            t(Key::PermissionFullEnabled).into()
+        }
+        HostReview
+            if host && settings.profile == Profile::Workspace && settings.allow_host_exception =>
+        {
+            t(Key::PermissionHostEnabled).into()
+        }
+        ReadOnly if settings.profile == Profile::ReadOnly => {
+            format!("{} · {}", t(Key::PermissionProfile), t(Key::PermissionRead))
+        }
+        Workspace if settings.profile == Profile::Workspace && !settings.allow_host_exception => {
+            format!(
+                "{} · {}",
+                t(Key::PermissionProfile),
+                t(Key::PermissionWorkspace)
+            )
+        }
+        Never | OnRequest if (receipt == Never) == (settings.approval == ApprovalMode::Never) => {
+            format!("{} · {}", t(Key::PermissionApproval), t(approval_key(p)))
+        }
+        Retry => t(Key::PermissionRetry).into(),
+        Revoke if grant_count(p) == 0 => t(Key::PermissionRevoked).into(),
+        RevokeOrigin => t(Key::PermissionOriginRevoked).into(),
+        _ => return None,
+    })
 }
 
 fn grant_count(p: &PermissionState) -> usize {
@@ -468,13 +516,26 @@ impl Session {
     }
 
     pub(super) fn refresh_permission_menu(&mut self, frame: &Frame) {
+        let next = &frame.levels.permissions;
+        let controller_changed =
+            next.controller_epoch != self.frame.levels.permissions.controller_epoch;
+        if (controller_changed
+            || frame.levels.session.id != self.frame.levels.session.id
+            || frame.levels.session.read_only != self.frame.levels.session.read_only)
+            && self
+                .frame
+                .notice
+                .as_ref()
+                .is_some_and(|(text, _)| PermissionReceipt::from_notice(text).is_some())
+        {
+            self.dismiss_notice();
+        }
         let Some(menu) = &self.permission_menu else {
             return;
         };
-        let next = &frame.levels.permissions;
         let prev = &self.frame.levels.permissions;
         if frame.levels.session.read_only
-            || next.controller_epoch != prev.controller_epoch
+            || controller_changed
             || frame.error.is_some() && frame.error != self.frame.error
             || (menu.page == Page::Full
                 && (next.settings != prev.settings

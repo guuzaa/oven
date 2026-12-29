@@ -3,7 +3,8 @@ use super::{control::Control, lifecycle::Lifecycle};
 use crate::core::error::AppError;
 use oven_agent::{PendingRequest, Selection, UserRequest};
 use oven_proto::{
-    ApprovalDecision, ApprovalMode, ApprovalScope, PermissionProfile, Principal, UserResponse,
+    ApprovalDecision, ApprovalMode, ApprovalScope, PermissionProfile, PermissionReceipt, Principal,
+    UserResponse,
 };
 use std::collections::{BTreeSet, VecDeque};
 
@@ -232,34 +233,54 @@ impl Control {
                 ));
             }
         }
-        match args {
-            "" => {}
+        let receipt = match args {
+            "" => {
+                self.report_permissions();
+                return Ok(());
+            }
             "read-only" => {
                 settings.profile = PermissionProfile::ReadOnly;
                 settings.allow_host_exception = false;
+                PermissionReceipt::ReadOnly
             }
             "workspace" if settings.profile != PermissionProfile::ReadOnly => {
                 settings.profile = PermissionProfile::Workspace;
                 settings.allow_host_exception = false;
+                PermissionReceipt::Workspace
             }
             "host-once" if settings.profile == PermissionProfile::Workspace && settings.approval != ApprovalMode::Never => {
                 settings.allow_host_exception = true;
+                PermissionReceipt::HostReview
             }
             arg if arg.starts_with("confirm-full ") => {
                 settings.profile = PermissionProfile::FullAccess;
                 settings.allow_host_exception = false;
+                PermissionReceipt::FullAccess
             }
-            "never" => settings.approval = ApprovalMode::Never,
-            "on-request" => settings.approval = ApprovalMode::OnRequest,
-            "retry" => self.approvals.denied.clear(),
-            "revoke" => self.approvals.origins.clear(),
+            "never" => {
+                settings.approval = ApprovalMode::Never;
+                PermissionReceipt::Never
+            }
+            "on-request" => {
+                settings.approval = ApprovalMode::OnRequest;
+                PermissionReceipt::OnRequest
+            }
+            "retry" => {
+                self.approvals.denied.clear();
+                PermissionReceipt::Retry
+            }
+            "revoke" => {
+                self.approvals.origins.clear();
+                PermissionReceipt::Revoke
+            }
             arg if arg.starts_with("revoke ") => {
                 if !self.approvals.origins.remove(arg[7..].trim()) {
                     return Err(AppError::Runtime("Unknown web_fetch origin".into()));
                 }
+                PermissionReceipt::RevokeOrigin
             }
             _ => return Err(AppError::Runtime("Use /permissions [read-only | workspace | host-once | full-access | never | on-request | revoke [origin] | retry]. Read Only lasts until this session ends.".into())),
-        }
+        };
         if matches!(args, "never" | "revoke") {
             settings.allow_host_exception = false;
             if settings.profile == PermissionProfile::FullAccess {
@@ -295,7 +316,7 @@ impl Control {
             }
             self.publish_lifecycle();
         }
-        self.report_permissions();
+        self.shared.notify(receipt.text().into());
         Ok(())
     }
 
