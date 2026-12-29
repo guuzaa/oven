@@ -7,8 +7,10 @@ use oven_store::chat::Anchor;
 use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use tokio::sync::oneshot;
 
+#[derive(Default)]
 pub(in crate::desktop) struct OpenRequest {
-    root: PathBuf,
+    pub(in crate::desktop) root: PathBuf,
+    inherited: Option<runtime::Access>,
     id: Option<String>,
     modified: Option<SystemTime>,
     origin: Option<Arc<Anchor>>,
@@ -26,9 +28,42 @@ impl Desktop {
             OpenRequest {
                 root,
                 id,
-                modified: None,
-                origin: None,
-                at: None,
+                ..Default::default()
+            },
+            cx,
+        )
+    }
+
+    // The render harness starts with a one-off sandbox. Its fixtures always
+    // belong to that same root and must never prompt or save a decision.
+    #[cfg(test)]
+    pub(in crate::desktop) fn open_benchmark_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        let session = self
+            .active_session()
+            .expect("benchmark requires a workspace");
+        assert!(matches!(session.access, runtime::Access::Sandbox));
+        self.start_open(
+            OpenRequest {
+                root: session.root.clone(),
+                inherited: Some(session.access.clone()),
+                id: Some(id.to_owned()),
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn replace_deleted_session(
+        &mut self,
+        root: PathBuf,
+        access: runtime::Access,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_open(
+            OpenRequest {
+                root,
+                inherited: Some(access),
+                ..Default::default()
             },
             cx,
         )
@@ -44,9 +79,8 @@ impl Desktop {
             OpenRequest {
                 root,
                 id: Some(anchor.session.clone()),
-                modified: None,
                 origin: Some(anchor),
-                at: None,
+                ..Default::default()
             },
             cx,
         );
@@ -78,15 +112,17 @@ impl Desktop {
             OpenRequest {
                 root,
                 id,
-                modified: None,
+                inherited: Some(parent.access.clone()),
                 origin: Some(anchor),
                 at: Some(at),
+                ..Default::default()
             },
             cx,
         );
     }
 
     pub(in crate::desktop) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
+        self.dismiss_project_review(cx);
         let OpenRequest { root, id, .. } = &request;
         if request.at.is_some()
             && !request.origin.as_ref().is_some_and(|origin| {
@@ -132,6 +168,25 @@ impl Desktop {
                 return;
             }
         }
+        if let Some(access) = request.inherited.clone() {
+            self.open_checked(request, access, cx);
+        } else {
+            self.review_project(request, cx);
+        }
+    }
+
+    pub(in crate::desktop) fn open_checked(
+        &mut self,
+        mut request: OpenRequest,
+        access: runtime::Access,
+        cx: &mut Context<Self>,
+    ) {
+        match &access {
+            runtime::Access::Saved(grant) => request.root = grant.path().to_owned(),
+            runtime::Access::Temporary(root) => request.root = root.path().to_owned(),
+            runtime::Access::Sandbox => {}
+        }
+        let OpenRequest { root, id, .. } = &request;
         self.failed_open = None;
         self.error = None;
         cx.notify();
@@ -143,7 +198,7 @@ impl Desktop {
         }
         let Some(i) = opening else { return };
         let prior = self.navigation.take_shutdown(id.as_deref());
-        let (rx, done) = self.workers.open(root.clone(), id.clone(), prior);
+        let (rx, done) = self.workers.open(root.clone(), id.clone(), prior, access);
         self.wait_for_open(i, request, rx, done, cx);
     }
 
@@ -156,27 +211,26 @@ impl Desktop {
         let runtime::Opening {
             root,
             session,
-            ready,
-            done,
+            connection,
         } = workspace;
         // The session may be ready before the sidebar's history scan.
         let (id, modified) = session.unzip();
-        if let Some(key) = &id {
+        let request = OpenRequest {
+            root,
+            id,
+            modified,
+            ..Default::default()
+        };
+        let Some((ready, done)) = connection else {
+            if self.navigation.finish(i, None) {
+                self.start_open(request, cx);
+            }
+            return;
+        };
+        if let Some(key) = &request.id {
             self.navigation.opening.entry(key.clone()).or_insert(i);
         }
-        self.wait_for_open(
-            i,
-            OpenRequest {
-                root,
-                id,
-                modified,
-                origin: None,
-                at: None,
-            },
-            ready,
-            done,
-            cx,
-        );
+        self.wait_for_open(i, request, ready, done, cx);
     }
 
     fn wait_for_open(
@@ -255,6 +309,7 @@ impl Desktop {
         let frame = conn.frames.borrow_and_update().clone();
         let mut session =
             Session::new(i, root, modified, frame, (conn.send, done), conn.memory, cx);
+        session.access = conn.access;
         let mut reveal = origin.filter(|a| !self.sidebar.removed(&a.session));
         if id.is_none() || self.navigation.popup.is_some() {
             session.chat.origin = reveal.take();
@@ -335,7 +390,12 @@ impl Desktop {
             return;
         }
         session.reconnecting = true;
-        let (ready, done) = self.workers.open(session.root.clone(), Some(saved), None);
+        let (ready, done) = self.workers.open(
+            session.root.clone(),
+            Some(saved),
+            None,
+            session.access.clone(),
+        );
         session.done = done;
         Self::on_result(ready, cx, move |s, result, cx| {
             let Some(session) = s.sessions.get_mut(&i) else {

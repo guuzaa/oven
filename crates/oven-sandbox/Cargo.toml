@@ -16,7 +16,7 @@ tokio-util.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rand = "0.9"
-rustix = { version = "1", features = ["fs"] }
+rustix = { workspace = true, features = ["process"] }
 
 [target.'cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu", any(target_arch = "x86_64", target_arch = "aarch64")), all(windows, target_env = "msvc", any(target_arch = "x86_64", target_arch = "aarch64"))))'.dependencies]
 # Local backends only. Return to crates.io once microsoft/mxc#1805 is resolved.

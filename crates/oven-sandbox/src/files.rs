@@ -16,6 +16,8 @@ mod platform;
 #[path = "windows.rs"]
 mod platform;
 use platform::{Directory, identity};
+mod project;
+pub use project::{ProjectRecord, ProjectWriteLock};
 
 pub fn protected(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
@@ -133,7 +135,7 @@ impl Root {
         let dir = Directory::root(&path)?;
         Ok(Self {
             path,
-            id: file_id(&dir.file)?,
+            id: project::directory_id(&dir.file)?,
         })
     }
     pub fn path(&self) -> &Path {
@@ -149,7 +151,7 @@ impl Root {
     fn directory(&self, relative: &Path, create: bool) -> io::Result<Directory> {
         check(relative)?;
         let mut dir = Directory::root(&self.path)?;
-        if file_id(&dir.file)? != self.id {
+        if project::directory_id(&dir.file)? != self.id {
             return Err(denied());
         }
         // Also exclude Git metadata directories with a custom name, including

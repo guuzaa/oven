@@ -77,7 +77,11 @@ pub(crate) fn run(
     let (updated, catalog_ready) = tokio::sync::oneshot::channel();
     let preferences = workers.rt.spawn_blocking(move || {
         let (settings, onboarding, state) = runtime::preferences::load_desktop();
-        let startup = launch.startup(workspace, if is_check { None } else { state.session });
+        let startup = launch.startup(
+            workspace,
+            if is_check { None } else { state.session },
+            is_check,
+        );
         if !is_check && let Some(path) = oven_app::dirs::model_cache_path() {
             oven_models::load_cache(&path);
             launch.rt.spawn(async move {

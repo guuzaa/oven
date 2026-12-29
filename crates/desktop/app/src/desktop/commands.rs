@@ -358,7 +358,8 @@ impl Desktop {
     }
 
     pub(super) fn menus_available(&self) -> bool {
-        self.guide.is_none()
+        self.project_review.is_none()
+            && self.guide.is_none()
             && self.editor.is_none()
             && self.schedules.is_none()
             && self.usage.is_none()
@@ -401,7 +402,10 @@ impl Desktop {
         #[cfg(windows)]
         let root = root.on_action(cx.listener(|s, _: &QuitAndStop, w, cx| s.confirm_stop(w, cx)));
         let root = root
-            .on_action(|_: &Close, w, cx| Self::hide_window(w, cx))
+            .on_action(cx.listener(|s, _: &Close, w, cx| {
+                s.dismiss_project_review(cx);
+                Self::hide_window(w, cx);
+            }))
             .on_action(cx.listener(|s, _: &Quit, w, cx| s.confirm_quit(w, cx)))
             .on_action(|_: &Minimize, w, _| w.minimize_window())
             .on_action(|_: &Zoom, w, _| Self::zoom_window(w))

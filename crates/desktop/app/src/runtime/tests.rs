@@ -257,7 +257,11 @@ fn restore_project_during_window_creation() {
                     root: project.canonicalize().unwrap(),
                     id: "deleted".into(),
                 };
-                let startup = workers.startup(None, Some(deleted));
+                trust::Project::open(&project)
+                    .unwrap()
+                    .remember(trust::Environment::Sandbox)
+                    .unwrap();
+                let startup = workers.startup(None, Some(deleted), false);
                 assert_eq!(
                     startup.recent.blocking_recv().unwrap(),
                     std::slice::from_ref(&project)
@@ -267,9 +271,10 @@ fn restore_project_during_window_creation() {
                 let opening = startup.opening.blocking_recv().unwrap().unwrap();
                 assert_eq!(opening.root, project.canonicalize().unwrap());
                 assert!(opening.session.is_none());
-                let connection = opening.ready.blocking_recv().unwrap().unwrap();
+                let (ready, done) = opening.connection.unwrap();
+                let connection = ready.blocking_recv().unwrap().unwrap();
                 drop(connection);
-                opening.done.blocking_recv().unwrap();
+                done.blocking_recv().unwrap();
                 workers.shutdown();
             })
             .await
@@ -483,7 +488,14 @@ fn shared_session_visibility_transfers_control_both_ways() {
             }
             let (quit, stop) = watch::channel(false);
             let (ready, rx) = tokio::sync::oneshot::channel();
-            let desktop = tokio::spawn(connect_with(root.clone(), None, stop, ready, true));
+            let desktop = tokio::spawn(connect_with(
+                root.clone(),
+                None,
+                stop,
+                ready,
+                true,
+                Access::Sandbox,
+            ));
             let mut connection = rx.await.unwrap().unwrap();
             if oven_app::PTC_SUPPORTED {
                 assert_eq!(
@@ -499,7 +511,10 @@ fn shared_session_visibility_transfers_control_both_ways() {
                 .id
                 .clone()
                 .unwrap();
-            let terminal = oven_client::open(&root, Some(&id), false).await.unwrap();
+            let terminal =
+                oven_client::open_interactive(&root, Some(&id), false, trust::Environment::Sandbox)
+                    .await
+                    .unwrap();
             let _events = terminal.subscribe();
             assert!(terminal.is_read_only());
             let mut state = terminal.watch_state();

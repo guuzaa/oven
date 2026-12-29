@@ -1,7 +1,8 @@
 //! Edit only the desktop form's keys, leaving provider secrets and comments intact.
 pub mod shortcuts;
 use crate::i18n::Key;
-use oven_app::config::{AppConfig, PermissionConfig, StartupProfile};
+use oven_app::config::{AppConfig, PermissionConfig, SandboxPolicy, StartupProfile};
+use oven_app::ptc::{Isolation, Preference};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -79,6 +80,23 @@ fn read(path: &Path) -> Result<String, Key> {
 pub fn load() -> Result<Values, Key> {
     parse(&read(&path()?)?)
 }
+
+// The PTC preference has a dedicated confirmation. It is never written by a
+// normal form save, and failure to verify it must not enable compatibility.
+pub fn with_ptc(values: Values) -> (Values, Option<Preference>) {
+    (values, Preference::read().ok())
+}
+
+pub fn save_ptc(previous: &Preference, isolation: Isolation) -> Result<Preference, Key> {
+    let _guard = CONFIG_EDIT.lock().map_err(|_| Key::ConfigFailed)?;
+    previous
+        .apply(isolation)
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::WouldBlock => Key::ConfigChanged,
+            _ => Key::ConfigFailed,
+        })
+}
+
 pub fn validate(input: [&str; LABELS.len()]) -> Result<Values, Key> {
     let [timeout, retries, iterations, threshold] = input.map(str::trim);
     let number = |s: &str| s.parse::<u32>().map(u64::from).map_err(|_| Key::BadNumbers);
@@ -178,6 +196,17 @@ fn write_permissions(
             match new.approval {
                 Some(ApprovalMode::Never) => "never",
                 _ => "on_request",
+            }
+            .into(),
+        );
+    }
+    if new.sandbox != old.sandbox {
+        set(
+            "sandbox",
+            if new.sandbox == Some(SandboxPolicy::On) {
+                "on"
+            } else {
+                "off"
             }
             .into(),
         );
@@ -324,6 +353,37 @@ pub fn create_skill(dir: &Path, [name, description, body]: [String; 3]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_ceiling_is_independent_of_workspace_and_read_only_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let source = "[permissions]\nprofile = 'workspace' # legacy\n\n[ptc]\nisolation = 'required' # keep\n";
+        std::fs::write(&path, source).unwrap();
+        let original = parse(source).unwrap();
+        assert!(original.permissions.sandbox.is_none());
+        let mut next = original;
+        next.permissions.sandbox = Some(SandboxPolicy::On);
+        let locked = update(&path, original, next).unwrap();
+        assert_eq!(locked.permissions.profile, Some(StartupProfile::Workspace));
+        assert_eq!(locked.permissions.sandbox, Some(SandboxPolicy::On));
+        assert!(
+            read(&path)
+                .unwrap()
+                .contains("profile = 'workspace' # legacy")
+        );
+        next.permissions.profile = Some(StartupProfile::ReadOnly);
+        next.permissions.sandbox = Some(SandboxPolicy::Off);
+        let saved = update(&path, locked, next).unwrap();
+        assert_eq!(saved.permissions.profile, Some(StartupProfile::ReadOnly));
+        assert_eq!(saved.permissions.sandbox, Some(SandboxPolicy::Off));
+        assert!(
+            read(&path)
+                .unwrap()
+                .contains("isolation = 'required' # keep")
+        );
+    }
+
     #[test]
     fn permission_defaults_preserve_secrets_comments_and_detect_conflicts() {
         let dir = tempfile::tempdir().unwrap();
@@ -357,7 +417,6 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn mcp_round_trip_is_scoped_and_checked() {
         let dir = tempfile::tempdir().unwrap();

@@ -137,7 +137,7 @@ impl Desktop {
             if self.active == Some(i) {
                 self.set_active(None, cx);
                 if !self.navigation.loading() {
-                    self.open(root.clone(), None, cx);
+                    self.replace_deleted_session(root.clone(), session.access, cx);
                 }
             }
         }

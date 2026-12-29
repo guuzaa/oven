@@ -1898,7 +1898,7 @@ fn permission_levels_keep_model_and_effort_clickable_in_narrow_windows(cx: &mut 
     use oven_app::PermissionProfile::*;
     let mut ui = Ui::new(cx);
     for lang in Locale::ALL {
-        for profile in [Workspace, ReadOnly, FullAccess] {
+        for profile in [Workspace, ReadOnly, FullAccess, Native] {
             ui.step(|d, _, cx| {
                 cx.set_global(lang);
                 d.lang = lang;

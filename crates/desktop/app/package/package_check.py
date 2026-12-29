@@ -30,7 +30,7 @@ def check_cli(executable, home):
         server.turns = 0
         env = dict(os.environ, HOME=str(home), USERPROFILE=str(home),
                    NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-        (home / ".oven").mkdir()
+        (home / ".oven").mkdir(mode=0o700)
         env.pop("OVEN_NO_PLUGINS", None)
         env.pop("OVEN_SESSION", None)
 

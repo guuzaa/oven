@@ -297,7 +297,7 @@ async fn run(server: &Arc<Server>, item: &Schedule, env: Environment) -> Result<
     let app = Launch {
         root,
         id: None,
-        amnesia: false,
+        access: Default::default(),
         env,
     }
     .start(server.clone(), rx)
@@ -307,7 +307,7 @@ async fn run(server: &Arc<Server>, item: &Schedule, env: Environment) -> Result<
     server.sessions.lock().await.push(super::Session {
         app,
         tx: tx.clone(),
-        amnesia: false,
+        access: Default::default(),
     });
     tx.send(Request::Scheduled(item.task.prompt.clone(), done))
         .await

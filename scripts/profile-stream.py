@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(dir='/tmp') as home, http.server.ThreadingHTTPS
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 200, 0, 0))
     config = Path(home, '.oven/config.toml')
-    config.parent.mkdir()
+    config.parent.mkdir(mode=0o700)
     config.write_text(f"""[provider]
 name="deepseek"
 model="deepseek-v4-flash"
@@ -92,6 +92,7 @@ api_key="fixture"
     proc = subprocess.Popen([exe], cwd=home, stdin=slave, stdout=slave, stderr=slave, env=env)
     os.close(slave)
     output = b''
+    chosen = False
     sent = False
     joined = False
     end = clock() + 15 + options.n * .095
@@ -101,6 +102,10 @@ api_key="fixture"
             if not select.select([master], [], [], 1)[0]:
                 continue
             output += os.read(master, 65536)
+            if not chosen and b'Choose project environment' in output:
+                assert b'1  Sandbox' in output
+                os.write(master, b'1\r')
+                chosen = True
             stamp = clock()
             if not sent and b'\x1b[40;1H' in output:
                 os.write(master, b'latency probe\r')
@@ -145,7 +150,7 @@ api_key="fixture"
                     length, = struct.unpack('!I', reader.read(4))
                     return json.loads(reader.read(length))
 
-                assert receive() == 4
+                assert receive() == 5
                 directory.sendall(struct.pack('!I', 11) + b'"Directory"')
                 assert any(item['active'] for item in receive()['Directory'])
                 start = clock()

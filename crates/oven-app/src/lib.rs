@@ -70,3 +70,4 @@ pub use platform::{dirs, log, trace};
 
 pub mod images;
 pub mod memory;
+pub mod trust;

@@ -48,6 +48,28 @@ fn model_add_rejects_conflicting_key_sources_without_writing_config() {
 }
 
 #[test]
+fn project_choices_require_a_terminal_and_queries_cannot_create_one() {
+    let home = TempDir::new("oven-project-choice").unwrap();
+    for action in ["set", "forget"] {
+        let result = oven(home.path())
+            .args(["environment", action])
+            .output()
+            .unwrap();
+        expect(result, 1, "interactive terminal");
+    }
+    let result = oven(home.path())
+        .args(["-Q", "/permissions"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("Choose project environment"));
+    let show = oven(home.path()).arg("environment").output().unwrap();
+    assert!(show.status.success(), "{show:?}");
+    assert!(String::from_utf8_lossy(&show.stdout).contains("Saved choice: none"));
+    assert!(!home.path().join(".oven/project-trust-v1").exists());
+}
+
+#[test]
 fn query_without_credentials_points_to_cli_setup() {
     let home = TempDir::new("oven").unwrap();
     let result = oven(home.path())

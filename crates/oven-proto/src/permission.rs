@@ -25,7 +25,9 @@ pub enum PermissionProfile {
     Legacy,
     ReadOnly,
     #[default]
+    #[serde(alias = "sandbox")]
     Workspace,
+    Native,
     FullAccess,
 }
 
@@ -33,6 +35,7 @@ pub enum PermissionProfile {
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalMode {
     #[default]
+    #[serde(alias = "on-request")]
     OnRequest,
     Never,
 }
@@ -211,6 +214,13 @@ impl PermissionSettings {
         self.profile != PermissionProfile::Legacy
     }
 
+    pub fn integrations(self) -> bool {
+        matches!(
+            self.profile,
+            PermissionProfile::Legacy | PermissionProfile::Native
+        )
+    }
+
     /// Keep the entire /permissions reply visible in interactive clients.
     /// The controller independently validates the challenge and its deadline.
     pub fn notice_duration(text: &str) -> Option<std::time::Duration> {
@@ -225,6 +235,9 @@ impl PermissionSettings {
 
     pub fn startup_notice(self) -> Option<&'static str> {
         match self.profile {
+            PermissionProfile::Native => Some(
+                "Native runs commands as you, with access to your files, credentials and network. /permissions",
+            ),
             PermissionProfile::Workspace => Some(
                 "Workspace allows file edits. Commands have no network access. File contents may reach the model. /permissions",
             ),
@@ -249,6 +262,7 @@ impl PermissionSettings {
         let mut label: String = match self.profile {
             PermissionProfile::Legacy => " · Legacy host".into(),
             PermissionProfile::Workspace => " · Workspace".into(),
+            PermissionProfile::Native => " · Native".into(),
             PermissionProfile::ReadOnly => " · Read Only".into(),
             PermissionProfile::FullAccess => " · Full Access".into(),
         };
@@ -273,6 +287,11 @@ impl PermissionSettings {
         use PermissionDecision::*;
         use PermissionProfile::*;
         use ResolvedAction::*;
+        if self.profile == Native
+            && (!interactive || !matches!(principal, Principal::Agent | Principal::Plugin))
+        {
+            return Deny("native_requires_controller");
+        }
         if self.profile == FullAccess
             && (principal != Principal::Agent
                 || !interactive
@@ -292,11 +311,19 @@ impl PermissionSettings {
         }
         let scope = match action {
             Read => return Allow,
+            Process if self.profile == Native && principal == Principal::Plugin => {
+                ApprovalScope::Once
+            }
+            _ if self.profile == Native && principal == Principal::Plugin => {
+                return Deny("plugin_operation_unavailable");
+            }
             Delegate if principal == Principal::Subagent || ask => {
                 return Deny("delegation_unavailable");
             }
             Delegate => return Allow,
             _ if self.profile == ReadOnly => return Deny("read_only"),
+            Process if ask && self.profile == Native => ApprovalScope::Once,
+            OfflineProcess if ask && self.profile == Workspace => ApprovalScope::Once,
             _ if ask && self.profile != Legacy => return Deny("ask_restricted"),
             Process if ask => ApprovalScope::HostOnce,
             _ if !restricted => return Allow,
@@ -323,6 +350,59 @@ mod tests {
     use PermissionDecision::*;
     use Principal::*;
     use ResolvedAction::*;
+
+    #[test]
+    fn native_commands_require_a_controller_and_ask_approves_one_operation() {
+        let native = PermissionSettings {
+            profile: PermissionProfile::Native,
+            ..Default::default()
+        };
+        assert!(native.integrations());
+        assert_eq!(native.decide(Agent, Process, false, true), Allow);
+        assert_eq!(
+            native.decide(Agent, Process, true, true),
+            Ask(ApprovalScope::Once)
+        );
+        assert_eq!(native.decide(Plugin, Read, false, true), Allow);
+        assert_eq!(
+            native.decide(Plugin, Process, false, true),
+            Ask(ApprovalScope::Once)
+        );
+        for action in [Write, Delegate, Unmanaged] {
+            assert!(matches!(
+                native.decide(Plugin, action, false, true),
+                Deny(_)
+            ));
+        }
+        for role in [Automation, Subagent, Maintenance, ManualShell] {
+            for action in [Process, Write, Delegate, Unmanaged] {
+                assert!(matches!(native.decide(role, action, false, true), Deny(_)));
+            }
+        }
+        for action in [Process, Write, Delegate, Unmanaged] {
+            assert!(matches!(
+                native.decide(Agent, action, false, false),
+                Deny(_)
+            ));
+        }
+        for action in [Write, Delegate, Unmanaged] {
+            assert!(matches!(native.decide(Agent, action, true, true), Deny(_)));
+        }
+        for (profile, command) in [
+            (PermissionProfile::Native, Process),
+            (PermissionProfile::Workspace, OfflineProcess),
+        ] {
+            let never = PermissionSettings {
+                profile,
+                approval: ApprovalMode::Never,
+                ..native
+            };
+            assert_eq!(
+                never.decide(Agent, command, true, true),
+                Deny("approval_unavailable")
+            );
+        }
+    }
 
     #[test]
     fn policy_is_an_intersection() {
@@ -364,7 +444,15 @@ mod tests {
             workspace.decide(Subagent, Delegate, false, true),
             Deny(_)
         ));
-        for action in [Write, Process, OfflineProcess, web.clone(), Unmanaged] {
+        assert_eq!(
+            read_only.decide(Agent, OfflineProcess, false, true),
+            Deny("read_only")
+        );
+        assert_eq!(
+            exception.decide(Agent, OfflineProcess, true, true),
+            Ask(ApprovalScope::Once)
+        );
+        for action in [Write, Process, web.clone(), Unmanaged] {
             assert!(matches!(
                 read_only.decide(Agent, action.clone(), false, true),
                 Deny(_)
@@ -473,6 +561,6 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(crate::local::VERSION, 4);
+        assert_eq!(crate::local::VERSION, 5);
     }
 }

@@ -111,6 +111,15 @@ impl Subagents {
         self.roles.iter().map(|role| role.spec.clone()).collect()
     }
 
+    #[cfg(test)]
+    pub(crate) fn mounted_role_tools(&self, name: &str) -> Vec<String> {
+        self.roles
+            .iter()
+            .filter(|role| role.name() == name)
+            .flat_map(|role| role.tools.iter().map(|tool| tool.name().to_owned()))
+            .collect()
+    }
+
     /// A snapshot of every subagent, in spawn order.
     pub(crate) fn snapshot(&self) -> Vec<NodeInfo> {
         self.lock()

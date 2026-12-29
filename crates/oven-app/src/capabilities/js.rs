@@ -162,6 +162,28 @@ impl JsTool {
         self.binding.as_ref().is_some_and(|b| b.execute == "script")
     }
 
+    fn allowed(&self, settings: oven_proto::PermissionSettings, ask: bool) -> bool {
+        use Operation::*;
+        use oven_proto::{ApprovalMode, PermissionProfile};
+        if !settings.integrations() && self.binding.is_some() {
+            return false;
+        }
+        self.operations.iter().all(|op| match op {
+            // HTTP GET and memory reads both use the generic Read capability.
+            // Their host checks are stricter than that of an ordinary file.
+            Get => match settings.profile {
+                PermissionProfile::ReadOnly => false,
+                PermissionProfile::Workspace => !ask && settings.approval != ApprovalMode::Never,
+                PermissionProfile::Native | PermissionProfile::FullAccess => !ask,
+                PermissionProfile::Legacy => true,
+            },
+            Skill | Browse | Recall | Find | Put | Forget => {
+                settings.integrations() && (!ask || settings.profile == PermissionProfile::Legacy)
+            }
+            _ => true,
+        })
+    }
+
     fn inner(&self) -> &Self {
         self
     }
@@ -173,6 +195,9 @@ macro_rules! impl_js_tool {
     ($t:ty) => {
         #[async_trait]
         impl Tool for $t {
+            fn available_in(&self, settings: oven_proto::PermissionSettings, ask: bool) -> bool {
+                self.inner().allowed(settings, ask)
+            }
             fn group(&self) -> String {
                 if self.inner().binding.is_some() {
                     "js:profile"

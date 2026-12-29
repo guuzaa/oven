@@ -2,6 +2,7 @@ mod mcp;
 mod memory;
 mod permissions;
 mod providers;
+mod ptc;
 mod shortcuts;
 mod storage;
 
@@ -343,10 +344,14 @@ impl Desktop {
             Some(Section::About) => self.about_preferences(cx),
         };
         let compact = w.viewport_size().height < px(680.);
+        let body = body.id(("settings-scroll", selected as usize));
+        let body = if selected == Section::Config {
+            body.tab_group().scrollable_with(&p.config_focus.scroll)
+        } else {
+            body.scrollable()
+        };
         page.child(
-            body.id(("settings-scroll", selected as usize))
-                .scrollable()
-                .py(if compact { px(6.) } else { px(16.) })
+            body.py(if compact { px(6.) } else { px(16.) })
                 .child(content.flex_shrink_0()),
         )
     }
@@ -1105,7 +1110,9 @@ impl Desktop {
     fn config_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
-        let mut config = column().gap_2();
+        let mut config = column()
+            .gap_2()
+            .children(self.project_environment_settings(cx));
         if let Some(form) = &p.config
             && !p.busy
         {
@@ -1145,7 +1152,8 @@ impl Desktop {
                 .child(self.settings_card([row(0), row(1)]))
                 .child(self.group_title(Key::ExecutionGroup).mt_4())
                 .child(self.settings_card((2..form.fields.len()).map(row)))
-                .child(self.permission_defaults(form.permissions, cx));
+                .child(self.permission_defaults(form.permissions, cx))
+                .child(self.ptc_settings(form, cx));
         }
         if let Some(status) = p.status {
             let status = if status == Key::ConfigChanged {
@@ -1154,7 +1162,7 @@ impl Desktop {
                 status
             };
             config = config.child(self.settings_hint(status).text_color(rgb(
-                if status == Key::ConfigSaved {
+                if matches!(status, Key::ConfigSaved | Key::PtcSaved) {
                     t.good
                 } else {
                     t.bad
@@ -1166,18 +1174,30 @@ impl Desktop {
                 bar()
                     .mt_3()
                     .child(
-                        t.button("open-config", self.t(Key::EditConfig), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
+                        self.config_button(
+                            "open-config",
+                            t.button("open-config", self.t(Key::EditConfig), false),
+                            cx,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
                     )
                     .child(div().flex_1())
                     .child(
-                        t.button("reload-config", self.t(Key::Reload), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.config_task(false, cx))),
+                        self.config_button(
+                            "reload-config",
+                            t.button("reload-config", self.t(Key::Reload), false),
+                            cx,
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| s.config_task(false, cx))),
                     )
                     .when(p.config.is_some(), |b| {
                         b.child(
-                            t.button("save-config", self.t(Key::Save), true)
-                                .on_click(cx.listener(|s, _, _, cx| s.config_task(true, cx))),
+                            self.config_button(
+                                "save-config",
+                                t.button("save-config", self.t(Key::Save), true),
+                                cx,
+                            )
+                            .on_click(cx.listener(|s, _, _, cx| s.config_task(true, cx))),
                         )
                     }),
             );

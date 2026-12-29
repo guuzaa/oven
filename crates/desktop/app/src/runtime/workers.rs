@@ -1,5 +1,6 @@
-use super::{Connection, connect, preferences};
+use super::{Access, Connection, connect_with, preferences};
 use crate::i18n::Locale;
+use oven_app::trust::Project;
 use std::{path::PathBuf, sync::Mutex, time::SystemTime};
 use tokio::{
     runtime::Runtime,
@@ -32,9 +33,13 @@ pub struct Startup {
 pub struct Opening {
     pub root: PathBuf,
     pub session: Option<(String, SystemTime)>,
-    pub ready: oneshot::Receiver<anyhow::Result<Connection>>,
-    pub done: oneshot::Receiver<()>,
+    pub connection: Option<PendingConnection>,
 }
+
+type PendingConnection = (
+    oneshot::Receiver<anyhow::Result<Connection>>,
+    oneshot::Receiver<()>,
+);
 
 pub struct Workers {
     pub rt: Runtime,
@@ -84,6 +89,7 @@ impl Workers {
         &self,
         workspace: Option<PathBuf>,
         session: Option<preferences::LastSession>,
+        automated: bool,
     ) -> Startup {
         // Publish the folder list independently. A directory with thousands
         // of session files should delay neither the folders nor the session.
@@ -111,7 +117,7 @@ impl Workers {
                 });
                 match workspace {
                     Some(path) if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) => {
-                        Some(tokio::fs::canonicalize(&path).await.unwrap_or(path))
+                        Some(path)
                     }
                     _ => super::startup_workspace().await,
                 }
@@ -121,16 +127,35 @@ impl Workers {
                 _ = quit.wait_for(|quitting| *quitting) => return,
                 root = resolve => root,
             };
-            let _ = resolved.send(root.clone());
-            let Some(root) = root else {
+            let Some(requested) = root else {
                 let _ = send.send(None);
                 return;
             };
+            let root = tokio::fs::canonicalize(&requested)
+                .await
+                .unwrap_or_else(|_| requested.clone());
+            let _ = resolved.send(Some(root.clone()));
             let session = match session {
                 Some(session) if session.root == root => {
                     super::workspaces::existing_session(session.id).await
                 }
                 _ => None,
+            };
+            let access = if automated {
+                Access::Sandbox
+            } else if let Ok(project) = Project::open(&requested)
+                && project.path() == root
+                && let Ok(Some(_)) = project.decision()
+                && let Ok(grant) = project.grant()
+            {
+                Access::Saved(grant)
+            } else {
+                let _ = send.send(Some(Opening {
+                    root: requested,
+                    session,
+                    connection: None,
+                }));
+                return;
             };
             let id = session.as_ref().map(|(id, _)| id.clone());
             let (tx, ready) = oneshot::channel();
@@ -139,12 +164,11 @@ impl Workers {
                 .send(Some(Opening {
                     root: root.clone(),
                     session,
-                    ready,
-                    done,
+                    connection: Some((ready, done)),
                 }))
                 .is_ok()
             {
-                connect(root, id, quit, tx).await;
+                connect_with(root, id, quit, tx, !cfg!(test), access).await;
                 let _ = finished.send(());
             }
         });
@@ -161,10 +185,8 @@ impl Workers {
         root: PathBuf,
         id: Option<String>,
         prior: Option<oneshot::Receiver<()>>,
-    ) -> (
-        oneshot::Receiver<anyhow::Result<Connection>>,
-        oneshot::Receiver<()>,
-    ) {
+        access: Access,
+    ) -> PendingConnection {
         let (tx, rx) = oneshot::channel();
         let (finished, done) = oneshot::channel();
         let quit = self.quit.subscribe();
@@ -178,7 +200,7 @@ impl Workers {
                     return;
                 }
             }
-            connect(root, id, quit, tx).await;
+            connect_with(root, id, quit, tx, !cfg!(test), access).await;
             let _ = finished.send(());
         }));
         (rx, done)
@@ -281,12 +303,12 @@ mod tests {
                 self.quit.subscribe(),
                 tx,
                 true,
+                Access::Sandbox,
             ));
             Opening {
                 root,
                 session: None,
-                ready,
-                done,
+                connection: Some((ready, done)),
             }
         }
     }
@@ -295,7 +317,7 @@ mod tests {
     fn shutdown_before_startup_does_not_open_a_session() {
         let workers = Workers::new(Runtime::new().unwrap());
         workers.shutdown();
-        let startup = workers.startup(Some(std::env::current_dir().unwrap()), None);
+        let startup = workers.startup(Some(std::env::current_dir().unwrap()), None, false);
         assert!(startup.opening.blocking_recv().is_err());
     }
 

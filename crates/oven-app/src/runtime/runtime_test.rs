@@ -41,6 +41,8 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
 
+#[path = "environment_test.rs"]
+mod environment;
 #[path = "subagent_queue_test.rs"]
 mod subagent_queue;
 
@@ -77,6 +79,7 @@ fn agents_from(mut agent: Agent) -> AppAgents {
         inbox: Arc::clone(&inbox),
     });
     AppAgents {
+        permission_source: String::new(),
         legacy_context: false,
         bundled_commands: oven_js::profile::load(true, "").unwrap().commands.clone(),
         plugin_runtime: Arc::new(oven_js::JsRuntime),

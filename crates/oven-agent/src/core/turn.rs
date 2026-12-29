@@ -217,6 +217,9 @@ impl TurnContext {
             updates.has_changed().map_err(|_| AgentError::cancelled())?;
             self.selection.clone_from(&updates.borrow());
         }
+        if !self.selection.project().current() {
+            return Err("Project access changed. Reopen the project before continuing.".into());
+        }
         Ok(())
     }
 
@@ -485,6 +488,12 @@ impl TurnContext {
     }
 
     pub fn ptc_allows(&self, name: &str) -> bool {
+        if self.ask_restricted()
+            && name == "bash"
+            && (!self.has_user() || self.permissions().approval == oven_proto::ApprovalMode::Never)
+        {
+            return false;
+        }
         self.mode() == AgentMode::Ptc
             && (!self.ask_restricted()
                 || !matches!(name, "file_write" | "file_edit" | oven_proto::APPLY_EDITS))
@@ -493,7 +502,6 @@ impl TurnContext {
                     name,
                     "file_write" | "file_edit" | "bash" | oven_proto::APPLY_EDITS
                 ))
-            && !(self.permissions().restricted() && self.ask_restricted() && name == "bash")
             && self.selection.permits(name)
             && self
                 .host_scope
@@ -637,6 +645,36 @@ mod ptc_tests {
     use oven_llm::ModelId;
     use serde_json::json;
     use std::time::Duration;
+
+    #[test]
+    fn ask_exposes_ptc_commands_only_when_the_user_can_approve() {
+        use oven_proto::{ApprovalMode, PermissionProfile, PermissionSettings};
+        for profile in [
+            PermissionProfile::Workspace,
+            PermissionProfile::Native,
+            PermissionProfile::ReadOnly,
+        ] {
+            for approval in [ApprovalMode::OnRequest, ApprovalMode::Never] {
+                let mut selection = Selection::new(AgentMode::Ptc, ModelId::new("mock"), None);
+                selection.set_ask(true);
+                selection.set_permissions(PermissionSettings {
+                    profile,
+                    approval,
+                    ..Default::default()
+                });
+                let cx = TurnContext::new(TurnId::next(), CancellationToken::new(), selection);
+                assert!(!cx.ptc_allows("bash"));
+                let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+                let live = cx.with_requests(Arc::new(tx));
+                assert_eq!(
+                    live.ptc_allows("bash"),
+                    profile != PermissionProfile::ReadOnly && approval == ApprovalMode::OnRequest
+                );
+                assert!(!live.ptc_allows("file_write"));
+                assert!(!live.ptc_allows("file_edit"));
+            }
+        }
+    }
 
     #[tokio::test]
     async fn program_reads_keep_the_step_scope_and_expire_on_a_round_trip() {

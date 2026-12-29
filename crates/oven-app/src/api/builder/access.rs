@@ -1,0 +1,207 @@
+use crate::{
+    config::{AppConfig, PermissionConfig, PermissionInputs, SandboxPolicy, StartupProfile},
+    trust::{Environment, Project},
+};
+use oven_agent::ProjectGuard;
+use oven_proto::{ApprovalMode, PermissionProfile, PermissionSettings};
+use std::path::Path;
+
+pub(super) struct Access {
+    pub guard: ProjectGuard,
+    saved: Result<Option<Environment>, ()>,
+    requested: Option<Environment>,
+    pub inputs: Option<PermissionInputs>,
+}
+
+impl Access {
+    pub fn capture(root: &Path, requested: Option<Environment>) -> Self {
+        let decision = Project::open(root).and_then(|project| {
+            let grant = project.grant()?;
+            Ok((grant.decision()?, grant))
+        });
+        let (saved, guard) = match decision {
+            Ok((saved, grant)) => (
+                Ok(saved),
+                ProjectGuard::new(move || grant.decision().is_ok_and(|now| now == saved)),
+            ),
+            // A damaged or unavailable user decision store cannot grant writes.
+            Err(_) => (Err(()), ProjectGuard::default()),
+        };
+        Self {
+            guard,
+            saved,
+            requested,
+            inputs: None,
+        }
+    }
+
+    pub fn description(&self, config: &AppConfig) -> String {
+        let saved = match self.saved {
+            Ok(Some(env)) => name(env),
+            Ok(None) => "none",
+            Err(()) => "unavailable (Read Only required)",
+        };
+        let request = self.requested.map_or("no interactive grant", name);
+        let sources = match self.inputs {
+            Some(inputs) => format!(
+                "User {} · Project {}",
+                policy(inputs.user),
+                policy(inputs.project)
+            ),
+            None => format!("Supplied settings {}", policy(config.permissions)),
+        };
+        format!("Saved directory choice {saved} · Requested {request}\n{sources}")
+    }
+
+    fn ceiling(&self) -> Environment {
+        match self.saved {
+            Ok(saved) => ceiling(saved, self.requested),
+            Err(()) => Environment::ReadOnly,
+        }
+    }
+
+    pub fn settings(&self, config: &AppConfig) -> PermissionSettings {
+        let mut settings = config.startup_permissions();
+        let ceiling = self.ceiling();
+        if ceiling == Environment::ReadOnly {
+            settings.profile = PermissionProfile::ReadOnly;
+        } else if ceiling == Environment::Native
+            && settings.profile != PermissionProfile::ReadOnly
+            && config.permissions.and_then(|p| p.sandbox) != Some(SandboxPolicy::On)
+        {
+            settings.profile = PermissionProfile::Native;
+        }
+        settings
+    }
+}
+
+fn name(env: Environment) -> &'static str {
+    match env {
+        Environment::Native => "Native",
+        Environment::Sandbox => "Sandbox",
+        Environment::ReadOnly => "Read Only",
+    }
+}
+
+fn policy(config: Option<PermissionConfig>) -> String {
+    let config = config.unwrap_or_default();
+    let mut entries = Vec::new();
+    if let Some(profile) = config.profile {
+        entries.push(match profile {
+            StartupProfile::ReadOnly => "profile=read_only",
+            StartupProfile::Workspace => "profile=workspace",
+        });
+    }
+    if let Some(sandbox) = config.sandbox {
+        entries.push(match sandbox {
+            SandboxPolicy::On => "sandbox=on",
+            SandboxPolicy::Off => "sandbox=off",
+        });
+    }
+    if let Some(approval) = config.approval {
+        entries.push(match approval {
+            ApprovalMode::OnRequest => "approval=on-request",
+            ApprovalMode::Never => "approval=never",
+        });
+    }
+    if entries.is_empty() {
+        "no environment or approval override".to_owned()
+    } else {
+        entries.join(", ")
+    }
+}
+
+fn ceiling(saved: Option<Environment>, requested: Option<Environment>) -> Environment {
+    use Environment::{Native, ReadOnly, Sandbox};
+    match (saved, requested) {
+        (Some(ReadOnly), _) | (_, Some(ReadOnly)) => ReadOnly,
+        (Some(Native), Some(Native)) => Native,
+        _ => Sandbox,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Environment::{Native, ReadOnly, Sandbox};
+
+    #[tokio::test]
+    async fn permission_report_keeps_saved_choice_and_config_caps_separate() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user.toml");
+        let project = dir.path().join("project.toml");
+        std::fs::write(&user, "[permissions]\nsandbox='off'\napproval='on_request'").unwrap();
+        std::fs::write(&project, "[permissions]\nsandbox='on'\napproval='never'").unwrap();
+        let (cfg, inputs) = AppConfig::load_with_inputs(Some(&user), Some(&project))
+            .await
+            .unwrap();
+        let mut access = Access {
+            guard: ProjectGuard::default(),
+            saved: Ok(Some(Native)),
+            requested: Some(Native),
+            inputs: Some(inputs),
+        };
+        assert_eq!(access.settings(&cfg).profile, PermissionProfile::Workspace);
+        let report = access.description(&cfg);
+        assert!(report.contains("Saved directory choice Native · Requested Native"));
+        assert!(report.contains(
+            "User sandbox=off, approval=on-request · Project sandbox=on, approval=never"
+        ));
+
+        let (cfg, inputs) = AppConfig::load_with_inputs(None, None).await.unwrap();
+        access.inputs = Some(inputs);
+        access.saved = Ok(Some(ReadOnly));
+        access.requested = None;
+        assert_eq!(access.settings(&cfg).profile, PermissionProfile::ReadOnly);
+        assert!(
+            access
+                .description(&cfg)
+                .contains("Saved directory choice Read Only · Requested no interactive grant")
+        );
+        access.saved = Err(());
+        assert!(
+            access
+                .description(&cfg)
+                .contains("unavailable (Read Only required)")
+        );
+    }
+
+    #[test]
+    fn read_only_is_a_ceiling_and_native_requires_both_decisions() {
+        for request in [None, Some(Sandbox), Some(ReadOnly), Some(Native)] {
+            assert_eq!(ceiling(Some(ReadOnly), request), ReadOnly);
+            assert_eq!(ceiling(request, Some(ReadOnly)), ReadOnly);
+        }
+        for saved in [None, Some(Sandbox), Some(Native)] {
+            assert_eq!(ceiling(saved, None), Sandbox);
+            assert_eq!(ceiling(saved, Some(Sandbox)), Sandbox);
+        }
+        assert_eq!(ceiling(None, Some(Native)), Sandbox);
+        assert_eq!(ceiling(Some(Sandbox), Some(Native)), Sandbox);
+        assert_eq!(ceiling(Some(Native), Some(Native)), Native);
+    }
+
+    #[test]
+    fn configuration_can_only_lower_the_project_ceiling() {
+        for (policy, expected) in [
+            ("profile='workspace'", PermissionProfile::Native),
+            ("sandbox='off'", PermissionProfile::Native),
+            ("sandbox='on'", PermissionProfile::Workspace),
+            (
+                "profile='read_only'\nsandbox='off'",
+                PermissionProfile::ReadOnly,
+            ),
+        ] {
+            let cfg = toml::from_str(&format!("[permissions]\n{policy}")).unwrap();
+            let mut access = Access {
+                guard: ProjectGuard::default(),
+                saved: Ok(Some(Native)),
+                requested: Some(Native),
+                inputs: None,
+            };
+            assert_eq!(access.settings(&cfg).profile, expected);
+            access.requested = Some(Sandbox);
+            assert!(access.settings(&cfg).restricted());
+        }
+    }
+}

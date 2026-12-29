@@ -59,6 +59,10 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
                 s.guide_drop(std::slice::from_ref(&invalid), cx);
                 Some(())
             })?;
+            run.wait("review before loading the invalid config", |s, _, _| {
+                s.project_review.as_ref().map(|_| ())
+            })?;
+            run.app.simulate_keystrokes("tab enter");
             run.wait(
                 "failed open keeps the project picker available",
                 |s, _, cx| {

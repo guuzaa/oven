@@ -110,8 +110,10 @@ impl Services for Invocation<'_> {
         }
         cx.check_operation(name, permission)?;
         let settings = cx.permissions();
-        if settings.profile == PermissionProfile::FullAccess
-            && !self.tool.resources.workspace.unchanged_root()
+        if matches!(
+            settings.profile,
+            PermissionProfile::FullAccess | PermissionProfile::Native
+        ) && !self.tool.resources.workspace.unchanged_root()
         {
             return Err("workspace changed, host access refused".into());
         }
@@ -145,6 +147,7 @@ impl Services for Invocation<'_> {
                     Ok(()) => ResolvedAction::OfflineProcess,
                     Err(reason)
                         if settings.allow_host_exception
+                            && !cx.ask_restricted()
                             && principal == Principal::Agent
                             && cx.has_user() =>
                     {
@@ -181,8 +184,17 @@ impl Services for Invocation<'_> {
                             "bash -c (fallback sh -c)"
                         };
                         let mut view = ToolView::named(format!("run {command}"));
+                        let location = if settings.profile == PermissionProfile::Native {
+                            "Native · runs as you with access to files, credentials and network · "
+                        } else if settings.profile == PermissionProfile::Workspace
+                            && cx.ask_restricted()
+                        {
+                            "Sandbox · offline · "
+                        } else {
+                            ""
+                        };
                         view.detail = Some(format!(
-                            "{shell} · cwd {:?} · timeout {} ms",
+                            "{location}{shell} · cwd {:?} · timeout {} ms",
                             self.tool.resources.workspace.root(),
                             args["timeout_ms"]
                         ));

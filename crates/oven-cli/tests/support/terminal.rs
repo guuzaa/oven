@@ -68,6 +68,13 @@ impl Terminal {
         Ok(())
     }
 
+    pub fn choose_sandbox(&mut self) -> anyhow::Result<()> {
+        self.wait("project environment", None, |screen| {
+            screen.contains("Choose project environment") && screen.contains("1  Sandbox")
+        })?;
+        self.write(b"1\r")
+    }
+
     pub fn wait(
         &mut self,
         label: &str,

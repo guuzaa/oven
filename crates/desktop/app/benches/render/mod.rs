@@ -367,9 +367,8 @@ fn advance_scene(desktop: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop
             if check.settling() {
                 return None;
             }
-            let root = session.root.clone();
             desktop.close_settings(cx);
-            desktop.open(root, Some("upgrade-fixture".into()), cx);
+            desktop.open_benchmark_session("upgrade-fixture", cx);
             Scene::Restore
         }
         Scene::Restore => {

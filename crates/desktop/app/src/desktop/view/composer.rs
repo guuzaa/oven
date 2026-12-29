@@ -19,11 +19,13 @@ const ACTION_SIZE: f32 = 32.;
 const PICKER_WIDTH: f32 = 400.;
 const MODEL_CONTROLS: &str = "model-controls";
 
-fn ptc_hint(modes: &[AgentMode], supported: bool) -> Option<Key> {
+fn ptc_hint(modes: &[AgentMode], supported: bool, windows: bool) -> Option<Key> {
     if modes.contains(&AgentMode::Ptc) {
         None
+    } else if windows {
+        Some(Key::PtcWindows)
     } else if supported {
-        // v4 advertises the modes, not which workspace rule excluded PTC.
+        // The service does not identify which workspace rule excluded PTC.
         Some(Key::PtcSessionUnavailable)
     } else {
         Some(Key::PtcUnsupported)
@@ -60,6 +62,11 @@ impl Desktop {
         let mut rows = t.menu_surface(column());
         for (i, mode) in c.frame.modes.iter().copied().enumerate() {
             let (name, icon, help) = mode_info(mode);
+            let help = match (mode, c.frame.levels.ptc_isolation) {
+                (AgentMode::Ptc, Some(oven_app::PtcIsolation::System)) => Key::PtcSystemHelp,
+                (AgentMode::Ptc, Some(oven_app::PtcIsolation::Process)) => Key::PtcProcessHelp,
+                _ => help,
+            };
             let current = c.frame.levels.mode == mode;
             let focused = c.mode_cursor == Some(i) && (!current || w.last_input_was_keyboard());
             rows = rows.child(
@@ -89,7 +96,7 @@ impl Desktop {
             );
         }
         // Keep the explanatory text out of the selectable modes and their indices.
-        if let Some(key) = ptc_hint(&c.frame.modes, oven_app::PTC_SUPPORTED) {
+        if let Some(key) = ptc_hint(&c.frame.modes, oven_app::PTC_SUPPORTED, cfg!(windows)) {
             rows = rows.child(
                 t.muted(self.t(key))
                     .debug_selector(|| "ptc-unavailable".into())
@@ -880,12 +887,13 @@ mod tests {
     #[test]
     fn ptc_hint_never_overrides_advertised_modes() {
         let modes = [AgentMode::Agent, AgentMode::Ptc];
-        for (supported, hint) in [
-            (true, Key::PtcSessionUnavailable),
-            (false, Key::PtcUnsupported),
+        for (supported, windows, hint) in [
+            (true, false, Key::PtcSessionUnavailable),
+            (false, false, Key::PtcUnsupported),
+            (false, true, Key::PtcWindows),
         ] {
-            assert!(ptc_hint(&modes, supported).is_none());
-            assert_eq!(ptc_hint(&modes[..1], supported), Some(hint));
+            assert!(ptc_hint(&modes, supported, windows).is_none());
+            assert_eq!(ptc_hint(&modes[..1], supported, windows), Some(hint));
         }
     }
 }

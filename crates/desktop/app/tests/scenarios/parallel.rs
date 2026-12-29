@@ -154,9 +154,12 @@ fn switching_between_streaming_chats_keeps_both_writers(cx: &mut TestAppContext)
         let second_id = streamed(run, second, SECOND)?;
         assert_ne!(first_id, second_id);
         let finish_second = pending.try_recv()?;
-        let observer = workers
-            .rt
-            .block_on(oven_client::open(&root, Some(&second_id), false))?;
+        let observer = workers.rt.block_on(oven_client::open_interactive(
+            &root,
+            Some(&second_id),
+            false,
+            oven_app::trust::Environment::Sandbox,
+        ))?;
         let _events = observer.subscribe();
         let state = observer.watch_state();
         assert!(observer.is_read_only());

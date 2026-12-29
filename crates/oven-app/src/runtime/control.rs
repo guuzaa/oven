@@ -143,9 +143,31 @@ impl Control {
     }
 
     fn handle(&mut self, command: Command) -> Result<CommandResult, AppError> {
+        if matches!(
+            command,
+            Command::SubmitHeadless { .. }
+                | Command::Submit { .. }
+                | Command::Schedule { .. }
+                | Command::Respond { .. }
+                | Command::FollowUpSubagent { .. }
+                | Command::SetMode { .. }
+                | Command::Rewind
+        ) && !self.shared.project.current()
+        {
+            self.shared.subagents.cancel_all();
+            if let Lifecycle::Running { turn_id, .. } = self.lifecycle {
+                self.cancel(turn_id);
+            }
+            return Err(AppError::Runtime(
+                "Project access changed. Reopen the project before continuing.".into(),
+            ));
+        }
         match command {
             Command::ControllerChanged { connected } => self.controller_changed(connected),
             Command::SubmitHeadless { input } => {
+                if self.native() {
+                    return Ok(CommandResult::Refused);
+                }
                 let restricted = self.selection().permissions().guard_context();
                 let allowed = match &input {
                     Input::Slash { name, args } if name == "permissions" => args.trim().is_empty(),
@@ -246,6 +268,11 @@ impl Control {
         delivery: Delivery,
         deferred: bool,
     ) -> Result<(), AppError> {
+        if self.native() && (queued.unattended || self.approvals.disconnected) {
+            return Err(AppError::Runtime(
+                "Native requires an interactive controller.".into(),
+            ));
+        }
         if let Input::Slash { name, args } = &queued.input
             && name == "permissions"
         {
@@ -343,6 +370,14 @@ impl Control {
             && matches!(self.lifecycle, Lifecycle::Running { .. });
         self.shared.inbox().schedule(queued, current, deferred);
         Ok(())
+    }
+
+    pub(super) fn native(&self) -> bool {
+        self.selection.borrow().permissions().profile == oven_proto::PermissionProfile::Native
+    }
+
+    pub(super) fn integrations(&self) -> bool {
+        self.selection.borrow().permissions().integrations() && self.shared.project.current()
     }
 
     pub(super) fn selection(&self) -> Selection {
@@ -525,6 +560,41 @@ mod tests {
             agent.selection(),
             mpsc::unbounded_channel().1,
         )
+    }
+
+    #[test]
+    fn native_handoff_exposes_unclaimed_direct_submissions_for_withdrawal() {
+        let mut c = control();
+        c.shared.inbox().attach(c.shared.state.clone());
+        let mut selection = c.selection();
+        selection.set_permissions(oven_proto::PermissionSettings {
+            profile: oven_proto::PermissionProfile::Native,
+            ..Default::default()
+        });
+        c.change_policy(selection);
+        let input = Input::Chat("still pending".into());
+        let CommandResult::Submitted(queued) = c
+            .handle(Command::Submit {
+                input: input.clone(),
+            })
+            .unwrap()
+        else {
+            panic!("ordinary submission was refused");
+        };
+        assert!(!c.shared.state.borrow().queued_inputs[0].deferred);
+        for connected in [false, true] {
+            c.handle(Command::ControllerChanged { connected }).unwrap();
+            assert!(c.shared.inbox().pop().is_none());
+            let state = c.shared.state.borrow();
+            assert_eq!(state.queued_inputs.len(), 1);
+            assert_eq!(state.queued_inputs[0].id, queued.id);
+            assert!(state.queued_inputs[0].deferred);
+        }
+        assert_eq!(
+            c.handle(Command::Withdraw { id: queued.id }).unwrap(),
+            CommandResult::Withdrawn(input)
+        );
+        assert!(c.shared.state.borrow().queued_inputs.is_empty());
     }
 
     #[test]

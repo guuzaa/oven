@@ -227,7 +227,9 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        w.on_window_should_close(cx, |w, cx| {
+        let view = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            let _ = view.update(cx, Self::dismiss_project_review);
             Self::hide_window(w, cx);
             false
         });
@@ -243,6 +245,7 @@ impl Desktop {
             guide: None,
             preferences: Default::default(),
             failed_open: None,
+            project_review: None,
             bar: None,
             app_menu: None,
             workers: owner,

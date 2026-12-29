@@ -59,6 +59,7 @@ impl Desktop {
         next: Option<LocalSessionId>,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_project_review(cx);
         self.dismiss_side(next);
         let previous = std::mem::replace(&mut self.active, next);
         self.mark_active_read(cx);
@@ -111,11 +112,12 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn switch_workspace(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        let root = root.canonicalize().unwrap_or(root);
-        if let Some(i) = self
-            .navigation
-            .most_recent(|id| self.sessions[&id].root == root)
-        {
+        let target = root.canonicalize().ok();
+        if let Some(i) = self.navigation.most_recent(|id| {
+            target
+                .as_ref()
+                .is_some_and(|path| &self.sessions[&id].root == path)
+        }) {
             self.activate(i, cx)
         } else {
             self.open(root, None, cx)

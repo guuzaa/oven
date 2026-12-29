@@ -67,7 +67,8 @@ modes, or **Esc** twice to cancel a running turn. **Ctrl+C** quits.
 Agent is the default. Use [PTC](docs/ptc-mode.md) with `/mode ptc` to
 search, edit and verify changes across files in one step. Switch back with
 `/mode agent` for delegation or checklist tools. Use `/plan on` for planning
-and `/ask on` to block agent writes and commands. Each setting
+and `/ask on` to hide file writers and review each model command.
+An approved command can still change files. Each setting
 stays active across mode changes until you turn it off.
 On Windows, PTC starts disabled. Review [PTC isolation](docs/ptc-mode.md#ptc-isolation)
 before enabling process compatibility.
@@ -95,25 +96,43 @@ Use `oven mem` in a terminal to manage saved memories explicitly.
 
 ## Configuration
 
-**Workspace is the default for new and resumed sessions, including old configs.**
-The agent can overwrite ordinary workspace files. Commands have no network access.
-If they cannot run safely, Oven keeps file tools available. File contents and
-tool output can still reach the configured model provider.
+Choose a project environment when opening a new directory in Desktop or the
+interactive terminal. Oven remembers your choice for that directory only.
 
-Upgrade the CLI and Desktop together. Finish active work, quit old clients and
-restart the session service. Check the current directory with `oven -Q /permissions`.
+| Environment | Model access |
+| --- | --- |
+| **Native** | For projects you trust. Commands run as you with access to host files, credentials and the network. Project integrations can run. |
+| **Sandbox** (Workspace) | Can overwrite ordinary workspace files. Commands run in an offline copy. If isolation fails, file tools remain available. |
+| **Read Only** | Can read ordinary workspace files. Model commands, writes and tool network requests are blocked. |
+
+File contents and tool output may reach the configured model in every environment.
+One-shot queries, scheduled runs and subagents cannot inherit Native access.
+They use Sandbox or stricter limits. A saved Read Only choice applies to these
+runs too. If the directory decision cannot be verified, Oven requires Read Only.
+
+Upgrade the CLI and Desktop together. Finish active work and quit old clients.
+[Windows Setup](docs/desktop.md#install-the-desktop-preview) can stop an idle
+0.4.4 service from the target installation. On other platforms or for an
+unsupported version, run the old installation's `oven stop-server` before
+upgrading. Reopen Oven to resume scheduled work.
+Use `/permissions` in the session to check its
+actual environment, directory choice and configuration limits.
+`oven -Q /permissions` reports a separate, noninteractive run.
 See the [migration guide and platform results](docs/permissions-preview.md).
 
 Keep provider settings in [`~/.oven/config.toml`](crates/oven-app/config.example.toml).
 Old user files are read in place. Unset provider fields fall back to
 `OVEN_MODEL`, `OVEN_API_KEY` and `OVEN_BASE_URL`. Project `.oven.toml` can only
 narrow access. Review and move any needed project provider settings yourself.
-For read-only work, change `profile` in the user file to `"read_only"`.
+Use `profile = "read_only"` in the user file to require Read Only everywhere.
+Use `sandbox = "on"` to cap normal startup at Sandbox. The value `"off"` still
+requires an explicit Native choice for the directory. Older `profile = "workspace"`
+and `approval = "on_request"` settings remain valid.
 
 ```toml
 [permissions]
-profile = "workspace"
-approval = "on_request" # or "never"
+# sandbox = "on"
+approval = "on-request" # or "never" to reject operations that need approval
 allow_host_exception = false
 allow_full_access = false
 ```
@@ -144,10 +163,11 @@ See [provider settings](docs/oven-app.md#providers-and-config) and
 
 ## Extension compatibility
 
-Existing MCP definitions, plugin grants and scripts are preserved but inactive.
-Workspace startup also disables browser tools, automatic skills, memory and Git
-scans, and bundled JavaScript commands such as `/loop` and `/usage`.
-Temporary Full Access does not start these integrations.
+Native can load MCP definitions, approved plugins, runtime scripts, browser
+tools, skills, memory, project instructions and Git context. Sandbox and
+Read Only leave these integrations inactive, including bundled JavaScript
+commands such as `/loop` and `/usage`. Temporary Full Access does not start
+them. Reopen a project after changing its environment.
 
 ## Token usage
 

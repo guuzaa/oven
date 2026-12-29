@@ -11,6 +11,48 @@ fn click(ui: &mut Ui, selector: &'static str) {
     ui.cx.simulate_click(pos, Default::default());
 }
 
+#[gpui::test]
+fn native_is_a_project_choice_and_can_be_restricted_for_just_this_session(cx: &mut TestAppContext) {
+    use crate::desktop::{Key, Locale, permissions::profile_key};
+    use oven_app::PermissionProfile;
+    let mut ui = Ui::new(cx);
+    let (sender, mut commands) = mpsc::unbounded_channel();
+    ui.session(|s, _, _| {
+        s.tx = sender;
+        s.frame.levels.permissions.settings.profile = PermissionProfile::Native;
+        s.frame.levels.ask_restricted = true;
+        assert_eq!(profile_key(PermissionProfile::Native), Key::ProjectNative);
+    });
+    click(&mut ui, "mode");
+    click(&mut ui, "permission-info");
+    ui.session(|s, _, _| {
+        let menu = s.permission_menu.as_ref().unwrap();
+        for lang in Locale::ALL {
+            let rows = menu.rows(s, lang);
+            let current = rows.iter().find(|r| r.id == "permission-current").unwrap();
+            assert_eq!(current.label, lang.get(Key::ProjectNative));
+            assert!(
+                current
+                    .description
+                    .as_ref()
+                    .unwrap()
+                    .contains(lang.get(Key::PermissionNativeAsk))
+            );
+        }
+    });
+    click(&mut ui, "permission-back");
+    click(&mut ui, "permission-access");
+    assert!(ui.cx.debug_bounds("permission-native").is_some());
+    assert!(ui.cx.debug_bounds("permission-full").is_none());
+    click(&mut ui, "permission-native");
+    assert!(commands.try_recv().is_err());
+    click(&mut ui, "permission-workspace");
+    assert!(matches!(commands.try_recv(), Ok(Command::Submit{
+        input: Input::Slash { name, args },
+    }) if name=="permissions" && args=="workspace"));
+    assert!(commands.try_recv().is_err());
+}
+
 fn grants(cx: &mut TestAppContext) -> (Ui, mpsc::UnboundedReceiver<Command>) {
     let mut ui = Ui::new(cx);
     let (sender, commands) = mpsc::unbounded_channel();

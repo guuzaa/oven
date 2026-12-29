@@ -125,7 +125,8 @@ impl Agent {
         mut messages: Vec<Arc<Message>>,
     ) -> (Request, Vec<usize>) {
         let mode = self.selection.mode();
-        if !self.selection.permissions().guard_context()
+        if self.selection.permissions().integrations()
+            && self.selection.project().current()
             && let Some(root) = &self.workspace
         {
             messages.push(Arc::new(Message::system(prompt_template::env_block(root))))
@@ -138,7 +139,7 @@ impl Agent {
             visible.push(index);
             // A tool inherited from Legacy can otherwise append memory
             // deltas even though invoking the memory service is denied.
-            if !self.selection.permissions().guard_context()
+            if self.selection.permissions().integrations()
                 && let Some(note) = tool.request_note()
             {
                 messages.push(Arc::new(Message::user_text(note)));

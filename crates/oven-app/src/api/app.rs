@@ -95,6 +95,13 @@ impl App {
         self.state.borrow().levels.session.read_only
     }
 
+    /// A shared server may attach a new client only to the original project.
+    pub fn project_current(&self) -> bool {
+        self.driver
+            .as_ref()
+            .is_some_and(|d| d.shared.project.current())
+    }
+
     fn post(&self, command: Command) {
         if let Some(driver) = &self.driver {
             driver.mailbox.post(command);

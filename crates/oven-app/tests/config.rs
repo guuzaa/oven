@@ -263,6 +263,8 @@ disable=["file_write"]
         "allow_host_exception=true",
         "allow_full_access=true",
         "approval='on_request'",
+        "approval='on-request'",
+        "sandbox='off'",
         "profile='full_access'",
         "profile='legacy'",
         "network='on'",
@@ -273,6 +275,27 @@ disable=["file_write"]
             .await
             .unwrap_err();
         assert!(err.to_string().contains(".oven.toml"), "{err}");
+    }
+    for spelling in ["on_request", "on-request"] {
+        use oven_app::config::SandboxPolicy;
+        write(
+            &user,
+            &format!("[permissions]\nsandbox='off'\napproval='{spelling}'"),
+        );
+        let config = AppConfig::load(Some(&user), None).await.unwrap();
+        assert_eq!(
+            config.permissions.unwrap().sandbox,
+            Some(SandboxPolicy::Off)
+        );
+        assert_eq!(
+            config.startup_permissions().profile,
+            PermissionProfile::Workspace
+        );
+        for cap in ["sandbox='on'", "profile='workspace'", "profile='sandbox'"] {
+            write(&project, &format!("[permissions]\n{cap}"));
+            let capped = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
+            assert_eq!(capped.permissions.unwrap().sandbox, Some(SandboxPolicy::On));
+        }
     }
     std::fs::remove_file(&project).unwrap();
     std::fs::hard_link(&user, &project).unwrap();

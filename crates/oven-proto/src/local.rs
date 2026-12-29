@@ -7,9 +7,25 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-// A pre-Workspace daemon could accept an unrestricted turn from a new
-// client before it has a chance to inspect the permission snapshot.
-pub const VERSION: u32 = 4;
+// Older servers ignore the requested environment and may join a session
+// whose existing permissions exceed this client's request.
+pub const VERSION: u32 = 5;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectEnvironment {
+    Native,
+    Sandbox,
+    ReadOnly,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+pub struct SessionAccess {
+    pub amnesia: bool,
+    /// A ceiling requested by the UI. The service verifies local authorization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<ProjectEnvironment>,
+}
 
 #[derive(Serialize, Deserialize)]
 pub enum Open {
@@ -21,7 +37,8 @@ pub enum Open {
     Session {
         root: PathBuf,
         id: Option<String>,
-        amnesia: bool,
+        #[serde(flatten)]
+        access: SessionAccess,
         #[serde(default)]
         paged: bool,
         #[serde(default)]

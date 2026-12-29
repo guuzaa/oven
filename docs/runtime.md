@@ -4,6 +4,13 @@
 
 Only the user config accepts a `runtime.js` script. Oven rejects such scripts in a project's `.oven.toml`. If the user sets `runtime.defaults = false`, the project cannot re-enable defaults or replace the user's tool selection. To share JavaScript with a project, put a [plugin](plugins.md) in `.oven/plugins/` for each user to inspect and approve.
 
+User scripts and project integrations load in interactive **Native** sessions.
+Select Native only for a directory you trust. Commands can use your files,
+credentials and network. **Sandbox** (Workspace) and **Read Only** retain the
+bundled tools subject to the configured filters. Run `/permissions` to see the
+effective environment and startup constraints. Reopen the project after changing
+the saved choice. One-shot queries, subagents and scheduled work stay restricted.
+
 The default modes are Agent and [PTC](ptc-mode.md) on supported platforms.
 Use `/mode ptc` for the single-tool workflow. The host reserves `ptc`, `run_code` and
 `apply_edits`. Only `run_code` is visible to the model in PTC.
@@ -15,7 +22,11 @@ files independently of the edit helpers.
 
 Use `/mode agent` for direct tools, checklist writes, delegation and plugins.
 `/plan on` and `/ask on` are independent settings outside the mode picker.
-Ask hides edit and creation helpers and requires approval for each command.
+Ask hides edit and creation helpers and prevents delegation. Each model command
+requires approval of the actual command. In Native it runs as your user.
+In Sandbox it still requires a working offline sandbox, with no host fallback.
+Approved commands may modify files. Read Only, `approval = "never"` in Ask,
+and the absence of an interactive reviewer in Ask prevent command execution.
 
 ## Keep the defaults and remove individual entries
 
@@ -109,7 +120,11 @@ Register a name, an object schema in `parameters`, a description, the `operation
 
 These calls work without mounting a corresponding model tool. The host checks the operation declaration at every suspension. A profile tool can replace an ordinary bundled workspace tool under the same name. The names of bundled session tools and driver-only tools are reserved. Use `oven.fs.edit` as a direct binding to the bundled edit tool. For custom edits, combine snapshot and write.
 
-Tool access follows the declared operations. Ask hides writers and requires a separate approval for every command using its actual text. Agent and custom modes permit execution by default. Use mode tool lists and the disable filters to narrow access. A profile executor can only run in response to a tool call. External plugin callbacks retain their own capability boundary.
+Tool access follows the declared operations, environment and current mode.
+Native requires separate approval for each command from a user-defined executor
+or alias, even outside Ask. Use mode tool lists and the disable filters to narrow
+access. A profile executor can only run in response to a tool call. External
+plugin callbacks retain their own capability boundary.
 
 Snapshot writes reject content changes observed before publication. Oven serializes its own version checks and writes in this process. Another process can still write between the final check and rename. Atomic replacement can change the inode. A failed later operation does not roll back earlier successful operations.
 

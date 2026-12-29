@@ -18,6 +18,7 @@ use crate::runtime::scheduler::Scheduler;
 
 /// Published snapshots and the services shared with frontend handles.
 pub(crate) struct Shared {
+    pub(crate) project: oven_agent::ProjectGuard,
     // Frontend handles must not keep a writer lock alive after shutdown.
     pub(super) session: std::sync::Weak<crate::session::SessionStore>,
     pub(super) disabled: Vec<String>,
@@ -76,6 +77,7 @@ impl Shared {
         plugins_ready: tokio::sync::watch::Receiver<bool>,
     ) -> Self {
         Self {
+            project: agent.selection().project().clone(),
             session: Default::default(),
             disabled: vec![],
             plugins_ready,
