@@ -422,15 +422,24 @@ fn settings_escape_returns_one_level_at_a_time(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn usage_opens_outside_settings_and_preserves_the_session(cx: &mut TestAppContext) {
+    use super::usage::PERIODS;
     let mut ui = Ui::new(cx);
     let active = ui.step(|d, _, _| d.active);
     ui.cx.simulate_keystrokes("secondary-shift-u");
     ui.step(|d, _, _| {
         assert!(!d.in_settings());
-        assert_eq!(d.usage.as_ref().unwrap().period, 3);
+        assert_eq!(PERIODS[d.usage.as_ref().unwrap().period], Key::UsageWeek);
     });
     ui.cx.simulate_keystrokes("right");
-    ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 0));
+    ui.step(|d, _, _| {
+        let panel = d.usage.as_mut().unwrap();
+        assert_eq!(PERIODS[panel.period], Key::UsageMonth);
+        panel.data = Some(Err(Key::UsageFailed.into()));
+    });
+    ui.cx.simulate_keystrokes("r");
+    ui.step(|d, _, _| assert_eq!(PERIODS[d.usage.as_ref().unwrap().period], Key::UsageMonth));
+    ui.cx.simulate_keystrokes("left left");
+    ui.step(|d, _, _| assert_eq!(PERIODS[d.usage.as_ref().unwrap().period], Key::NoteAll));
     ui.cx.simulate_keystrokes("escape");
     ui.step(|d, w, cx| {
         assert!(d.usage.is_none());
@@ -444,6 +453,8 @@ fn usage_opens_outside_settings_and_preserves_the_session(cx: &mut TestAppContex
                 .is_focused(w)
         );
     });
+    ui.cx.simulate_keystrokes("secondary-shift-u");
+    ui.step(|d, _, _| assert_eq!(PERIODS[d.usage.as_ref().unwrap().period], Key::UsageWeek));
 }
 
 #[cfg(debug_assertions)]
@@ -465,20 +476,24 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
     ui.step(|d, _, _| {
         assert!(!d.in_settings());
         let panel = d.usage.as_mut().unwrap();
-        assert_eq!(panel.period, 3);
-        panel.data = Some(Ok(std::array::from_fn(|_| UsageSummary {
-            trend: (0..30)
+        assert_eq!(panel.period, 0);
+        let sample = |days: u64, models: u64| UsageSummary {
+            trend: (0..days)
                 .map(|i| oven_app::trace::UsageInterval {
                     start_ms: (19000 + i) * 86_400_000,
                     end_ms: (19001 + i) * 86_400_000,
-                    tokens: if i == 29 { 12_000_012_000 } else { 0 },
+                    tokens: if i == days - 1 {
+                        models * 1_000_001_000
+                    } else {
+                        0
+                    },
                 })
                 .collect(),
-            input: 12_000_000_000,
-            cached: Some(5_500_000_000),
+            input: models * 1_000_000_000,
+            cached: Some((models - 1) * 500_000_000),
             missing_cache: true,
-            output: 12_000,
-            rows: (0..12)
+            output: models * 1000,
+            rows: (0..models)
                 .map(|i| ModelUsage {
                     model: format!("provider/long-model-name-with-a-version-suffix-{i}"),
                     sent: 1_000_000_000,
@@ -487,8 +502,17 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
                     received: 1000,
                 })
                 .collect(),
-        })));
+        };
+        panel.data = Some(Ok([
+            sample(7, 1),
+            sample(30, 12),
+            sample(30, 12),
+            sample(30, 12),
+        ]));
     });
+    assert!(ui.cx.debug_bounds("usage-interval-6").is_some());
+    assert!(ui.cx.debug_bounds("usage-interval-7").is_none());
+    ui.cx.simulate_keystrokes("right");
     for appearance in [Appearance::Light, Appearance::Dark] {
         ui.cx.update(|_, cx| {
             cx.set_global(General {
@@ -519,22 +543,17 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
             );
         }
     }
-    ui.step(|d, _, cx| {
-        let data = d
-            .usage
-            .as_mut()
-            .unwrap()
-            .data
-            .as_mut()
-            .unwrap()
-            .as_mut()
-            .unwrap();
-        data[0].rows.truncate(1);
-        cx.notify();
-    });
     let week = ui.cx.debug_bounds("usage-period-0").unwrap();
     ui.cx.simulate_click(week.center(), Default::default());
-    ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 0));
+    ui.step(|d, _, _| {
+        let panel = d.usage.as_ref().unwrap();
+        assert_eq!(panel.period, 0);
+        let week = &panel.data.as_ref().unwrap().as_ref().unwrap()[panel.period];
+        assert_eq!(
+            week.input + week.output,
+            week.trend.iter().map(|i| i.tokens).sum::<u64>()
+        );
+    });
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
     let dialog = ui.cx.debug_bounds("usage-dialog").unwrap();
     let list = ui.cx.debug_bounds("usage-list").unwrap();

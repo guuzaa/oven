@@ -23,6 +23,8 @@ mod ptc;
 mod settings;
 #[cfg(debug_assertions)]
 mod stability;
+#[cfg(debug_assertions)]
+mod usage;
 
 #[path = "../common/mod.rs"]
 mod common;

@@ -1,16 +1,9 @@
 use super::*;
-use crate::desktop::usage::UsagePanel;
+use crate::desktop::usage::{PERIODS, UsagePanel};
 use oven_app::trace::UsageSummary;
 
 const MODEL_ROW_HEIGHT: f32 = 54.;
 const MAX_VISIBLE_MODELS: usize = 5;
-
-const PERIODS: [Key; 4] = [
-    Key::UsageWeek,
-    Key::UsageMonth,
-    Key::UsageYear,
-    Key::NoteAll,
-];
 
 // Four equal intervals with a readable step just above one quarter of the peak.
 fn tick_step(peak: u64) -> u64 {
