@@ -17,7 +17,7 @@ mod platform;
 mod platform;
 use platform::{Directory, identity};
 mod project;
-pub use project::ProjectRecord;
+pub use project::{ProjectRecord, ProjectWriteLock};
 
 pub fn protected(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {

@@ -369,6 +369,29 @@ mod tests {
     }
 
     #[test]
+    fn a_competing_writer_cannot_replace_or_clear_a_saved_decision() {
+        let root = tempdir().unwrap();
+        let home = tempdir().unwrap();
+        let project = open(root.path(), home.path());
+        project.remember(Environment::ReadOnly).unwrap();
+        let record = project
+            .location
+            .root
+            .project_record(home.path(), false)
+            .unwrap();
+        let held = record.write_lock().unwrap();
+        assert_eq!(
+            project.remember(Environment::Native).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        assert_eq!(project.forget().unwrap_err().kind(), ErrorKind::WouldBlock);
+        assert_eq!(project.decision().unwrap(), Some(Environment::ReadOnly));
+        drop(held);
+        project.remember(Environment::Sandbox).unwrap();
+        assert_eq!(project.decision().unwrap(), Some(Environment::Sandbox));
+    }
+
+    #[test]
     fn a_stale_confirmation_cannot_undo_a_concurrent_revocation() {
         let root = tempdir().unwrap();
         let home = tempdir().unwrap();

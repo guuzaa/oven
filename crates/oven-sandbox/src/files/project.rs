@@ -45,6 +45,18 @@ pub struct ProjectRecord {
     binding: String,
 }
 
+/// Serializes a project preference change through its verification read.
+#[must_use = "keep the lock until the project preference update is complete"]
+pub struct ProjectWriteLock(File);
+
+impl Drop for ProjectWriteLock {
+    fn drop(&mut self) {
+        // A concurrent fork can keep the same open file description alive
+        // until exec. Closing our descriptor alone would leave it locked.
+        let _ = self.0.unlock();
+    }
+}
+
 impl Root {
     pub fn project_record(&self, home: &Path, create: bool) -> io::Result<ProjectRecord> {
         if !home.is_absolute() {
@@ -69,7 +81,7 @@ impl Root {
 impl ProjectRecord {
     /// The record itself is replaced atomically, so writers serialize on a
     /// separate, stable file. Readers never need to wait for a user edit.
-    pub fn write_lock(&self) -> io::Result<File> {
+    pub fn write_lock(&self) -> io::Result<ProjectWriteLock> {
         let name = OsStr::new(LOCK);
         let lock = match self.directory.regular(name) {
             Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -85,7 +97,7 @@ impl ProjectRecord {
         #[cfg(unix)]
         check_owner(&lock)?;
         lock.try_lock()?;
-        Ok(lock)
+        Ok(ProjectWriteLock(lock))
     }
 
     pub fn binding(&self) -> &str {
@@ -111,4 +123,29 @@ impl ProjectRecord {
                 file.sync_all()
             })
     }
+}
+
+#[cfg(all(unix, test))]
+#[test]
+fn project_lock_ends_with_the_writer_even_if_a_child_inherits_the_descriptor() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let record = Root::new(workspace.path())
+        .unwrap()
+        .project_record(home.path(), true)
+        .unwrap();
+    let writer = record.write_lock().unwrap();
+    // dup and fork both share the underlying open file description.
+    let inherited = writer.0.try_clone().unwrap();
+    let assert_busy = || {
+        assert!(matches!(record.write_lock(), Err(e) if e.kind() == ErrorKind::WouldBlock));
+    };
+    assert_busy();
+    assert_busy(); // A failed attempt must not unlock the current writer.
+    drop(writer);
+    let next = record.write_lock().unwrap();
+    drop(inherited);
+    assert_busy();
+    drop(next);
+    assert!(record.write_lock().is_ok());
 }
