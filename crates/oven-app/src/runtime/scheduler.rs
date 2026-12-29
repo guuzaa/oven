@@ -57,7 +57,10 @@ impl Scheduler {
             .iter()
             .filter_map(|entry| {
                 let Entry::Input {
-                    queued, deferred, ..
+                    queued,
+                    deferred,
+                    paused,
+                    ..
                 } = entry
                 else {
                     return None;
@@ -72,7 +75,10 @@ impl Scheduler {
                 Some(QueuedInputView {
                     id: queued.id,
                     label,
-                    deferred: *deferred,
+                    // Both clients offer withdrawal on deferred rows. A direct
+                    // submission can become one when Native control changes.
+                    deferred: *deferred
+                        || (*paused && super::plugins::disable_id(&queued.input).is_none()),
                 })
             })
             .collect();

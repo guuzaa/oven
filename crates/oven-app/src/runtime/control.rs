@@ -563,6 +563,41 @@ mod tests {
     }
 
     #[test]
+    fn native_handoff_exposes_unclaimed_direct_submissions_for_withdrawal() {
+        let mut c = control();
+        c.shared.inbox().attach(c.shared.state.clone());
+        let mut selection = c.selection();
+        selection.set_permissions(oven_proto::PermissionSettings {
+            profile: oven_proto::PermissionProfile::Native,
+            ..Default::default()
+        });
+        c.change_policy(selection);
+        let input = Input::Chat("still pending".into());
+        let CommandResult::Submitted(queued) = c
+            .handle(Command::Submit {
+                input: input.clone(),
+            })
+            .unwrap()
+        else {
+            panic!("ordinary submission was refused");
+        };
+        assert!(!c.shared.state.borrow().queued_inputs[0].deferred);
+        for connected in [false, true] {
+            c.handle(Command::ControllerChanged { connected }).unwrap();
+            assert!(c.shared.inbox().pop().is_none());
+            let state = c.shared.state.borrow();
+            assert_eq!(state.queued_inputs.len(), 1);
+            assert_eq!(state.queued_inputs[0].id, queued.id);
+            assert!(state.queued_inputs[0].deferred);
+        }
+        assert_eq!(
+            c.handle(Command::Withdraw { id: queued.id }).unwrap(),
+            CommandResult::Withdrawn(input)
+        );
+        assert!(c.shared.state.borrow().queued_inputs.is_empty());
+    }
+
+    #[test]
     fn host_review_requires_an_idle_interactive_controller() {
         let mut c = control();
         c.config
