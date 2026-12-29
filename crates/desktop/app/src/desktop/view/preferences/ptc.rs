@@ -18,7 +18,7 @@ impl ConfigForm {
 
 #[derive(Clone)]
 struct Change {
-    session: Option<LocalSessionId>,
+    controller: Option<(LocalSessionId, u64)>,
     preference: Rc<Preference>,
     target: Isolation,
 }
@@ -26,7 +26,7 @@ struct Change {
 impl Change {
     fn current(&self, desktop: &Desktop) -> bool {
         let prefs = &desktop.preferences;
-        self.session == desktop.active
+        self.controller == desktop.ptc_controller()
             && !desktop.active_session().is_some_and(Session::read_only)
             && desktop.project_review.is_none()
             && prefs.open
@@ -44,6 +44,14 @@ impl Change {
 }
 
 impl Desktop {
+    fn ptc_controller(&self) -> Option<(LocalSessionId, u64)> {
+        let id = self.active?;
+        Some((
+            id,
+            self.sessions[&id].frame.levels.permissions.controller_epoch,
+        ))
+    }
+
     fn change_ptc(&mut self, change: Change, w: &mut Window, cx: &mut Context<Self>) {
         if !change.current(self) {
             return;
@@ -119,7 +127,7 @@ impl Desktop {
         let process = saved == Isolation::Process;
         let windows = form.windows_ptc();
         let change = |target| Change {
-            session: self.active,
+            controller: self.ptc_controller(),
             preference: preference.clone(),
             target,
         };

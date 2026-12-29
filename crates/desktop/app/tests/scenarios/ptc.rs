@@ -207,6 +207,33 @@ fn windows_compatibility_has_separate_confirmation_and_revocation(cx: &mut TestA
         run.app.simulate_prompt_answer(lang.get(Key::CancelDelete));
         run.app.run_until_parked();
         assert_eq!(ptc::configured()?, Isolation::Auto);
+        let transfer_and_return = |run: &mut super::Scenario| {
+            run.step(
+                "control changes and returns before confirming",
+                |d, _, _| {
+                    let session = d.active_session_mut()?;
+                    session.frame.levels.permissions.controller_epoch += 2;
+                    assert!(!session.read_only());
+                    Some(())
+                },
+            )
+        };
+        run.click_setting("edit-project-environment");
+        run.click_setting("project-native");
+        transfer_and_return(run)?;
+        run.click_setting("project-confirm-native");
+        assert_eq!(
+            oven_app::trust::decision(&std::env::current_dir()?)?,
+            Some(oven_app::trust::Environment::Sandbox)
+        );
+        run.click_setting("ptc-compatibility");
+        transfer_and_return(run)?;
+        run.app.simulate_prompt_answer(lang.get(Key::PtcAllow));
+        run.step(
+            "old confirmation cannot follow a new controller",
+            |d, _, _| (!d.preferences.busy).then_some(()),
+        )?;
+        assert_eq!(ptc::configured()?, Isolation::Auto);
         run.click_setting("ptc-compatibility");
         run.app.simulate_prompt_answer(lang.get(Key::PtcAllow));
         run.step("compatibility saved separately", |d, _, cx| {
