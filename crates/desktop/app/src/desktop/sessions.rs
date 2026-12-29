@@ -4,15 +4,16 @@ mod connection;
 mod editor;
 mod navigation;
 mod notifications;
+mod open;
 mod side;
 pub(super) mod sidebar;
 
 use super::{Desktop, Key, runtime};
 use crate::i18n::error::describe;
 use actions::Pins;
-pub(super) use connection::OpenRequest;
 pub(super) use editor::Editor;
 use gpui::{App, Context, SharedString, Window};
+pub(super) use open::OpenRequest;
 use std::{cmp::Reverse, collections::HashMap, path::PathBuf, rc::Rc, time::SystemTime};
 use tokio::sync::oneshot;
 
@@ -41,6 +42,7 @@ pub(super) struct Navigation {
     usage: Vec<LocalSessionId>,
     closing: HashMap<String, oneshot::Receiver<()>>,
     pending: Option<LocalSessionId>,
+    waiting: Option<Box<(LocalSessionId, OpenRequest)>>,
     pub starting: bool,
     // Reuse in-flight opens for the same saved session (one writer per session).
     opening: HashMap<String, LocalSessionId>,
@@ -103,6 +105,7 @@ impl Navigation {
     }
 
     pub fn begin(&mut self, saved: Option<&str>) -> Option<LocalSessionId> {
+        self.waiting = None;
         self.starting = false;
         if let Some(&id) = saved.and_then(|key| self.opening.get(key)) {
             self.pending = Some(id);
@@ -120,6 +123,7 @@ impl Navigation {
         self.pending.is_some()
     }
     pub fn cancel(&mut self) {
+        self.waiting = None;
         self.pending = None;
         self.starting = false;
     }
@@ -194,8 +198,9 @@ impl Desktop {
         // Keep other workspaces available for workspace navigation and deletion fallback.
         // Retry on frame updates in case a startup command was still pending.
         let side = self.side_id();
+        let waiting = self.navigation.waiting.as_ref().map(|w| w.0);
         self.navigation.usage.retain(|&id| {
-            if self.active == Some(id) || side == Some(id) {
+            if self.active == Some(id) || side == Some(id) || waiting == Some(id) {
                 return true;
             }
             let session = &self.sessions[&id];
@@ -220,6 +225,7 @@ impl Desktop {
             let session = &self.sessions[&id];
             (self.active != Some(id)
                 && side != Some(id)
+                && waiting != Some(id)
                 && !self.sidebar.draft_pinned(id)
                 && self.sidebar.can_evict(session, cx))
             .then_some(history_charge(
@@ -342,7 +348,7 @@ impl Desktop {
 
     pub(super) fn select_session(&mut self, target: Target, cx: &mut Context<Self>) {
         match target {
-            Target::Live(i) => self.activate(i, cx),
+            Target::Live(i) => self.open_live(i, cx),
             Target::Saved(path, id) => self.open(path, Some(id), cx),
         }
     }

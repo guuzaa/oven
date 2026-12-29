@@ -182,6 +182,9 @@ impl Desktop {
             8.
         };
         let mut footer = column().pb_3().pt(px(gap)).gap_2().flex_shrink_0();
+        if c.access_changed {
+            return footer.child(self.changed_project(self.active.unwrap(), c, cx));
+        }
         if c.read_only() {
             footer = footer.child(
                 bar()
@@ -261,19 +264,47 @@ impl Desktop {
                 );
         }
         if pending.is_none() && c.frame.queued_inputs.iter().any(|q| q.deferred) {
-            footer = footer.child(self.queued_messages(c, cx));
+            footer = footer.child(self.queued_messages(self.active.unwrap(), c, cx));
         }
         footer
     }
 
-    fn queued_messages(&self, c: &Session, cx: &Context<Self>) -> ui::ScrollArea {
+    pub(super) fn changed_project(
+        &self,
+        id: LocalSessionId,
+        c: &Session,
+        cx: &Context<Self>,
+    ) -> Div {
+        column()
+            .debug_selector(|| "project-access-changed".into())
+            .flex_shrink_0()
+            .child(
+                self.theme
+                    .muted(self.t(Key::ProjectStop))
+                    .text_color(rgb(self.theme.bad))
+                    .whitespace_normal(),
+            )
+            .when(!c.frame.queued_inputs.is_empty(), |b| {
+                b.child(self.queued_messages(id, c, cx))
+            })
+    }
+
+    fn queued_messages(
+        &self,
+        id: LocalSessionId,
+        c: &Session,
+        cx: &Context<Self>,
+    ) -> ui::ScrollArea {
         let t = self.theme;
-        let id = self.active.unwrap();
         let mut queue = column()
             .id(("queue", c.composer.draft.entity_id()))
             .max_h(px(104.))
             .scrollable();
-        let deferred = c.frame.queued_inputs.iter().filter(|q| q.deferred);
+        let deferred = c
+            .frame
+            .queued_inputs
+            .iter()
+            .filter(|q| q.deferred || c.access_changed);
         let total = deferred.clone().count();
         for (i, input) in deferred.enumerate() {
             let input_id = input.id;
@@ -313,14 +344,14 @@ impl Desktop {
         input_id: oven_app::InputId,
         cx: &mut Context<Self>,
     ) {
-        if self.active == Some(id)
+        if self.reading_id() == Some(id)
             && let Some(session) = self.sessions.get_mut(&id)
             && !session.read_only()
             && session
                 .frame
                 .queued_inputs
                 .iter()
-                .any(|q| q.deferred && q.id == input_id)
+                .any(|q| (q.deferred || session.access_changed) && q.id == input_id)
         {
             session.command(oven_app::Command::Withdraw { id: input_id });
             cx.notify();

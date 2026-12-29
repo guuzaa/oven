@@ -381,6 +381,8 @@ catalog! {
     ProjectSaved:"已保存","Saved","保存済み","저장됨";
     ProjectReview:"查看或更改","Review or change","確認・変更","확인 또는 변경";
     ForgetEnvironment:"撤销选择","Forget choice","選択を解除","선택 취소";
+    ProjectStop:"项目授权已失效。只能停止任务或撤回排队消息，完成后请重新打开项目。","Project access changed. You can only stop tasks or withdraw queued messages. Reopen the project afterward.","プロジェクトの権限が変更されました。タスクの停止と送信待ちの取り消しのみ可能です。その後、プロジェクトを開き直してください。","프로젝트 권한이 변경되었습니다. 작업 중지와 대기 메시지 취소만 가능합니다. 이후 프로젝트를 다시 여세요.";
+    ProjectBusy:"运行环境已更改。请等当前任务完成后重新打开项目。","The environment changed. Wait for the current task to finish, then reopen the project.","実行環境が変更されました。処理が完了してからプロジェクトを開き直してください。","실행 환경이 변경되었습니다. 현재 작업이 끝나면 프로젝트를 다시 여세요.";
     ProjectReopen:"重新打开项目以应用新选择。撤销后，下次打开会再次询问。","Reopen the project to apply a new choice. Forgetting it brings back this prompt on the next open.","新しい選択を適用するにはプロジェクトを開き直してください。解除すると次回また確認します。","새 선택을 적용하려면 프로젝트를 다시 여세요. 선택을 취소하면 다음에 다시 묻습니다.";
     ProjectTemporary:"仅本次只读打开？","Open Read Only this time?","今回のみ読み取り専用で開きますか？","이번만 읽기 전용으로 열까요?";
     ProjectUnsafe:"个人设置目录或记录无法安全访问。请检查所有者、写入权限和链接。","Oven cannot safely access the user settings folder or record. Check ownership, write access and links.","個人設定フォルダまたは記録に安全にアクセスできません。所有者、書き込み権限、リンクを確認してください。","사용자 설정 폴더 또는 기록에 안전하게 접근할 수 없습니다. 소유자, 쓰기 권한 및 링크를 확인하세요.";

@@ -309,6 +309,7 @@ impl Desktop {
             enabled.send_if_modified(|v| std::mem::replace(v, active) != active);
         });
         let window = self.window;
+        let source = self.sessions[&id].tx.downgrade();
         cx.spawn(async move |desktop, cx| {
             let _settings = settings;
             let Ok(mut window_cx) = window.update(cx, |_, w, cx| w.to_async(cx)) else {
@@ -319,6 +320,14 @@ impl Desktop {
                     continue;
                 }
                 let started = desktop.update_in(&mut window_cx, |s, w, cx| {
+                    let session = s
+                        .sessions
+                        .get(&id)
+                        .ok_or_else(|| anyhow!("Session closed"))?;
+                    ensure!(
+                        !session.access_changed && session.owns_worker(&source),
+                        "Session closed"
+                    );
                     s.start_browser_action(id, &action, w, cx)
                 });
                 let token = match started {
@@ -336,7 +345,7 @@ impl Desktop {
                     result=run(&desktop,id,action,&mut window_cx)=>Some(result),
                 };
                 let _ = desktop.update(cx, |s, cx| {
-                    let session = s.sessions.get_mut(&id)?;
+                    let session = s.sessions.get_mut(&id).filter(|s| s.owns_worker(&source))?;
                     session.dock.browser.finish_action(result.is_none());
                     cx.notify();
                     Some(())
