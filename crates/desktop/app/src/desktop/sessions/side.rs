@@ -32,9 +32,7 @@ impl Desktop {
         session.child = None;
         session.composer.expanded = false;
         session.reading.hide_popup();
-        if let Some(visible) = &session.visible {
-            visible.send_replace(true);
-        }
+        session.set_visible(true);
         let draft = session
             .chat
             .origin
@@ -68,13 +66,7 @@ impl Desktop {
             && let Some(session) = self.sessions.get_mut(&popup.child)
         {
             session.reading.clear_selection();
-            // Keep receiving the first confirmed message and its link even
-            // when the popup closes immediately after submission.
-            if session.idle()
-                && let Some(visible) = &session.visible
-            {
-                visible.send_replace(false);
-            }
+            session.set_visible(false);
         }
     }
 

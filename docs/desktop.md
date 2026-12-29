@@ -559,6 +559,13 @@ once. Click a session to resume it, or hover over a folder and click the new
 session icon. Running sessions and pending questions show their status beside
 the title. Other sessions show the time since their last activity.
 
+You can switch chats or workspaces while an answer is streaming and start
+another task. Each chat keeps its draft, queued messages and tool approvals.
+Return to the chat that requested approval to respond. **Stop** applies to
+the selected chat. Switching away leaves its running tasks and permissions
+in place. Once a background chat and its subagents finish, another connected
+client can take control.
+
 Each folder starts with six sessions, with pinned sessions first. The selected
 session, running sessions and sessions awaiting a reply stay visible even if this
 takes more than six rows. Choose **More** to see the next six. Collapsing and

@@ -2,7 +2,9 @@ use super::*;
 use crate::desktop::menu::Subject;
 use oven_client::schedule::{Operation, Task, Timing};
 
-fn start_scheduler(run: &mut Scenario) -> anyhow::Result<std::sync::Arc<crate::runtime::Workers>> {
+pub(super) fn start_scheduler(
+    run: &mut Scenario,
+) -> anyhow::Result<std::sync::Arc<crate::runtime::Workers>> {
     let workers = run.step("start scheduler", |d, _, _| Some(d.workers.clone()))?;
     workers.rt.spawn(oven_server::serve());
     run.wait("scheduler started", |_, _, _| {

@@ -341,15 +341,12 @@ impl Desktop {
         let (ready, done) = self.workers.open(session.root.clone(), Some(saved), None);
         session.done = done;
         Self::on_result(ready, cx, move |s, result, cx| {
-            let visible = s.active == Some(i) || s.side_id() == Some(i);
             let Some(session) = s.sessions.get_mut(&i) else {
                 return;
             };
             session.reconnecting = false;
             match result {
                 Ok(conn) => {
-                    // Navigation may have moved on while the session was opening.
-                    conn.visible.send_replace(visible);
                     #[cfg(any(target_os = "macos", windows))]
                     let (conn, browser) = {
                         let mut conn = conn;
@@ -448,13 +445,8 @@ impl Desktop {
         let links = session.confirmed_links(&frame);
         session.update(frame, cx);
         let popup = self.navigation.popup.as_ref().is_some_and(|p| p.child == i);
-        if self.active != Some(i)
-            && !popup
-            && session.idle()
-            && !session.detached()
-            && let Some(visible) = &session.visible
-        {
-            visible.send_replace(false);
+        if self.active != Some(i) && !popup {
+            session.set_visible(false);
         }
         if self.active == Some(i) && settings_dialog && !session.in_settings() {
             self.preferences.expanded_provider = session.current_model_group();

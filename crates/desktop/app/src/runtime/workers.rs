@@ -272,6 +272,25 @@ impl Workers {
 mod tests {
     use super::*;
 
+    impl Workers {
+        pub(crate) fn open_shared(&self, root: PathBuf) -> Opening {
+            let (tx, ready) = oneshot::channel();
+            let done = self.background(super::super::connect_with(
+                root.clone(),
+                None,
+                self.quit.subscribe(),
+                tx,
+                true,
+            ));
+            Opening {
+                root,
+                session: None,
+                ready,
+                done,
+            }
+        }
+    }
+
     #[test]
     fn shutdown_before_startup_does_not_open_a_session() {
         let workers = Workers::new(Runtime::new().unwrap());
