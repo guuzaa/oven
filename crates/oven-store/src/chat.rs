@@ -175,54 +175,8 @@ pub fn save(home: &Path, links: &[Link]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Anchor, Link, MessageKey, links, parents, save};
-    use rusqlite::{Connection, ErrorCode};
-    use std::{
-        io,
-        time::{Duration, Instant},
-    };
+    use std::time::{Duration, Instant};
     use tempdir::TempDir;
-
-    #[test]
-    fn locked_snapshot_retries_until_release_or_the_original_deadline() -> crate::Result<()> {
-        let dir = TempDir::new("chat-locked")?;
-        let home = dir.path();
-        save(home, &[link("parent", "child")])?;
-        let writer = Connection::open(crate::state_path(home))?;
-        writer.execute_batch(
-            "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; DELETE FROM chat_links",
-        )?;
-
-        let mut attempts = 0;
-        let immediate = super::read_snapshot(None, || {
-            attempts += 1;
-            parents(home)
-        });
-        assert!(matches!(immediate, Err(crate::Error::Sql(e)) if matches!(
-            e.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
-        )));
-        assert_eq!(attempts, 1);
-        let deadline = Some(Instant::now() + Duration::from_millis(15));
-        assert!(
-            matches!(super::parents_until(home, deadline), Err(crate::Error::Io(e)) if e.kind() == io::ErrorKind::TimedOut)
-        );
-
-        // Release on the seventh failed read, after the old six backoffs.
-        // Closing the writer rolls back the uncommitted deletion.
-        let mut lock = Some(writer);
-        let mut attempts = 0;
-        let deadline = Some(Instant::now() + Duration::from_secs(5));
-        let restored = super::read_snapshot(deadline, || {
-            attempts += 1;
-            let result = parents(home);
-            if attempts == 7 {
-                drop(lock.take());
-            }
-            result
-        })?;
-        assert_eq!(attempts, 8);
-        assert_eq!(restored["child"], "parent");
-        Ok(())
-    }
 
     #[test]
     fn only_transient_snapshot_errors_retry_within_the_original_deadline() {
@@ -282,6 +236,48 @@ mod tests {
             matches!(super::links_until(home, "root", expired), Err(crate::Error::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut)
         );
         assert_eq!(links(home, "root").unwrap().len(), 1);
+        assert_locked_snapshot_recovery(home).unwrap();
+    }
+
+    fn assert_locked_snapshot_recovery(home: &std::path::Path) -> crate::Result<()> {
+        use rusqlite::{Connection, ErrorCode};
+        use std::io;
+
+        let writer = Connection::open(crate::state_path(home))?;
+        writer.execute_batch(
+            "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; DELETE FROM chat_links",
+        )?;
+
+        let mut attempts = 0;
+        let immediate = super::read_snapshot(None, || {
+            attempts += 1;
+            parents(home)
+        });
+        assert!(matches!(immediate, Err(crate::Error::Sql(e)) if matches!(
+            e.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        )));
+        assert_eq!(attempts, 1);
+        let deadline = Some(Instant::now() + Duration::from_millis(15));
+        assert!(
+            matches!(super::parents_until(home, deadline), Err(crate::Error::Io(e)) if e.kind() == io::ErrorKind::TimedOut)
+        );
+
+        // Release on the seventh failed read, after the old six backoffs.
+        // Closing the writer rolls back the uncommitted deletion.
+        let mut lock = Some(writer);
+        let mut attempts = 0;
+        let deadline = Some(Instant::now() + Duration::from_secs(5));
+        let restored = super::read_snapshot(deadline, || {
+            attempts += 1;
+            let result = parents(home);
+            if attempts == 7 {
+                drop(lock.take());
+            }
+            result
+        })?;
+        assert_eq!(attempts, 8);
+        assert_eq!(restored["child"], "root");
+        Ok(())
     }
 
     fn link(from: &str, to: &str) -> Link {
