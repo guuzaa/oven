@@ -1,7 +1,10 @@
 //! Exercise both terminal frontends through native PTYs, including ConPTY.
 #[path = "support/terminal.rs"]
 mod terminal;
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 use terminal::{Terminal, wait_for_shutdown};
 
 fn open(home: &Path) -> Terminal {
@@ -18,6 +21,17 @@ fn wait_for(terminal: &mut Terminal, text: &str, type_probe: bool) {
             screen.contains(text)
         })
         .unwrap();
+}
+
+fn exited_successfully(mut terminal: Terminal) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(status) = terminal.child.try_wait().unwrap() {
+            return status.success();
+        }
+        assert!(Instant::now() < deadline, "terminal did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
@@ -53,12 +67,12 @@ fn cancelling_a_first_open_does_not_start_the_session_server() {
     wait_for(&mut first, "Type trust", false);
     first.write(b"\r").unwrap();
     wait_for(&mut first, "Cancelled", false);
-    assert!(first.child.wait().unwrap().success());
+    assert!(exited_successfully(first));
     assert!(!run.exists());
     let mut retry = open(home.path());
     wait_for(&mut retry, "Choose project environment", false);
     retry.write(b"\r").unwrap();
-    assert!(retry.child.wait().unwrap().success());
+    assert!(exited_successfully(retry));
     assert!(!run.exists());
 }
 
@@ -74,7 +88,7 @@ fn settings_can_change_and_revoke_a_choice_without_opening_a_session() {
     wait_for(&mut set, "Choose project environment", false);
     set.write(b"2\r").unwrap();
     wait_for(&mut set, "Saved Read Only", false);
-    assert!(set.child.wait().unwrap().success());
+    assert!(exited_successfully(set));
     let query = std::process::Command::new(env!("CARGO_BIN_EXE_oven"))
         .current_dir(home.path())
         .env("HOME", home.path())
@@ -96,11 +110,11 @@ fn settings_can_change_and_revoke_a_choice_without_opening_a_session() {
     wait_for(&mut forget, "Forget the choice", false);
     forget.write(b"y\r").unwrap();
     wait_for(&mut forget, "Choice removed", false);
-    assert!(forget.child.wait().unwrap().success());
+    assert!(exited_successfully(forget));
     let mut retry = open(home.path());
     wait_for(&mut retry, "Choose project environment", false);
     retry.write(b"\r").unwrap();
-    assert!(retry.child.wait().unwrap().success());
+    assert!(exited_successfully(retry));
     assert!(!home.path().join(".oven/run/server.lock").exists());
 }
 
@@ -116,7 +130,7 @@ fn insecure_user_storage_only_offers_temporary_read_only() {
     let mut first = open(home.path());
     wait_for(&mut first, "Open Read Only this time", false);
     first.write(b"\r").unwrap();
-    assert!(first.child.wait().unwrap().success());
+    assert!(exited_successfully(first));
     assert_eq!(
         fs::metadata(&oven).unwrap().permissions().mode() & 0o777,
         0o775
@@ -149,11 +163,15 @@ fn an_old_ptc_prompt_cannot_reverse_another_terminals_revoke() {
     let mut current = choose("process");
     wait_for(&mut current, "ENABLE PTC PROCESS", false);
     current.write(b"ENABLE PTC PROCESS\r").unwrap();
-    assert!(current.child.wait().unwrap().success());
-    assert!(choose("auto").child.wait().unwrap().success());
+    wait_for(&mut current, "PTC preference = process", false);
+    assert!(exited_successfully(current));
+    // Even a non-prompting command needs the initial ConPTY cursor reply.
+    let mut revoke = choose("auto");
+    wait_for(&mut revoke, "PTC preference = auto", false);
+    assert!(exited_successfully(revoke));
     old.write(b"ENABLE PTC PROCESS\r").unwrap();
     wait_for(&mut old, "configuration changed", false);
-    assert!(!old.child.wait().unwrap().success());
+    assert!(!exited_successfully(old));
     let saved = std::fs::read_to_string(home.path().join(".oven/config.toml")).unwrap();
     assert!(saved.contains("isolation = \"auto\""));
 }
