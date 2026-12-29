@@ -29,7 +29,6 @@ pub(crate) fn snapshot_failure<T>(source: &'static str, result: &oven_store::Res
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn desktop_snapshot_concurrent_opens() {
     use oven_store::{chat, desktop, drafts::Key};
@@ -92,8 +91,6 @@ fn desktop_snapshot_concurrent_opens() {
     }
     assert!(failures.is_empty(), "round, preexisting, job: {failures:?}");
 }
-
-// Isolate the actual app's global config, session directory and recent index.
 
 // Isolate the actual app's global config, session directory and recent index.
 // Set HOME on the child process before Tokio starts any threads.
