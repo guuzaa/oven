@@ -1,6 +1,8 @@
 //! Single-use QuickJS process. The parent treats every frame as untrusted.
 mod policy;
-pub use policy::{Isolation, ProcessConsent, Settings, available, configured, user_config};
+pub use policy::{
+    Isolation, ProcessConsent, Revision, Settings, available, configured, user_config,
+};
 #[cfg(not(windows))]
 mod sandbox;
 

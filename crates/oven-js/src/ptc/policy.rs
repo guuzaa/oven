@@ -93,40 +93,47 @@ pub fn configured() -> io::Result<Isolation> {
     }
 }
 
-/// One worker's consent. Keep a read-only handle in the parent, so a replaced
-/// file's identity cannot be recycled while an operation awaits approval.
-pub struct ProcessConsent {
-    _file: fs::File,
+/// A snapshot must not hold config.toml open across an approval wait.
+/// Windows can deny atomic replacement while the destination is open.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Revision {
     id: String,
+    created: Option<SystemTime>,
     modified: SystemTime,
     len: u64,
 }
 
+impl Revision {
+    pub fn read(file: &fs::File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self {
+            id: oven_host::file_id(file)?,
+            created: metadata.created().ok(),
+            modified: metadata.modified()?,
+            len: metadata.len(),
+        })
+    }
+}
+
+pub struct ProcessConsent(Revision);
+
 impl ProcessConsent {
     pub fn read() -> io::Result<Self> {
-        // File::open permits atomic replacement on Windows (FILE_SHARE_DELETE).
         let mut file = fs::File::open(user_config()?)?;
-        let metadata = file.metadata()?;
+        let revision = Revision::read(&file)?;
         let mut source = String::new();
         file.read_to_string(&mut source)?;
-        if setting(&source)? != Isolation::Process {
+        if setting(&source)? != Isolation::Process || revision != Revision::read(&file)? {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "PTC process compatibility is disabled",
             ));
         }
-        Ok(Self {
-            id: oven_host::file_id(&file)?,
-            modified: metadata.modified()?,
-            len: metadata.len(),
-            _file: file,
-        })
+        Ok(Self(revision))
     }
 
     pub fn valid(&self) -> bool {
-        Self::read().is_ok_and(|next| {
-            self.id == next.id && self.modified == next.modified && self.len == next.len
-        })
+        Self::read().is_ok_and(|next| self.0 == next.0)
     }
 }
 
