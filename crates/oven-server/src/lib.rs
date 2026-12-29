@@ -15,7 +15,7 @@ use lifecycle::Control;
 pub use lifecycle::serve;
 use oven_app::{App, AppBuilder};
 use oven_client::wire::{self, read, send};
-use oven_proto::local::{Action, Open, Update, VERSION};
+use oven_proto::local::{Action, Open, SessionAccess, Update, VERSION};
 use oven_proto::{Code, Report};
 use session::Request;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
@@ -27,7 +27,7 @@ use tokio::time::timeout;
 struct Session {
     app: App,
     tx: mpsc::Sender<Request>,
-    amnesia: bool,
+    access: SessionAccess,
 }
 
 struct Server {
@@ -48,7 +48,7 @@ impl Server {
         io: &mut S,
         root: PathBuf,
         id: Option<String>,
-        amnesia: bool,
+        access: SessionAccess,
         client: u64,
         output: mpsc::Sender<Arc<Update>>,
     ) -> Result<mpsc::Sender<Request>> {
@@ -79,12 +79,26 @@ impl Server {
         };
         let tx = if let Some(session) = existing {
             ensure!(
-                !amnesia || session.amnesia,
+                !access.amnesia || session.access.amnesia,
                 "Cannot join a session with memory enabled using --amnesia. Open a new session or wait for this runtime to close."
             );
             ensure!(
                 session.app.root() == root,
                 "this session is open in a different workspace"
+            );
+            ensure!(
+                session.app.project_current(),
+                "Project access changed. Close the old session and reopen the project."
+            );
+            let profile = session.app.state().levels.permissions.settings.profile;
+            ensure!(
+                match profile {
+                    oven_app::PermissionProfile::Native =>
+                        access.environment == Some(oven_app::trust::Environment::Native),
+                    oven_app::PermissionProfile::ReadOnly => true,
+                    _ => access.environment != Some(oven_app::trust::Environment::ReadOnly),
+                },
+                "The open session uses a different project environment. Reopen it after closing the active clients."
             );
             session.tx
         } else {
@@ -98,7 +112,7 @@ impl Server {
             let app = runtime::Launch {
                 root,
                 id,
-                amnesia,
+                access,
                 env,
             }
             .start(self.clone(), rx)
@@ -106,7 +120,7 @@ impl Server {
             self.sessions.lock().await.push(Session {
                 app,
                 tx: tx.clone(),
-                amnesia,
+                access,
             });
             tx
         };
@@ -122,7 +136,7 @@ impl Server {
     ) -> Result<()> {
         send(&mut io, &VERSION).await?;
         let open = timeout(Duration::from_secs(5), read::<_, Open>(&mut io)).await??;
-        let (root, id, amnesia, paged, desktop, structured_errors) = match open {
+        let (root, id, access, paged, desktop, structured_errors) = match open {
             Open::Schedules(op) => {
                 let (reply, response) = oneshot::channel();
                 self.schedule(schedule::Message::Manage(op, reply)).await?;
@@ -156,18 +170,15 @@ impl Server {
             Open::Session {
                 root,
                 id,
-                amnesia,
+                access,
                 paged,
                 desktop,
                 structured_errors,
-            } => (root, id, amnesia, paged, desktop, structured_errors),
+            } => (root, id, access, paged, desktop, structured_errors),
         };
         ensure!(root.is_absolute() && root.is_dir(), "invalid workspace");
         let (output, mut updates) = mpsc::channel(512);
-        let tx = match self
-            .attach(&mut io, root, id, amnesia, client, output)
-            .await
-        {
+        let tx = match self.attach(&mut io, root, id, access, client, output).await {
             Ok(tx) => tx,
             Err(e) => {
                 let report = oven_app::errors::report(e.as_ref(), Code::SessionOpenFailed);

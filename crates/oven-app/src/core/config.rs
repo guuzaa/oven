@@ -607,6 +607,8 @@ struct Filter {
 #[serde(default, deny_unknown_fields)]
 pub struct PermissionConfig {
     pub profile: Option<StartupProfile>,
+    /// "off" still requires an interactive, locally trusted directory.
+    pub sandbox: Option<SandboxPolicy>,
     pub approval: Option<oven_proto::ApprovalMode>,
     /// A ceiling only. Even when enabled, host prompts start disarmed.
     pub allow_host_exception: Option<bool>,
@@ -614,11 +616,27 @@ pub struct PermissionConfig {
     pub allow_full_access: Option<bool>,
 }
 
+/// Keep the two constraints separate for /permissions. Only the merged
+/// settings are authoritative, and neither source carries provider data.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PermissionInputs {
+    pub user: Option<PermissionConfig>,
+    pub project: Option<PermissionConfig>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartupProfile {
     ReadOnly,
+    #[serde(alias = "sandbox")]
     Workspace,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SandboxPolicy {
+    On,
+    Off,
 }
 
 impl PermissionConfig {
@@ -627,6 +645,7 @@ impl PermissionConfig {
         use oven_proto::ApprovalMode::*;
         if project.allow_host_exception == Some(true)
             || project.allow_full_access == Some(true)
+            || project.sandbox == Some(SandboxPolicy::Off)
             || (self.profile == Some(ReadOnly) && project.profile == Some(Workspace))
             || (self.approval == Some(Never) && project.approval == Some(OnRequest))
         {
@@ -637,6 +656,9 @@ impl PermissionConfig {
         }
         if project.allow_full_access == Some(false) || project.allow_host_exception == Some(false) {
             self.allow_full_access = Some(false);
+        }
+        if project.profile == Some(Workspace) || project.sandbox == Some(SandboxPolicy::On) {
+            self.sandbox = Some(SandboxPolicy::On);
         }
         self.profile = project.profile.or(self.profile);
         self.approval = project.approval.or(self.approval);
@@ -1150,12 +1172,23 @@ impl AppConfig {
         user_config: Option<&Path>,
         project_config: Option<&Path>,
     ) -> Result<Self, ConfigError> {
+        Ok(Self::load_with_inputs(user_config, project_config).await?.0)
+    }
+
+    pub(crate) async fn load_with_inputs(
+        user_config: Option<&Path>,
+        project_config: Option<&Path>,
+    ) -> Result<(Self, PermissionInputs), ConfigError> {
         let mut cfg = AppConfig::default();
         if let Some(path) = user_config
             && let Some(user) = Self::load_file(path).await?
         {
             cfg.merge(user);
         }
+        let mut inputs = PermissionInputs {
+            user: cfg.permissions,
+            project: None,
+        };
         if let Some(path) = project_config
             && let Some(project) = Self::project_config(path).await?
         {
@@ -1169,6 +1202,7 @@ impl AppConfig {
                 ));
             }
             if let Some(policy) = project.permissions {
+                inputs.project = Some(policy);
                 cfg.permissions
                     .get_or_insert_default()
                     .restrict(policy, path)?;
@@ -1181,7 +1215,7 @@ impl AppConfig {
                 .extend(project.runtime.disable_modes);
             cfg.subagents.enabled &= project.subagents.enabled;
         }
-        Ok(cfg)
+        Ok((cfg, inputs))
     }
 
     /// Default user config location: `~/.oven/config.toml`.

@@ -12,9 +12,42 @@ pub struct ModeSpec {
 
 pub type ModelSelection = (ModelId, Option<ReasoningEffort>);
 
+/// A read-only project identity and decision check supplied by the app.
+/// Clones of a selection share the same ticket, including delegated turns.
+#[derive(Clone, Default)]
+pub struct ProjectGuard(Option<Arc<dyn Fn() -> bool + Send + Sync>>);
+
+impl ProjectGuard {
+    pub fn new(current: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(current)))
+    }
+
+    pub fn current(&self) -> bool {
+        self.0.as_ref().is_none_or(|check| check())
+    }
+}
+
+impl std::fmt::Debug for ProjectGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProjectGuard")
+    }
+}
+
+impl PartialEq for ProjectGuard {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+impl Eq for ProjectGuard {}
+
 /// An owned snapshot. Changing the next request never changes one in progress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
+    project: ProjectGuard,
     mode: AgentMode,
     ask: bool,
     planning: bool,
@@ -30,6 +63,7 @@ pub struct Selection {
 impl Selection {
     pub fn new(mode: AgentMode, model: ModelId, reasoning_effort: Option<ReasoningEffort>) -> Self {
         Self {
+            project: ProjectGuard::default(),
             mode,
             modes: None,
             inherited_tools: None,
@@ -41,6 +75,15 @@ impl Selection {
             model,
             reasoning_effort,
         }
+    }
+
+    pub fn with_project(mut self, project: ProjectGuard) -> Self {
+        self.project = project;
+        self
+    }
+
+    pub fn project(&self) -> &ProjectGuard {
+        &self.project
     }
 
     pub fn with_modes(mut self, mut modes: Vec<ModeSpec>) -> Self {
@@ -82,6 +125,7 @@ impl Selection {
     /// Only its own role supplies tools. A parent can remove, never add them.
     pub fn restrict_child(&mut self, parent: &Selection, read_only: bool) {
         use oven_proto::{ApprovalMode, PermissionProfile as P};
+        self.project.clone_from(&parent.project);
         let mut p = parent.permissions();
         if p.profile == P::Legacy && self.permissions.profile == P::Legacy {
             return;
@@ -177,9 +221,6 @@ impl Selection {
                 ToolPermission::Write | ToolPermission::Execute | ToolPermission::External,
             )
             | (Workspace | FullAccess, ToolPermission::External) => return ToolAccess::Hidden,
-            (Workspace, ToolPermission::Execute) if self.ask() => {
-                return ToolAccess::Hidden;
-            }
             (Workspace, ToolPermission::Execute) => return ToolAccess::RequiresApproval,
             _ => {}
         }

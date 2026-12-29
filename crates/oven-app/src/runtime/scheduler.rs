@@ -22,6 +22,7 @@ enum Entry {
         queued: QueuedInput,
         deferred: bool,
         parked: bool,
+        paused: bool,
     },
     Notice(String),
 }
@@ -102,6 +103,7 @@ impl Scheduler {
             queued,
             deferred,
             parked,
+            paused: false,
         });
         if parked {
             items.chats += 1;
@@ -112,11 +114,31 @@ impl Scheduler {
         self.publish(&items);
     }
 
+    /// Keep stale submissions visible and withdrawable without executing
+    /// them in a new controller's turn.
+    pub(super) fn pause(&self) -> bool {
+        let mut items = self.items();
+        let mut changed = false;
+        for entry in &mut items.entries {
+            if let Entry::Input { parked, paused, .. } = entry {
+                changed |= !*paused;
+                *parked = false;
+                *paused = true;
+            }
+        }
+        items.chats = 0;
+        self.waiting.send_replace(false);
+        if changed {
+            self.publish(&items);
+        }
+        changed
+    }
+
     pub(super) fn has_input(&self) -> bool {
         self.items()
             .entries
             .iter()
-            .any(|entry| matches!(entry, Entry::Input { .. }))
+            .any(|entry| matches!(entry, Entry::Input { paused: false, .. }))
     }
 
     pub(super) fn pop(&self) -> Option<(QueuedInput, bool)> {
@@ -124,7 +146,7 @@ impl Scheduler {
         let index = items
             .entries
             .iter()
-            .position(|entry| matches!(entry, Entry::Input { .. }))?;
+            .position(|entry| matches!(entry, Entry::Input { paused: false, .. }))?;
         let Entry::Input {
             queued, deferred, ..
         } = items.entries.remove(index)?
@@ -368,6 +390,23 @@ mod tests {
         assert!(inbox.wants_wake());
         assert_eq!(inbox.take().len(), 1);
         assert!(!inbox.wants_wake());
+    }
+
+    #[test]
+    fn controller_handoff_keeps_old_inputs_withdrawable_and_out_of_future_turns() {
+        let inbox = Scheduler::default();
+        let first = inbox.push_chat(CHAT.into());
+        let second = QueuedInput::new(Input::Chat("second".into()));
+        inbox.schedule(second.clone(), false, true);
+        assert!(inbox.pause());
+        assert!(!inbox.has_input());
+        assert!(inbox.take().is_empty());
+        let fresh = QueuedInput::new(Input::Chat("fresh".into()));
+        inbox.schedule(fresh.clone(), false, true);
+        assert_eq!(inbox.pop(), Some((fresh, true)));
+        assert!(inbox.pop().is_none());
+        assert_eq!(inbox.withdraw(first), Some(Input::Chat(CHAT.into())));
+        assert_eq!(inbox.withdraw(second.id), Some(second.input));
     }
 
     #[test]

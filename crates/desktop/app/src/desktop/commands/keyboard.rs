@@ -201,9 +201,8 @@ impl Desktop {
             return;
         }
         if !cmd
-            && self
-                .active_session_mut()
-                .is_some_and(|c| c.permission_key(k) || c.effort_key(k))
+            && (self.permission_key(k, cx)
+                || self.active_session_mut().is_some_and(|c| c.effort_key(k)))
         {
             self.refocus = true;
             cx.notify();
@@ -604,10 +603,7 @@ impl Desktop {
             {
                 self.config_task(true, cx)
             }
-            "tab" => {
-                let Some(fields) = fields else { return };
-                cycle_focus(&fields.each_ref(), k.modifiers.shift, w, cx);
-            }
+            "tab" => self.tab_config(k.modifiers.shift, w, cx),
             _ => return,
         }
         cx.stop_propagation();

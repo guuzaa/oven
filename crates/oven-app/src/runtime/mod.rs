@@ -46,6 +46,7 @@ const NOTHING_TO_COMPACT_NOTICE: &str = "nothing to compact";
 /// separate signal that the subagent registry changed — cheap to send, and
 /// never carrying a payload the runtime could get stale.
 pub(crate) struct AppAgents {
+    pub(crate) permission_source: String,
     pub(crate) legacy_context: bool,
     pub(crate) bundled_commands: Vec<(String, String)>,
     pub(crate) plugin_runtime: Arc<dyn oven_plugin::Runtime>,
@@ -115,6 +116,7 @@ impl Runtime {
         let mut control =
             control::Control::new(Arc::clone(&shared), config, agent.selection(), control_rx);
         control.approvals.legacy_context = agents.legacy_context;
+        control.approvals.permission_source = agents.permission_source;
         if control.config.permissions.and_then(|p| p.allow_full_access) == Some(true) {
             control.approvals.full_root = oven_host::GuardedRoot::new(&root)
                 .ok()
@@ -159,7 +161,7 @@ impl Runtime {
                 () = self.shared.shutdown.cancelled() => break,
                 // A live command can race the end of a turn.
                 () = self.control.next() => continue,
-                () = std::future::ready(()), if self.shared.inbox().has_input() => {
+                () = std::future::ready(()), if self.shared.inbox().has_input() && self.shared.project.current() => {
                     // Publish ownership before removing the last queue entry. Image
                     // persistence can yield before the model turn begins.
                     self.control.prepare_input();
@@ -241,7 +243,14 @@ impl Runtime {
 
     async fn handle(&mut self, queued: QueuedInput) {
         tracing::debug!(kind = queued.input.kind(), "runtime input");
-        if self.control.selection().permissions().guard_context()
+        if !self.shared.project.current()
+            || self.control.native() && self.control.approvals.unattended
+        {
+            self.shared
+                .notify("Project access changed. Reopen the project before continuing.".into());
+            return;
+        }
+        if !self.control.integrations()
             && let Input::Slash { name, .. } = &queued.input
             && (name == "plugins"
                 || oven_js::command_source(name).is_some()
@@ -315,7 +324,10 @@ impl Runtime {
 
     /// Whether a finished subagent is waiting for the idle agent to answer it.
     fn should_wake(&self) -> bool {
-        self.control.config.subagents.wake_on_finish && self.shared.inbox().wants_wake()
+        self.control.config.subagents.wake_on_finish
+            && self.shared.inbox().wants_wake()
+            && !self.control.native()
+            && self.shared.project.current()
     }
 
     pub(crate) async fn persist_turn(&mut self) {
@@ -503,7 +515,7 @@ impl Runtime {
         let outcome = {
             let extract = self.memory.is_some()
                 && !self.agent.selection().ask()
-                && !self.control.selection().permissions().guard_context();
+                && self.control.integrations();
             let compact = self.agent.prepare_compaction(&cancel, extract);
             tokio::pin!(compact);
             loop {
@@ -551,9 +563,7 @@ impl Runtime {
         if let Some(store) = &self.memory {
             let source = self.session.as_deref().map(SessionStore::current_id);
             for candidate in candidates {
-                if self.control.selection().ask()
-                    || self.control.selection().permissions().guard_context()
-                {
+                if self.control.selection().ask() || !self.control.integrations() {
                     break;
                 }
                 if let Some(id) = self
@@ -686,7 +696,7 @@ impl Runtime {
             }
             CommandOutcome::Memory(action) => {
                 let text = match &self.memory {
-                    Some(store) if !self.control.selection().permissions().guard_context() => {
+                    Some(store) if self.control.integrations() => {
                         self.control
                             .drive(crate::memory::apply(store, action))
                             .await

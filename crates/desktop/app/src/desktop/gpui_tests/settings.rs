@@ -440,6 +440,7 @@ fn permission_defaults_are_editable_separately_from_session_grants(cx: &mut Test
     for id in [
         "default-read-only",
         "default-never",
+        "default-sandbox",
         "default-host-once",
         "default-full-access",
     ] {
@@ -454,6 +455,7 @@ fn permission_defaults_are_editable_separately_from_session_grants(cx: &mut Test
         let p = form.permissions;
         assert!(form.dirty(cx));
         assert_eq!(p.profile, Some(oven_app::config::StartupProfile::ReadOnly));
+        assert_eq!(p.sandbox, Some(oven_app::config::SandboxPolicy::On));
         assert_eq!(p.approval, Some(oven_app::ApprovalMode::Never));
         assert_eq!(p.allow_host_exception, Some(true));
         assert_eq!(p.allow_full_access, Some(true));

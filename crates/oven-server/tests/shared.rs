@@ -370,6 +370,7 @@ async fn run() {
     lost_receipt(&root, &id, x.state()).await;
     check_restored_session(&root, &dir, &id).await;
     background_schedule(&root).await;
+    saved_read_only_applies_to_clients_and_schedules(&root).await;
 }
 
 // Exercise a v2 peer that sends neither the capability nor any new frame type.
@@ -908,12 +909,10 @@ async fn desktop_lifetime(root: &std::path::Path) {
     assert_eq!(std::fs::read(&pid).unwrap(), original);
 }
 
-async fn background_schedule(root: &std::path::Path) {
-    use oven_client::{
-        schedule::{Operation, Outcome, Task, Timing},
-        schedules,
-    };
-    let (provider, mut gates) = start_provider();
+fn scheduled_provider(
+    root: &std::path::Path,
+) -> (std::thread::JoinHandle<()>, mpsc::UnboundedReceiver<Gate>) {
+    let fixture = start_provider();
     // The scheduler and clients must use the same user ceiling before
     // touching this workspace's provider or attempting MCP startup.
     use std::io::Write as _;
@@ -926,6 +925,15 @@ async fn background_schedule(root: &std::path::Path) {
     )
     .unwrap();
     std::fs::write(root.join(".oven.toml"), "[providers.fixture]\nbase_url='http://127.0.0.1:1'\n[mcps.blocked]\ncommand='invalid-fixture'").unwrap();
+    fixture
+}
+
+async fn background_schedule(root: &std::path::Path) {
+    use oven_client::{
+        schedule::{Operation, Outcome, Task, Timing},
+        schedules,
+    };
+    let (provider, mut gates) = scheduled_provider(root);
     desktop_lifetime(root).await;
     let pid = root.join(".oven/run/pid");
     let original = std::fs::read(&pid).unwrap();
@@ -1060,4 +1068,105 @@ async fn background_schedule(root: &std::path::Path) {
     assert_eq!(rows[0].next, None);
     assert_eq!(rows[0].last.as_ref().unwrap().outcome, Outcome::Completed);
     assert!(schedules(Operation::Delete(id)).await.unwrap().is_empty());
+}
+
+async fn saved_read_only_applies_to_clients_and_schedules(root: &std::path::Path) {
+    use oven_app::{
+        App, PermissionProfile,
+        trust::{Environment, Project},
+    };
+    use oven_client::{
+        schedule::{Operation, Outcome, Task, Timing},
+        schedules,
+    };
+    let (provider, mut gates) = scheduled_provider(root);
+    let project = Project::open(root).unwrap();
+    project.remember(Environment::ReadOnly).unwrap();
+    let restricted = |app: &App| {
+        assert_eq!(
+            app.state().levels.permissions.settings.profile,
+            PermissionProfile::ReadOnly
+        )
+    };
+
+    let writer = oven_client::open(root, Some("old-8"), false).await.unwrap();
+    let _writer_events = writer.subscribe();
+    restricted(&writer);
+    let viewer = oven_client::open_paged(
+        root,
+        Some("old-8"),
+        None,
+        tokio::sync::watch::channel(640).1,
+    )
+    .await
+    .unwrap();
+    let _viewer_events = viewer.subscribe();
+    assert!(viewer.is_read_only());
+    restricted(&viewer);
+    writer.shutdown().await;
+    viewer
+        .watch_state()
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    restricted(&viewer);
+    for (id, requested) in [
+        ("old-9", Environment::ReadOnly),
+        ("old-10", Environment::Sandbox),
+        ("old-11", Environment::Native),
+    ] {
+        let app = oven_client::open_interactive(root, Some(id), false, requested)
+            .await
+            .unwrap();
+        restricted(&app);
+        app.shutdown().await;
+    }
+
+    // Use the same launch path as a due timer without a second clock delay.
+    let task = Task {
+        name: "Read-only report".into(),
+        root: root.to_owned(),
+        prompt: "scheduled-fixture".into(),
+        timing: Timing::Minutes(15),
+    };
+    let rows = schedules(Operation::Save { id: None, task }).await.unwrap();
+    let id = rows[0].id.clone();
+    schedules(Operation::Run(id.clone())).await.unwrap();
+    let release = tokio::time::timeout(Duration::from_secs(5), gates.recv())
+        .await
+        .expect("scheduled request")
+        .unwrap();
+    let session = loop {
+        let rows = schedules(Operation::List).await.unwrap();
+        let run = rows[0].last.as_ref().unwrap();
+        assert_eq!(run.outcome, Outcome::Running);
+        if let Some(session) = &run.session {
+            break session.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    let app = oven_client::open(root, Some(&session), false)
+        .await
+        .unwrap();
+    let _events = app.subscribe();
+    restricted(&app);
+    assert!(app.state().pending_request.is_none());
+    release.send(()).unwrap();
+    app.watch_state()
+        .wait_for(|s| s.levels.phase.is_idle())
+        .await
+        .unwrap();
+    provider.join().unwrap();
+    app.shutdown().await;
+    loop {
+        let rows = schedules(Operation::List).await.unwrap();
+        if !rows[0].running() {
+            assert_eq!(rows[0].last.as_ref().unwrap().outcome, Outcome::Completed);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(schedules(Operation::Delete(id)).await.unwrap().is_empty());
+    viewer.shutdown().await;
+    assert_eq!(project.decision().unwrap(), Some(Environment::ReadOnly));
 }

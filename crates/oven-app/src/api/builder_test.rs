@@ -51,6 +51,7 @@ struct CapturedPrompt {
     explore: String,
     general: String,
     driver_tools: Vec<String>,
+    mounted_explore_tools: Vec<String>,
     explore_tools: Vec<String>,
     general_tools: Vec<String>,
 }
@@ -225,6 +226,7 @@ async fn capture_app(app: AppBuilder) -> CapturedPrompt {
         explore: explore.system.clone(),
         general: general.system.clone(),
         driver_tools: driver.tools.clone(),
+        mounted_explore_tools: agents.subagents.mounted_role_tools(EXPLORE_ROLE),
         explore_tools: explore.tools.clone(),
         general_tools: general.tools.clone(),
     }
@@ -383,15 +385,14 @@ async fn unloaded_matches_prompt_without_memory() {
 async fn memory_read_is_in_the_explore_tool_set() {
     let tmp = tempdir::TempDir::new("memory-read-explore").unwrap();
     let captured = capture(tmp.path(), AppConfig::default()).await;
-    assert!(has_tool(&captured.explore_tools, "memory_search"));
-    assert!(has_tool(&captured.explore_tools, "memory_list"));
-    assert!(has_tool(&captured.driver_tools, "memory_list"));
-    assert!(
-        captured
-            .explore_tools
-            .iter()
-            .any(|name| name == "memory_read")
-    );
+    // The legacy role still mounts these readers. This direct child has no
+    // controller or host grant, so its actual requests must omit them.
+    for name in ["memory_search", "memory_list", "memory_read"] {
+        assert!(has_tool(&captured.mounted_explore_tools, name), "{name}");
+        assert!(has_tool(&captured.driver_tools, name), "{name}");
+        assert!(!has_tool(&captured.explore_tools, name), "{name}");
+        assert!(!has_tool(&captured.general_tools, name), "{name}");
+    }
 }
 
 fn has_tool(tools: &[String], name: &str) -> bool {

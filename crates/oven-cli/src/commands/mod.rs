@@ -1,6 +1,7 @@
 //! CLI subcommands: configuration a user manages without starting the TUI.
 //! Reading and writing config is `oven-app`'s; what lives here is the asking.
 
+pub(crate) mod environment;
 pub(crate) mod mem;
 pub(crate) mod model;
 mod prompt;

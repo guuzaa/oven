@@ -303,6 +303,12 @@ impl Desktop {
                     oven_app::PermissionProfile::FullAccess => {
                         Some(self.t(Key::PermissionFullHint).to_owned())
                     }
+                    oven_app::PermissionProfile::Native => Some(
+                        self.t(crate::desktop::permissions::native_hint(
+                            &session.frame.levels,
+                        ))
+                        .to_owned(),
+                    ),
                     oven_app::PermissionProfile::Legacy => None,
                 },
                 |panel, notice| {

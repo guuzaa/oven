@@ -1,13 +1,14 @@
 use super::*;
 use oven_app::{
     ApprovalMode,
-    config::{PermissionConfig, StartupProfile},
+    config::{PermissionConfig, SandboxPolicy, StartupProfile},
 };
 
 #[derive(Clone, Copy)]
 enum OptionChange {
     Profile(StartupProfile),
     Approval(ApprovalMode),
+    Sandbox(bool),
     Full(bool),
     Host(bool),
 }
@@ -24,6 +25,13 @@ impl Desktop {
         match change {
             OptionChange::Profile(profile) => form.permissions.profile = Some(profile),
             OptionChange::Approval(mode) => form.permissions.approval = Some(mode),
+            OptionChange::Sandbox(value) => {
+                form.permissions.sandbox = Some(if value {
+                    SandboxPolicy::On
+                } else {
+                    SandboxPolicy::Off
+                });
+            }
             OptionChange::Full(value) => form.permissions.allow_full_access = Some(value),
             OptionChange::Host(value) => form.permissions.allow_host_exception = Some(value),
         }
@@ -33,14 +41,58 @@ impl Desktop {
         cx.notify();
     }
 
+    pub(super) fn project_environment_settings(&self, cx: &Context<Self>) -> Option<Div> {
+        let id = self.active?;
+        let session = self.active_session()?;
+        let current = crate::desktop::permissions::profile_key(
+            session.frame.levels.permissions.settings.profile,
+        );
+        let mut row = bar().px(px(ROW_INSET)).py_3().gap_2().child(
+            column()
+                .flex_1()
+                .min_w_0()
+                .child(self.t(Key::ProjectEnvironment))
+                .child(self.theme.muted(format!(
+                    "{} · {}",
+                    self.t(Key::ProjectCurrent),
+                    self.t(current)
+                ))),
+        );
+        if !session.read_only() {
+            row = row.child(
+                self.config_button(
+                    "edit-project-environment",
+                    self.theme.button(
+                        "edit-project-environment",
+                        self.t(Key::ProjectReview),
+                        false,
+                    ),
+                    cx,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| s.edit_project(id, cx))),
+            );
+        }
+        let mut group = column().gap_2().child(self.settings_card([row]));
+        if let Some((target, status)) = self.preferences.project_status
+            && id == target
+        {
+            let color = if status == Key::ProjectReopen {
+                self.theme.good
+            } else {
+                self.theme.bad
+            };
+            group = group.child(self.settings_hint(status).text_color(rgb(color)));
+        }
+        Some(group)
+    }
+
     pub(super) fn permission_defaults(&self, policy: PermissionConfig, cx: &Context<Self>) -> Div {
         use OptionChange::*;
         let t = self.theme;
         let read_only = policy.profile == Some(StartupProfile::ReadOnly);
         let never = policy.approval == Some(ApprovalMode::Never);
         let option = |id: &'static str, label, selected, change| {
-            t.segment(id, self.t(label), selected)
-                .debug_selector(move || id.into())
+            self.config_button(id, t.segment(id, self.t(label), selected), cx)
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if !selected {
                         s.edit_permission_defaults(change, cx);
@@ -56,29 +108,33 @@ impl Desktop {
                 .child(buttons)
         };
         let toggle = |id: &'static str, title, hint, checked: bool, change| {
-            bar()
-                .id(id)
-                .debug_selector(move || id.into())
-                .px(px(ROW_INSET))
-                .py_3()
-                .gap_3()
-                .cursor_pointer()
-                .role(Role::Switch)
-                .aria_label(self.t(title))
-                .aria_toggled(checked.into())
-                .aria_description(self.t(hint))
-                .child(
-                    column()
-                        .min_w_0()
-                        .flex_1()
-                        .child(self.t(title))
-                        .child(self.settings_hint(hint)),
-                )
-                .child(self.preference_switch(checked))
-                .on_click(cx.listener(move |s, _, _, cx| s.edit_permission_defaults(change, cx)))
+            self.config_button(
+                id,
+                bar()
+                    .id(id)
+                    .px(px(ROW_INSET))
+                    .py_3()
+                    .gap_3()
+                    .cursor_pointer()
+                    .role(Role::Switch)
+                    .aria_label(self.t(title))
+                    .aria_toggled(checked.into())
+                    .aria_description(self.t(hint))
+                    .child(
+                        column()
+                            .min_w_0()
+                            .flex_1()
+                            .child(self.t(title))
+                            .child(self.settings_hint(hint)),
+                    )
+                    .child(self.preference_switch(checked)),
+                cx,
+            )
+            .on_click(cx.listener(move |s, _, _, cx| s.edit_permission_defaults(change, cx)))
         };
         let full = policy.allow_full_access == Some(true);
         let host = policy.allow_host_exception == Some(true);
+        let sandbox = policy.sandbox == Some(SandboxPolicy::On);
         column()
             .mt_4()
             .gap_2()
@@ -98,7 +154,7 @@ impl Desktop {
                             ))
                             .child(option(
                                 "default-workspace",
-                                Key::PermissionWorkspace,
+                                Key::PermissionFollow,
                                 !read_only,
                                 Profile(StartupProfile::Workspace),
                             )),
@@ -126,9 +182,16 @@ impl Desktop {
             } else if never {
                 Key::PermissionNeverHint
             } else {
-                Key::PermissionWorkspaceHint
+                Key::PermissionFollowHint
             }))
             .child(self.settings_card([
+                toggle(
+                    "default-sandbox",
+                    Key::PermissionSandbox,
+                    Key::PermissionSandboxHint,
+                    sandbox,
+                    Sandbox(!sandbox),
+                ),
                 toggle(
                     "default-host-once",
                     Key::PermissionHost,

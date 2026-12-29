@@ -46,10 +46,15 @@ class Terminal:
     def until(self, token):
         end = clock()+10
         buf = b''
+        chosen = False
         while token not in buf:
             if self.p.poll() is not None or not select.select([self.fd], [], [], max(0, end-clock()))[0]:
                 raise RuntimeError(buf[-400:])
             buf += os.read(self.fd, 65536)
+            if not chosen and b'Choose project environment' in buf:
+                assert b'1  Sandbox' in buf
+                os.write(self.fd, b'1\r')
+                chosen = True
         return buf
 
     def close(self):
@@ -88,6 +93,7 @@ def rss(*terms):
 
 if args.handoff:
     with tempfile.TemporaryDirectory(dir='/tmp') as home:
+        pathlib.Path(home, '.oven').mkdir(mode=0o700)
         env = dict(HOME=home, PATH=os.environ['PATH'], OVEN_API_KEY='fixture',
                    OVEN_BASE_URL='http://127.0.0.1:1')
         for options in [['--help'], ['--version'], ['-Q', '/permissions']]:
@@ -95,7 +101,7 @@ if args.handoff:
                            stdout=subprocess.DEVNULL, check=True)
             assert not pathlib.Path(home, '.oven/run/server.lock').exists()
         sessions = pathlib.Path(home, '.oven/sessions')
-        sessions.mkdir(parents=True, exist_ok=True)
+        sessions.mkdir(exist_ok=True)
         (sessions / 'alpha.jsonl').touch()
         run = pathlib.Path(home, '.oven/run')
         run.mkdir(mode=0o700, exist_ok=True)
@@ -126,7 +132,8 @@ if args.handoff:
 for i in range(args.n+1):
     with tempfile.TemporaryDirectory(dir='/tmp') as home:
         sessions = pathlib.Path(home, ".oven/sessions")
-        sessions.mkdir(parents=True)
+        sessions.parent.mkdir(mode=0o700)
+        sessions.mkdir()
         (sessions / "alpha.jsonl").touch()
         a = Terminal(home, 'alpha')
         if i:

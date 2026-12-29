@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 #[derive(Default)]
 pub(super) struct Approvals {
+    pub permission_source: String,
     pub legacy_context: bool,
     pub full_root: Option<(std::path::PathBuf, oven_host::GuardedRoot)>,
     pub challenge: Option<(String, std::time::Instant)>,
@@ -158,6 +159,7 @@ impl Control {
                 turn_id, awaiting, ..
             } = &self.lifecycle
                 && (next.permissions().restricted()
+                    || self.native()
                     || awaiting.is_some()
                     || self.approvals.issued
                     || next.permissions() != self.selection().permissions())
@@ -326,7 +328,13 @@ impl Control {
         let settings = selection.permissions();
         let boundary = match settings.profile {
             PermissionProfile::Workspace if selection.ask() => {
-                "Ask is active. Agent writes and commands are disabled."
+                "Ask is active. Each command needs approval and a working offline sandbox. Host fallback and file writes are disabled."
+            }
+            PermissionProfile::Native if selection.ask() => {
+                "Native Ask requires approval for each command. Approved commands run as you with access to files, credentials and network. File tools cannot write."
+            }
+            PermissionProfile::Native => {
+                "Native commands run as you. Project integrations can access files, credentials and network. Change the project environment and reopen to restrict access."
             }
             PermissionProfile::Workspace => match oven_host::mxc_status() {
                 None => {
@@ -349,12 +357,15 @@ impl Control {
                 "Host access. Project configuration, extensions and tools may use local credentials and network."
             }
         };
-        let startup = if self.config.permissions.is_some() {
-            "restricted startup"
-        } else {
-            "Workspace by default (no permissions table, old project overrides ignored)"
+        let effective = match settings.profile {
+            PermissionProfile::Native => "Native",
+            PermissionProfile::ReadOnly => "Read Only",
+            PermissionProfile::Workspace => "Sandbox",
+            PermissionProfile::FullAccess => "Full Access",
+            PermissionProfile::Legacy => "Legacy",
         };
-        let disabled = if settings.guard_context() {
+        let startup = &self.approvals.permission_source;
+        let disabled = if !settings.integrations() {
             "MCP, plugins, browser tools, skills, memory, automatic Git and project provider overrides disabled. "
         } else {
             ""
@@ -388,7 +399,7 @@ impl Control {
             "disabled by policy or mode"
         };
         self.shared.notify(format!(
-            "Permissions {:?} · {:?} · Ask {} · {startup}\n{boundary}\n{disabled}Model requests may include file and tool output. Manual shell commands use the host.\nOne-time host commands {host} · Full Access {access} · pending {} · web_fetch grants {:?}",
+            "Permissions {:?} · {:?} · Ask {} · Effective environment {effective}\n{startup}\n{boundary}\n{disabled}Model requests may include file and tool output. Manual shell commands use the host.\nOne-time host commands {host} · Full Access {access} · pending {} · web_fetch grants {:?}",
             settings.profile,settings.approval,selection.ask(),self.shared.state.borrow().levels.permissions.pending,self.approvals.origins));
     }
 }

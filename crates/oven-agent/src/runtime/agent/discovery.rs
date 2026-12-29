@@ -317,7 +317,7 @@ impl Agent {
     pub(super) fn visible(&self, t: &dyn Tool, options: &StepOptions) -> bool {
         (self.selection.mode() != AgentMode::Ptc || t.name() == PTC_TOOL)
             && !matches!(t.name(), SEARCH | INVOKE)
-            && t.available()
+            && t.available_in(self.selection.permissions(), self.selection.ask())
             && self.selection.allows(t.name())
             && options.allows(t.name())
             && (!t.caps().plan_only || self.selection.offer_plan_tools())

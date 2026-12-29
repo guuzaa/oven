@@ -1,3 +1,4 @@
+mod config_focus;
 pub(super) mod extensions;
 mod items;
 pub(super) use items::{Setting, browser_values};
@@ -158,6 +159,9 @@ impl Desktop {
 
 pub(super) struct ConfigForm {
     pub fields: [Entity<Field>; settings::LABELS.len()],
+    pub ptc: Option<std::rc::Rc<oven_app::ptc::Preference>>,
+    #[cfg(test)]
+    pub preview_windows_ptc: bool,
     initial: Values,
     pub permissions: oven_app::config::PermissionConfig,
     pub defaults: [String; settings::LABELS.len()],
@@ -167,6 +171,7 @@ impl ConfigForm {
     pub(super) fn new(initial: Values, cx: &mut Context<Desktop>) -> Self {
         let fields = settings::LABELS.map(|name| {
             let field = Field::new(name, false, cx);
+            field.update(cx, |f, _| f.focus = f.focus.clone().tab_stop(true));
             cx.observe(&field, |s, _, cx| {
                 if s.preferences.status == Some(Key::ConfigSaved)
                     && s.preferences
@@ -183,6 +188,9 @@ impl ConfigForm {
         });
         Self {
             fields,
+            ptc: None,
+            #[cfg(test)]
+            preview_windows_ptc: false,
             defaults: Values::defaults().inputs(),
             permissions: initial.permissions,
             initial,
@@ -211,6 +219,8 @@ pub(super) struct Preferences {
     pub open: bool,
     pub expanded_provider: Option<String>,
     pub config: Option<ConfigForm>,
+    pub config_focus: config_focus::ConfigFocus,
+    pub project_status: Option<(LocalSessionId, Key)>,
     pub status: Option<Key>,
     pub busy: bool,
 }
@@ -534,6 +544,8 @@ impl Desktop {
         self.refocus = true;
         // A new dialog reads fresh values on first use. Section changes
         // within this dialog keep the same fields and any unsaved edits.
+        self.preferences.project_status = None;
+        self.preferences.config_focus = Default::default();
         if !self.preferences.busy {
             self.preferences.config = None;
             self.preferences.status = None;
@@ -590,14 +602,16 @@ impl Desktop {
             };
             new.permissions = form.permissions;
             self.workers.background(async move {
-                tokio::task::spawn_blocking(move || settings::save(old, new))
-                    .await
-                    .unwrap_or(Err(Key::ConfigFailed))
+                tokio::task::spawn_blocking(move || {
+                    settings::save(old, new).map(settings::with_ptc)
+                })
+                .await
+                .unwrap_or(Err(Key::ConfigFailed))
             })
         } else {
             prefs.config = None;
             self.workers.read(async {
-                tokio::task::spawn_blocking(settings::load)
+                tokio::task::spawn_blocking(|| settings::load().map(settings::with_ptc))
                     .await
                     .unwrap_or(Err(Key::ConfigFailed))
             })
@@ -609,8 +623,9 @@ impl Desktop {
             let p = &mut s.preferences;
             p.busy = false;
             match result {
-                Ok(values) => {
+                Ok((values, ptc)) => {
                     let form = p.config.get_or_insert_with(|| ConfigForm::new(values, cx));
+                    form.ptc = ptc.map(std::rc::Rc::new);
                     form.initial = values;
                     form.permissions = values.permissions;
                     for (field, value) in form.fields.iter().zip(values.inputs()) {

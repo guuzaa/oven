@@ -27,8 +27,10 @@ impl Desktop {
         if !p.web_origins.is_empty() {
             hint.push_str(&format!(" · HTTPS ×{}", p.web_origins.len()));
         }
-        let elevated =
-            p.settings.profile == PermissionProfile::FullAccess || p.settings.allow_host_exception;
+        let elevated = matches!(
+            p.settings.profile,
+            PermissionProfile::FullAccess | PermissionProfile::Native
+        ) || p.settings.allow_host_exception;
         let color = if elevated { t.bad } else { t.muted };
         let button = bar()
             .id("mode")
@@ -109,13 +111,16 @@ impl Desktop {
             let nested = matches!(
                 action,
                 Action::Modes
+                    | Action::Project
                     | Action::Open(Page::Access | Page::Approval | Page::Grants | Page::Info)
             );
             let mut label = column()
                 .min_w_0()
                 .flex_1()
                 .child(div().min_w_0().child(row.label.clone()));
-            if page != Page::Access
+            if (page != Page::Access
+                || id == "permission-workspace"
+                    && c.frame.levels.permissions.settings.profile == PermissionProfile::Native)
                 && let Some(ref hint) = row.description
             {
                 label = label.child(t.muted(hint.clone()).line_height(px(17.)));
@@ -149,10 +154,10 @@ impl Desktop {
                 });
             let activate = cx.listener(move |s, _: &gpui::ClickEvent, _, cx| {
                 if s.active == session
-                    && let Some(c) = s.active_session_mut()
+                    && let Some(c) = s.active_session()
                     && c.permission_menu.as_ref().is_some_and(|m| m.page == page)
                 {
-                    c.permission_action(i, &action);
+                    s.permission_action(i, &action, cx);
                     s.refocus = true;
                     cx.notify();
                 }

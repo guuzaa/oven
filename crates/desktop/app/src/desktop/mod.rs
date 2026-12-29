@@ -1,6 +1,7 @@
 //! Window controller. Session actions submit commands, views consume snapshots.
 pub(crate) mod commands;
 mod drafts;
+mod environment;
 mod onboarding;
 mod permissions;
 mod preferences;
@@ -76,6 +77,7 @@ pub struct Desktop {
     lang: Locale,
     theme: crate::ui::Theme,
     failed_open: Option<OpenRequest>,
+    project_review: Option<Box<environment::Review>>,
     refocus: bool,
     workbench_return: Option<WeakFocusHandle>,
     pictures: images::Pictures,

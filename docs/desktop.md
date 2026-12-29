@@ -22,6 +22,46 @@ see their count. Search includes side chats, and each page counts only
 top-level sessions. Open the **workbench** on the right to follow subagents,
 review the checklist, inspect changes or run a terminal alongside that session.
 
+Before opening an unfamiliar project, review its resolved directory and choose
+a **Project environment**. **Sandbox** runs commands in isolation. **Read Only**
+prevents model writes, commands and network tools. Files you share may still
+reach your model provider. **Native** requires a second confirmation. Only
+choose it for trusted projects. Project integrations and commands can use your
+OS account’s files, credentials and network. A command running as your user
+can also change Oven settings. Existing policy restrictions still apply.
+
+Oven keeps your choice in your user profile for this exact directory. A
+replacement directory or a link pointing at a new target needs its own choice.
+Press Esc to cancel before opening the session. When the record cannot be read
+or saved safely, you can open the project Read Only for this visit.
+
+Open **Project environment** in the mode and permissions menu or select
+**Settings → User configuration → Project environment → Review or change**.
+The settings page shows the current session's access, and the directory
+review marks the saved choice. Change it or select **Forget choice** to
+revoke that folder's authorization. Reopen the project to apply a new choice.
+After you forget it, Oven asks again on the next open.
+
+The **Native** badge identifies a trusted directory. **Full Access** is a
+separate temporary session grant. Choosing **Workspace** from the current
+session's access menu limits that session only. It leaves the saved folder
+choice intact. In Native Ask, each command needs approval. An approved command
+can use your account's files, credentials and network. Ask blocks writes
+through file tools. Changing Agent, PTC, Ask or Plan cannot grant project access.
+
+Under **User configuration**, **Use project choice** permits Native only
+for a folder you explicitly trusted. An older `profile = "workspace"` in your
+user settings does not assign trust. **Require sandbox at startup** saves
+`sandbox = "on"` and keeps even trusted projects in Sandbox or Read Only
+when they start. Turning it off does not override Read Only, a project's
+stricter settings or a missing directory authorization. Save these defaults
+before opening a new session. Windows PTC compatibility is a separate
+account-wide choice.
+
+In **User configuration**, use Tab and Shift+Tab to move between fields and
+controls. Focused controls scroll into view. Press Space or Enter to activate
+a button. Enter in a numeric field saves the form.
+
 When a workspace is collapsed, its folder shows the highest-priority session
 status, in order of waiting for input, failed, unread and running. An orange
 dot means a session needs input. A green dot means a reply is unread.
@@ -548,9 +588,24 @@ reasoning level beside its name to adjust it directly.
 Open the mode menu beside the model to pick **Agent** or [**PTC**](ptc-mode.md)
 where available. Use ↑/↓ and Enter to choose, or Esc to dismiss.
 To start new chats in PTC, choose **Settings → General → Default session mode → PTC**.
-PTC requires an isolated JavaScript worker on macOS or Linux (x86-64 or Arm64).
-Windows 10 and Windows 11 currently lack this worker, even when the MXC command
-sandbox works. The mode menu explains the limitation below the available modes.
+The mode menu shows the isolation used by the current session. On supported
+macOS and Linux systems, PTC runs JavaScript with operating-system isolation.
+If that isolation fails, Oven stops the worker. On Windows, PTC is off by
+default, even when the MXC command sandbox works.
+
+Under **Settings → User configuration → PTC isolation**, **Auto** keeps
+the platform default. **Require OS isolation** disables Windows compatibility.
+On Windows, **Review compatibility…** opens a separate warning. Choose
+**Allow compatibility** only if you accept running model-generated JavaScript
+in a separate QuickJS process without OS isolation. A QuickJS vulnerability
+could expose files, credentials and the network with your user privileges.
+This permission covers **all projects on this user account**. Native,
+Full Access, MXC settings and selecting a default mode cannot grant it.
+
+PTC changes save immediately. Choose **Revoke compatibility** to withdraw
+consent. A process worker checks consent again before each host batch. Reopen
+the project to refresh its tool list after changing the setting. The current
+session's displayed capability can differ from the saved preference.
 If a saved PTC default is unavailable, Oven uses the session default and retains
 the saved preference for workspaces where PTC is available.
 If only Agent appears after upgrading on a supported system, a previous

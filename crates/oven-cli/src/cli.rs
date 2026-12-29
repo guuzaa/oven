@@ -1,11 +1,14 @@
 use std::io::{self, IsTerminal};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use oven_app::{App, AppBuilder, AppError, dirs, log, session};
 
-use crate::{commands, desktop};
+use crate::{
+    commands::{self, environment},
+    desktop,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "oven", about = env!("CARGO_PKG_DESCRIPTION"))]
@@ -29,6 +32,11 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Inspect, change or revoke the saved choice for this directory
+    Environment {
+        #[arg(value_enum, default_value = "show")]
+        action: environment::Action,
+    },
     /// Stop the background server after all clients and tasks have exited
     StopServer,
     #[cfg(windows)]
@@ -69,18 +77,18 @@ impl Cli {
     /// The session id to use: an explicit `--session` wins; otherwise
     /// `--continue` resumes the most recent session recorded for the
     /// workspace root.
-    async fn resolve_session_id(&self) -> Option<String> {
+    async fn resolve_session_id(&self, root: &Path) -> Option<String> {
         if let Some(id) = self.session_args.session.as_deref() {
             return Some(id.to_string());
         }
         if !self.session_args.r#continue {
             return None;
         }
-        if let Some(id) = oven_client::latest(&self.dir).await {
+        if let Some(id) = oven_client::latest(root).await {
             return Some(id);
         }
         let dir = dirs::sessions_dir()?;
-        match session::recent_session_id(&dir, &self.dir).await {
+        match session::recent_session_id(&dir, root).await {
             Ok(id) => id,
             Err(e) => {
                 eprintln!("warning: resolving recent session: {e}");
@@ -116,8 +124,39 @@ impl Cli {
         }
     }
 
-    async fn interactive(&self, session: Option<&str>) -> ExitCode {
-        let app = match oven_client::open(&self.dir, session, self.session_args.amnesia).await {
+    async fn interactive(&self) -> ExitCode {
+        let project = match environment::enter(&self.dir) {
+            Ok(Some(project)) => project,
+            Ok(None) => return ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if matches!(project, environment::Opening::Saved(_)) {
+            log::init();
+        }
+        tracing::info!(
+            headless = false,
+            amnesia = self.session_args.amnesia,
+            "oven starting"
+        );
+        let session = self.resolve_session_id(project.path()).await;
+        let environment = match project.environment(&self.dir) {
+            Ok(environment) => environment,
+            Err(error) => {
+                eprintln!("error: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let app = match oven_client::open_interactive(
+            project.path(),
+            session.as_deref(),
+            self.session_args.amnesia,
+            environment,
+        )
+        .await
+        {
             Ok(app) => app,
             Err(err) => {
                 tracing::error!(error = %err, "failed to open session");
@@ -143,14 +182,12 @@ impl Cli {
         }
 
         if !matches!(self.command, Some(Command::Manage(_))) && !self.dir.is_dir() {
-            eprintln!(
-                "error: not a workspace directory: {}",
-                oven_host::display_path(&self.dir)
-            );
+            eprintln!("error: not a workspace directory: {:?}", self.dir);
             return ExitCode::from(2);
         }
 
         match self.command.take() {
+            Some(Command::Environment { action }) => return environment::run(&self.dir, action),
             Some(Command::Manage(command)) => return self.terminal(Some(command)),
             Some(Command::StopServer) => return stop_server(),
             #[cfg(windows)]
@@ -180,7 +217,9 @@ impl Cli {
 
     #[tokio::main(flavor = "current_thread")]
     async fn terminal(&self, command: Option<commands::Command>) -> ExitCode {
-        log::init();
+        if command.is_some() || self.query.is_some() {
+            log::init();
+        }
         let code = if let Some(command) = command {
             commands::run(&command, &self.dir).await
         } else {
@@ -190,9 +229,7 @@ impl Cli {
                     self.headless(prompt.trim()).await
                 }
                 None if io::stdin().is_terminal() && io::stdout().is_terminal() => {
-                    let session = self.resolve_session_id().await;
-                    tracing::info!(root = %oven_host::display_path(&self.dir), headless = false, amnesia = self.session_args.amnesia, "oven starting");
-                    self.interactive(session.as_deref()).await
+                    self.interactive().await
                 }
                 None => {
                     eprintln!(

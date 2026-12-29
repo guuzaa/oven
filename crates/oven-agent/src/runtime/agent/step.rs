@@ -674,7 +674,7 @@ async fn execute_tool(
         );
     }
     let access = cx.tool_access(tool.caps().permission);
-    if !tool.available()
+    if !tool.available_in(cx.permissions(), cx.ask_restricted())
         || (tool.name() != "tool_search" && !cx.allows(tool.name()))
         || (tool.caps().plan_only && !cx.selection_snapshot().offer_plan_tools())
         || access == ToolAccess::Hidden

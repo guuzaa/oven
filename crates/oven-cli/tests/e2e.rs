@@ -36,6 +36,7 @@ async fn drive(script: Script, steps: impl FnOnce(&mut Composer) -> Result<()>) 
     command.env("LC_ALL", "C");
     command.arg("tui");
     let mut ui = Composer(Terminal::spawn(command));
+    ui.0.choose_sandbox()?;
     ui.0.wait("composer", None, |s| {
         s.contains("fixture/local") && s.contains("enter send")
     })?;

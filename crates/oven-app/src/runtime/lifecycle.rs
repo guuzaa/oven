@@ -307,6 +307,10 @@ impl Control {
         self.revoke_host();
         self.approvals.controller_epoch += 1;
         self.approvals.disconnected = !connected;
+        let native = self.native();
+        if native && self.shared.inbox().pause() {
+            self.shared.notify("Queued Native inputs paused after control changed. Withdraw and resend any you still want to run.".into());
+        }
         let restricted = self.selection().permissions().guard_context();
         if restricted && !self.approvals.unattended {
             self.shared.subagents.cancel_all();
@@ -316,7 +320,8 @@ impl Control {
             turn_id, awaiting, ..
         } = &mut self.lifecycle
         {
-            if self.approvals.issued
+            if native
+                || self.approvals.issued
                 || restricted && awaiting.is_none() && !self.approvals.unattended
             {
                 let id = *turn_id;

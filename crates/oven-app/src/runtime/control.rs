@@ -143,9 +143,31 @@ impl Control {
     }
 
     fn handle(&mut self, command: Command) -> Result<CommandResult, AppError> {
+        if matches!(
+            command,
+            Command::SubmitHeadless { .. }
+                | Command::Submit { .. }
+                | Command::Schedule { .. }
+                | Command::Respond { .. }
+                | Command::FollowUpSubagent { .. }
+                | Command::SetMode { .. }
+                | Command::Rewind
+        ) && !self.shared.project.current()
+        {
+            self.shared.subagents.cancel_all();
+            if let Lifecycle::Running { turn_id, .. } = self.lifecycle {
+                self.cancel(turn_id);
+            }
+            return Err(AppError::Runtime(
+                "Project access changed. Reopen the project before continuing.".into(),
+            ));
+        }
         match command {
             Command::ControllerChanged { connected } => self.controller_changed(connected),
             Command::SubmitHeadless { input } => {
+                if self.native() {
+                    return Ok(CommandResult::Refused);
+                }
                 let restricted = self.selection().permissions().guard_context();
                 let allowed = match &input {
                     Input::Slash { name, args } if name == "permissions" => args.trim().is_empty(),
@@ -246,6 +268,11 @@ impl Control {
         delivery: Delivery,
         deferred: bool,
     ) -> Result<(), AppError> {
+        if self.native() && (queued.unattended || self.approvals.disconnected) {
+            return Err(AppError::Runtime(
+                "Native requires an interactive controller.".into(),
+            ));
+        }
         if let Input::Slash { name, args } = &queued.input
             && name == "permissions"
         {
@@ -343,6 +370,14 @@ impl Control {
             && matches!(self.lifecycle, Lifecycle::Running { .. });
         self.shared.inbox().schedule(queued, current, deferred);
         Ok(())
+    }
+
+    pub(super) fn native(&self) -> bool {
+        self.selection.borrow().permissions().profile == oven_proto::PermissionProfile::Native
+    }
+
+    pub(super) fn integrations(&self) -> bool {
+        self.selection.borrow().permissions().integrations() && self.shared.project.current()
     }
 
     pub(super) fn selection(&self) -> Selection {

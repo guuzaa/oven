@@ -3,13 +3,14 @@
 use super::{App, AppBuilder, Request, Server};
 use anyhow::Result;
 use oven_host::environment::{Environment, install};
+use oven_proto::local::SessionAccess;
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{mpsc, oneshot};
 
 pub(super) struct Launch {
     pub root: PathBuf,
     pub id: Option<String>,
-    pub amnesia: bool,
+    pub access: SessionAccess,
     pub env: Environment,
 }
 
@@ -26,7 +27,7 @@ impl Launch {
                     .on_thread_start(move || install(env.clone()))
                     .build();
                 match rt {
-                    Ok(rt) => rt.block_on(run(server, self.root, self.id, self.amnesia, rx, ready)),
+                    Ok(rt) => rt.block_on(run(server, self.root, self.id, self.access, rx, ready)),
                     Err(e) => {
                         let _ = ready.send(Err(e.into()));
                     }
@@ -40,11 +41,15 @@ async fn open(
     server: &Server,
     root: PathBuf,
     id: Option<String>,
-    amnesia: bool,
+    access: SessionAccess,
 ) -> Result<App> {
-    let mut builder = AppBuilder::new(root).with_desktop_browser(browser);
+    let mut builder = match access.environment {
+        Some(environment) => AppBuilder::interactive(root, environment),
+        None => AppBuilder::new(root),
+    }
+    .with_desktop_browser(browser);
     builder.load_config().await?;
-    if !amnesia {
+    if !access.amnesia {
         builder.load_memory().await;
     }
     // Building the router reads a snapshot once, before it subscribes to updates.
@@ -59,12 +64,12 @@ async fn run(
     server: Arc<Server>,
     root: PathBuf,
     id: Option<String>,
-    amnesia: bool,
+    access: SessionAccess,
     rx: mpsc::Receiver<Request>,
     ready: oneshot::Sender<Result<App>>,
 ) {
     let (tool, host) = oven_app::browser::channel();
-    let app = match open(tool, &server, root, id, amnesia).await {
+    let app = match open(tool, &server, root, id, access).await {
         Ok(app) => app,
         Err(e) => {
             let _ = ready.send(Err(e));

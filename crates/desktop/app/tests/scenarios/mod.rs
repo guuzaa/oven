@@ -19,6 +19,8 @@ mod memory;
 pub(super) mod observation;
 mod onboarding;
 mod parallel;
+#[cfg(debug_assertions)]
+mod project_consent;
 mod projects;
 #[cfg(debug_assertions)]
 mod ptc;
@@ -39,6 +41,26 @@ fn isolated(
     prepare: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
     steps: impl FnOnce(&mut Scenario) -> anyhow::Result<()>,
 ) {
+    run_isolated(cx, module, prepare, steps, true)
+}
+
+#[cfg(debug_assertions)]
+fn isolated_untrusted(
+    cx: &mut TestAppContext,
+    module: &str,
+    prepare: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
+    steps: impl FnOnce(&mut Scenario) -> anyhow::Result<()>,
+) {
+    run_isolated(cx, module, prepare, steps, false)
+}
+
+fn run_isolated(
+    cx: &mut TestAppContext,
+    module: &str,
+    prepare: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
+    steps: impl FnOnce(&mut Scenario) -> anyhow::Result<()>,
+    select_sandbox: bool,
+) {
     let Some(home) = std::env::var_os("OVEN_SCENARIO_HOME") else {
         let module = module.split_once("::").unwrap().1;
         let name = format!("{module}::{}", cx.test_function_name().unwrap());
@@ -58,6 +80,14 @@ fn isolated(
         project.parent(),
         Some(home.canonicalize().unwrap().as_path())
     );
+    if select_sandbox {
+        let choice = oven_app::trust::Project::open(&project).unwrap();
+        if choice.decision().unwrap().is_none() {
+            choice
+                .remember(oven_app::trust::Environment::Sandbox)
+                .unwrap();
+        }
+    }
     // The tests use real Tokio workers for filesystem and loopback I/O.
     cx.dispatcher.allow_parking();
     let workers = std::sync::Arc::new(crate::runtime::Workers::new(
@@ -75,7 +105,11 @@ fn isolated(
         .get_bounds()
         .size
     });
-    let startup = workers.startup((!guided && !restarted()).then_some(project), state.session);
+    let startup = workers.startup(
+        (!guided && !restarted()).then_some(project),
+        state.session,
+        false,
+    );
     cx.set_global(lang);
     cx.set_global(general);
     cx.set_global(layout);

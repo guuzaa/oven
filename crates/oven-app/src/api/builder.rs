@@ -35,8 +35,11 @@ use crate::platform::dirs;
 use crate::platform::trace::{TraceMode, TraceSettings};
 use crate::runtime::scheduler::Scheduler;
 use crate::runtime::{AppAgents, hydrate_session, spawn_runtime};
+use crate::trust::Environment;
 use oven_js::bundled::DEFINITIONS;
 use oven_proto::AppId;
+
+mod access;
 
 #[cfg(test)]
 #[path = "builder_test.rs"]
@@ -81,6 +84,7 @@ fn role_system(system: &str, role: &str, guidance: &str) -> String {
 
 pub struct AppBuilder {
     root: PathBuf,
+    access: access::Access,
     config: AppConfig,
     #[cfg(test)]
     legacy_fixture: bool,
@@ -99,9 +103,19 @@ pub struct AppBuilder {
 
 impl AppBuilder {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        let root = root.into();
+        Self::with_environment(root.into(), None)
+    }
+
+    /// The client can set a lower ceiling. Native requires an independent
+    /// local decision for this exact project.
+    pub fn interactive(root: impl Into<PathBuf>, environment: Environment) -> Self {
+        Self::with_environment(root.into(), Some(environment))
+    }
+
+    fn with_environment(root: PathBuf, requested: Option<Environment>) -> Self {
         Self {
             root: root.clone(),
+            access: access::Access::capture(&root, requested),
             config: AppConfig::default(),
             #[cfg(test)]
             legacy_fixture: false,
@@ -135,7 +149,7 @@ impl AppBuilder {
                 ..Default::default()
             };
         }
-        config.startup_permissions()
+        self.access.settings(config)
     }
 
     /// Replace the embedded plugin backend for apps built by this builder.
@@ -210,7 +224,8 @@ impl AppBuilder {
         AppConfig::ensure_user_config().await?;
         let user = AppConfig::default_user_config_path();
         let project = AppConfig::default_project_config_path(&self.root);
-        let cfg = AppConfig::load(user.as_deref(), Some(&project)).await?;
+        let (cfg, inputs) = AppConfig::load_with_inputs(user.as_deref(), Some(&project)).await?;
+        self.access.inputs = Some(inputs);
         self.apply_config(cfg).await;
         self.runtime_profile()?;
         Ok(())
@@ -218,6 +233,7 @@ impl AppBuilder {
 
     /// Use an explicit, already-loaded config (e.g. for tests).
     pub async fn with_config(mut self, config: AppConfig) -> Self {
+        self.access.inputs = None;
         self.apply_config(config).await;
         self
     }
@@ -229,6 +245,10 @@ impl AppBuilder {
     }
 
     async fn apply_config(&mut self, config: AppConfig) {
+        if !self.access.guard.current() {
+            self.profile = Err("Project access changed. Reopen the project.".into());
+            return;
+        }
         let restricted = self.startup(&config).restricted();
         if restricted {
             self.memory = None;
@@ -332,7 +352,8 @@ impl AppBuilder {
     /// Load durable memory from the workspace and user roots. Without it the
     /// builder mounts no memory tools and adds nothing to the system prompt.
     pub async fn load_memory(&mut self) {
-        if self.startup(&self.config).restricted()
+        if !self.access.guard.current()
+            || self.startup(&self.config).restricted()
             || !self.profile.as_ref().is_ok_and(|p| {
                 self.tools.needs_memory()
                     || !p.prompt.memory.is_empty()
@@ -407,6 +428,36 @@ impl AppBuilder {
         self.build_agent_with_router(router, sessions).await
     }
 
+    async fn add_integrations(
+        &self,
+        base: &mut Vec<Arc<dyn Tool>>,
+        profile: &Profile,
+        sessions: Option<&SessionStore>,
+    ) -> Result<(), AppError> {
+        let mcp_tools = self
+            .mcp_connector
+            .connect(&self.mcps, &self.root)
+            .await
+            .map_err(AppError::Mcp)?;
+        base.extend(mcp_tools.into_iter().map(|t| Arc::new(t) as Arc<dyn Tool>));
+        if let Some(store) = &self.memory {
+            let mut registry = ToolRegistry::new();
+            registry
+                .mount(
+                    profile,
+                    Some("memory"),
+                    Resources {
+                        memory: Some(store.clone()),
+                        sessions: sessions.cloned(),
+                        ..Resources::new(&self.root)
+                    },
+                )
+                .map_err(AppError::Runtime)?;
+            base.extend(registry.merged_tools());
+        }
+        Ok(())
+    }
+
     /// Compose one app's agents: the conversation driver, the subagents it
     /// may spawn, and the bus they report on. Building them together is what
     /// lets a subagent share the driver's router and publish while the
@@ -416,32 +467,18 @@ impl AppBuilder {
         router: Router,
         sessions: Option<SessionStore>,
     ) -> Result<AppAgents, AppError> {
+        if !self.access.guard.current() {
+            return Err(AppError::Runtime(
+                "Project access changed. Reopen the project.".into(),
+            ));
+        }
         let profile = self.runtime_profile()?;
         let mut base = self.tools.merged_tools();
         let settings = self.startup(&self.config);
         let restricted = settings.restricted();
         if !restricted {
-            let mcp_tools = self
-                .mcp_connector
-                .connect(&self.mcps, &self.root)
-                .await
-                .map_err(AppError::Mcp)?;
-            base.extend(mcp_tools.into_iter().map(|t| Arc::new(t) as Arc<dyn Tool>));
-            if let Some(store) = &self.memory {
-                let mut registry = ToolRegistry::new();
-                registry
-                    .mount(
-                        profile,
-                        Some("memory"),
-                        Resources {
-                            memory: Some(store.clone()),
-                            sessions: sessions.clone(),
-                            ..Resources::new(&self.root)
-                        },
-                    )
-                    .map_err(AppError::Runtime)?;
-                base.extend(registry.merged_tools());
-            }
+            self.add_integrations(&mut base, profile, sessions.as_ref())
+                .await?;
         }
         let prompt = &profile.prompt;
         let mut child_system = oven_agent::static_prompt(
@@ -530,7 +567,11 @@ impl AppBuilder {
             main = main.with_system(main_system);
         }
         let modes = Self::mode_specs(profile, ptc)?;
-        let mut selection = main.selection().with_modes(modes).with_planning(can_plan);
+        let mut selection = main
+            .selection()
+            .with_modes(modes)
+            .with_planning(can_plan)
+            .with_project(self.access.guard.clone());
         selection.set_permissions(settings);
         main.set_selection(selection);
         if let Some(checklist) = &profile.checklist {
@@ -544,6 +585,7 @@ impl AppBuilder {
             main.set_reasoning_effort(Some(effort));
         }
         Ok(AppAgents {
+            permission_source: self.access.description(&self.config),
             legacy_context: !restricted
                 && (!self.config.mcps.is_empty()
                     || self.config.runtime.js.is_some()
@@ -639,6 +681,7 @@ impl AppBuilder {
         base: &[Arc<dyn Tool>],
         system: &str,
     ) -> Vec<SubagentRole> {
+        let native = self.startup(&self.config).profile == oven_proto::PermissionProfile::Native;
         profile
             .agents
             .iter()
@@ -646,7 +689,12 @@ impl AppBuilder {
                 let tools = base
                     .iter()
                     .filter(|t| {
-                        !DEFINITIONS.get(t.name()).is_some_and(|d| d.driver_only)
+                        (!native
+                            || (t.group() == "builtin"
+                                && DEFINITIONS
+                                    .get(t.name())
+                                    .is_some_and(|d| d.service.is_none())))
+                            && !DEFINITIONS.get(t.name()).is_some_and(|d| d.driver_only)
                             && (!role.read_only || t.caps().permission == ToolPermission::Read)
                             && role
                                 .tools
@@ -702,8 +750,17 @@ impl AppBuilder {
     /// Open without a session, run one prompt and shut down.
     pub async fn query(&self, prompt: impl Into<String>) -> Result<String, AppError> {
         let prompt = prompt.into();
+        if self.startup(&self.config).profile == oven_proto::PermissionProfile::Native {
+            let mut limited = Self::new(&self.root).with_config(self.config.clone()).await;
+            limited.access.inputs = self.access.inputs;
+            return limited.query_once(prompt).await;
+        }
+        self.query_once(prompt).await
+    }
+
+    async fn query_once(&self, prompt: String) -> Result<String, AppError> {
         if prompt.trim() == "/permissions"
-            && self.config.startup_permissions().profile == oven_proto::PermissionProfile::Workspace
+            && self.startup(&self.config).profile == oven_proto::PermissionProfile::Workspace
         {
             let _ = oven_host::probe_mxc().await;
         }

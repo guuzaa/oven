@@ -4,6 +4,12 @@ use gpui::{Context, Window};
 impl Desktop {
     pub(in crate::desktop) fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         // Capturing key-down alone does not block native paste or IME input.
+        if self.project_review.is_some() {
+            self.remember_workbench_focus(w, cx);
+            self.focus.focus(w, cx);
+            self.refocus = false;
+            return;
+        }
         if self.preview.is_some() || self.text_preview.is_some() {
             self.remember_workbench_focus(w, cx);
             self.focus.focus(w, cx);

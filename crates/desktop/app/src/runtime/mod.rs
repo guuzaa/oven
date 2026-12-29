@@ -1,5 +1,6 @@
 //! Tokio owns each App, drains bounded events and publishes only the latest frame.
 pub mod drafts;
+mod environment;
 pub mod files;
 pub mod memory;
 pub mod patch;
@@ -13,6 +14,7 @@ use crate::{
     i18n::{Key, error::Localized},
     model::*,
 };
+pub use environment::Access;
 use oven_app::*;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{
@@ -65,6 +67,7 @@ impl BrowserConnection {
 }
 
 pub struct Connection {
+    pub access: Access,
     #[cfg(any(target_os = "macos", windows))]
     pub browser: Option<BrowserConnection>,
     pub visible: watch::Sender<bool>,
@@ -75,13 +78,14 @@ pub struct Connection {
     pub send: mpsc::UnboundedSender<Command>,
     pub frames: watch::Receiver<Frame>,
 }
-pub async fn connect(
+#[cfg(test)]
+async fn connect(
     root: PathBuf,
     id: Option<String>,
     quit: watch::Receiver<bool>,
     ready: tokio::sync::oneshot::Sender<anyhow::Result<Connection>>,
 ) {
-    connect_with(root, id, quit, ready, !cfg!(test)).await
+    connect_with(root, id, quit, ready, false, Access::Sandbox).await
 }
 
 fn validate_workspace(root: &std::path::Path) -> anyhow::Result<()> {
@@ -96,25 +100,57 @@ type InitialSession = (
     Option<(AppBuilder, String)>,
 );
 
-async fn open_initial(
-    root: &std::path::Path,
-    id: Option<&str>,
-    shared: bool,
-    remote: impl Future<Output = anyhow::Result<App>>,
-) -> anyhow::Result<InitialSession> {
-    validate_workspace(root)?;
-    if shared {
-        return Ok((remote.await?, None, None));
+struct SessionRoute {
+    root: PathBuf,
+    requests: Option<oven_client::DesktopBrowser>,
+    position: watch::Receiver<usize>,
+    access: Access,
+}
+
+impl SessionRoute {
+    fn new(
+        root: PathBuf,
+        requests: Option<oven_client::DesktopBrowser>,
+        access: Access,
+    ) -> (Self, watch::Sender<usize>) {
+        let (viewport, position) = watch::channel(0);
+        (
+            Self {
+                root,
+                requests,
+                position,
+                access,
+            },
+            viewport,
+        )
     }
-    let mut builder = AppBuilder::new(root.to_owned());
-    builder.load_config().await?;
-    builder.load_memory().await;
-    let app = builder.open_session(id).await?;
-    let memory = builder.memory_store();
-    let reader = id
-        .filter(|_| app.is_read_only())
-        .map(|id| (builder, id.to_owned()));
-    Ok((app, memory, reader))
+
+    async fn shared(&self, id: Option<&str>) -> anyhow::Result<App> {
+        oven_client::open_paged_interactive(
+            &self.root,
+            id,
+            self.requests.clone(),
+            self.position.clone(),
+            self.access.environment(&self.root)?,
+        )
+        .await
+    }
+
+    async fn initial(&self, id: Option<&str>, shared: bool) -> anyhow::Result<InitialSession> {
+        validate_workspace(&self.root)?;
+        if shared {
+            return Ok((self.shared(id).await?, None, None));
+        }
+        let mut builder = AppBuilder::interactive(&self.root, self.access.environment(&self.root)?);
+        builder.load_config().await?;
+        builder.load_memory().await;
+        let app = builder.open_session(id).await?;
+        let memory = builder.memory_store();
+        let reader = id
+            .filter(|_| app.is_read_only())
+            .map(|id| (builder, id.to_owned()));
+        Ok((app, memory, reader))
+    }
 }
 
 async fn wait_visible(
@@ -152,6 +188,7 @@ async fn connect_with(
     mut quit: watch::Receiver<bool>,
     ready: tokio::sync::oneshot::Sender<anyhow::Result<Connection>>,
     shared: bool,
+    access: Access,
 ) {
     #[cfg(any(target_os = "macos", windows))]
     let (requests, browser) = BrowserConnection::channel();
@@ -159,12 +196,8 @@ async fn connect_with(
     let requests = Some(requests);
     #[cfg(not(any(target_os = "macos", windows)))]
     let requests = None;
-    let (viewport, position) = watch::channel(0);
-    let open_session = async |id: Option<&str>| {
-        oven_client::open_paged(&root, id, requests.clone(), position.clone()).await
-    };
-    let result = open_initial(&root, id.as_deref(), shared, open_session(id.as_deref())).await;
-    let (mut app, memory, mut reader) = match result {
+    let (route, viewport) = SessionRoute::new(root, requests, access);
+    let (mut app, memory, mut reader) = match route.initial(id.as_deref(), shared).await {
         Ok(app) => app,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -178,6 +211,7 @@ async fn connect_with(
     let (tx, frames) = watch::channel(projection.snapshot());
     let (visible, mut visibility) = watch::channel(true);
     let _ = ready.send(Ok(Connection {
+        access: route.access.clone(),
         #[cfg(any(target_os = "macos", windows))]
         browser: shared.then_some(browser),
         visible,
@@ -287,7 +321,7 @@ async fn connect_with(
         if !wait_visible(&mut quit, &tx, &mut visibility).await {
             break;
         }
-        match open_session(saved.as_deref()).await {
+        match route.shared(saved.as_deref()).await {
             Ok(next) => {
                 app = next;
                 events = app.subscribe_bounded();

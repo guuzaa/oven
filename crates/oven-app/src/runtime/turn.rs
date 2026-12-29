@@ -136,7 +136,7 @@ impl Runtime {
         }
         // The Git baseline runs host Git and reads dirty files outside the
         // guarded workspace API. Do not collect it for restricted turns.
-        let baseline = if ctx.permissions().guard_context() {
+        let baseline = if !self.control.integrations() {
             None
         } else {
             self.control
@@ -147,7 +147,7 @@ impl Runtime {
                 .await
         };
         let has_command = command_owner.is_some();
-        let hooks = if ctx.permissions().guard_context() {
+        let hooks = if !self.control.integrations() {
             self.agent.set_extension_tools(Vec::new());
             None
         } else {
@@ -246,7 +246,7 @@ impl Runtime {
         let editing = edit.is_some();
         let commit = result.is_ok() || keep_prefix && self.agent.history().len() > start;
         if commit
-            && !self.control.selection().permissions().guard_context()
+            && self.control.integrations()
             && self.agent.history().len() > start
             && let Some(baseline) = baseline
         {

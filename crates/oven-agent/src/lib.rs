@@ -26,7 +26,7 @@ pub use core::prompt_template::{
     InstructionDoc, InstructionScope, MEMORY_PROMPT, TOP_LEVEL_PROMPT, compose_prompt,
     load_instructions, static_prompt, subagent_preamble, system_prompt,
 };
-pub use core::selection::{ModeSpec, ModelSelection, Selection};
+pub use core::selection::{ModeSpec, ModelSelection, ProjectGuard, Selection};
 pub use core::subagent::{
     FollowUp, NOTICE_MARK, NodeHandle, NodeOutcome, NodeReport, RoleSpec, SpawnRequest,
     SubagentSpawner,

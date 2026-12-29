@@ -48,6 +48,11 @@ pub trait Tool: Send + Sync {
     fn available(&self) -> bool {
         true
     }
+    /// A session can narrow its environment after a tool was registered.
+    /// Recheck the declaration both when offering it and before dispatch.
+    fn available_in(&self, _settings: oven_proto::PermissionSettings, _ask: bool) -> bool {
+        self.available()
+    }
     fn name(&self) -> &str;
     fn description(&self) -> &str;
     /// The tool's JSON Schema. Shared, so a caller that keeps it does not

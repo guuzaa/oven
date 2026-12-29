@@ -8,7 +8,7 @@ pub use stop::stop_server;
 pub mod wire;
 use anyhow::{Result, bail, ensure};
 use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
-use oven_proto::local::{Action, Open, Update, VERSION};
+use oven_proto::local::{Action, Open, ProjectEnvironment, SessionAccess, Update, VERSION};
 use oven_proto::{Code, Report};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
@@ -102,7 +102,36 @@ async fn dial() -> Result<Stream> {
 }
 
 pub async fn open(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {
-    connect_session(root, id, amnesia, None, None).await
+    connect_session(
+        root,
+        id,
+        SessionAccess {
+            amnesia,
+            environment: None,
+        },
+        None,
+        None,
+    )
+    .await
+}
+
+pub async fn open_interactive(
+    root: &Path,
+    id: Option<&str>,
+    amnesia: bool,
+    environment: ProjectEnvironment,
+) -> Result<App> {
+    connect_session(
+        root,
+        id,
+        SessionAccess {
+            amnesia,
+            environment: Some(environment),
+        },
+        None,
+        None,
+    )
+    .await
 }
 
 #[derive(Clone)]
@@ -117,7 +146,7 @@ pub struct BrowserRequest {
 }
 
 pub async fn open_desktop(root: &Path, id: Option<&str>, browser: DesktopBrowser) -> Result<App> {
-    connect_session(root, id, false, Some(browser), None).await
+    connect_session(root, id, SessionAccess::default(), Some(browser), None).await
 }
 
 type Viewport = tokio::sync::watch::Receiver<usize>;
@@ -128,17 +157,37 @@ pub async fn open_paged(
     browser: Option<DesktopBrowser>,
     viewport: Viewport,
 ) -> Result<App> {
-    connect_session(root, id, false, browser, Some(viewport)).await
+    connect_session(root, id, SessionAccess::default(), browser, Some(viewport)).await
+}
+
+pub async fn open_paged_interactive(
+    root: &Path,
+    id: Option<&str>,
+    browser: Option<DesktopBrowser>,
+    viewport: Viewport,
+    environment: ProjectEnvironment,
+) -> Result<App> {
+    connect_session(
+        root,
+        id,
+        SessionAccess {
+            environment: Some(environment),
+            amnesia: false,
+        },
+        browser,
+        Some(viewport),
+    )
+    .await
 }
 
 async fn connect_session(
     root: &Path,
     id: Option<&str>,
-    amnesia: bool,
+    access: SessionAccess,
     browser: Option<DesktopBrowser>,
     viewport: Option<Viewport>,
 ) -> Result<App> {
-    retry_handshake(|| open_once(root, id, amnesia, browser.clone(), viewport.clone())).await
+    retry_handshake(|| open_once(root, id, access, browser.clone(), viewport.clone())).await
 }
 
 async fn retry_handshake<T, F: Future<Output = Result<T>>>(
@@ -181,7 +230,7 @@ fn only_typed_session_closure_retries_open() {
 async fn open_once(
     root: &Path,
     id: Option<&str>,
-    amnesia: bool,
+    access: SessionAccess,
     browser: Option<DesktopBrowser>,
     viewport: Option<Viewport>,
 ) -> Result<App> {
@@ -195,7 +244,7 @@ async fn open_once(
             id: id.map(str::to_owned),
             paged: viewport.is_some(),
             desktop: browser.is_some() || viewport.is_some(),
-            amnesia,
+            access,
         },
     )
     .await?;
@@ -255,7 +304,7 @@ async fn open_once(
                     resume(
                         &root,
                         &bridge,
-                        amnesia,
+                        access,
                         viewport.is_some(),
                         browser.is_some() || viewport.is_some(),
                     ),
@@ -286,7 +335,7 @@ async fn open_once(
 async fn resume(
     root: &Path,
     bridge: &Bridge,
-    amnesia: bool,
+    access: SessionAccess,
     paged: bool,
     desktop: bool,
 ) -> Result<(Stream, Update)> {
@@ -306,7 +355,7 @@ async fn resume(
             id: Some(id),
             paged,
             desktop,
-            amnesia,
+            access,
         },
     )
     .await?;

@@ -391,6 +391,30 @@ impl Desktop {
     }
 }
 
+impl Desktop {
+    fn window_surface(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        div()
+            .size_full()
+            .flex()
+            .bg(rgb(t.surface))
+            .text_color(rgb(t.ink))
+            .text_size(px(14.))
+            .font_weight(FontWeight::NORMAL)
+            .line_height(px(21.))
+            .when_some(
+                cx.global::<runtime::preferences::General>()
+                    .font_family
+                    .clone(),
+                |root, family| root.font_family(family),
+            )
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::project_key))
+            .capture_key_down(cx.listener(Self::image_key))
+            .on_key_down(cx.listener(Self::key))
+    }
+}
+
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
@@ -423,24 +447,13 @@ impl Render for Desktop {
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let settings = self.in_settings();
-        let root = div()
-            .size_full()
-            .flex()
-            .bg(rgb(t.surface))
-            .text_color(rgb(t.ink))
-            .text_size(px(14.))
-            .font_weight(FontWeight::NORMAL)
-            .line_height(px(21.))
-            .when_some(
-                cx.global::<runtime::preferences::General>()
-                    .font_family
-                    .clone(),
-                |root, family| root.font_family(family),
-            )
-            .track_focus(&self.focus)
-            .capture_key_down(cx.listener(Self::image_key))
-            .on_key_down(cx.listener(Self::key));
-        let root = if self.navigation.starting && self.guide.is_none() && !settings {
+        let root = self.window_surface(cx);
+        let root = if let Some(review) = &self.project_review {
+            for session in self.sessions.values() {
+                session.dock.browser.hide();
+            }
+            root.child(self.project_dialog(review, w, cx))
+        } else if self.navigation.starting && self.guide.is_none() && !settings {
             root.child(self.startup_surface(cx))
         } else if let Some(guide) = &self.guide {
             root.child(self.onboarding(w, guide, cx))

@@ -1,6 +1,6 @@
 # Oven user configuration, written to ~/.oven/config.toml on first run.
-# Existing files are left untouched. Workspace is the default even without a
-# permissions table. Put provider settings here. Project .oven.toml can only
+# Existing files are left untouched. Only an explicit local choice of Native
+# enables host commands and project integrations. Project .oven.toml can only
 # restrict permissions, disable tools/modes or disable subagents.
 # Environment variables take precedence where noted.
 
@@ -107,16 +107,21 @@ max_iters = 60
 # Start a turn when a background subagent finishes while the agent is idle.
 wake_on_finish = true
 
-# Offline MXC commands can edit ordinary workspace files. The model may
-# receive file contents. Use read_only to disable model writes and commands.
-# For unattended sessions, never denies actions requiring approval.
+# Native commands run as you and can access files, credentials and network.
+# Unattended sessions stay in Sandbox or Read Only. File contents may reach
+# the model in every environment. "never" denies operations needing approval.
 [permissions]
-profile = "workspace" # or "read_only"
-approval = "on_request" # or "never"
+# sandbox = "on" # lock to Sandbox. "off" still requires a trusted Native project.
+# profile = "read_only" # block writes, commands and external tools
+approval = "on-request" # or "never". Legacy "on_request" is accepted.
 allow_host_exception = false # optional, reviewed per command if MXC is unavailable
 allow_full_access = false # optional, requires /permissions full-access and confirmation
 
-# Existing MCP definitions are preserved but do not connect on startup.
+# User-only [ptc] isolation defaults to "auto", independent of MXC and Native.
+# On Windows without system isolation, review and explicitly approve process
+# compatibility with `oven ptc process`. Revoke it with `oven ptc required`.
+
+# MCP definitions can connect only in trusted Native projects.
 # [mcps.filesystem]
 # command = "npx"
 # args = ["-y", "@modelcontextprotocol/server-filesystem", "/abs/path"]

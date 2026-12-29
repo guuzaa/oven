@@ -282,6 +282,10 @@ fn open_archive(run: &mut Scenario) -> anyhow::Result<(LocalSessionId, std::path
             Some(id)
         },
     )?;
+    run.wait("review the archived project", |d, _, _| {
+        d.project_review.as_ref().map(|_| ())
+    })?;
+    run.app.simulate_keystrokes("tab enter");
     run.step("show archived branch", |d, _, _| {
         assert_eq!(d.git_branch.as_deref()?, "archived");
         Some(())

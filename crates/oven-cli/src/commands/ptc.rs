@@ -65,9 +65,12 @@ fn confirm() -> io::Result<String> {
 
 fn apply(choice: Choice) -> io::Result<()> {
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
-    if let Some(pref) = preference(choice, interactive, confirm)? {
-        ptc::set_isolation(pref)?;
-        println!("Saved. Reopen the project to rebuild its tool list.");
+    if !matches!(choice, Choice::Status) {
+        let current = ptc::Preference::read()?;
+        if let Some(pref) = preference(choice, interactive, confirm)? {
+            current.apply(pref)?;
+            println!("Saved. Reopen the project to rebuild its tool list.");
+        }
     }
     println!("PTC preference = {}", ptc::configured()?.as_str());
     println!(

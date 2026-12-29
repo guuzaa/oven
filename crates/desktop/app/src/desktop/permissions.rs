@@ -1,7 +1,7 @@
 //! A session menu only submits requests. The runtime owns policy and grants.
-use super::{Key, Locale, Panel, Session, commands::keyboard::next_index};
+use super::{Desktop, Key, Locale, Panel, Section, Session, commands::keyboard::next_index};
 use crate::model::Frame;
-use gpui::{Keystroke, ScrollHandle};
+use gpui::{Context, Keystroke, ScrollHandle};
 use oven_app::{
     AgentMode, ApprovalMode, PermissionProfile as Profile, PermissionReceipt, PermissionState,
 };
@@ -27,6 +27,7 @@ pub(super) struct Menu {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Action {
     Open(Page),
+    Project,
     Modes,
     Close,
     Submit(String),
@@ -74,7 +75,16 @@ pub(super) fn profile_key(profile: Profile) -> Key {
     match profile {
         Profile::ReadOnly => Key::PermissionRead,
         Profile::Workspace => Key::PermissionWorkspace,
+        Profile::Native => Key::ProjectNative,
         Profile::FullAccess | Profile::Legacy => Key::PermissionFull,
+    }
+}
+
+pub(super) fn native_hint(levels: &oven_app::AppLevels) -> Key {
+    if levels.ask_restricted {
+        Key::PermissionNativeAsk
+    } else {
+        Key::PermissionNative
     }
 }
 
@@ -180,6 +190,11 @@ impl Menu {
                 Action::Open(Page::Grants),
             ),
             info,
+            Row::new(
+                "permission-project",
+                t(Key::ProjectEnvironment),
+                Action::Project,
+            ),
         ]
     }
 
@@ -226,7 +241,7 @@ impl Menu {
             Row::new(
                 "permission-workspace",
                 t(Key::PermissionWorkspace),
-                if full {
+                if full || profile == Profile::Native {
                     submit("workspace")
                 } else {
                     Action::Disabled
@@ -234,25 +249,33 @@ impl Menu {
             )
             .hint(t(if profile == Profile::ReadOnly {
                 Key::PermissionLocked
+            } else if profile == Profile::Native {
+                Key::PermissionSessionSandbox
             } else {
                 Key::PermissionWorkspaceHint
             }))
             .checked(profile == Profile::Workspace),
-            Row::new(
-                "permission-full",
-                t(Key::PermissionFull),
-                if allow {
-                    Action::Open(Page::Full)
-                } else {
-                    Action::Disabled
-                },
-            )
-            .hint(t(if allow || full {
-                Key::PermissionFullHint
+            if profile == Profile::Native {
+                Row::new("permission-native", t(Key::ProjectNative), Action::Disabled)
+                    .hint(t(native_hint(l)))
+                    .checked(true)
             } else {
-                Key::PermissionFullOff
-            }))
-            .checked(full),
+                Row::new(
+                    "permission-full",
+                    t(Key::PermissionFull),
+                    if allow {
+                        Action::Open(Page::Full)
+                    } else {
+                        Action::Disabled
+                    },
+                )
+                .hint(t(if allow || full {
+                    Key::PermissionFullHint
+                } else {
+                    Key::PermissionFullOff
+                }))
+                .checked(full)
+            },
         ]
     }
 
@@ -263,6 +286,7 @@ impl Menu {
         let profile = p.settings.profile;
         let access = match profile {
             Profile::ReadOnly => Key::PermissionReadHint,
+            Profile::Native => native_hint(levels),
             Profile::FullAccess | Profile::Legacy => Key::PermissionFullHint,
             Profile::Workspace if levels.ask_restricted => Key::AskHelp,
             Profile::Workspace if !p.sandbox_probed => Key::PermissionProbePending,
@@ -547,17 +571,26 @@ impl Session {
             self.permission_menu = None;
         }
     }
+}
 
-    pub(super) fn permission_action(&mut self, index: usize, action: &Action) {
-        let Some(menu) = &self.permission_menu else {
+impl Desktop {
+    pub(super) fn permission_action(
+        &mut self,
+        index: usize,
+        action: &Action,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.active else { return };
+        let c = self.sessions.get_mut(&id).unwrap();
+        let Some(menu) = &c.permission_menu else {
             return;
         };
         // A delayed click must never confirm a replacement token or revoke a different origin.
-        if self.read_only()
-            || self.detached()
-            || self.pending().is_some()
+        if c.read_only()
+            || c.detached()
+            || c.pending().is_some()
             || !menu
-                .rows(self, Locale::En)
+                .rows(c, Locale::En)
                 .get(index)
                 .is_some_and(|row| row.action == *action)
         {
@@ -565,41 +598,51 @@ impl Session {
         }
         match action {
             Action::Disabled => {}
+            Action::Project => {
+                c.close_permissions();
+                self.show_settings(cx);
+                self.show_section(Section::Config, cx);
+                self.edit_project(id, cx);
+            }
             Action::Modes => {
-                self.permission_menu = None;
-                self.mode_scroll = ScrollHandle::new();
-                self.mode_cursor = self
+                c.permission_menu = None;
+                c.mode_scroll = ScrollHandle::new();
+                c.mode_cursor = c
                     .frame
                     .modes
                     .iter()
-                    .position(|m| m == &self.frame.levels.mode)
-                    .or_else(|| (!self.frame.modes.is_empty()).then_some(0));
-                if let Some(index) = self.mode_cursor {
-                    self.mode_scroll.scroll_to_item(index);
+                    .position(|m| m == &c.frame.levels.mode)
+                    .or_else(|| (!c.frame.modes.is_empty()).then_some(0));
+                if let Some(index) = c.mode_cursor {
+                    c.mode_scroll.scroll_to_item(index);
                 }
             }
-            Action::Close => self.close_permissions(),
-            Action::Open(page) => self.change_permission_page(*page),
+            Action::Close => c.close_permissions(),
+            Action::Open(page) => c.change_permission_page(*page),
             Action::Submit(args) => {
-                self.permission_menu = None;
-                self.slash("permissions", args.clone());
+                c.permission_menu = None;
+                c.slash("permissions", args.clone());
             }
         }
     }
 
-    pub(super) fn permission_key(&mut self, k: &Keystroke) -> bool {
-        let Some(menu) = &self.permission_menu else {
+    pub(super) fn permission_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(c) = self.active_session_mut() else {
+            return false;
+        };
+        let Some(menu) = &c.permission_menu else {
             return false;
         };
         match k.key.as_str() {
-            "escape" => self.close_permissions(),
+            "escape" => c.close_permissions(),
             "enter" => {
-                if let Some(row) = menu.rows(self, Locale::En).get(menu.cursor) {
-                    self.permission_action(menu.cursor, &row.action);
+                let index = menu.cursor;
+                if let Some(row) = menu.rows(c, Locale::En).get(index) {
+                    self.permission_action(index, &row.action, cx);
                 }
             }
             "down" | "up" | "tab" => {
-                let rows = menu.rows(self, Locale::En);
+                let rows = menu.rows(c, Locale::En);
                 let mut cursor = menu.cursor;
                 for _ in 0..rows.len() {
                     cursor =
@@ -609,7 +652,7 @@ impl Session {
                         break;
                     }
                 }
-                let menu = self.permission_menu.as_mut().unwrap();
+                let menu = c.permission_menu.as_mut().unwrap();
                 menu.cursor = cursor;
                 menu.scroll.scroll_to_item(cursor);
             }
