@@ -547,8 +547,13 @@ impl Activity {
         first
     }
 
-    // Return the first list item whose contents or measurement may have changed.
-    pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) -> Option<usize> {
+    // Return the first changed list item and the start of the changed live suffix.
+    pub fn update_list(
+        &mut self,
+        f: &Frame,
+        list: &ListState,
+        previous: &Frame,
+    ) -> Option<(usize, usize)> {
         let old = &previous.history;
         let next = &f.history;
         // A page can arrive in the same frame as a committed reply. Appending
@@ -566,7 +571,7 @@ impl Activity {
         } else {
             None
         };
-        let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
+        let (prefix, live_from) = if Arc::ptr_eq(&previous.history, &f.history) {
             let shared = shared_prefix(&previous.live, &f.live);
             let phase_changed = Self::status(f) != Self::status(previous);
             if !phase_changed && shared == f.live.len() && shared == previous.live.len() {
@@ -589,8 +594,9 @@ impl Activity {
             {
                 return None;
             }
-            self.items.len()
-                + self.update_live(f, shared, previous.live.get(shared).map(Arc::as_ref))
+            let prefix = self.items.len()
+                + self.update_live(f, shared, previous.live.get(shared).map(Arc::as_ref));
+            (prefix, shared)
         } else {
             let shared = shared_prefix(&previous.history.blocks, &f.history.blocks);
             if paging {
@@ -610,10 +616,12 @@ impl Activity {
             self.live.clear();
             self.live_toggled.clear();
             self.update_live(f, 0, None);
-            self.items
+            let prefix = self
+                .items
                 .iter()
                 .take_while(|item| item.raw() < shared)
-                .count()
+                .count();
+            (prefix, 0)
         };
         let len = self.len();
         let old = list.item_count();
@@ -631,7 +639,7 @@ impl Activity {
             top.item_ix = i;
             list.scroll_to(top);
         }
-        Some(changed)
+        Some((changed, live_from))
     }
 }
 

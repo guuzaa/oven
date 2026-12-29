@@ -32,7 +32,7 @@ use oven_client::TurnEnd;
 use panels::{Panel, PanelNavigation};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     path::PathBuf,
     sync::Arc,
     time::Instant,
@@ -487,28 +487,31 @@ impl Session {
     }
 
     // Timestamp the actual echo once. Virtual rows can unmount and render again.
-    fn record_arrivals(&self, frame: &Frame, cx: &App) {
-        if self.composer.sent.is_empty()
-            || Arc::ptr_eq(&self.frame.history, &frame.history)
-                && frame.live.len() == self.frame.live.len()
-        {
+    fn record_arrivals(&self, frame: &Frame, live_from: usize, cx: &App) {
+        if self.composer.sent.is_empty() {
             return;
         }
         // A new turn echoes at the history tail. A follow-up at a tool
         // boundary appends to the live rows instead.
-        let echoes = frame
+        let mut echoes = frame
             .history
             .blocks
             .last()
+            .filter(|_| !Arc::ptr_eq(&self.frame.history, &frame.history))
             .into_iter()
-            .chain(&frame.live)
-            .filter_map(|row| row.local_command);
+            .chain(&frame.live[live_from..])
+            .filter_map(|row| row.local_command.map(|id| id.get()));
+        let Some(first) = echoes.next() else {
+            return;
+        };
+        // The common single echo needs no allocation. A batch scans the queue once.
+        let rest: HashSet<_> = echoes.collect();
         for sent in &self.composer.sent {
             let Some(command) = sent.command else {
                 continue;
             };
             if matches!(sent.arrival.get(), Arrival::Pending)
-                && echoes.clone().any(|id| id.get() == command)
+                && (command == first || rest.contains(&command))
             {
                 let play = !cx.reduce_motion()
                     && self.list.is_following_tail()
@@ -632,7 +635,6 @@ impl Session {
         if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
             self.reading.end_turn(self.frame.history.blocks.len());
         }
-        self.record_arrivals(&frame, cx);
         self.refresh_transcript(&frame, cx);
         if self.frame.levels.session.id != frame.levels.session.id {
             self.trace = Default::default();
@@ -658,7 +660,9 @@ impl Session {
         self.frame = frame;
     }
     fn refresh_transcript(&mut self, frame: &Frame, cx: &mut App) {
-        if let Some(first) = self.activity.update_list(frame, &self.list, &self.frame) {
+        if let Some((first, live_from)) = self.activity.update_list(frame, &self.list, &self.frame)
+        {
+            self.record_arrivals(frame, live_from, cx);
             self.reading.retain_block_state(&self.frame, frame);
             self.transcript
                 .update(cx, |view, cx| view.refresh_from(first, &self.list, cx));

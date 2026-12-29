@@ -2,8 +2,8 @@ use super::{AppPhase, Command, TestAppContext, TurnId, Ui, fixture, px};
 use crate::model::Projection;
 use crate::ui::input::inline::Item;
 use oven_app::{
-    AgentEvent, AgentEventEnvelope, AppEventKind, AppState, CommandResult, Input, QueuedInput,
-    TurnEvent,
+    AgentEvent, AgentEventEnvelope, AppEventKind, AppState, CommandResult, Input, InputId,
+    QueuedInput, TurnEvent,
 };
 use tokio::sync::mpsc;
 
@@ -91,6 +91,19 @@ fn hiding_the_session_or_reducing_motion_skips_the_transition(cx: &mut TestAppCo
     }
 }
 
+fn appended(state: &AppState, id: InputId) -> AppEventKind {
+    AppEventKind::Agent(AgentEventEnvelope {
+        agent_id: state.levels.agent_id,
+        turn_id: state.levels.phase.turn_id().unwrap(),
+        elapsed_ms: 0,
+        at: 1,
+        event: AgentEvent::Turn(TurnEvent::UserAppended {
+            id: Some(id),
+            text: "repeat".into(),
+        }),
+    })
+}
+
 #[gpui::test]
 fn queued_bubbles_wait_for_the_local_input_id(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
@@ -101,16 +114,7 @@ fn queued_bubbles_wait_for_the_local_input_id(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("user-bubble-0").is_none());
     let remote = QueuedInput::new(Input::Chat("repeat".into()));
     for id in [remote.id, input.id] {
-        projection.event(&AppEventKind::Agent(AgentEventEnvelope {
-            agent_id: state.levels.agent_id,
-            turn_id: state.levels.phase.turn_id().unwrap(),
-            elapsed_ms: 0,
-            at: 1,
-            event: AgentEvent::Turn(TurnEvent::UserAppended {
-                id: Some(id),
-                text: "repeat".into(),
-            }),
-        }));
+        projection.event(&appended(&state, id));
         projection.reconcile(&state);
         ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
         assert!(ui.cx.debug_bounds("user-bubble-0").is_some());
@@ -119,6 +123,57 @@ fn queued_bubbles_wait_for_the_local_input_id(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("sending-bubble-1").is_some());
     ui.advance_frame(150);
     assert!(ui.cx.debug_bounds("sending-bubble-1").is_none());
+}
+
+#[gpui::test]
+fn same_length_replacement_plays_batched_echoes_now_and_never_on_a_later_append(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::new(cx);
+    let (mut projection, state, first) = submit(&mut ui, true);
+    let second = ui.session(|session, _, cx| {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        session.tx = tx;
+        session
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set("repeat".into(), cx));
+        session.send(cx);
+        let Command::Schedule { input, .. } = rx.try_recv().unwrap() else {
+            panic!("expected a queued follow-up")
+        };
+        QueuedInput::new(input)
+    });
+    for id in [first.id, second.id] {
+        projection.applied(Ok(CommandResult::Accepted(id)));
+    }
+    let playing = |ui: &mut Ui| {
+        ["sending-bubble-0", "sending-bubble-1", "sending-bubble-2"]
+            .map(|name| ui.cx.debug_bounds(name).is_some())
+    };
+    for _ in 0..3 {
+        projection.event(&appended(&state, InputId::next()));
+    }
+    projection.reconcile(&state);
+    ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
+    assert_eq!(playing(&mut ui), [false; 3]);
+
+    // A coalesced frame can discard the previous suffix and replace all its rows.
+    projection.lagged();
+    for id in [second.id, InputId::next(), first.id] {
+        projection.event(&appended(&state, id));
+    }
+    projection.reconcile(&state);
+    ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
+    let immediate = playing(&mut ui);
+    ui.advance_frame(150);
+    projection.event(&appended(&state, InputId::next()));
+    projection.reconcile(&state);
+    ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
+    assert_eq!(
+        (immediate, playing(&mut ui)),
+        ([true, false, true], [false; 3])
+    );
 }
 
 #[gpui::test]
