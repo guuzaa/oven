@@ -225,11 +225,15 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
     };
     assert!(highlighted("session-row-0"));
     assert!(!highlighted("workspace-row-0"));
+    assert!(ui.cx.debug_bounds("session-branch-0").is_some());
+    assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn regular_session_rows_stay_uncluttered_after_loading_more(cx: &mut TestAppContext) {
+fn regular_session_tree_ends_at_the_last_visible_session_after_loading_more(
+    cx: &mut TestAppContext,
+) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, _| {
         let root = d.active_session().unwrap().root.clone();
@@ -250,7 +254,14 @@ fn regular_session_rows_stay_uncluttered_after_loading_more(cx: &mut TestAppCont
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
         let row = ui.cx.debug_bounds(selector).unwrap();
         assert_eq!(row.size.height, px(32.));
-        assert!(ui.cx.debug_bounds("session-tree-end").is_none());
+        let end = ui.cx.debug_bounds("session-tree-end").unwrap();
+        assert_eq!(end.top(), row.top());
+        assert_eq!(end.bottom(), row.center().y);
+        assert_eq!(
+            end.left(),
+            ui.cx.debug_bounds("session-branch-0").unwrap().left()
+        );
+        assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
         assert!(ui.cx.debug_bounds("new-chat").is_some());
     };
     check_end(&mut ui, "session-row-5");
@@ -264,6 +275,67 @@ fn regular_session_rows_stay_uncluttered_after_loading_more(cx: &mut TestAppCont
         assert!(d.sidebar.toggle_folder(&root));
     });
     check_end(&mut ui, "session-row-6");
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn pinned_session_tree_continues_past_side_chats_but_search_stays_flat(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, _| {
+        let c = d.active_session_mut().unwrap();
+        c.frame.levels.session.id = Some("aside".into());
+        c.frame.levels.session.persisted = true;
+        c.modified = Some(SystemTime::now());
+        c.frame.levels.subagents = Arc::new(vec![tree_node(c.frame.levels.agent_id)]);
+        let root = c.root.clone();
+        for id in ["parent", "next"] {
+            d.sidebar.remember(
+                root.clone(),
+                id.into(),
+                runtime::SavedSession {
+                    title: id.into(),
+                    custom_title: None,
+                    modified: SystemTime::UNIX_EPOCH,
+                },
+            );
+        }
+        d.sidebar.parents.insert("aside".into(), "parent".into());
+        d.sidebar
+            .toggle_pin(&Target::Saved(root.clone(), "parent".into()), &d.sessions);
+        d.sidebar.activate(&root);
+    });
+    let parent = ui.cx.debug_bounds("session-branch-0").unwrap();
+    let trunk = ui.cx.debug_bounds("session-trunk-1").unwrap();
+    let side = ui.cx.debug_bounds("side-tree-end").unwrap();
+    let child = ui.cx.debug_bounds("subagent-tree-end").unwrap();
+    let end = ui.cx.debug_bounds("session-tree-end").unwrap();
+    assert_eq!(parent.left(), trunk.left());
+    assert_eq!(trunk.left(), end.left());
+    assert!(parent.left() < side.left() && side.left() < child.left());
+    assert_eq!(parent.bottom(), trunk.top());
+    assert_eq!(trunk.bottom(), child.top());
+    assert_eq!(
+        end.top(),
+        ui.cx.debug_bounds("subagent-row-42").unwrap().bottom()
+    );
+    let toggle = ui.cx.debug_bounds("toggle-subagents-1").unwrap();
+    assert_eq!(child.left(), toggle.center().x);
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("subagent-row-42").is_none());
+    assert_eq!(
+        ui.cx.debug_bounds("session-tree-end").unwrap().top(),
+        trunk.bottom()
+    );
+    ui.step(|d, _, _| {
+        let root = d.active_session().unwrap().root.clone();
+        assert!(!d.sidebar.toggle_folder(&root));
+    });
+    ui.cx.simulate_keystrokes("secondary-f");
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("session-row-1").is_some());
+    assert!(ui.cx.debug_bounds("session-branch-1").is_none());
+    assert!(ui.cx.debug_bounds("side-tree-end").is_none());
+    assert!(ui.cx.debug_bounds("toggle-subagents-1").is_none());
 }
 
 #[cfg(debug_assertions)]
@@ -1363,9 +1435,28 @@ fn page_replacement_anchors_markdown_and_preserves_live_prompt(cx: &mut TestAppC
 }
 
 #[cfg(debug_assertions)]
+fn tree_node(parent: oven_app::AgentId) -> oven_app::NodeInfo {
+    oven_app::NodeInfo {
+        id: oven_app::AgentId(42),
+        dialog: Default::default(),
+        name: "explore#1".into(),
+        role: "explore".into(),
+        label: "long label ".repeat(16),
+        background: true,
+        parent,
+        status: oven_app::NodeStatus::Completed,
+        usage: Default::default(),
+        tool_calls: 1,
+        steps: 2,
+        started_at: 0,
+        finished_at: Some(1),
+    }
+}
+
+#[cfg(debug_assertions)]
 #[gpui::test]
 fn subagent_tree_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut TestAppContext) {
-    use oven_app::{AgentId, NodeInfo, NodeStatus};
+    use oven_app::AgentId;
     let mut ui = Ui::new(cx);
     let (sender, mut commands) = mpsc::unbounded_channel();
     let id = AgentId(42);
@@ -1377,21 +1468,7 @@ fn subagent_tree_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut TestA
         c.composer
             .draft
             .update(cx, |f, cx| f.set("driver draft".into(), cx));
-        c.frame.levels.subagents = Arc::new(vec![NodeInfo {
-            id,
-            dialog: Default::default(),
-            name: "explore#1".into(),
-            role: "explore".into(),
-            label: "long label ".repeat(16),
-            background: true,
-            parent: c.frame.levels.agent_id,
-            status: NodeStatus::Completed,
-            usage: Default::default(),
-            tool_calls: 1,
-            steps: 2,
-            started_at: 0,
-            finished_at: Some(1),
-        }]);
+        c.frame.levels.subagents = Arc::new(vec![tree_node(c.frame.levels.agent_id)]);
         let root = c.root.clone();
         d.sidebar.activate(&root);
     });
