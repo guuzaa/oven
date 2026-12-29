@@ -411,6 +411,9 @@ catalog! {
     DefaultMode:"新会话的默认模式","Default session mode","新規セッションのモード","새 세션 모드";
     DefaultModeHint:"Agent 逐步执行任务，PTC 可合并多个操作","Agent works step by step. PTC can combine several operations.","Agent は順番に処理し、PTC は複数の操作をまとめて実行できます。","Agent는 단계별로 작업하고 PTC는 여러 작업을 한 번에 처리할 수 있습니다.";
     AutoMode:"默认","Default","既定","기본";
+    PtcDefaultUnavailable:"默认（PTC 不可用）","Default (no PTC)","既定（PTC なし）","기본 (PTC 없음)";
+    PtcUnsupported:"此平台尚不支持 PTC。","PTC is not supported on this platform.","このプラットフォームでは PTC がサポートされていません。","이 플랫폼은 아직 PTC를 지원하지 않습니다.";
+    PtcSessionUnavailable:"本会话未提供 PTC。请检查配置是否禁用了 PTC，以及工作区是否有可用的读取工具。","PTC is unavailable in this session. Check whether PTC is disabled in configuration or the workspace lacks a read tool.","このセッションでは PTC を使用できません。設定で PTC が無効になっていないか、読み取りツールが使えるかを確認してください。","이 세션에서는 PTC를 사용할 수 없습니다. 설정에서 PTC가 비활성화되었는지, 사용 가능한 읽기 도구가 있는지 확인하세요.";
     Appearance:"外观","Appearance","外観","테마";
     Light:"浅色","Light","ライト","라이트";
     Dark:"深色","Dark","ダーク","다크";

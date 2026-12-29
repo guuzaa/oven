@@ -18,6 +18,17 @@ const ACTION_SIZE: f32 = 32.;
 const PICKER_WIDTH: f32 = 400.;
 const MODEL_CONTROLS: &str = "model-controls";
 
+fn ptc_hint(modes: &[AgentMode], supported: bool) -> Option<Key> {
+    if modes.contains(&AgentMode::Ptc) {
+        None
+    } else if supported {
+        // v4 advertises the modes, not which workspace rule excluded PTC.
+        Some(Key::PtcSessionUnavailable)
+    } else {
+        Some(Key::PtcUnsupported)
+    }
+}
+
 pub(in crate::desktop) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
         AgentMode::Ptc => ("PTC".into(), Icon::Layers, Key::PtcHelp),
@@ -74,6 +85,16 @@ impl Desktop {
                         s.refocus = true;
                         cx.notify();
                     })),
+            );
+        }
+        // Keep the explanatory text out of the selectable modes and their indices.
+        if let Some(key) = ptc_hint(&c.frame.modes, oven_app::PTC_SUPPORTED) {
+            rows = rows.child(
+                t.muted(self.t(key))
+                    .debug_selector(|| "ptc-unavailable".into())
+                    .px_2()
+                    .py_1()
+                    .line_height(px(17.)),
             );
         }
         rows.debug_selector(|| "mode-menu".into())
@@ -835,5 +856,22 @@ impl Desktop {
         popup.when(!cx.reduce_motion(), |popup| {
             popup.child(ui::fade_overlay(animation, t.page, ui::PANEL_RADIUS))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentMode, Key, ptc_hint};
+
+    #[test]
+    fn ptc_hint_never_overrides_advertised_modes() {
+        let modes = [AgentMode::Agent, AgentMode::Ptc];
+        for (supported, hint) in [
+            (true, Key::PtcSessionUnavailable),
+            (false, Key::PtcUnsupported),
+        ] {
+            assert!(ptc_hint(&modes, supported).is_none());
+            assert_eq!(ptc_hint(&modes[..1], supported), Some(hint));
+        }
     }
 }

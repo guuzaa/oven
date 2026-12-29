@@ -18,6 +18,8 @@ pub(super) mod observation;
 mod onboarding;
 mod parallel;
 mod projects;
+#[cfg(debug_assertions)]
+mod ptc;
 mod settings;
 #[cfg(debug_assertions)]
 mod stability;

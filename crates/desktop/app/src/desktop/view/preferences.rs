@@ -557,7 +557,11 @@ impl Desktop {
             && selected == 0
             && let Some(mode) = g.mode.filter(|m| m.is_primary())
         {
-            legacy = super::composer::mode_info(mode).0;
+            legacy = if mode == AgentMode::Ptc {
+                self.t(Key::PtcDefaultUnavailable).to_owned()
+            } else {
+                super::composer::mode_info(mode).0
+            };
             &legacy
         } else {
             &labels[selected]

@@ -672,7 +672,12 @@ impl Session {
     }
     pub(super) fn select_mode(&mut self, mode: AgentMode) {
         self.mode_cursor = None;
-        if self.frame.levels.mode != mode {
+        // A saved default or a delayed menu click can refer to a missing mode.
+        // Ask and Plan are independent settings retained for older defaults.
+        if self.frame.levels.mode != mode
+            && (self.frame.modes.contains(&mode)
+                || matches!(mode, AgentMode::Ask | AgentMode::Plan))
+        {
             self.command(Command::SetMode { mode });
         }
     }
