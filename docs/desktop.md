@@ -38,8 +38,9 @@ appears in a tooltip. Hover over a workspace folder icon or a document tab
 icon to see its path.
 
 Each input and response is a [logical page](desktop-markdown.md) made of ordered
-blocks. Long content can span several screenfuls. Scrolling and folding keep
-the same pages and source messages.
+blocks. Scroll through long answers in full. Hover over a marker along the
+left edge of the transcript to preview that turn, or click it to jump to the
+question. Thinking and tool steps can still be collapsed.
 
 ## Background operation and scheduled tasks
 

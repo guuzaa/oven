@@ -4,11 +4,12 @@ use gpui::{Div, StyledText, div, prelude::*, px, rgb};
 
 const PREVIEW_SOURCE_BYTES: usize = 16 * 1024;
 const PREVIEW_LINE_HEIGHT: f32 = 19.;
-pub(super) const PREVIEW_LINES: usize = 3;
+const PREVIEW_LINES: usize = 3;
+const PREVIEW_COLUMNS: usize = 4;
 const PREVIEW_BYTES: usize = 4096;
 
-pub(super) fn clip_preview(text: &mut markdown::RichText) {
-    // Clip after parsing so emphasis and links across the cut retain their styles.
+fn clip_preview(text: &mut markdown::RichText) {
+    // Clip after parsing so emphasis across the cut retains its style.
     let prefix = &text.text[..text.text.floor_char_boundary(PREVIEW_BYTES)];
     let end = prefix
         .match_indices('\n')
@@ -23,7 +24,7 @@ pub(super) fn clip_preview(text: &mut markdown::RichText) {
         range.end = range.end.min(end);
         range.start < range.end
     });
-    text.files.retain(|(range, _)| range.end <= end);
+    text.files.clear();
 }
 
 pub(in crate::desktop::view) struct Preview(Vec<RenderBlock>);
@@ -43,8 +44,12 @@ impl Preview {
             .map(|mut block| {
                 match &mut block {
                     RenderBlock::Table(table) => {
+                        table.columns.truncate(PREVIEW_COLUMNS);
                         table.rows.truncate(PREVIEW_LINES);
-                        table.rows.iter_mut().flatten().for_each(clip_preview);
+                        for row in &mut table.rows {
+                            row.truncate(PREVIEW_COLUMNS);
+                            row.iter_mut().for_each(clip_preview);
+                        }
                     }
                     RenderBlock::Text(rich)
                     | RenderBlock::Image(_, rich)
@@ -121,7 +126,7 @@ fn content(blocks: impl IntoIterator<Item = RenderBlock>, t: Theme, compact: boo
 
 #[cfg(test)]
 mod tests {
-    use super::{PREVIEW_BYTES, PREVIEW_LINES, Preview, RenderBlock, Theme};
+    use super::{PREVIEW_BYTES, PREVIEW_COLUMNS, PREVIEW_LINES, Preview, RenderBlock, Theme};
     use gpui::{FontWeight, WindowAppearance};
 
     #[test]
@@ -146,6 +151,30 @@ mod tests {
             style.font_weight == Some(FontWeight::SEMIBOLD) && text.text[range.clone()] == detail
         }));
         assert_eq!(list.text, "•  测试\n通过");
+    }
+
+    #[test]
+    fn outline_bounds_wide_tables_without_changing_the_source() {
+        let t = Theme::new(WindowAppearance::Light);
+        let width = 512;
+        let source = format!(
+            "{}|\n{}|\n{}|",
+            "|x".repeat(width),
+            "|---".repeat(width),
+            "|y".repeat(width)
+        );
+        let preview = Preview::new([source.as_str()].into_iter(), t);
+        let [RenderBlock::Table(table)] = preview.0.as_slice() else {
+            panic!("expected table")
+        };
+        assert_eq!(table.columns.len(), PREVIEW_COLUMNS);
+        assert!(table.rows.iter().all(|row| row.len() == PREVIEW_COLUMNS));
+        let full = super::markdown(&source, t);
+        let [RenderBlock::Table(table)] = full.as_slice() else {
+            panic!("expected full table")
+        };
+        assert_eq!(table.columns.len(), width);
+        assert_eq!(table.rows[1].len(), width);
     }
 
     #[test]

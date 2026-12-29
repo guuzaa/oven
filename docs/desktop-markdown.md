@@ -6,6 +6,12 @@ A [session page](../crates/desktop/app/src/model/page.rs) is an ordered list of 
 
 The model borrows blocks from history and live output. It can join a response across the two buffers and reconstruct the same pages on replay. Copy, export and branch use original message indices and source blocks. For example, a prompt followed by a long table and a code sample occupies two logical pages even when the table spans many [render slices](../crates/desktop/app/src/desktop/session/activity/slices.rs). A repeated table heading only appears once in an export.
 
+Long answers stay open as you scroll. Hover over a turn marker to see the
+question and a short Markdown preview of the answer. The preview uses the
+text already loaded in the session and leaves your reading position and
+selection in place. It shows image descriptions and up to three rows and
+four columns of a table. Click the marker to read the full turn.
+
 ## Quoting answers and asking on the side
 
 Select text in a saved answer. The yellow selection offers **Quote**, **Ask on

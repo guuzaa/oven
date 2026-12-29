@@ -12,7 +12,6 @@ use std::{collections::HashSet, sync::Arc};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::desktop) enum Item {
     Block(usize),
-    Folded(usize),
     Slice(usize, RenderSlice),
     Compacting,
     Waiting,
@@ -55,7 +54,6 @@ pub(in crate::desktop) struct Activity {
     slices: std::collections::HashMap<usize, Vec<Item>>,
     pub turns: Vec<Turn>,
     toggled: HashSet<usize>,
-    collapsed: HashSet<usize>,
     expand_steps: bool,
     all_replies: bool,
 }
@@ -100,32 +98,6 @@ fn turn_duration_ms(turn: &[Arc<Block>]) -> Option<u64> {
 }
 
 impl Activity {
-    pub fn collapsed(&self, index: usize) -> bool {
-        self.collapsed.contains(&index)
-    }
-
-    pub fn toggle_answer(&mut self, index: usize, rows: &[Arc<Block>], list: &ListState) {
-        if !self.is_final_reply(index) {
-            return;
-        }
-        if !self.collapsed.remove(&index) {
-            self.collapsed.insert(index);
-        }
-        let top = list.logical_scroll_top();
-        // A folded row replaces the entire answer, including its final block.
-        // The first replacement is also the scroll anchor in either direction.
-        let first = self.refresh(rows, list);
-        if self.live.is_empty() && self.items.last() == Some(&Item::Folded(index)) {
-            // The final preview is already at the bottom. Keep following new messages.
-            list.set_follow_mode(gpui::FollowMode::Tail);
-        } else if top.item_ix >= first || list.is_following_tail() {
-            list.scroll_to(gpui::ListOffset {
-                item_ix: first,
-                offset_in_item: -gpui::px(crate::ui::HEADER),
-            });
-        }
-    }
-
     pub fn new(frame: &Frame, general: &crate::runtime::preferences::General) -> Self {
         let mut activity = Self {
             expand_steps: general.expand_steps,
@@ -237,16 +209,7 @@ impl Activity {
             };
             self.push_steps(start, turn, (begin..end).filter(|&i| !visible(i)), duration);
             for i in (begin..end).filter(|&i| visible(i)) {
-                let index = start + i;
-                if let Some(last) = answer
-                    && self.collapsed.contains(&(start + last))
-                    && in_answer(i)
-                {
-                    self.items
-                        .extend((i == last).then_some(Item::Folded(index)));
-                    continue;
-                }
-                self.push_block(index, &turn[i]);
+                self.push_block(start + i, &turn[i]);
             }
             begin = end;
         }
@@ -320,13 +283,13 @@ impl Activity {
         self.refresh(rows, list);
     }
 
-    fn refresh(&mut self, rows: &[Arc<Block>], list: &ListState) -> usize {
+    fn refresh(&mut self, rows: &[Arc<Block>], list: &ListState) {
         let old = std::mem::take(&mut self.items);
         self.rebuild(rows);
-        Self::splice_changed(list, 0, &old, &self.items)
+        Self::splice_changed(list, 0, &old, &self.items);
     }
 
-    fn splice_changed(list: &ListState, base: usize, old: &[Item], new: &[Item]) -> usize {
+    fn splice_changed(list: &ListState, base: usize, old: &[Item], new: &[Item]) {
         let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
         let suffix = old[prefix..]
             .iter()
@@ -338,7 +301,6 @@ impl Activity {
             base + prefix..base + old.len() - suffix,
             new.len() - prefix - suffix,
         );
-        base + prefix
     }
 
     pub fn len(&self) -> usize {
@@ -364,14 +326,6 @@ impl Activity {
         rows: &[Arc<Block>],
         list: &ListState,
     ) -> Option<usize> {
-        let turn = self.turns.iter().rev().find(|t| t.user < raw);
-        if let Some(last) = turn.and_then(|t| t.reply)
-            && raw <= last
-            && self.collapsed(last)
-            && rows[raw].in_answer(&rows[last], raw == last)
-        {
-            self.toggle_answer(last, rows, list);
-        }
         let find = |s: &Self| {
             (0..s.len()).find(|&i| match s.item(i) {
                 Item::Block(r) => r == raw && offset == 0,
@@ -448,7 +402,7 @@ impl Activity {
             .chain(slices.iter().filter_map(move |item| match item {
                 Item::Slice(_, slice) => Some(*slice),
                 Item::Block(_) => Some(whole),
-                Item::Folded(_) | Item::Summary { .. } | Item::Compacting | Item::Waiting => None,
+                Item::Summary { .. } | Item::Compacting | Item::Waiting => None,
             }))
     }
 
@@ -650,7 +604,6 @@ impl Activity {
                 });
             } else {
                 self.toggled.retain(|&i| i < shared);
-                self.collapsed.retain(|&i| i < shared);
                 self.slices.retain(|&i, _| i < shared);
             }
             self.rebuild(&f.history.blocks);
@@ -685,10 +638,7 @@ impl Activity {
 impl Item {
     fn raw(&self) -> usize {
         match *self {
-            Self::Block(i)
-            | Self::Folded(i)
-            | Self::Slice(i, _)
-            | Self::Summary { first: i, .. } => i,
+            Self::Block(i) | Self::Slice(i, _) | Self::Summary { first: i, .. } => i,
             // Transient status follows every real row and belongs to no message.
             Self::Compacting | Self::Waiting => usize::MAX,
         }
@@ -813,8 +763,6 @@ mod tests {
             assert_eq!(activity.branch(2), Some(Branch::Last));
             assert_eq!(activity.branch(1), None);
             assert_eq!(Page::answer_source(rows, 1), "answer");
-            activity.toggle_answer(1, rows, &list);
-            assert_eq!(&activity.items[2..], &[Item::Block(2), Item::Folded(1)]);
             assert_eq!(activity.reveal_slice(1, 0, rows, &list), Some(3));
             activity.toggle(2, rows, &list);
             assert_eq!(activity.items, closed);

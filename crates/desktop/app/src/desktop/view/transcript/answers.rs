@@ -7,8 +7,6 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-use super::read_only::PREVIEW_LINES;
-
 fn save_answer(path: &Path, source: &str) -> io::Result<()> {
     let permissions = match path.symlink_metadata() {
         Ok(meta) if meta.is_file() && !meta.permissions().readonly() => Some(meta.permissions()),
@@ -75,50 +73,6 @@ impl Session {
         )
     }
 
-    fn toggle_fold(&mut self, index: usize, cx: &mut Context<Desktop>) {
-        self.reading.clear_selection();
-        self.activity
-            .toggle_answer(index, &self.frame.history.blocks, &self.list);
-        cx.notify();
-    }
-    pub(super) fn answer_fold(
-        &self,
-        index: usize,
-        view: WeakEntity<Desktop>,
-        style: TranscriptContext,
-    ) -> Option<Stateful<Div>> {
-        let TranscriptContext { theme: t, lang, .. } = style;
-        let folded = self.activity.collapsed(index);
-        let mut chars = 0;
-        let mut lines = 0;
-        let long = Page::answer(&self.frame.history.blocks, index).any(|(_, block)| {
-            let part = &block.body;
-            chars += part.chars().take(601).count();
-            lines += part.lines().take(12).count();
-            chars > 600 || lines >= 12
-        });
-        (long || folded).then(|| {
-            let key = if folded { Key::Expand } else { Key::Collapse };
-            let target = view.clone();
-            t.control(("fold-answer", index))
-                .aria_label(lang.get(key))
-                .aria_expanded(!folded)
-                .px_2()
-                .gap_1()
-                .text_color(rgb(t.muted))
-                .child(lang.get(key))
-                .child(menu_arrow(t.muted, 13., !folded))
-                .debug_selector(move || format!("fold-answer-{index}"))
-                .on_click(move |_, _, cx| {
-                    let _ = target.update(cx, |s, cx| {
-                        let _ = style
-                            .current(s)
-                            .map(|session| session.toggle_fold(index, cx));
-                    });
-                })
-        })
-    }
-
     pub(in crate::desktop) fn export_answer(&self, index: usize, cx: &mut Context<Desktop>) {
         let source = Page::answer_source(&self.frame.history.blocks, index);
         let dialog = cx.prompt_for_new_path(&self.root, Some("answer.md"));
@@ -140,56 +94,5 @@ impl Session {
                 }
             },
         );
-    }
-    pub(super) fn folded_answer(
-        &self,
-        index: usize,
-        actions: Div,
-        style: TranscriptContext,
-        view: WeakEntity<Desktop>,
-    ) -> Div {
-        // Parse complete slices before clipping to preserve paired delimiters
-        // and the original block IDs used for selection, links and quotes.
-        let mut summary = Vec::new();
-        let mut remaining = PREVIEW_LINES;
-        for (raw, row) in Page::answer(&self.frame.history.blocks, index) {
-            let Some(slice) = self.activity.render_slices(raw, row).next() else {
-                continue;
-            };
-            let blocks = markdown(&slice.source(&row.body), style.theme);
-            let elements = self.reading.answer_blocks(
-                raw,
-                slice,
-                blocks.into_iter().take(remaining),
-                style,
-                view.clone(),
-                true,
-            );
-            // Part IDs restart at zero in each source block of a single reply.
-            remaining -= elements.len();
-            summary.push(
-                column()
-                    .id(("preview-source", raw))
-                    .flex_shrink_0()
-                    .children(elements)
-                    .into_any_element(),
-            );
-            if remaining == 0 {
-                break;
-            }
-        }
-        let line_height = px(style.theme.session_size + 10.);
-        column()
-            .px_6()
-            .py_2()
-            .gap_1()
-            .debug_selector(move || format!("folded-answer-{index}"))
-            .child(
-                self.reading
-                    .glass
-                    .preview(summary, line_height, rgb(style.theme.page))
-                    .max_h(line_height * PREVIEW_LINES),
-            )
-            .child(actions)
     }
 }
