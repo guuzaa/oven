@@ -1,12 +1,12 @@
-use super::Desktop;
+use super::{Desktop, Key, Locale};
 use crate::desktop::commands::{Close, Front, Quit, ThemeChoice};
-use gpui::{Action, App, Context, MenuItem, Window};
+use gpui::{Action, App, Context, MenuItem, PromptButton, PromptLevel, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
     ptr::null,
 };
-use tokio::sync::mpsc;
+use tokio::{runtime::Builder, sync::mpsc};
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
@@ -18,10 +18,10 @@ use windows_sys::{
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, IsIconic,
-                IsWindowVisible, LoadIconW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
-                MF_STRING, PostMessageW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE,
-                SetForegroundWindow, ShowWindowAsync, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+                IsWindowVisible, LoadIconW, MB_ICONWARNING, MB_OK, MF_CHECKED, MF_GRAYED, MF_POPUP,
+                MF_SEPARATOR, MF_STRING, MessageBoxW, PostMessageW, RegisterWindowMessageW,
+                SW_HIDE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, TPM_RETURNCMD,
+                TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
             },
         },
     },
@@ -39,6 +39,68 @@ enum Click {
 thread_local! {
     static EVENTS: RefCell<Option<mpsc::Sender<Click>>> = const { RefCell::new(None) };
     static HIDE_ON_MINIMIZE: Cell<bool> = const { Cell::new(false) };
+    static STOP_AFTER_QUIT: Cell<Option<Locale>> = const { Cell::new(None) };
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn confirm_stop(&self, w: &mut Window, cx: &mut Context<Self>) {
+        if w.has_active_prompt() {
+            return;
+        }
+        if self.update_blocker(cx).is_some() {
+            drop(w.prompt(
+                PromptLevel::Info,
+                self.lang.get(Key::QuitAndStop),
+                Some(self.lang.get(Key::FinishBeforeStop)),
+                &[PromptButton::new(self.lang.get(Key::Dismiss))],
+                cx,
+            ));
+            return;
+        }
+        self.confirm_warning(
+            Key::QuitAndStop,
+            self.lang.get(Key::PauseScheduling),
+            Key::QuitAndStop,
+            w,
+            cx,
+            |s, w, cx| {
+                if s.update_blocker(cx).is_some() {
+                    s.confirm_stop(w, cx);
+                    return;
+                }
+                STOP_AFTER_QUIT.set(Some(s.lang));
+                s.quit(cx);
+            },
+        );
+    }
+
+    pub(crate) fn stop_server_if_requested() {
+        let Some(lang) = STOP_AFTER_QUIT.take() else {
+            return;
+        };
+        if Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .is_ok_and(|rt| rt.block_on(oven_client::upgrade::stop_after_quit()).is_ok())
+        {
+            return;
+        }
+        // GPUI has exited. Report a refusal through the native window API.
+        let message: Vec<_> = lang
+            .get(Key::StopServerFailed)
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        // SAFETY: this unowned dialog borrows two nul-terminated UTF-16 strings.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                message.as_ptr(),
+                w!("Oven"),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
+    }
 }
 
 fn handle(w: &Window) -> Option<HWND> {
@@ -306,7 +368,7 @@ fn dispatch(
 mod tests {
     use super::{Close, Front, Popup, ThemeChoice};
     use crate::desktop::{
-        commands::{NewSession, ScheduledTasks, Usage},
+        commands::{NewSession, QuitAndStop, ScheduledTasks, Usage},
         gpui_tests::fixture::Ui,
     };
     use crate::runtime::preferences::Appearance;
@@ -334,6 +396,7 @@ mod tests {
             assert_eq!(state(&popup, &Close) & MF_GRAYED, 0);
             assert_eq!(state(&popup, &NewSession) & MF_GRAYED, 0);
             assert_eq!(state(&popup, &ScheduledTasks) & MF_GRAYED, 0);
+            assert_eq!(state(&popup, &QuitAndStop) & MF_GRAYED, 0);
         });
         ui.cx.dispatch_action(ThemeChoice(Appearance::Dark));
         ui.cx.dispatch_action(Usage);
@@ -351,5 +414,29 @@ mod tests {
                 0
             );
         });
+    }
+
+    #[gpui::test]
+    fn stop_warns_about_schedules_and_preserves_late_edits(cx: &mut TestAppContext) {
+        use super::{Key, Locale, STOP_AFTER_QUIT};
+        let mut ui = Ui::new(cx);
+        ui.cx.dispatch_action(QuitAndStop);
+        assert_eq!(
+            ui.cx.pending_prompt().unwrap().1,
+            Locale::En.get(Key::PauseScheduling)
+        );
+        ui.session(|s, _, cx| {
+            s.composer
+                .draft
+                .update(cx, |f, cx| f.set("draft".to_owned(), cx));
+        });
+        ui.cx
+            .simulate_prompt_answer(Locale::En.get(Key::QuitAndStop));
+        ui.cx.run_until_parked();
+        assert_eq!(
+            ui.cx.pending_prompt().unwrap().1,
+            Locale::En.get(Key::FinishBeforeStop)
+        );
+        assert_eq!(STOP_AFTER_QUIT.get(), None);
     }
 }

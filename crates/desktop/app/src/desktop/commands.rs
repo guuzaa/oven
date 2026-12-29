@@ -65,6 +65,10 @@ pub(super) struct ThemeChoice(pub(super) Appearance);
 #[derive(Clone, PartialEq, Action)]
 #[action(no_json)]
 struct Link(&'static str);
+#[cfg(windows)]
+#[derive(Clone, PartialEq, Action)]
+#[action(no_json)]
+pub(super) struct QuitAndStop;
 
 const DOCS: &str = "https://github.com/guuzaa/oven/blob/master/docs/desktop.md";
 const RELEASES: &str = "https://github.com/guuzaa/oven/releases";
@@ -325,7 +329,8 @@ impl Desktop {
             M::action(format!("{}…", t(Key::Preferences)), Settings),
             M::action(t(Key::MenuUpdates), CheckUpdates),
             M::Separator,
-            M::action(t(Key::MenuQuit), Quit),
+            M::action(t(Key::QuitDesktop), Quit),
+            M::action(t(Key::QuitAndStop), QuitAndStop),
         ]
     }
 
@@ -380,6 +385,8 @@ impl Desktop {
         let workspace = main_view && session.is_some() && !self.navigation.loading();
         let session_actions = workspace && !self.sidebar.filtering;
         let composer = session_actions && session.is_some_and(|c| c.showing_draft());
+        #[cfg(windows)]
+        let root = root.on_action(cx.listener(|s, _: &QuitAndStop, w, cx| s.confirm_stop(w, cx)));
         let root = root
             .on_action(|_: &Close, w, cx| Self::hide_window(w, cx))
             .on_action(cx.listener(|s, _: &Quit, w, cx| s.confirm_quit(w, cx)))
@@ -387,13 +394,9 @@ impl Desktop {
             .on_action(|_: &Zoom, w, _| Self::zoom_window(w))
             .on_action(|_: &FullScreen, w, _| w.toggle_fullscreen())
             .on_action(cx.listener(|s, a: &ThemeChoice, _, cx| {
-                s.apply_general(
-                    General {
-                        appearance: a.0,
-                        ..cx.global::<General>().clone()
-                    },
-                    cx,
-                );
+                let mut general = cx.global::<General>().clone();
+                general.appearance = a.0;
+                s.apply_general(general, cx);
             }))
             .when(free, |r| {
                 r.on_action(cx.listener(|s, _: &About, _, cx| {

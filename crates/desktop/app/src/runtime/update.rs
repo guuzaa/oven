@@ -40,6 +40,7 @@ pub struct Package {
     asset: Asset,
 }
 
+#[derive(Clone)]
 pub struct Ready {
     pub package: Package,
     root: PathBuf,

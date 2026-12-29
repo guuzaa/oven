@@ -37,5 +37,9 @@ fn main() -> anyhow::Result<()> {
         workspace.map(std::path::absolute).transpose()?,
         check,
         started,
-    )
+    )?;
+    // The Desktop registration belongs to the runtime dropped by launch::run.
+    #[cfg(windows)]
+    Desktop::stop_server_if_requested();
+    Ok(())
 }

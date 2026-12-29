@@ -1680,6 +1680,68 @@ fn quit_and_update_guard_draft_message_edit_and_secret(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn update_waits_for_hidden_turns_and_late_remote_requests(cx: &mut TestAppContext) {
+    use oven_client::Summary;
+    use runtime::update::{Update, tests::sample};
+    use tokio::{runtime::Builder, sync::mpsc};
+
+    let mut ui = Ui::new(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let ready = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(sample(dir.path(), "abc"))
+        .unwrap();
+    let (tx, _commands) = mpsc::unbounded_channel();
+    let first = ui.step(|d, w, cx| {
+        d.preferences.update = Update::Ready(ready);
+        let first = d.active.unwrap();
+        let session = d.sessions.get_mut(&first).unwrap();
+        session.tx = tx;
+        session.frame.awaiting_turn = true;
+        fixture::add_session(d, cx);
+        d.activate_update(w, cx);
+        first
+    });
+    let busy = Locale::En.get(Key::FinishBeforeUpdate);
+    assert_eq!(ui.cx.pending_prompt().unwrap().1, busy);
+    ui.cx.simulate_prompt_answer("Cancel");
+    ui.step(|d, w, cx| {
+        let frame = &mut d.sessions.get_mut(&first).unwrap().frame;
+        frame.awaiting_turn = false;
+        frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        d.activate_update(w, cx);
+    });
+    assert_eq!(ui.cx.pending_prompt().unwrap().1, busy);
+    ui.cx.simulate_prompt_answer("Cancel");
+    ui.step(|d, w, cx| {
+        d.sessions.get_mut(&first).unwrap().frame.levels.phase = AppPhase::Idle;
+        d.activate_update(w, cx);
+        d.apply_directory(
+            vec![Summary {
+                root: dir.path().to_owned(),
+                id: "scheduled".into(),
+                title: None,
+                persisted: true,
+                active: true,
+                waiting: true,
+                end: None,
+                message_count: 0,
+            }],
+            cx,
+        );
+    });
+    ui.cx
+        .simulate_prompt_answer(Locale::En.get(Key::RestartUpdate));
+    ui.cx.run_until_parked();
+    assert_eq!(ui.cx.pending_prompt().unwrap().1, busy);
+    ui.step(|d, _, _| assert!(matches!(d.preferences.update, Update::Ready(_))));
+}
+
+#[gpui::test]
 fn update_refuses_pending_attachment_and_rechecks_after_confirmation(cx: &mut TestAppContext) {
     use runtime::update::{Update, tests::sample};
     let mut ui = Ui::new(cx);
@@ -1717,6 +1779,11 @@ fn update_refuses_pending_attachment_and_rechecks_after_confirmation(cx: &mut Te
     });
     ui.cx
         .simulate_prompt_answer(Locale::En.get(Key::RestartUpdate));
+    ui.cx.run_until_parked();
+    assert_eq!(
+        ui.cx.pending_prompt().unwrap().1,
+        Locale::En.get(Key::SaveBeforeUpdate)
+    );
     ui.step(|d, _, cx| {
         assert!(matches!(d.preferences.update, Update::Ready(_)));
         assert_eq!(
