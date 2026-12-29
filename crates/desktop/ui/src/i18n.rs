@@ -138,7 +138,7 @@ catalog! {
     UnsentMessage:"未发送的消息","Unsent message","未送信のメッセージ","보내지 않은 메시지";
     UnsavedForm:"未保存的表单","Unsaved form","未保存のフォーム","저장하지 않은 양식";
     DraftSaveFailed:"未能保存草稿","Could not save draft","下書きを保存できませんでした","초안을 저장하지 못했습니다";
-    DraftLoadFailed:"未能恢复草稿","Could not restore draft","下書きを復元できませんでした","초안을 복원하지 못했습니다";
+    DraftLoadFailed:"无法读取原草稿，当前输入不会自动保存。请先复制内容，再清空输入框重试。","Couldn’t read the saved draft. New edits won’t be saved automatically. Copy them and clear the composer to retry.","元の下書きを読み込めません。新しい入力は自動保存されません。内容をコピーし、入力欄を空にして再試行してください。","기존 초안을 읽을 수 없습니다. 새 입력은 자동 저장되지 않습니다. 내용을 복사하고 입력란을 비운 뒤 다시 시도하세요.";
     UnsavedEdits:"有未保存的更改","Unsaved edits","未保存の変更","저장하지 않은 변경 사항";
     NoTasks:"暂无任务","No tasks yet","タスクはありません","작업 없음";
     NoTasksHint:"智能体创建清单后，可在这里查看本次会话的任务进度。","When the agent creates a checklist in this session, you can track its progress here.","このセッションでエージェントがタスク一覧を作成すると、ここで進捗を確認できます。","이 세션에서 에이전트가 작업 목록을 만들면 여기에서 진행 상황을 확인할 수 있습니다.";

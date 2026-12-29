@@ -378,6 +378,14 @@ impl Session {
     pub(super) fn local_error(&mut self, error: impl Into<Caption>) {
         self.feedback.local = Some(error.into());
     }
+    pub(super) fn clear_draft_error(&mut self) {
+        if matches!(
+            self.feedback.local,
+            Some(Caption::Local(Key::DraftLoadFailed))
+        ) {
+            self.feedback.local = None;
+        }
+    }
     pub(super) fn dismiss_error(&mut self) {
         self.setup.invalid = None;
         self.feedback.dismiss(self.frame.error.clone());
