@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn page_boundaries_survive_streaming_folding_and_replay(cx: &mut TestAppContext) {
+fn page_boundaries_survive_streaming_and_replay(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|session, _, cx| {
         let mut frame = session.frame.clone();
@@ -32,16 +32,13 @@ fn page_boundaries_survive_streaming_folding_and_replay(cx: &mut TestAppContext)
             .append(&mut frame.live);
         session.update(frame, cx);
         let blocks = &session.frame.history.blocks;
-        session.activity.toggle_answer(3, blocks, &session.list);
-        assert!(session.activity.collapsed(3));
         assert_eq!(shape(&session.frame), expected);
         assert_eq!(
             crate::model::Page::answer_source(blocks, 3),
             format!("Result\n\n{body}")
         );
-        session.activity.toggle_answer(3, blocks, &session.list);
-        assert_eq!(shape(&session.frame), expected);
         assert!(session.activity.len() > 4);
+        assert_eq!(session.list.item_count(), session.activity.len());
     });
 }
 

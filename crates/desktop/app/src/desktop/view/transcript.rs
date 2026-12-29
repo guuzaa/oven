@@ -15,6 +15,7 @@ mod media;
 use super::glass;
 pub(in crate::desktop) use marks::Marks;
 mod passage;
+pub(super) mod read_only;
 mod results;
 mod selection;
 mod stream;
@@ -346,21 +347,14 @@ impl Session {
                 let actions = bar()
                     .gap_0()
                     .min_w_0()
-                    .when(final_reply, |b| {
-                        b.children(self.answer_fold(index, view.clone(), style))
-                    })
                     .children(self.retry_stopped(index, can_branch, style, view.clone()))
                     .child(hover.controls(actions));
-                if self.activity.collapsed(index) {
-                    self.folded_answer(index, actions, style, view)
-                } else {
-                    let actions = column()
-                        .gap_1()
-                        .children(self.results((index, position), &view, style))
-                        .child(actions);
-                    self.reading
-                        .assistant_message(index, row, slice, view, style, Some(actions))
-                }
+                let actions = column()
+                    .gap_1()
+                    .children(self.results((index, position), &view, style))
+                    .child(actions);
+                self.reading
+                    .assistant_message(index, row, slice, view, style, Some(actions))
             }
             BlockKind::Thinking(_) | BlockKind::Tool(_) => {
                 self.reading
@@ -379,16 +373,12 @@ impl Reading {
         id: BlockId,
         language: String,
         mut code: markdown::RichText,
-        folded: bool,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
     ) -> Stateful<Div> {
         let TranscriptContext { theme: t, lang, .. } = style;
         let (index, _, part) = id;
         let source = code.text.clone();
-        if folded {
-            answers::clip_preview(&mut code);
-        }
         let copy_view = view.clone();
         // Keep the final newline for copying without laying out an extra line.
         if code.text.ends_with('\n') {
@@ -446,7 +436,6 @@ impl Reading {
         blocks: impl IntoIterator<Item = RenderBlock>,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
-        folded: bool,
     ) -> Vec<AnyElement> {
         let t = style.theme;
         let mut elements = Vec::new();
@@ -472,7 +461,7 @@ impl Reading {
                         - ui::BODY;
                     container = markdown::heading(container, size)
                         .line_height(px(size + 8.))
-                        .when(!folded && (slice.start != 0 || part > 0), |b| b.mt_3());
+                        .when(slice.start != 0 || part > 0, |b| b.mt_3());
                     text
                 }
                 RenderBlock::Image(url, alt) => {
@@ -485,17 +474,14 @@ impl Reading {
                 }
                 RenderBlock::Code(language, text) => {
                     elements.push(
-                        self.code_block(id, language, text, folded, style, view.clone())
+                        self.code_block(id, language, text, style, view.clone())
                             .into_any_element(),
                     );
                     part += 1;
                     continue;
                 }
-                RenderBlock::Table(mut table) => {
+                RenderBlock::Table(table) => {
                     let count = table.rows.len() * table.columns.len();
-                    if folded {
-                        table.rows.truncate(answers::PREVIEW_LINES);
-                    }
                     elements.push(
                         self.table(id, slice, table, style, view.clone())
                             .into_any_element(),
@@ -505,13 +491,6 @@ impl Reading {
                 }
             };
             let marker = block.take_marker();
-            if folded {
-                answers::clip_preview(&mut block);
-                container = container
-                    .flex_shrink_0()
-                    .line_height(px(t.session_size + 10.))
-                    .line_clamp(answers::PREVIEW_LINES);
-            }
             if let Some(marker) = marker {
                 previous_marker = true;
                 let color = if marker.contains('☑') {
@@ -533,7 +512,7 @@ impl Reading {
                         .w_full()
                         .pl_2()
                         .gap_1()
-                        .when(follows_marker && !folded, |d| d.mt(px(-5.)))
+                        .when(follows_marker, |d| d.mt(px(-5.)))
                         .text_size(px(t.session_size))
                         .line_height(px(t.session_size + 10.))
                         .child(div().flex_shrink_0().text_color(rgb(color)).child(marker))
@@ -590,7 +569,7 @@ impl Reading {
         {
             text.streaming = true;
         }
-        message = message.children(self.answer_blocks(index, slice, blocks, style, view, false));
+        message = message.children(self.answer_blocks(index, slice, blocks, style, view));
         if let BlockKind::Question(options) = &row.kind {
             for option in options {
                 message = message.child(

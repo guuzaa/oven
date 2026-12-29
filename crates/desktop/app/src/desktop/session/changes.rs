@@ -67,7 +67,6 @@ impl Session {
             && !matches!(item, Item::Slice(_, slice) if slice.end < row.body.len())
             && history.deferred_message(raw).is_none()
             && self.activity.is_final_reply(raw)
-            && !self.activity.collapsed(raw)
             && self.files_expanded(raw, turn.summary.files)
             && self.manifests.needed(turn))
         .then(|| turn.clone())

@@ -12,7 +12,7 @@ cargo xtask e2e --desktop markdown_expanded
 cargo xtask e2e --desktop bold           # partial selection, undo and redo
 cargo xtask e2e --desktop suggestions    # @ and / popup placement
 cargo xtask e2e auto_compact             # archive, summarize and continue
-cargo xtask e2e --desktop fold_answer    # repeated collapse and expand
+cargo xtask e2e --desktop outline_preview # open and dismiss a turn preview
 cargo xtask e2e tool_error
 cargo xtask e2e provider                 # 503 manual retry and 429 automatic retry
 cargo xtask e2e --tui follow_up
@@ -87,7 +87,7 @@ project's README using Tab.
 | Case | Client | What it checks |
 | --- | --- | --- |
 | `auto_compact` | Both | After eight exchanges the provider reports 90,005 tokens in a 100,000-token window. The app crosses its 80% threshold, requests a summary with tools disabled and archives the original turns. The next request uses the summary and the new question. |
-| `fold_answer` | Desktop | With an unsent draft, click the answer control through 12 collapse/expand cycles. Check the preview, list length, answer and draft on each click, then submit the draft. |
+| `outline_preview` | Desktop | Hover over a turn marker and move away 12 times. Check preview visibility, reading position, list length, answer and unsent draft on each pass, then submit the draft. |
 | `tool_error` | Both | Ask the real `file_read` tool for a missing project file. Check the result matches the call ID and is saved as an error. Continue with another question. |
 | `provider_error` | Both | After a successful exchange return HTTP 503 with retries disabled. Check the busy message, resubmit the restored Desktop draft or retype it on TUI and verify a single successful turn. |
 | `provider_retry` | Both | Return HTTP 429 once with one automatic retry enabled. Send only once, verify both requests and confirm the next turn sees the message exactly once. |

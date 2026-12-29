@@ -131,12 +131,20 @@ fn long_reply_at_tail(ui: &mut Ui) -> gpui::ListState {
     })
 }
 
+fn jump_to_long_reply(ui: &mut Ui, list: &gpui::ListState) {
+    ui.session(|_, _, _| {
+        list.scroll_to(gpui::ListOffset {
+            item_ix: 1,
+            offset_in_item: -px(crate::ui::HEADER),
+        })
+    });
+}
+
 #[gpui::test]
-fn wheel_scroll_after_expanding_a_long_reply_crosses_the_header_inset(cx: &mut TestAppContext) {
+fn wheel_scroll_from_a_long_reply_crosses_the_header_inset(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let list = long_reply_at_tail(&mut ui);
-    click(&mut ui, "fold-answer-1");
-    click(&mut ui, "fold-answer-1");
+    jump_to_long_reply(&mut ui, &list);
     let top = || list.bounds_for_item(1).unwrap().top();
     let start = top();
     assert_eq!(start, list.viewport_bounds().top() + px(crate::ui::HEADER));
@@ -187,14 +195,12 @@ fn scroll_from_header_inset(ui: &mut Ui, list: &gpui::ListState, item: usize, st
 }
 
 #[gpui::test]
-fn immediate_scroll_after_repeated_long_reply_expansion(cx: &mut TestAppContext) {
+fn immediate_scroll_after_repeated_long_reply_jumps(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let list = long_reply_at_tail(&mut ui);
     for step in 0..24 {
         ui.session(|session, _, _| session.list.scroll_to_end());
-        click(&mut ui, "fold-answer-1");
-        assert!(ui.cx.debug_bounds("folded-answer-1").is_some());
-        click(&mut ui, "fold-answer-1");
+        jump_to_long_reply(&mut ui, &list);
         scroll_from_header_inset(&mut ui, &list, 1, step);
         ui.advance_frame(400);
     }
@@ -261,7 +267,7 @@ fn reopening_a_quote_near_the_start_of_a_reply_keeps_it_below_the_header(cx: &mu
 }
 
 #[gpui::test]
-fn repeatedly_fold_long_answer_from_tail(cx: &mut TestAppContext) {
+fn long_answers_scroll_in_full_without_a_fold_control(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_accessibility_activation();
     for body in [
@@ -280,79 +286,22 @@ fn repeatedly_fold_long_answer_from_tail(cx: &mut TestAppContext) {
             ];
             session.update(frame, cx);
         });
-        for _ in 0..4 {
-            ui.session(|session, _, _| session.list.scroll_to_end());
-            click(&mut ui, "fold-answer-1");
-            assert!(ui.cx.debug_bounds("folded-answer-1").is_some());
-            assert!(ui.cx.debug_bounds("jump-latest").is_none());
-            if let Some(code) = ui.cx.debug_bounds("code-block-1-0") {
-                assert!(code.size.height < px(160.));
-            }
-            click(&mut ui, "fold-answer-1");
-            ui.session(|session, _, _| {
-                assert!(!session.activity.collapsed(1));
-                assert_eq!(session.list.item_count(), session.activity.len());
-            });
+        ui.session(|session, _, _| session.list.scroll_to(Default::default()));
+        if let Some(code) = ui.cx.debug_bounds("code-block-1-0") {
+            assert!(code.size.height > px(160.));
         }
-    }
-}
-
-#[gpui::test]
-fn folded_answer_fades_above_controls_across_source_blocks(cx: &mut TestAppContext) {
-    use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
-    use gpui::{linear_color_stop, linear_gradient, rgb, size};
-
-    for appearance in [Appearance::Light, Appearance::Dark] {
-        let mut ui = Ui::new(cx);
-        ui.cx.simulate_accessibility_activation();
-        ui.cx.dispatch_action(ThemeChoice(appearance));
-        ui.session(|session, _, cx| {
-            let mut frame = session.frame.clone();
-            let reply = |name| {
-                let mut block = Block::new(
-                    BlockKind::Assistant,
-                    format!(
-                        "```rs\nfn {name}() {{}}\n```\n\n{}",
-                        "详细说明。".repeat(150)
-                    ),
-                );
-                block.message_index = Some(1);
-                Arc::new(block)
-            };
-            Arc::make_mut(&mut frame.history).blocks = vec![
-                Arc::new(Block::new(BlockKind::User, "示例")),
-                reply("first"),
-                reply("second"),
-            ];
-            session.update(frame, cx);
+        click(&mut ui, "jump-latest");
+        assert!(ui.cx.debug_bounds("fold-answer-1").is_none());
+        ui.session(|session, _, _| {
+            assert!(session.list.is_following_tail());
+            assert_eq!(session.list.item_count(), session.activity.len());
         });
-        for size in [crate::minimum_size(), size(px(1080.), px(760.))] {
-            ui.cx.simulate_resize(size);
-            ui.session(|s, _, _| s.list.scroll_to_end());
-            click(&mut ui, "fold-answer-2");
-            let first = ui.cx.debug_bounds("code-block-1-0").unwrap();
-            let button = ui.cx.debug_bounds("fold-answer-2").unwrap();
-            ui.step(|d, w, _| {
-                let page = rgb(d.theme.page);
-                let fade = linear_gradient(
-                    180.,
-                    linear_color_stop(page.opacity(0.), 0.),
-                    linear_color_stop(page, 1.),
-                );
-                let quads = w.painted_quads();
-                let mask = quads.iter().find(|q| q.background == fade).unwrap();
-                let scale = w.scale_factor();
-                assert!(mask.bounds.top() > first.top().scale(scale));
-                assert!(mask.bounds.bottom() <= button.top().scale(scale));
-            });
-            click(&mut ui, "fold-answer-2");
-            assert!(ui.cx.debug_bounds("folded-answer-2").is_none());
-        }
+        assert!(ui.cx.debug_bounds("jump-latest").is_none());
     }
 }
 
 #[gpui::test]
-fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
+fn export_preserves_all_answer_blocks_across_render_slices(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("response.md");
@@ -372,20 +321,18 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
         ];
         session.update(frame, cx);
     });
-    ui.session(|session, _, _| {
+    let list = ui.session(|session, _, _| {
         assert!(session.activity.len() > 5);
-        session
-            .activity
-            .toggle_answer(3, &session.frame.history.blocks, &session.list);
+        session.list.scroll_to(Default::default());
+        session.list.clone()
     });
-    assert!(ui.cx.debug_bounds("folded-answer-3").is_some());
     assert!(ui.cx.debug_bounds("text-1-0-0").is_some());
     assert!(ui.cx.debug_bounds("text-3-0-0").is_some());
-    let folded = ui.cx.debug_bounds("folded-answer-3").unwrap();
-    assert!(ui.cx.debug_bounds("fold-answer-3").is_some());
+    ui.session(|_, _, _| list.scroll_to_end());
+    let last = list.bounds_for_item(list.item_count() - 1).unwrap();
     assert!(ui.cx.debug_bounds("message-more-3").is_none());
     ui.cx
-        .simulate_mouse_move(folded.center(), None, Default::default());
+        .simulate_mouse_move(last.center(), None, Default::default());
     ui.advance_frame(500);
     click(&mut ui, "message-more-3");
     ui.cx.simulate_keystrokes("up enter");
@@ -405,11 +352,7 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
         std::fs::read_to_string(&path).unwrap(),
         format!("# Introduction\n\n{answer}")
     );
-    click(&mut ui, "fold-answer-3");
-    ui.session(|session, _, _| {
-        assert!(session.activity.len() > 5);
-        assert!(!session.activity.collapsed(3));
-    });
+    assert!(list.is_following_tail());
 }
 
 #[gpui::test]
@@ -1210,6 +1153,32 @@ fn attachment_reopens_workspace_file_without_overwriting_edits(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn inline_code_never_opens_a_matching_file(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("std.mem"), "local").unwrap();
+    ui.session(|c, _, cx| {
+        c.root = tmp.path().into();
+        let mut frame = c.frame.clone();
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "`std.mem`"))];
+        c.update(frame, cx);
+    });
+    for saved in [false, true] {
+        if saved {
+            ui.session(|c, _, cx| {
+                let mut frame = c.frame.clone();
+                Arc::make_mut(&mut frame.history).blocks = std::mem::take(&mut frame.live);
+                c.update(frame, cx);
+            });
+        }
+        let pos = ui.cx.debug_bounds("text-0-0-0").unwrap().origin + point(px(5.), px(8.));
+        ui.cx.simulate_click(pos, Default::default());
+        ui.cx.run_until_parked();
+        ui.session(|c, _, _| assert!(c.dock.docs.is_empty()));
+    }
+}
+
+#[gpui::test]
 fn answer_links_open_workspace_documents(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let tmp = tempfile::tempdir().unwrap();
@@ -1238,7 +1207,7 @@ fn answer_links_open_workspace_documents(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn quote_identity_includes_location_and_survives_folding_and_undo(cx: &mut TestAppContext) {
+fn quote_identity_includes_location_and_survives_scrolling_and_undo(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|c, _, cx| {
         let mut frame = c.frame.clone();
@@ -1269,14 +1238,13 @@ fn quote_identity_includes_location_and_survives_folding_and_undo(cx: &mut TestA
     ui.cx.simulate_keystrokes("secondary-z");
     ui.session(|c, _, _| {
         assert_eq!(c.reading.markers((1, 0, 0), "same same"), vec![0..4, 5..9]);
-        c.activity
-            .toggle_answer(1, &c.frame.history.blocks, &c.list);
+        c.list.scroll_to_end();
     });
     click(&mut ui, "expand-composer");
     ui.advance_frame(320);
     click(&mut ui, "quote-1");
     ui.advance_frame(320);
-    ui.session(|c, _, _| assert!(!c.composer.expanded && !c.activity.collapsed(1)));
+    ui.session(|c, _, _| assert!(!c.composer.expanded && !c.list.is_following_tail()));
     assert!(ui.cx.debug_bounds("text-1-0-0").unwrap().top() >= px(crate::ui::HEADER));
 }
 
@@ -1314,7 +1282,51 @@ fn backward_quote_marks_only_selected_parts_and_falls_back_when_stale(cx: &mut T
 }
 
 #[gpui::test]
-fn folded_answer_renders_complete_markdown_before_clipping(cx: &mut TestAppContext) {
+fn outline_preview_includes_multiple_answer_blocks_and_live_text(cx: &mut TestAppContext) {
+    use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
+    use gpui::size;
+
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let mut ui = Ui::new(cx);
+        ui.cx.dispatch_action(ThemeChoice(appearance));
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
+            let reply = |text| {
+                let mut block = Block::new(BlockKind::Assistant, text);
+                block.message_index = Some(1);
+                Arc::new(block)
+            };
+            Arc::make_mut(&mut frame.history).blocks = vec![
+                Arc::new(Block::new(BlockKind::User, "示例")),
+                reply("## 标题"),
+                reply("**第二段** `code`"),
+                Arc::new(Block::new(BlockKind::User, "继续")),
+            ];
+            frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "- 正在输出"))];
+            session.update(frame, cx);
+        });
+        for size in [crate::minimum_size(), size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            for (selector, height) in [("turn-marker-0", 38.), ("turn-marker-1", 19.)] {
+                let marker = ui.cx.debug_bounds(selector).unwrap();
+                ui.cx
+                    .simulate_mouse_move(marker.center(), None, Default::default());
+                ui.advance_frame(1000);
+                let panel = ui.cx.debug_bounds("turn-preview").unwrap();
+                let body = ui.cx.debug_bounds("turn-preview-body").unwrap();
+                assert!(panel.left() >= px(0.) && panel.right() <= size.width);
+                assert!(panel.top() >= px(0.) && panel.bottom() <= size.height);
+                assert!((px(height)..=px(60.)).contains(&body.size.height));
+                ui.cx
+                    .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+                ui.advance_frame(16);
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn long_answer_retains_selectable_headings_and_inline_formatting(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let detail = "上下文占用的分项统计".repeat(22);
     let source = format!(
@@ -1328,12 +1340,8 @@ fn folded_answer_renders_complete_markdown_before_clipping(cx: &mut TestAppConte
             Arc::new(Block::new(BlockKind::Assistant, source.clone())),
         ];
         session.update(frame, cx);
-        session
-            .activity
-            .toggle_answer(1, &session.frame.history.blocks, &session.list);
+        session.list.scroll_to(Default::default());
     });
-    let folded = ui.cx.debug_bounds("folded-answer-1").unwrap();
-    assert!(folded.size.height < px(150.));
     for (selector, expected) in [
         ("text-1-0-0", "工作区改动总结".to_owned()),
         (
@@ -1351,8 +1359,6 @@ fn folded_answer_renders_complete_markdown_before_clipping(cx: &mut TestAppConte
         ui.cx.simulate_mouse_up(position, Left, Default::default());
         ui.session(|c, _, _| assert_eq!(c.reading.selected(1), Some(expected.as_str())));
     }
-    click(&mut ui, "fold-answer-1");
-    ui.session(|c, _, _| assert!(!c.activity.collapsed(1)));
 }
 
 #[gpui::test]

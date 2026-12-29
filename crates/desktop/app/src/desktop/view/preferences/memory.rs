@@ -31,40 +31,6 @@ fn excerpt(body: &str, query: &str) -> String {
     snippet
 }
 
-fn preview_body(text: &str, t: Theme) -> Div {
-    use super::markdown::{self, RenderBlock};
-    let mut content = column()
-        .gap_3()
-        .flex_shrink_0()
-        .text_size(px(ui::BODY))
-        .line_height(px(24.));
-    let blocks = markdown::markdown(text, t);
-    if blocks.is_empty() {
-        return content.child(text.to_owned());
-    }
-    for block in blocks {
-        let (style, rich) = match block {
-            RenderBlock::Heading(_, rich) => (markdown::heading(div(), 17.), rich),
-            RenderBlock::Text(rich) | RenderBlock::Image(_, rich) => (div(), rich),
-            RenderBlock::Code(_, rich) => (markdown::code_block(div(), t).p_3(), rich),
-            RenderBlock::Table(table) => {
-                for (i, cells) in table.rows.into_iter().enumerate() {
-                    content = content.child(
-                        markdown::table_row(i).items_start().gap_2().children(
-                            cells
-                                .into_iter()
-                                .map(|cell| markdown::table_cell().child(cell.styled())),
-                        ),
-                    );
-                }
-                continue;
-            }
-        };
-        content = content.child(style.flex_shrink_0().child(rich.styled()));
-    }
-    content
-}
-
 impl Session {
     pub(in crate::desktop::view) fn can_compact_notes(&self) -> bool {
         self.idle()
@@ -367,7 +333,7 @@ impl Desktop {
                     })
                     .when(!n.editing, |d| {
                         d.child(
-                            preview_body(&row.body, t)
+                            transcript::read_only::body(&row.body, t)
                                 .mt_2()
                                 .pt_3()
                                 .border_t_1()

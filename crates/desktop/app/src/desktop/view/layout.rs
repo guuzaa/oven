@@ -1,4 +1,6 @@
+use super::transcript::read_only::Preview;
 use super::*;
+use crate::model::Page;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 pub(super) const RESIZE_WIDTH: f32 = 10.;
@@ -599,9 +601,8 @@ impl Desktop {
 
 struct TurnPreview {
     t: Theme,
-    lang: Locale,
-    user: Arc<Block>,
-    reply: Option<Arc<Block>>,
+    title: String,
+    reply: Preview,
 }
 
 impl TurnPreview {
@@ -611,23 +612,40 @@ impl TurnPreview {
         let session = desktop.sessions.get(&id)?;
         let turn = session.activity.turns.get(index)?;
         let rows = &session.frame.history.blocks;
-        let reply = turn.reply.map(|i| rows[i].clone()).or_else(|| {
-            if index + 1 != session.activity.turns.len() {
-                return None;
-            }
+        let mut title = rows[turn.user]
+            .body
+            .trim()
+            .chars()
+            .take(220)
+            .collect::<String>()
+            .replace(['\r', '\n'], " ");
+        if title.is_empty() {
+            title = desktop.lang.get(Key::Image).to_owned();
+        }
+        let saved = turn
+            .reply
+            .into_iter()
+            .flat_map(|last| Page::answer(rows, last));
+        let live = if turn.reply.is_none() && index + 1 == session.activity.turns.len() {
             session
                 .frame
                 .live
                 .iter()
+                .enumerate()
                 .rev()
-                .find(|r| r.kind == BlockKind::Assistant)
-                .cloned()
+                .find(|(_, r)| r.kind == BlockKind::Assistant)
+                .map(|(i, r)| (rows.len() + i, r.as_ref()))
+        } else {
+            None
+        };
+        let sources = saved.chain(live).filter_map(|(i, row)| {
+            let slice = session.activity.render_slices(i, row).next()?;
+            Some(&row.body[slice.start..slice.end])
         });
         Some(Self {
             t: desktop.theme,
-            lang: desktop.lang,
-            user: rows[turn.user].clone(),
-            reply,
+            title,
+            reply: Preview::new(sources, desktop.theme),
         })
     }
 }
@@ -635,19 +653,8 @@ impl TurnPreview {
 impl Render for TurnPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = self.t;
-        let excerpt = |row: &Block| {
-            row.body
-                .trim()
-                .chars()
-                .take(220)
-                .collect::<String>()
-                .replace(['\r', '\n'], " ")
-        };
-        let mut title = excerpt(&self.user);
-        if title.is_empty() {
-            title = self.lang.get(Key::Image).to_owned();
-        }
         column()
+            .debug_selector(|| "turn-preview".into())
             .w(px(320.))
             .p_3()
             .gap_1()
@@ -663,17 +670,9 @@ impl Render for TurnPreview {
                 div()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(title),
+                    .child(self.title.clone()),
             )
-            .when_some(self.reply.as_deref(), |b, row| {
-                b.child(
-                    div()
-                        .line_clamp(3)
-                        .overflow_hidden()
-                        .text_color(rgb(t.muted))
-                        .child(excerpt(row)),
-                )
-            })
+            .children(self.reply.render(t))
     }
 }
 

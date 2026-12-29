@@ -1,8 +1,7 @@
 //! Keep byte ranges local to each selectable block, even during streaming.
 use super::Theme;
 use gpui::{
-    Div, FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, StyledText, div, prelude::*,
-    px, rgb,
+    Div, FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, div, prelude::*, px, rgb,
 };
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::{
@@ -13,7 +12,7 @@ use std::{
 
 pub(super) type Styles = Vec<(Range<usize>, HighlightStyle)>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct RichText {
     pub streaming: bool,
     pub text: String,
@@ -23,6 +22,7 @@ pub(super) struct RichText {
     pub files: Vec<(Range<usize>, PathBuf)>,
 }
 
+#[derive(Clone)]
 pub(super) enum RenderBlock {
     Text(RichText),
     Heading(HeadingLevel, RichText),
@@ -31,7 +31,7 @@ pub(super) enum RenderBlock {
     Table(Table),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Table {
     pub columns: Vec<Alignment>,
     // The first row is the header. Every cell has its own selection offsets.
@@ -130,15 +130,7 @@ impl RichText {
         }
     }
 
-    fn append(
-        &mut self,
-        value: &str,
-        t: Theme,
-        attrs: &Attributes,
-        inline: bool,
-        link: bool,
-        code: bool,
-    ) {
+    fn append(&mut self, value: &str, t: Theme, attrs: &Attributes, inline: bool, code: bool) {
         let Attributes {
             bold,
             italic,
@@ -155,20 +147,6 @@ impl RichText {
         self.text.push_str(value);
         if inline && !value.is_empty() {
             self.inline.push(start..self.text.len());
-        }
-        if inline
-            && !link
-            && !value.contains(char::is_whitespace)
-            && let Some(path) = local_path(value)
-            && path.extension().is_some_and(|ext| {
-                ext.to_str()
-                    .is_some_and(|s| !s.is_empty() && s.chars().all(char::is_alphanumeric))
-            })
-            && (value.contains('/')
-                || value.contains('\\')
-                || value.chars().next().is_some_and(char::is_alphabetic))
-        {
-            self.files.push((start..self.text.len(), path));
         }
         if !code && (bold > 0 || italic > 0 || strike > 0 || quoted || inline) {
             self.styles.push((
@@ -212,10 +190,6 @@ impl RichText {
             r.end -= n;
         }
         Some(marker)
-    }
-
-    pub fn styled(self) -> StyledText {
-        StyledText::new(self.text).with_highlights(self.styles)
     }
 }
 
@@ -385,14 +359,7 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<RenderBlock> {
                 else {
                     unreachable!()
                 };
-                block.append(
-                    &value,
-                    t,
-                    &attributes,
-                    inline,
-                    link.is_some(),
-                    language.is_some(),
-                );
+                block.append(&value, t, &attributes, inline, language.is_some());
             }
             _ => {}
         }
@@ -422,7 +389,7 @@ mod tests {
     #[test]
     fn hanging_indent_keeps_code_and_file_link_offsets_local() {
         let mut blocks = markdown(
-            "- [x] **中文** `src/lib.rs`\n- 另一个",
+            "- [x] **中文** [`src/lib.rs`](src/lib.rs)\n- 另一个",
             Theme::new(gpui::WindowAppearance::Light),
         );
         let RenderBlock::Text(first) = &mut blocks[0] else {
@@ -472,9 +439,32 @@ mod tests {
             panic!()
         };
         assert_eq!(body.text, "见 说明 和 src/main.rs。x²");
-        assert_eq!(body.files.len(), 2);
+        assert_eq!(body.files.len(), 1);
         assert_eq!(&body.text[body.files[0].0.clone()], "说明");
-        assert_eq!(&body.text[body.files[1].0.clone()], "src/main.rs");
+        assert_eq!(&body.text[body.inline[0].clone()], "src/main.rs");
+    }
+
+    #[test]
+    fn only_explicit_file_links_are_clickable() {
+        let blocks = markdown(
+            "std.mem src/main.rs `std.mem` `src/main.rs`\n\n```zig\nstd.mem src/main.rs\n```\n\n| 代码 | 文件 |\n|---|---|\n| `std.mem` | [入口](src/main.rs) |",
+            Theme::new(gpui::WindowAppearance::Light),
+        );
+        let [
+            RenderBlock::Text(text),
+            RenderBlock::Code(_, code),
+            RenderBlock::Table(table),
+        ] = blocks.as_slice()
+        else {
+            panic!("expected text, code and table")
+        };
+        assert_eq!(text.inline.len(), 2);
+        assert!(text.files.is_empty() && code.files.is_empty());
+        assert!(table.rows[1][0].files.is_empty());
+        assert_eq!(
+            table.rows[1][1].files,
+            [(0.."入口".len(), PathBuf::from("src/main.rs"))]
+        );
     }
 
     #[test]
