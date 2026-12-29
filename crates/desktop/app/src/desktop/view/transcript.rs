@@ -30,19 +30,7 @@ use std::{
 
 const ACTIVITY_INSET: f32 = 32.;
 
-fn message_details(index: usize, row: &Block, t: Theme) -> Option<Div> {
-    let time = super::local_timestamp(row.timestamp_ms?, "%Y-%m-%d %H:%M:%S")?;
-    Some(
-        div().line_height(px(16.)).child(
-            t.muted(time)
-                .debug_selector(move || format!("message-time-{index}"))
-                .flex_shrink_0()
-                .whitespace_nowrap(),
-        ),
-    )
-}
-
-fn answer_time_label(
+fn message_time_label(
     date: chrono::DateTime<chrono::Local>,
     now: chrono::DateTime<chrono::Local>,
     lang: Locale,
@@ -52,7 +40,7 @@ fn answer_time_label(
     if seconds < 86_400 {
         return lang.age(seconds);
     }
-    if seconds < 7 * 86_400 {
+    if date.iso_week() == now.iso_week() {
         let days = match lang {
             Locale::Zh => [
                 "星期一",
@@ -89,20 +77,17 @@ fn answer_time_label(
     date.format("%Y-%m-%d %H:%M").to_string()
 }
 
-fn answer_time(index: usize, row: &Block, style: TranscriptContext) -> Option<Stateful<Div>> {
+fn message_time(index: usize, row: &Block, t: Theme, lang: Locale) -> Option<Stateful<Div>> {
     let date = super::local_datetime(row.timestamp_ms?)?;
-    let label = answer_time_label(date, chrono::Local::now(), style.lang);
+    let label = message_time_label(date, chrono::Local::now(), lang);
     let exact = date.format("%Y-%m-%d %H:%M:%S").to_string();
     Some(
-        style
-            .theme
-            .muted(label)
-            .id(("answer-time", index))
+        t.muted(label)
+            .id(("message-time", index))
             .debug_selector(move || format!("message-time-{index}"))
             .min_w_0()
             .truncate()
-            .mr_2()
-            .tooltip(ui::hint(style.theme, exact)),
+            .tooltip(ui::hint(t, exact)),
     )
 }
 
@@ -146,6 +131,20 @@ fn activity_label(row: &Block, lang: crate::i18n::Locale) -> String {
         BlockKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
         BlockKind::Tool(s) => Activity::tool_label(s, lang),
         _ => lang.get(Key::Tool).to_owned(),
+    }
+}
+
+fn activity_state(row: &Block) -> (Icon, Option<Key>) {
+    if matches!(row.kind, BlockKind::Thinking(_)) {
+        return (Icon::Brain, None);
+    }
+    let status = row
+        .tool_status
+        .or(row.failed.then_some(Key::Failed))
+        .or(row.running.then_some(Key::Running));
+    match status {
+        Some(_) => (Icon::Terminal, status),
+        None => (Icon::Check, None),
     }
 }
 
@@ -327,7 +326,8 @@ impl Session {
                         hover.controls(actions.child(copy)),
                     )
                 };
-                message.when_some(message_details(index, row, t), |b, time| {
+                message.when_some(message_time(index, row, t, lang), |b, time| {
+                    let time = div().line_height(px(16.)).child(time.flex_shrink_0());
                     b.pb(px(20.))
                         .child(hover.controls(time.absolute().right_6().bottom_0()))
                 })
@@ -338,7 +338,11 @@ impl Session {
                     .gap_0()
                     .min_w_0()
                     .flex_shrink(1.)
-                    .when(final_reply, |b| b.children(answer_time(index, row, style)))
+                    .when(final_reply, |b| {
+                        b.when_some(message_time(index, row, t, lang), |b, time| {
+                            b.child(time.mr_2())
+                        })
+                    })
                     .child(copy)
                     .child(actions)
                     .when(final_reply, |b| {
@@ -610,15 +614,7 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let thinking = matches!(row.kind, BlockKind::Thinking(_));
         let expanded = self.expanded.contains(&index);
-        let icon = if row.failed {
-            Icon::Close
-        } else if thinking {
-            Icon::Brain
-        } else if row.running {
-            Icon::Terminal
-        } else {
-            Icon::Check
-        };
+        let (icon, status) = activity_state(row);
         let toggle = view.clone();
         let label = activity_label(row, lang);
         let inspect = view.clone();
@@ -632,6 +628,10 @@ impl Reading {
         let button = bar()
             .id(("expand", index))
             .debug_selector(|| "activity-toggle".into())
+            .aria_label(match status {
+                Some(status) => format!("{} · {label}", lang.get(status)),
+                None => label.clone(),
+            })
             .h(px(ui::CONTROL))
             .flex_1()
             .min_w_0()
@@ -653,12 +653,12 @@ impl Reading {
         let title = bar()
             .min_w_0()
             .flex_1()
-            .when_some(row.tool_status, |b, status| b.child(lang.get(status)))
-            .when(row.running && !thinking && row.tool_status.is_none(), |b| {
-                b.child(lang.get(Key::Running))
-            })
-            .when(row.failed && row.tool_status.is_none(), |b| {
-                b.child(lang.get(Key::Failed))
+            .when_some(status, |b, status| {
+                b.child(
+                    div()
+                        .debug_selector(|| "activity-status".into())
+                        .child(lang.get(status)),
+                )
             })
             .child(div().min_w_0().truncate().child(t.marquee(label)));
         let tools = bar()
@@ -834,18 +834,61 @@ mod tests {
     use super::{RenderBlock, diff, markdown};
 
     #[test]
-    fn reply_times_switch_from_age_to_local_weekday_then_date() {
-        use super::{Locale, answer_time_label};
+    fn failed_and_stopped_tools_never_show_a_success_check() {
+        use super::{Block, BlockKind, Icon, Key, activity_state};
+        let mut tool = Block::new(BlockKind::Tool("read".into()), "could not read file");
+        tool.failed = true;
+        for status in [None, Some(Key::TraceRejected), Some(Key::Stopped)] {
+            tool.tool_status = status;
+            let (icon, displayed) = activity_state(&tool);
+            assert!(matches!(icon, Icon::Terminal));
+            assert_eq!(displayed, status.or(Some(Key::Failed)));
+        }
+        tool.failed = false;
+        tool.tool_status = None;
+        assert!(matches!(activity_state(&tool), (Icon::Check, None)));
+    }
+
+    #[test]
+    fn message_times_prioritize_age_then_the_local_calendar_week() {
+        use super::{Locale, message_time_label};
         use chrono::{Local, TimeDelta, TimeZone};
         let date = Local.with_ymd_and_hms(2026, 1, 5, 13, 45, 0).unwrap();
         let label =
-            |seconds| answer_time_label(date, date + TimeDelta::seconds(seconds), Locale::Zh);
+            |seconds| message_time_label(date, date + TimeDelta::seconds(seconds), Locale::Zh);
         assert_eq!(label(0), "刚刚");
         assert_eq!(label(60), "1 分钟前");
         assert_eq!(label(86_399), "23 小时前");
         assert_eq!(label(86_400), "星期一 13:45");
-        assert_eq!(label(7 * 86_400 - 1), "星期一 13:45");
+        assert_eq!(label(6 * 86_400), "星期一 13:45");
+        assert_eq!(label(7 * 86_400 - 1), "2026-01-05 13:45");
         assert_eq!(label(7 * 86_400), "2026-01-05 13:45");
+
+        let sunday = Local.with_ymd_and_hms(2026, 1, 4, 23, 45, 0).unwrap();
+        let monday = Local.with_ymd_and_hms(2025, 12, 29, 13, 45, 0).unwrap();
+        let new_year = Local.with_ymd_and_hms(2026, 1, 1, 13, 45, 0).unwrap();
+        let previous_year = Local.with_ymd_and_hms(2025, 1, 1, 13, 45, 0).unwrap();
+        assert_eq!(
+            message_time_label(previous_year, new_year, Locale::En),
+            "2025-01-01 13:45"
+        );
+        for (lang, day) in [
+            (Locale::Zh, "星期一"),
+            (Locale::En, "Mon"),
+            (Locale::Ja, "月曜日"),
+            (Locale::Ko, "월요일"),
+        ] {
+            assert_eq!(message_time_label(sunday, date, lang), lang.age(14 * 3600));
+            assert_eq!(
+                message_time_label(sunday, sunday + TimeDelta::days(1), lang),
+                "2026-01-04 23:45"
+            );
+            assert_eq!(
+                message_time_label(monday, new_year, lang),
+                format!("{day} 13:45")
+            );
+            assert_eq!(message_time_label(monday, date, lang), "2025-12-29 13:45");
+        }
     }
 
     #[test]
@@ -854,7 +897,7 @@ mod tests {
         let mut row = super::Block::new(super::BlockKind::User, "Hello");
         for timestamp in [None, Some(0), Some(u64::MAX)] {
             row.timestamp_ms = timestamp;
-            assert!(super::message_details(0, &row, theme).is_none());
+            assert!(super::message_time(0, &row, theme, super::Locale::En).is_none());
         }
     }
 

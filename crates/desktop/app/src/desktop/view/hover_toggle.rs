@@ -69,10 +69,10 @@ impl RenderOnce for HoverToggle {
                     let Some(icon) = icon else {
                         return slot.child(cycle(t.muted, 1. - amount));
                     };
-                    let color = match icon {
-                        Icon::Close => t.bad,
-                        Icon::Check => t.good,
-                        _ => t.muted,
+                    let color = if matches!(icon, Icon::Check) {
+                        t.good
+                    } else {
+                        t.muted
                     };
                     slot.child(
                         icon.draw(size)
