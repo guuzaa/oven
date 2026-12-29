@@ -5,6 +5,8 @@ mod inline;
 #[cfg(debug_assertions)]
 mod long_transcript;
 mod menus;
+#[cfg(debug_assertions)]
+mod outline_preview;
 mod providers;
 mod questions;
 mod reading;

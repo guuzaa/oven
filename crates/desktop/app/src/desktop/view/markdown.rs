@@ -1,8 +1,7 @@
 //! Keep byte ranges local to each selectable block, even during streaming.
 use super::Theme;
 use gpui::{
-    Div, FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, StyledText, div, prelude::*,
-    px, rgb,
+    Div, FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, div, prelude::*, px, rgb,
 };
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::{
@@ -13,7 +12,7 @@ use std::{
 
 pub(super) type Styles = Vec<(Range<usize>, HighlightStyle)>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct RichText {
     pub streaming: bool,
     pub text: String,
@@ -23,6 +22,7 @@ pub(super) struct RichText {
     pub files: Vec<(Range<usize>, PathBuf)>,
 }
 
+#[derive(Clone)]
 pub(super) enum RenderBlock {
     Text(RichText),
     Heading(HeadingLevel, RichText),
@@ -31,7 +31,7 @@ pub(super) enum RenderBlock {
     Table(Table),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Table {
     pub columns: Vec<Alignment>,
     // The first row is the header. Every cell has its own selection offsets.
@@ -190,10 +190,6 @@ impl RichText {
             r.end -= n;
         }
         Some(marker)
-    }
-
-    pub fn styled(self) -> StyledText {
-        StyledText::new(self.text).with_highlights(self.styles)
     }
 }
 

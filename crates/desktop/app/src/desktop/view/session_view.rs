@@ -586,7 +586,7 @@ fn transcript_item(
     let item = c.activity.item(index);
     match item {
         Item::Compacting | Item::Waiting => status(index, style, item == Item::Waiting),
-        Item::Block(raw) | Item::Folded(raw) | Item::Slice(raw, _) => {
+        Item::Block(raw) | Item::Slice(raw, _) => {
             let Some(row) = Activity::block(&c.frame, raw) else {
                 return div().into_any_element();
             };
@@ -616,14 +616,7 @@ fn transcript_item(
             let target = view.clone();
             let clear = view.clone();
             let content = div()
-                .id((
-                    if matches!(item, Item::Folded(_)) {
-                        "reply-preview"
-                    } else {
-                        "reply-slice"
-                    },
-                    index,
-                ))
+                .id(("reply-slice", index))
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = clear.update(cx, |app, cx| {
                         if let Some(session) = style.current(app)

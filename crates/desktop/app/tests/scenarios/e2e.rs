@@ -375,11 +375,11 @@ scenario!(suggestions, &[Chat("Finished", "Confirmed")], |ui| {
 });
 
 #[cfg(debug_assertions)]
-const LONG_ANSWER: &str = "## Checklist\n\n- Build\n- Test\n- Verify\n- Review\n- Sign\n- Upload\n- Deploy\n- Monitor\n- Document\n- Close";
+const LONG_ANSWER: &str = "## Checklist\n\n- Plan\n- Prepare\n- Build\n- Test\n- Verify\n- Review\n- Sign\n- Upload\n- Deploy\n- Monitor\n- Audit\n- Document\n- Notify\n- Report\n- Archive\n- Close";
 
 #[cfg(debug_assertions)]
 scenario!(
-    fold_answer,
+    outline_preview,
     &[
         Chat("Show steps", LONG_ANSWER),
         Chat("Continue", "Checklist complete")
@@ -389,21 +389,41 @@ scenario!(
         ui.send()?;
         ui.expect_reply(LONG_ANSWER)?;
         ui.input("Continue")?;
+        let anchor = ui.run.step("reading position", |desktop, _, _| {
+            Some(
+                desktop
+                    .sessions
+                    .get(&desktop.active?)?
+                    .list
+                    .logical_scroll_top(),
+            )
+        })?;
         for _ in 0..12 {
-            for folded in [true, false] {
-                ui.click("fold-answer-1")?;
-                ensure!(
-                    ui.run.app.debug_bounds("folded-answer-1").is_some() == folded,
-                    "wrong answer preview state"
-                );
+            for visible in [true, false] {
+                let position = if visible {
+                    ui.bounds("turn-marker-0")?.center()
+                } else {
+                    gpui::point(px(0.), px(0.))
+                };
                 ui.run
-                    .step("check transcript after folding", |desktop, _, _| {
+                    .app
+                    .simulate_mouse_move(position, None, Default::default());
+                ui.run
+                    .app
+                    .executor()
+                    .advance_clock(std::time::Duration::from_secs(1));
+                ui.run
+                    .step("check transcript around outline hover", |desktop, _, _| {
                         let session = desktop.sessions.get(&desktop.active?)?;
-                        assert_eq!(session.activity.collapsed(1), folded);
+                        assert_eq!(session.list.logical_scroll_top(), anchor);
                         assert_eq!(session.list.item_count(), session.activity.len());
                         assert_eq!(session.frame.history.blocks[1].body, LONG_ANSWER);
                         Some(())
                     })?;
+                ensure!(
+                    ui.run.app.debug_bounds("turn-preview-body").is_some() == visible,
+                    "wrong answer preview state"
+                );
                 ui.expect_draft("Continue")?;
             }
         }

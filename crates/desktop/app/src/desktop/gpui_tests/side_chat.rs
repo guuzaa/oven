@@ -42,8 +42,8 @@ fn show_popup(ui: &mut Ui, question: bool) -> (LocalSessionId, UnboundedReceiver
     })
 }
 
-fn expand_popup_reply(ui: &mut Ui, child: LocalSessionId) -> gpui::ListState {
-    let list = ui.step(|d, _, cx| {
+fn long_popup_reply(ui: &mut Ui, child: LocalSessionId) -> gpui::ListState {
+    ui.step(|d, _, cx| {
         let c = d.sessions.get_mut(&child).unwrap();
         let mut frame = c.frame.clone();
         Arc::make_mut(&mut frame.history).blocks = vec![
@@ -54,21 +54,19 @@ fn expand_popup_reply(ui: &mut Ui, child: LocalSessionId) -> gpui::ListState {
             )),
         ];
         c.update(frame, cx);
-        c.list.scroll_to_end();
+        c.list.scroll_to(gpui::ListOffset {
+            item_ix: 1,
+            offset_in_item: px(0.),
+        });
         c.list.clone()
-    });
-    for _ in 0..2 {
-        let button = ui.cx.debug_bounds("fold-answer-1").unwrap();
-        ui.cx.simulate_click(button.center(), Default::default());
-    }
-    list
+    })
 }
 
 #[gpui::test]
-fn short_popup_scrolls_after_expanding_a_reply(cx: &mut TestAppContext) {
+fn short_popup_scrolls_a_long_reply(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (child, _rx) = show_popup(&mut ui, false);
-    let list = expand_popup_reply(&mut ui, child);
+    let list = long_popup_reply(&mut ui, child);
     ui.step(|d, _, cx| {
         d.sessions[&child].composer.draft.update(cx, |field, cx| {
             field.set("line\n".repeat(10), cx);
@@ -99,7 +97,7 @@ fn short_popup_scrolls_after_expanding_a_reply(cx: &mut TestAppContext) {
 fn popup_quote_reveals_the_line_without_the_main_header(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (child, _rx) = show_popup(&mut ui, false);
-    let list = expand_popup_reply(&mut ui, child);
+    let list = long_popup_reply(&mut ui, child);
     assert_eq!(
         list.bounds_for_item(1).unwrap().top(),
         list.viewport_bounds().top()

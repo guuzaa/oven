@@ -637,7 +637,7 @@ fn reveal_after_layout(
 }
 
 // Draw behind the text so selections, links and quote marks stay visible.
-fn inline_code(
+pub(super) fn inline_code(
     styled: StyledText,
     block: Div,
     inline: Vec<Range<usize>>,
