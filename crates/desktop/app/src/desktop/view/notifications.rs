@@ -425,12 +425,31 @@ impl Desktop {
         )
     }
 
+    pub(super) fn draft_retry(
+        &self,
+        id: LocalSessionId,
+        c: &Session,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        (self.reading_id() == Some(id)
+            && matches!(c.error(), Some(Caption::Local(Key::DraftLoadFailed)))
+            && c.can_retry_draft(cx))
+        .then(|| {
+            self.theme
+                .button("retry-draft", self.t(Key::Retry), false)
+                .debug_selector(|| "retry-draft".into())
+                .flex_shrink_0()
+                .on_click(cx.listener(move |d, _, _, cx| d.retry_draft(id, cx)))
+        })
+    }
+
     fn alert(&self, c: &Session, cx: &Context<Self>) -> Option<Div> {
         let restore =
             c.showing_draft() && c.can_restore(cx) && c.panel() == Panel::Session && c.idle();
         let mut alert = if let Some(error) = c.error() {
             let height = if c.pending().is_some() { 34. } else { 64. };
             self.error_bar("issue", "copy-issue", error, height, cx)
+                .children(self.draft_retry(self.active?, c, cx))
         } else if restore {
             bar()
                 .bg(rgb(self.theme.page))

@@ -723,6 +723,13 @@ Switching between live sessions retains their drafts. When a new session or a re
 same title as another session in the workspace, Oven appends the first available
 number, for example `Review(1)` or `Review(2)`.
 
+If a saved draft cannot be read, Oven leaves it intact. New edits stay in
+memory when you switch sessions. Before closing the app, copy your edits
+and keep the original attachments. To load the saved draft, clear the
+composer and choose **Retry**. Editing during a retry cancels the restore.
+Autosave resumes after a successful read or when a new conversation gets
+its own saved session.
+
 Choose **⋯ → Delete all workspace sessions** beside a workspace to remove all its sessions, branches,
 drafts and session attachments after confirmation. This includes saved sessions
 hidden by the filter. Workspace files and workspace memory stay in place.

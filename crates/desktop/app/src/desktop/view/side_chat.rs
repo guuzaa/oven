@@ -253,11 +253,10 @@ impl Desktop {
             })
             .when_some(c.error(), |b, error| {
                 b.child(
-                    div()
-                        .id("side-error")
-                        .max_h(px(40.))
-                        .scrollable()
-                        .child(self.inline_error(error, cx)),
+                    div().id("side-error").max_h(px(40.)).scrollable().child(
+                        self.inline_error(error, cx)
+                            .children(self.draft_retry(id, c, cx)),
+                    ),
                 )
             })
             .child(card)

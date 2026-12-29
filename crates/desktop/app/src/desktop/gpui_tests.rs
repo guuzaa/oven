@@ -1,6 +1,7 @@
 #[cfg(debug_assertions)]
 mod activity_details;
 mod cache;
+mod draft_recovery;
 mod events;
 pub(super) mod fixture;
 #[cfg(debug_assertions)]
