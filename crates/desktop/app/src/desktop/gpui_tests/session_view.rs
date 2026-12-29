@@ -1396,6 +1396,46 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
     });
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn picking_effort_during_an_edit_preserves_the_edit_and_draft_image(cx: &mut TestAppContext) {
+    use crate::ui::input::inline::Item;
+    use oven_app::{Input, ModelChoice};
+    use oven_llm::EffortSupport;
+
+    let (mut ui, mut rx) = editable_message(cx);
+    ui.session(|s, _, cx| {
+        s.frame.levels.configured_providers = vec!["other".into()];
+        s.frame.levels.models.push(ModelChoice {
+            id: "other/vision".into(),
+            provider: "Custom(other)".into(),
+            supports_vision: Some(true),
+            effort_support: EffortSupport::Toggle,
+        });
+        let image =
+            oven_app::images::from_bytes(include_bytes!("../../../tests/scenarios/button.png"))
+                .unwrap();
+        s.composer
+            .draft
+            .update(cx, |f, cx| f.insert_item(Item::Image(image), cx));
+    });
+    ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    ui.cx.simulate_keystrokes("x");
+    let button = ui.cx.debug_bounds("model").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+    ui.cx.simulate_keystrokes("down right up enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+        input: Input::Slash {name, args}
+    }) if name=="model" && args=="other/vision on"));
+    assert!(rx.try_recv().is_err());
+    ui.session(|s, _, cx| {
+        assert_eq!(s.composer.input().read(cx).text, "originalx");
+        let draft = s.composer.draft.read(cx);
+        assert_eq!(draft.images().count(), 1);
+        assert_eq!(draft.text, "draft\u{fffc}");
+    });
+}
+
 #[gpui::test]
 fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut TestAppContext) {
     let (mut ui, mut rx) = editable_message(cx);

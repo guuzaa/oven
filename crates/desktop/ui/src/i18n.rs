@@ -217,6 +217,11 @@ catalog! {
     EffortHigh:"高","High","高","높음";
     EffortExtra:"极高","Extra high","非常に高い","매우 높음";
     EffortMax:"最高","Max","最大","최대";
+    UseModel:"使用此模型","Use model","このモデルを使用","이 모델 사용";
+    ModelDetails:"查看模型和推理强度","Model details and reasoning","モデルの詳細と推論の強度","모델 세부 정보 및 추론 강도";
+    BackToModels:"返回模型列表","Back to models","モデル一覧に戻る","모델 목록으로 돌아가기";
+    ConnectProvider:"配置服务商","Set up provider","プロバイダーを設定","제공업체 설정";
+    UnverifiedEffort:"推理强度（未验证）","Reasoning (unverified)","推論の強度（未確認）","추론 강도(미확인)";
     ModelKeys:"↑ ↓ 选择模型，Enter 切换","↑ ↓ to select a model, Enter to switch","↑ ↓ でモデルを選択、Enter で切り替え","↑ ↓ 모델 선택, Enter 전환";
     NoteStart:"还没有工作区记忆。可导入工作区指令或参考资料","No workspace notes yet. Import workspace instructions or reference material.","ワークスペースメモはまだありません。指示や参考資料を取り込めます。","작업 공간 메모가 없습니다. 작업 공간 지침이나 참고 자료를 가져올 수 있습니다.";
     Image:"图片","Image","画像","이미지";

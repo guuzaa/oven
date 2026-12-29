@@ -509,6 +509,19 @@ the notification is visible. You can copy the full text and close it with Esc.
 Custom F6 shortcuts take precedence. Plugin updates show a count followed by
 one inspection command per plugin in the details.
 
+Click the model name in the composer to search across providers. In a wide
+composer, hover over a model or highlight it with ↑/↓ to preview its reasoning
+options. In a narrow composer, click the arrow beside the model to open those
+options in the same menu. With a model highlighted, → moves to its details
+and ← returns to the list. Press Esc to close without changing anything.
+
+Click a model or highlight it and press Enter to use its saved preference.
+Choosing a reasoning level switches to that model and applies the level in
+one step. **Default** clears the override. **Reasoning (unverified)** lists
+generic options the provider may reject. **Set up provider** opens connection
+settings for an unconfigured provider. For the current model, click the
+reasoning level beside its name to adjust it directly.
+
 Open the mode menu beside the model to pick **Agent** or [**PTC**](ptc-mode.md)
 where available. Use ↑/↓ and Enter to choose, or Esc to dismiss.
 To start new chats in PTC, choose **Settings → General → Default session mode → PTC**.

@@ -20,8 +20,20 @@ pub(in crate::desktop::view) fn label(level: ReasoningEffort, lang: Locale) -> S
     .to_owned()
 }
 
+pub(super) fn options(
+    support: &EffortSupport,
+    current: Option<ReasoningEffort>,
+) -> impl Iterator<Item = ReasoningEffort> + '_ {
+    let budget = current
+        .and_then(ReasoningEffort::budget_tokens)
+        .map(ReasoningEffort::Budget);
+    std::iter::once(ReasoningEffort::Default)
+        .chain(support.choices().iter().copied())
+        .chain(budget)
+}
+
 impl Session {
-    fn effective_effort(&self, support: &EffortSupport) -> ReasoningEffort {
+    pub(super) fn effective_effort(&self, support: &EffortSupport) -> ReasoningEffort {
         let levels = &self.frame.levels;
         support
             .resolve(&levels.model, levels.reasoning_effort)
@@ -33,13 +45,7 @@ impl Session {
         &self,
         support: &'a EffortSupport,
     ) -> impl Iterator<Item = ReasoningEffort> + 'a {
-        let budget = self
-            .effective_effort(support)
-            .budget_tokens()
-            .map(ReasoningEffort::Budget);
-        std::iter::once(ReasoningEffort::Default)
-            .chain(support.choices().iter().copied())
-            .chain(budget)
+        options(support, Some(self.effective_effort(support)))
     }
 
     pub(in crate::desktop) fn effort_key(&mut self, k: &Keystroke) -> bool {
