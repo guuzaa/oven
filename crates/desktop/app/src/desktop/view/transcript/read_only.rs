@@ -260,6 +260,43 @@ mod tests {
     }
 
     #[test]
+    fn table_like_code_preserves_late_references_without_bypassing_the_next_table_limit() {
+        let t = Theme::new(WindowAppearance::Light);
+        let sample = format!(
+            "{}|\n{}|\n{}",
+            "|b".repeat(256),
+            "|-".repeat(256),
+            "value\n".repeat(128),
+        );
+        let indented: String = sample.lines().map(|line| format!("    {line}\n")).collect();
+        let table = format!(
+            "{}|\n{}|\n{}",
+            "|x".repeat(256),
+            "|---".repeat(256),
+            "|一|\n".repeat(256),
+        );
+        for code in [format!("```txt\n{sample}```\n"), indented] {
+            let source = format!("[入口][r]\n\n{code}\n[r]: docs/file.md\n");
+            let preview = Preview::new([source.as_str()].into_iter(), t);
+            let [RenderBlock::Text(text), RenderBlock::Code(_, _)] = preview.0.as_slice() else {
+                panic!("expected reference and code");
+            };
+            assert_eq!(text.text, "入口");
+
+            let mixed = format!("{code}\n{table}");
+            assert!(mixed.len() < super::PREVIEW_SOURCE_BYTES);
+            let prefix = super::preview_source(&mixed);
+            assert!(prefix.len() < mixed.len());
+            let preview = Preview::new([mixed.as_str()].into_iter(), t);
+            let [RenderBlock::Code(_, _), RenderBlock::Table(table)] = preview.0.as_slice() else {
+                panic!("expected code followed by a bounded table");
+            };
+            assert_eq!(table.rows[2][0].text, "一");
+            assert_eq!(table.rows[2].len(), PREVIEW_COLUMNS);
+        }
+    }
+
+    #[test]
     fn outline_limits_code_tables_and_unbroken_unicode_text() {
         let t = Theme::new(WindowAppearance::Dark);
         let preview = Preview::new(
