@@ -513,7 +513,8 @@ mod tests {
     #[tokio::test]
     async fn indexed_note_replaced_by_a_symlink_cannot_be_opened_or_refreshed() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        // A failed lookup may report the path, including macOS /private/tmp.
+        let root = dir.path().join("private");
         let workspace = root.join("workspace");
         write_memory(
             &workspace,
@@ -527,13 +528,14 @@ mod tests {
         let store = loaded(&workspace, &root.join("user")).await;
         let path = file_path(&store, PROXY_ID).await.unwrap();
         let other = root.join("other");
-        std::fs::write(&other, "private").unwrap();
+        let outside_body = "content only present in the symlink target";
+        std::fs::write(&other, outside_body).unwrap();
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(other, path).unwrap();
         assert!(file_path(&store, PROXY_ID).await.is_err());
         assert!(index_after_edit(&store, PROXY_ID).await.is_err());
         let result = show(&store, PROXY_ID).await.unwrap();
-        assert!(!result.contains("private"));
+        assert!(!result.contains(outside_body));
     }
 
     #[tokio::test]
