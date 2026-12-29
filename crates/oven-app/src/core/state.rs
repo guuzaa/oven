@@ -18,8 +18,17 @@ pub(crate) fn app_state(
     mut session: SessionState,
 ) -> AppState {
     session.archive = agent.archive().cloned();
+    let mut modes = agent.selection().modes();
+    let ptc_isolation = if modes.contains(&oven_proto::AgentMode::Ptc) {
+        crate::ptc::isolation()
+    } else {
+        None
+    };
+    if ptc_isolation.is_none() {
+        modes.retain(|mode| *mode != oven_proto::AgentMode::Ptc);
+    }
     AppState {
-        modes: Arc::new(agent.selection().modes()),
+        modes: Arc::new(modes),
         plugins: Default::default(),
         bundled_commands: Default::default(),
         plugin_review: None,
@@ -29,6 +38,7 @@ pub(crate) fn app_state(
         pending_request: None,
         queued_inputs: Default::default(),
         levels: AppLevels {
+            ptc_isolation,
             permissions: oven_proto::PermissionState {
                 settings: agent.selection().permissions(),
                 ..Default::default()

@@ -30,6 +30,7 @@ pub use api::{App, AppBuilder};
 pub mod browser;
 pub mod errors;
 pub mod keybindings;
+pub mod ptc;
 pub use capabilities::compat::{
     AnswerTool, BUILTIN_TOOLS, BashTool, BuiltinTool, FileEditTool, FileReadTool, FileWriteTool,
     GlobTool, GrepTool, ListModelsTool, SkillReadTool, TaskOutputTool, TaskTool, TodoWriteTool,
@@ -59,10 +60,10 @@ pub use oven_proto::{
     HistoryChangeReason, HistoryEntry, Incomplete, Input, InputId, LoopLimitDecision, ModelChoice,
     ModelSettings, NodeInfo, NodeStatus, PTC_TOOL, PermissionProfile, PermissionReceipt,
     PermissionSettings, PermissionState, PluginInfo, PluginReview, Principal, ProviderSettings,
-    ProviderView, Question, QuestionOption, QueuedInput, QueuedInputView, SessionState, ShellEvent,
-    StepStop, StreamEvent, SubagentEvent, TodoItem, TodoList, TodoStatus, ToolCallId, ToolEvent,
-    ToolOutputStream, ToolResult, ToolView, TurnChanges, TurnEvent, TurnId, UserRequestId,
-    UserResponse, workflow_label,
+    ProviderView, PtcIsolation, Question, QuestionOption, QueuedInput, QueuedInputView,
+    SessionState, ShellEvent, StepStop, StreamEvent, SubagentEvent, TodoItem, TodoList, TodoStatus,
+    ToolCallId, ToolEvent, ToolOutputStream, ToolResult, ToolView, TurnChanges, TurnEvent, TurnId,
+    UserRequestId, UserResponse, workflow_label,
 };
 pub use platform::shell::{LocalShell, ShellInput, display_shell_line};
 pub use platform::{dirs, log, trace};

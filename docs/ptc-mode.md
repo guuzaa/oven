@@ -5,7 +5,8 @@ many workspace reads. Use `/mode agent` to restore direct reads. The TUI cycles
 available modes with Shift+Tab. Desktop lists them beside the model.
 PTC exposes one tool, `run_code`. It supports reads, edits, file creation
 and commands. Use Agent for checklist writes, questions, delegation and
-extensions. No extra configuration is required.
+extensions. On Windows, PTC starts disabled and needs a separate
+[user decision](#ptc-isolation).
 Hybrid was retired after the [P2 comparison](#p2-three-way-results).
 See [workflow results](#workflow-results) for the current two-mode evaluation.
 
@@ -262,6 +263,40 @@ paths still needing work. Cancellation or timeout can interrupt reporting,
 so recheck the workspace in those cases. A preflight conflict leaves the
 whole batch unwritten.
 
+## PTC isolation
+
+Run `oven ptc status` for the user preference and local isolation capability.
+The active session also needs an enabled PTC mode, `run_code` and at least one
+compatible read operation. A profile or the selected model can prevent use.
+
+| User preference | macOS and supported Linux builds | Windows |
+| --- | --- | --- |
+| `auto` (default) | OS sandbox | Off |
+| `required` | OS sandbox | Off |
+| `process` | OS sandbox | Single-use process without OS sandbox |
+
+Only authorize Windows process compatibility if you accept the risk.
+A QuickJS vulnerability could let model-generated code access your files,
+credentials or network with your user privileges. Native, Full Access and
+MXC settings grant no PTC authorization. This preference applies to every
+project for this user.
+
+1. In a local interactive terminal, run `oven ptc process` and read the warning.
+   Press Enter to cancel or type the requested phrase to confirm.
+2. Reopen the project and use `/mode ptc` when available.
+3. Run `oven ptc required` or `oven ptc auto` to revoke process compatibility.
+   The parent rechecks before each worker launch and each batch of host
+   operations. Already dispatched operations can finish. Reopen the session
+   to rebuild the list of tools.
+
+The setting lives in `~/.oven/config.toml`. Project `.oven.toml` files cannot
+set it. A malformed or linked user configuration cannot grant process access.
+
+```toml
+[ptc]
+isolation = "auto"
+```
+
 ## Execution and limits
 
 | Approach | Startup | Memory | Distribution | User workflow |
@@ -274,9 +309,11 @@ The parent starts a fresh copy of the executable with an empty environment
 for each call. Embedders must call `oven_app::init_plugin_processes()` at
 process entry before starting the app. The child enters the macOS sandbox
 or a Linux seccomp filter (x86-64 and AArch64) before accepting source.
-Other targets omit PTC. Sandbox initialization failure aborts execution.
-The worker has no direct access to the shell, network, module loader or
-filesystem. The parent mediates the enabled functions.
+Sandbox initialization failure aborts execution, even with `process` selected.
+On Windows the worker requires a separate startup header on the parent's
+private pipe before reading code. It receives no user configuration. Other
+targets omit PTC. The JavaScript API exposes no shell, network, module loader
+or filesystem access. The parent mediates the enabled functions.
 
 The parent validates operation names, checks step scope and runs the normal
 pre-tool hook on each operation before using the workspace service. Pending

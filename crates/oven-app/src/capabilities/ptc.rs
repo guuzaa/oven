@@ -116,7 +116,7 @@ impl Program {
                 description.push_str(signature);
             }
         }
-        if functions.is_empty() || !ptc::SUPPORTED {
+        if functions.is_empty() || !ptc::available() {
             return None;
         }
         if functions.iter().any(|(n, _)| *n == "read")
@@ -351,6 +351,10 @@ impl Record {
 
 #[async_trait]
 impl Tool for Program {
+    fn available(&self) -> bool {
+        ptc::available()
+    }
+
     fn name(&self) -> &str {
         PTC_TOOL
     }

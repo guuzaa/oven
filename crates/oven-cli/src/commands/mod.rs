@@ -4,6 +4,7 @@
 pub(crate) mod mem;
 pub(crate) mod model;
 mod prompt;
+mod ptc;
 mod secret;
 mod style;
 pub(crate) mod trace;
@@ -16,6 +17,11 @@ use oven_app::AppError;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Inspect PTC isolation or change the user preference in a local terminal
+    Ptc {
+        #[arg(value_enum, default_value = "status")]
+        choice: ptc::Choice,
+    },
     /// List, add and remove provider models
     Model(model::Args),
     /// List, show, remove and edit saved memories
@@ -32,6 +38,7 @@ pub(crate) enum Command {
 
 pub(crate) async fn run(command: &Command, root: &Path) -> ExitCode {
     match command {
+        Command::Ptc { choice } => ptc::run(*choice),
         Command::Model(args) => model::run(args, root).await,
         Command::Mem(args) => mem::run(args, root).await,
         Command::Usage { period } => report(oven_app::trace::usage_report(period).await),

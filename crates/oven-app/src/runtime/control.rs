@@ -389,6 +389,7 @@ impl Control {
     }
 
     pub(super) fn mode_command(&mut self, args: &str) -> Result<(), AppError> {
+        self.refresh_ptc();
         let modes = self.shared.state.borrow().modes.clone();
         let name = args.trim();
         if name.is_empty() {
@@ -432,7 +433,22 @@ impl Control {
         Ok(())
     }
 
+    // Revoke on the next mode query or change. A newly authorized tool still
+    // needs a fresh session to mount it. The worker checks every host batch.
+    fn refresh_ptc(&self) {
+        if self.shared.state.borrow().levels.ptc_isolation
+            == Some(oven_proto::PtcIsolation::Process)
+            && !oven_js::ptc::available()
+        {
+            self.shared.state.send_modify(|state| {
+                state.levels.ptc_isolation = None;
+                Arc::make_mut(&mut state.modes).retain(|mode| *mode != AgentMode::Ptc);
+            });
+        }
+    }
+
     pub(super) fn set_mode(&mut self, mode: AgentMode) -> Result<(), AppError> {
+        self.refresh_ptc();
         let mut next = self.selection();
         if !self.shared.state.borrow().modes.contains(&mode) {
             match mode {

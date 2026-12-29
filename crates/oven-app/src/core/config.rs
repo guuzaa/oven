@@ -649,6 +649,7 @@ impl PermissionConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
     pub permissions: Option<PermissionConfig>,
+    pub ptc: Option<oven_js::ptc::Settings>,
     /// Active provider, written as the root `active` key. The slug is also the
     /// `[providers.<slug>]` table key, so the saved file never repeats it.
     pub active_provider: ProviderSelection,
@@ -686,6 +687,7 @@ pub struct ProviderSelection {
 #[derive(Debug, Deserialize)]
 struct RawAppConfig {
     permissions: Option<PermissionConfig>,
+    ptc: Option<oven_js::ptc::Settings>,
     #[serde(default)]
     active: Option<String>,
     /// Legacy `[provider]` block, whose `name` used to carry the selection.
@@ -729,6 +731,9 @@ impl Serialize for AppConfig {
         }
         if let Some(policy) = &self.permissions {
             map.serialize_entry("permissions", policy)?;
+        }
+        if let Some(ptc) = &self.ptc {
+            map.serialize_entry("ptc", ptc)?;
         }
         map.serialize_entry("request_timeout_secs", &self.request_timeout_secs)?;
         map.serialize_entry("max_retries", &self.max_retries)?;
@@ -821,6 +826,7 @@ impl<'de> Deserialize<'de> for AppConfig {
         };
         let mut config = Self {
             permissions: raw.permissions,
+            ptc: raw.ptc,
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
             request_timeout_secs: raw.request_timeout_secs,
@@ -932,6 +938,9 @@ impl AppConfig {
 
     /// Apply `overlay` on top of `self`. Non-default fields in `overlay` win.
     pub fn merge(&mut self, overlay: AppConfig) {
+        if let Some(ptc) = overlay.ptc {
+            self.ptc = Some(ptc);
+        }
         if let Some(policy) = overlay.permissions {
             self.permissions = Some(policy);
         }
@@ -1153,6 +1162,12 @@ impl AppConfig {
             if project.runtime.js.is_some() {
                 return Err(ConfigError::ProjectScript(path.into()));
             }
+            if project.ptc.is_some() {
+                return Err(ConfigError::Permission(
+                    path.into(),
+                    "PTC isolation is a user-only setting",
+                ));
+            }
             if let Some(policy) = project.permissions {
                 cfg.permissions
                     .get_or_insert_default()
@@ -1276,6 +1291,7 @@ impl AppConfig {
     pub fn empty() -> Self {
         Self {
             permissions: None,
+            ptc: None,
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
             request_timeout_secs: default_request_timeout_secs(),

@@ -1,18 +1,91 @@
 use oven_js::{init_plugin_processes, ptc};
 use serde_json::json;
-use std::time::Duration;
+use std::{fs, time::Duration};
 use tokio::sync::Barrier;
+
+#[path = "../../../tests/ptc_home.rs"]
+mod ptc_home;
 
 fn main() {
     init_plugin_processes();
-    if ptc::SUPPORTED {
+    if (ptc::SUPPORTED || cfg!(windows)) && ptc_home::enter() {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
-            .block_on(check());
+            .block_on(async {
+                let path = ptc::user_config().unwrap();
+                fs::create_dir(path.parent().unwrap()).unwrap();
+                assert_eq!(ptc::configured().unwrap(), ptc::Isolation::Auto);
+                assert_eq!(ptc::available(), ptc::SUPPORTED);
+                fs::write(&path, "[ptc]\nisolation='required'").unwrap();
+                assert_eq!(ptc::available(), ptc::SUPPORTED);
+                #[cfg(windows)]
+                denied().await;
+                fs::write(&path, "[ptc]\nisolation='typo'").unwrap();
+                assert!(ptc::configured().is_err());
+                assert_eq!(ptc::available(), ptc::SUPPORTED);
+                fs::write(&path, "[ptc]\nisolation='process'").unwrap();
+                check().await;
+                #[cfg(windows)]
+                revoked().await;
+            });
     }
 }
+
+#[cfg(windows)]
+async fn denied() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let error = ptc::run("return 1", &[], |_, _| async { unreachable!() })
+        .await
+        .unwrap_err();
+    assert!(error.contains("authorized isolation"));
+    for input in [b"".as_slice(), b"OPTC\x01\x00", b"\0\0\0\x04null"] {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--oven-ptc-worker")
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout[4..]).unwrap();
+        assert!(
+            reply["Done"]["Err"]
+                .as_str()
+                .unwrap()
+                .contains("authorization")
+        );
+    }
+    println!("PTC_PROCESS_STARTUP_DENIAL_VERIFIED");
+}
+
+#[cfg(windows)]
+async fn revoked() {
+    use std::cell::Cell;
+    let calls = Cell::new(0);
+    let error = ptc::run(
+        "await read('a'); return await read('b')",
+        &["read"],
+        |_, _| {
+            calls.set(calls.get() + 1);
+            fs::write(ptc::user_config().unwrap(), "[ptc]\nisolation='required'").unwrap();
+            std::future::ready(Ok(json!({})))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(calls.get(), 1);
+    assert!(error.contains("authorization"));
+    assert!(!ptc::available());
+    println!("PTC_PROCESS_WORKER_VERIFIED");
+}
+
 async fn check() {
     check_single().await;
     check_local_binding().await;

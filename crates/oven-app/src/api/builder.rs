@@ -575,6 +575,14 @@ impl AppBuilder {
         if disabled(PTC_TOOL) || !profile.modes.iter().any(|m| m.name == "ptc") {
             return false;
         }
+        if !oven_js::ptc::SUPPORTED
+            && self
+                .config
+                .ptc
+                .is_some_and(|p| p.isolation != oven_js::ptc::Isolation::Process)
+        {
+            return false;
+        }
         let Some(program) = Program::new(&self.root, tools, !disabled(APPLY_EDITS)) else {
             return false;
         };
