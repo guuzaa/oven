@@ -1,5 +1,7 @@
 #[cfg(debug_assertions)]
 mod activity_details;
+#[cfg(debug_assertions)]
+mod agent_workbench;
 mod cache;
 mod draft_recovery;
 mod events;
@@ -29,6 +31,8 @@ mod sessions;
 mod settings;
 #[cfg(debug_assertions)]
 mod side_chat;
+#[cfg(debug_assertions)]
+mod task_routes;
 mod workbench;
 
 use crate::model::{Block, BlockKind};

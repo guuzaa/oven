@@ -5,12 +5,33 @@ mod trace;
 
 use super::*;
 use crate::desktop::workbench::Entry;
+use crate::launch::minimum_size;
 
 use oven_host::display_path;
 use ui::workbench::geometry;
 const MIN_TAB_WIDTH: f32 = 80.;
 // Three action buttons, four gaps, drag handle, right inset and divider.
 const TAB_HEADER_ACTIONS: f32 = 3. * 32. + 4. * 4. + 4. + sidebar::INSET + 1.;
+
+fn tool_geometry(
+    dock: &Dock,
+    available: Pixels,
+    preferred: Pixels,
+    maximized: bool,
+) -> (Pixels, bool) {
+    let (width, overlay) = geometry(available, preferred, maximized);
+    // At minimum width a compact composer and the smallest subagent panel
+    // fit side by side once the workspace sidebar is out of the way.
+    if overlay
+        && !maximized
+        && dock.active == Some(Tool::Subagents)
+        && available >= minimum_size().width
+    {
+        (px(ui::workbench::MIN_DOCK), false)
+    } else {
+        (width, overlay)
+    }
+}
 
 fn tab_icon(t: Theme, i: usize, icon: Icon, dirty: bool, path: Option<&str>) -> impl IntoElement {
     div()
@@ -44,9 +65,23 @@ impl Desktop {
             .filter(|c| c.dock.open && c.background_panel() == Panel::Session)
     }
 
+    pub(in crate::desktop) fn compact_agents(&self, w: &Window) -> bool {
+        !self.in_settings()
+            && self.visible_dock().is_some_and(|c| {
+                c.dock.active == Some(Tool::Subagents)
+                    && geometry(
+                        w.viewport_size().width - self.sidebar_width(w),
+                        c.dock.width,
+                        false,
+                    )
+                    .1
+            })
+    }
+
     pub(in crate::desktop) fn dock_overlay(&self, w: &Window) -> bool {
         self.visible_dock().is_some_and(|c| {
-            geometry(
+            tool_geometry(
+                &c.dock,
                 w.viewport_size().width - self.visible_sidebar(w),
                 c.dock.width,
                 c.dock.maximized,
@@ -57,7 +92,7 @@ impl Desktop {
 
     fn dock_geometry(&self, w: &Window, c: &Session) -> (Pixels, Pixels, bool) {
         let available = w.viewport_size().width - self.visible_sidebar(w);
-        let (normal, narrow) = geometry(available, c.dock.width, false);
+        let (normal, narrow) = tool_geometry(&c.dock, available, c.dock.width, false);
         let zoom = self.session_layout.maximize.fraction();
         let width = normal + (available - normal) * zoom;
         (
@@ -76,6 +111,17 @@ impl Desktop {
     }
 
     pub(super) fn sync_workbench_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(c) = self.active_session_mut()
+            && c.panel() == Panel::Session
+            && c.dock.open
+            && c.dock.active == Some(Tool::Subagents)
+            && c.dock.agents.selected.is_none()
+        {
+            if c.dock.focus.contains_focused(w, cx) || w.focused(cx).is_none() {
+                c.dock.focus.focus(w, cx);
+            }
+            c.select_child(None, cx);
+        }
         let Some(c) = self.visible_dock() else { return };
         if self.in_settings()
             || self.sidebar.filtering
@@ -137,7 +183,7 @@ impl Desktop {
             return None;
         }
         let sidebar = self.visible_sidebar(w);
-        let (width, _) = geometry(w.viewport_size().width - sidebar, dock.width, false);
+        let (width, _) = tool_geometry(dock, w.viewport_size().width - sidebar, dock.width, false);
         let overlay = dock.drag_offset.map(|offset| {
             layout::resize_overlay(
                 cx,
@@ -145,7 +191,8 @@ impl Desktop {
                     let available = w.viewport_size().width - s.visible_sidebar(w);
                     if let Some(session) = s.sessions.get_mut(&id) {
                         let width = w.viewport_size().width - x + offset;
-                        session.dock.width = geometry(available, width, false).0;
+                        session.dock.width =
+                            tool_geometry(&session.dock, available, width, false).0;
                         cx.notify()
                     }
                 },
@@ -242,6 +289,7 @@ impl Desktop {
                 .child(self.transcript_view(c, true, cx))
                 .into_any_element(),
             Some(Tool::Trace) => self.trace_panel(c, width, w, cx).into_any_element(),
+            Some(Tool::Subagents) => self.subagent_panel(c, w, cx).into_any_element(),
             Some(Tool::Patch) => self.patch_panel(c, cx).into_any_element(),
             Some(Tool::Terminal) => dock.terminal.as_ref().unwrap().clone().into_any_element(),
             Some(Tool::Files) => self.explorer(c, cx).into_any_element(),

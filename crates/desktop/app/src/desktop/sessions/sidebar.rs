@@ -22,9 +22,11 @@ fn saved_rows<'a>(
     pins: &'a Pins,
     live: &'a HashSet<&str>,
     removed: &'a HashSet<String>,
+    parents: &'a HashMap<String, String>,
     limit: Option<usize>,
 ) -> impl Iterator<Item = (&'a String, &'a runtime::SavedSession)> {
     let mut pinned = Vec::new();
+    let mut remaining = limit.map(|n| n.saturating_add(1));
     if limit.is_some() {
         pinned.extend(pins.saved.iter().filter_map(|id| history.get_index_of(id)));
         pinned.sort_unstable();
@@ -38,7 +40,22 @@ fn saved_rows<'a>(
                 .filter(move |(id, _)| limit.is_none() || !pins.saved.contains(*id)),
         )
         .filter(move |(id, _)| !live.contains(id.as_str()) && !removed.contains(*id))
-        .take(limit.map_or(usize::MAX, |n| n.saturating_add(1)))
+        .take_while(move |(id, _)| {
+            let Some(left) = &mut remaining else {
+                return true;
+            };
+            if *left == 0 {
+                return false;
+            }
+            let nested = parents.get(*id).is_some_and(|parent| {
+                !removed.contains(parent)
+                    && (live.contains(parent.as_str()) || history.contains_key(parent))
+            });
+            if !nested {
+                *left -= 1;
+            }
+            true
+        })
 }
 
 #[derive(PartialEq, Eq)]
@@ -108,6 +125,7 @@ struct Unread {
 pub(in crate::desktop) struct Sidebar {
     pub revision: u64,
     pub parents: HashMap<String, String>,
+    folded_sides: HashSet<String>,
     remote: Vec<Summary>,
     unread: HashMap<String, Unread>,
     waiting_notifications: HashMap<String, PathBuf>,
@@ -151,6 +169,7 @@ impl Sidebar {
         Self {
             revision: 0,
             parents: HashMap::new(),
+            folded_sides: HashSet::new(),
             search,
             open: cx.global::<runtime::preferences::Layout>().sidebar_open,
             filtering: false,
@@ -548,6 +567,22 @@ impl Sidebar {
         self.invalidate();
         self.session_limits.insert(root, shown + SESSION_PAGE);
     }
+    pub fn sides_folded(&self, parent: &str) -> bool {
+        self.folded_sides.contains(parent)
+    }
+    pub fn reveal_side(&mut self, id: LocalSessionId, live: &BTreeMap<LocalSessionId, Session>) {
+        if !self.folded_sides.is_empty()
+            && let Some(parent) = self.parent(&Target::Live(id), live).map(str::to_owned)
+        {
+            self.folded_sides.remove(&parent);
+        }
+    }
+    pub fn toggle_sides(&mut self, parent: &str) {
+        if !self.folded_sides.remove(parent) {
+            self.folded_sides.insert(parent.to_owned());
+        }
+        self.revision += 1;
+    }
     pub fn session_limit(&self, root: &Path) -> usize {
         self.session_limits
             .get(root)
@@ -594,6 +629,7 @@ impl Sidebar {
     }
     pub fn forget(&mut self, root: &Path, id: &str) -> bool {
         self.last_outcome.remove(id);
+        self.folded_sides.remove(id);
         self.invalidate();
         if let Some(entries) = self.saved.get_mut(root) {
             entries.shift_remove(id);
@@ -623,6 +659,7 @@ impl Sidebar {
         for id in ids {
             self.last_outcome.remove(&id);
             self.parents.remove(&id);
+            self.folded_sides.remove(&id);
             self.pins.saved.remove(&id);
             self.removed.insert(id);
         }
@@ -807,7 +844,7 @@ impl Sidebar {
         saved.max(latest)
     }
 
-    fn include_parents(
+    fn include_related(
         &self,
         sessions: &mut Vec<Rc<Item>>,
         live: &BTreeMap<LocalSessionId, Session>,
@@ -819,23 +856,36 @@ impl Sidebar {
             .filter_map(|item| item.target.saved_id(|id| live[&id].saved_id()))
             .collect::<HashSet<_>>();
         let mut extra = Vec::new();
+        let mut add = |id: &str, saved: &runtime::SavedSession| {
+            extra.push(Rc::new(Item {
+                target: Target::Saved(root.to_owned(), id.to_owned()),
+                pinned: self.pins.saved.contains(id),
+                title: saved
+                    .custom_title
+                    .as_ref()
+                    .unwrap_or(&saved.title)
+                    .clone()
+                    .into(),
+                modified: Some(saved.modified),
+            }));
+        };
         for item in sessions.iter() {
             if let Some(parent) = self.parent(&item.target, live)
                 && !self.removed(parent)
-                && included.insert(parent)
                 && let Some(saved) = history.get(parent)
+                && included.insert(parent)
             {
-                extra.push(Rc::new(Item {
-                    target: Target::Saved(root.to_owned(), parent.to_owned()),
-                    pinned: self.pins.saved.contains(parent),
-                    title: saved
-                        .custom_title
-                        .as_ref()
-                        .unwrap_or(&saved.title)
-                        .clone()
-                        .into(),
-                    modified: Some(saved.modified),
-                }));
+                add(parent, saved);
+            }
+        }
+        // Older side chats of visible parents can lie beyond the page boundary.
+        for (child, parent) in &self.parents {
+            if included.contains(parent.as_str())
+                && !included.contains(child.as_str())
+                && !self.removed(child)
+                && let Some(saved) = history.get(child)
+            {
+                add(child, saved);
             }
         }
         sessions.extend(extra);
@@ -949,7 +999,14 @@ impl Sidebar {
                     return Some(group);
                 }
                 let saved = self.saved.get(root).into_iter().flat_map(|history| {
-                    saved_rows(history, &self.pins, &live_ids, &self.removed, limit)
+                    saved_rows(
+                        history,
+                        &self.pins,
+                        &live_ids,
+                        &self.removed,
+                        &self.parents,
+                        limit,
+                    )
                 });
                 for (id, item) in saved {
                     add_saved(
@@ -962,7 +1019,7 @@ impl Sidebar {
                 if search.is_none()
                     && let Some(history) = self.saved.get(root)
                 {
-                    self.include_parents(sessions, live, root, history);
+                    self.include_related(sessions, live, root, history);
                 }
                 sort_sessions(sessions, |id| live[&id].saved_id());
                 if sessions.is_empty() && !folder_match {
@@ -1035,8 +1092,9 @@ mod tests {
         let removed = HashSet::from(["b".to_owned()]);
         let mut pins = Pins::default();
         pins.saved.extend(["a".into(), "h".into()]);
+        let parents = Default::default();
         let ids = |pins: &Pins, limit| {
-            saved_rows(&history, pins, &live, &removed, limit)
+            saved_rows(&history, pins, &live, &removed, &parents, limit)
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>()
         };

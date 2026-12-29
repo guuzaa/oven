@@ -10,7 +10,7 @@ use super::super::{
 #[derive(Clone, Copy)]
 pub(super) enum SessionRow {
     Search,
-    Tree { last: bool },
+    Tree { last: bool, sides: usize },
     Side { last: bool, last_parent: bool },
 }
 
@@ -18,7 +18,7 @@ impl SessionRow {
     pub(super) fn trunk(self, t: Theme) -> Option<Div> {
         matches!(
             self,
-            Self::Tree { last: false }
+            Self::Tree { last: false, .. }
                 | Self::Side {
                     last_parent: false,
                     ..
@@ -65,16 +65,16 @@ fn session_branch(t: Theme, selected: bool, last: bool, nested: bool) -> Div {
             "session-tree-end"
         },
     )
-    .left(px(if nested { 34. } else { 16. }))
+    .left(px(if nested { 41. } else { 16. }))
 }
 
 fn visible_sessions<T>(
-    items: &[T],
+    items: impl Iterator<Item = T> + Clone,
     limit: usize,
     active: impl Fn(&T) -> bool,
-) -> impl Iterator<Item = (usize, &T)> {
-    let mut remaining = limit.saturating_sub(items.iter().filter(|item| active(item)).count());
-    items.iter().enumerate().filter(move |(_, item)| {
+) -> impl Iterator<Item = T> {
+    let mut remaining = limit.saturating_sub(items.clone().filter(&active).count());
+    items.filter(move |item| {
         if active(item) {
             return true;
         }
@@ -135,7 +135,7 @@ impl Desktop {
             .debug_selector(|| "settings-back".into())
             .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx)))
         } else {
-            let open = self.sidebar.open;
+            let open = self.sidebar.open && !self.compact_agents(w);
             let (icon, label) = if open {
                 (Icon::SidebarOpen, Key::HideSidebar)
             } else {
@@ -558,14 +558,6 @@ impl Desktop {
     }
 
     fn session_tree(&self, group: &Group) -> IndexMap<usize, Vec<usize>> {
-        let limit = self.sidebar.session_limit(&group.root);
-        let visible = visible_sessions(&group.sessions, limit, |item| {
-            matches!(item.target, Target::Live(id) if self.active == Some(id))
-                || self
-                    .sidebar
-                    .session_status(&item.target, &self.sessions)
-                    .is_some()
-        });
         let indices: HashMap<_, _> = group
             .sessions
             .iter()
@@ -577,7 +569,7 @@ impl Desktop {
             })
             .collect();
         let mut tree_rows = IndexMap::<usize, Vec<usize>>::new();
-        for (j, item) in visible {
+        for (j, item) in group.sessions.iter().enumerate() {
             if let Some(parent) = self
                 .sidebar
                 .parent(&item.target, &self.sessions)
@@ -607,20 +599,50 @@ impl Desktop {
                 continue;
             }
             let tree_rows = self.session_tree(group);
+            let active = |index: &usize| {
+                let target = &group.sessions[*index].target;
+                matches!(target, Target::Live(id) if self.active == Some(*id))
+                    || self
+                        .sidebar
+                        .session_status(target, &self.sessions)
+                        .is_some()
+            };
+            let limit = self.sidebar.session_limit(&group.root);
+            let mut rows = visible_sessions(tree_rows.iter(), limit, |(index, sides)| {
+                active(index) || sides.iter().any(active)
+            })
+            .peekable();
             let mut shown = 0;
-            for (position, (&j, children)) in tree_rows.iter().enumerate() {
-                let last = position + 1 == tree_rows.len();
-                folder = self.append_session(folder, group, j, SessionRow::Tree { last }, cx);
+            while let Some((&j, children)) = rows.next() {
+                shown += 1;
+                let last = rows.peek().is_none();
+                let item = &group.sessions[j];
+                let row = SessionRow::Tree {
+                    last,
+                    sides: children.len(),
+                };
+                folder = folder.child(self.session_row(j, item.clone(), row, cx));
+                if item
+                    .target
+                    .saved_id(|id| self.sessions[&id].saved_id())
+                    .is_some_and(|key| self.sidebar.sides_folded(key))
+                {
+                    continue;
+                }
                 for (i, &child) in children.iter().enumerate() {
                     let row = SessionRow::Side {
                         last: i + 1 == children.len(),
                         last_parent: last,
                     };
-                    folder = self.append_session(folder, group, child, row, cx);
+                    folder = folder.child(self.session_row(
+                        child,
+                        group.sessions[child].clone(),
+                        row,
+                        cx,
+                    ));
                 }
-                shown += 1 + children.len();
             }
-            if shown < group.sessions.len() {
+            if shown < tree_rows.len() {
                 let root = group.root.clone();
                 folder = folder.child(
                     t.control("more-sessions")
@@ -642,20 +664,48 @@ impl Desktop {
         tree.into_any_element()
     }
 
-    fn append_session(
+    fn side_toggle(
         &self,
-        folder: Stateful<Div>,
-        group: &Group,
         index: usize,
+        item: &Item,
         row: SessionRow,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let item = &group.sessions[index];
-        let folder = folder.child(self.session_row(index, item.clone(), row, cx));
-        match item.target {
-            Target::Live(id) => folder.children(self.child_rows(id, row, cx)),
-            Target::Saved(..) => folder,
-        }
+    ) -> Option<Stateful<Div>> {
+        let SessionRow::Tree {
+            sides: count @ 1.., ..
+        } = row
+        else {
+            return None;
+        };
+        let parent = item
+            .target
+            .saved_id(|id| self.sessions[&id].saved_id())?
+            .to_owned();
+        let t = self.sidebar_theme();
+        let expanded = !self.sidebar.sides_folded(&parent);
+        let action = self.t(if expanded { Key::Collapse } else { Key::Expand });
+        Some(
+            t.icon_button(
+                "toggle-side-chats",
+                format!("{action} · {} ({count})", self.t(Key::SideChat)),
+                branch_arrow(t.muted, 14., expanded),
+            )
+            .h(px(18.))
+            .when(expanded, |button| button.w(px(18.)))
+            .when(!expanded, |button| {
+                button.gap_1().child(
+                    t.muted(count.to_string())
+                        .debug_selector(move || format!("side-chat-count-{index}")),
+                )
+            })
+            .aria_expanded(expanded)
+            .debug_selector(move || format!("toggle-side-chats-{index}"))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.sidebar.toggle_sides(&parent);
+                cx.stop_propagation();
+                cx.notify();
+            })),
+        )
     }
 
     fn session_row(
@@ -673,7 +723,7 @@ impl Desktop {
             self.sidebar_theme()
         };
         let selected = !search_result
-            && matches!(item.target, Target::Live(id) if self.active == Some(id) && self.sessions[&id].child.is_none() && !self.in_settings());
+            && matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
         let status = self.sidebar.session_status(&item.target, &self.sessions);
         let highlighted = search_result
             && self
@@ -683,14 +733,6 @@ impl Desktop {
                 .is_some_and(|target| target.matches(&item.target));
         let remote_draft =
             matches!(&item.target, Target::Saved(root, id) if self.sidebar.remote_draft(root, id));
-        let children = match item.target {
-            Target::Live(id)
-                if !search_result && !self.sessions[&id].frame.levels.subagents.is_empty() =>
-            {
-                Some(id)
-            }
-            _ => None,
-        };
         let right = item.clone();
         let more = item.clone();
         let hover = hover::HoverGroup::default();
@@ -715,13 +757,13 @@ impl Desktop {
             .justify_start()
             .relative()
             .h(px(32.))
-            .pl(px(if nested { 50. } else { 32. }))
+            .pl(px(if nested { 56. } else { 32. }))
             .pr_1()
             .gap_1()
             .text_color(rgb(if selected { t.ink } else { t.muted }))
             .when(selected, |b| b.bg(rgb(t.selected)))
             .children(match row {
-                SessionRow::Tree { last } | SessionRow::Side { last, .. } => Some(
+                SessionRow::Tree { last, .. } | SessionRow::Side { last, .. } => Some(
                     session_branch(t, selected, last, nested)
                         .debug_selector(move || format!("session-branch-{index}")),
                 ),
@@ -738,26 +780,7 @@ impl Desktop {
                         .debug_selector(move || format!("side-chat-row-{index}")),
                 )
             })
-            .when_some(children, |row, id| {
-                let expanded = !self.sessions[&id].children_folded;
-                row.child(
-                    t.icon_button(
-                        "toggle-children",
-                        self.t(if expanded { Key::Collapse } else { Key::Expand }),
-                        branch_arrow(t.muted, 14., expanded),
-                    )
-                    .size(px(18.))
-                    .debug_selector(move || format!("toggle-subagents-{index}"))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if let Some(session) = s.sessions.get_mut(&id) {
-                            session.children_folded = expanded;
-                            s.sidebar.revision += 1;
-                        }
-                        cx.stop_propagation();
-                        cx.notify();
-                    })),
-                )
-            })
+            .children(self.side_toggle(index, &item, row, cx))
             .child(
                 div()
                     .flex_1()
@@ -827,9 +850,7 @@ mod tests {
     fn recent_sessions_reserve_space_for_active_sessions_in_sorted_order() {
         let sessions: Vec<_> = (0..14).collect();
         let shown = |limit, from| {
-            visible_sessions(&sessions, limit, |i| *i >= from)
-                .map(|(_, item)| *item)
-                .collect::<Vec<_>>()
+            visible_sessions(sessions.iter().copied(), limit, |i| *i >= from).collect::<Vec<_>>()
         };
         assert_eq!(shown(SESSION_PAGE, 14), [0, 1, 2, 3, 4, 5]);
         assert_eq!(shown(SESSION_PAGE, 12), [0, 1, 2, 3, 12, 13]);

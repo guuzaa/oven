@@ -18,8 +18,8 @@ use oven_agent::{
 use oven_host::{as_ms, now_ms};
 use oven_llm::{ModelId, Usage};
 use oven_proto::{
-    AGENT_TARGET, AgentError, AgentEvent, AgentId, EventSink, NodeExchange, NodeInfo, NodeStatus,
-    ToolCallId, ToolEvent, TurnEvent, TurnId,
+    AGENT_TARGET, AgentError, AgentEvent, AgentId, EventSink, NodeDialog, NodeExchange, NodeInfo,
+    NodeStatus, ToolCallId, ToolEvent, TurnEvent, TurnId,
 };
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
@@ -118,6 +118,29 @@ impl Subagents {
             .iter()
             .map(|entry| entry.info.clone())
             .collect()
+    }
+
+    pub(crate) fn sync_positions(&self, agent: &mut Agent) -> bool {
+        let mut registry = self.lock();
+        agent.retain_tasks(|call| {
+            registry
+                .entries
+                .iter()
+                .any(|e| e.info.dialog.spawn_call == Some(call))
+        });
+        let mut changed = false;
+        for entry in &mut registry.entries {
+            let dialog = &mut entry.info.dialog;
+            let position = dialog.spawn_call.and_then(|id| agent.task_position(id));
+            if dialog.spawn_position != position {
+                Arc::make_mut(dialog).spawn_position = position;
+                changed = true;
+            }
+        }
+        if changed {
+            registry.revision += 1;
+        }
+        changed
     }
 
     /// How many times the registry has changed. A reader that only wants to
@@ -453,7 +476,10 @@ impl SubagentSpawner for Subagents {
         };
         let mut entry = Entry {
             info: NodeInfo {
-                dialog: Default::default(),
+                dialog: Arc::new(NodeDialog {
+                    spawn_call: request.call_id,
+                    ..Default::default()
+                }),
                 id,
                 name,
                 role: request.role,

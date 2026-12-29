@@ -12,6 +12,7 @@ pub enum Tool {
     Tasks,
     Terminal,
     Browser,
+    Subagents,
     Document(PathBuf),
     Output,
     Plugin { id: String, command: String },
@@ -31,6 +32,7 @@ const BUILTINS: &[(Tool, Icon, Key, &str)] = &[
     (Tool::Trace, Icon::Trace, Key::Trace, "R"),
     (Tool::Tasks, Icon::Plan, Key::Checklist, "K"),
     (Tool::Browser, Icon::Language, Key::Browser, "B"),
+    (Tool::Subagents, Icon::Bot, Key::Subagents, "A"),
 ];
 
 impl Entry {

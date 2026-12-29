@@ -4,8 +4,15 @@ pub use oven_app::session::changes::Edits;
 use oven_llm::ToolUse;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TaskSource {
+    Live(oven_app::ToolCallId),
+    Saved { message: usize, ordinal: usize },
+}
+
 #[derive(Debug)]
 pub enum Outcome {
+    Task(TaskSource),
     Batch(Vec<(String, Outcome)>),
     Edit {
         added: usize,

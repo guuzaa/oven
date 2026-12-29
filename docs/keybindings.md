@@ -127,7 +127,8 @@ version = 1
 | 场景 | 默认键与行为 |
 | --- | --- |
 | 工作台聚焦 | Ctrl+Tab / Ctrl+Shift+Tab 往后 / 往前切标签，包括 macOS。Esc 先取消放弃修改确认，否则隐藏面板。Trace 选择器可用 Esc 关闭 |
-| 启动器聚焦 | ↑/↓、Tab / Shift+Tab 移动，Enter 打开。F 文件、D 变更、T 终端、R 追踪、K 任务、B 浏览器。插件面板无默认字母键 |
+| 启动器聚焦 | ↑/↓、Tab / Shift+Tab 移动，Enter 打开。F 文件、D 变更、T 终端、R 追踪、K 任务、B 浏览器、A 子代理。插件面板无默认字母键 |
+| 子代理 | Tab / Shift+Tab 切换可见任务，追问草稿为空时也可用 ↑/↓。追问框沿用紧凑输入框的发送与换行键，默认 Enter 发送或排队、Shift+Enter 换行。主会话有待处理请求时暂停追问 |
 | 文件浏览 | ↑/↓、Home / End 移动，Enter 或 → 打开，← 或 Backspace 回上级 |
 | 文件编辑、浏览器 | Mod+S 保存文件，Enter 在文件内换行。地址栏 Enter 导航。macOS、Windows 上裸 Esc 可中断当前浏览器控制，网页焦点也有对应监听 |
 | 内置终端 | 粘贴动作使用 Mod+V。未被应用动作消费的字符、Ctrl+单字符、Enter、Esc、Tab、空格、退格、删除、方向、Home、End、PageUp、PageDown 由终端编码转发。Ctrl+Tab 系列留给工作台 |

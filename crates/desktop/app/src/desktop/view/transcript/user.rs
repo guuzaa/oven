@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 const LINES: usize = 6;
 const PAGE_BYTES: usize = 8192;
-const BUBBLE_WIDTH: f32 = 0.7;
 
 #[derive(IntoElement)]
 struct SendingBubble {

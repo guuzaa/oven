@@ -190,6 +190,11 @@ impl Agent {
         };
         self.history
             .push_answer(Message::assistant(response.content), model);
+        for (ordinal, call) in planned.iter().enumerate() {
+            if call.name == "task" {
+                self.history.record_task(call.call_id, ordinal);
+            }
+        }
         if let Some((started_at, duration_ms)) = thinking {
             self.history.record_thinking(started_at, duration_ms);
         }

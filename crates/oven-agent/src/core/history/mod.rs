@@ -6,13 +6,15 @@
 
 pub mod record;
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use oven_host::now_ms;
 use oven_llm::{ContentBlock, ContextBreakdown, Message, Role, Usage};
 
 use crate::core::subagent::is_notice;
-use oven_proto::{AGENT_TARGET, ContextArchive, Record, SESSION_FORMAT_VERSION, SessionMeta};
+use oven_proto::{
+    AGENT_TARGET, ContextArchive, Record, SESSION_FORMAT_VERSION, SessionMeta, ToolCallId,
+};
 
 const PROMPT_PREVIEW_CHARS: usize = 220;
 
@@ -52,6 +54,8 @@ pub struct History {
     turn_usage: Vec<TurnUsage>,
     /// Aligned with messages, kept out of provider requests.
     metadata: Vec<MessageMetadata>,
+    // Runtime IDs belong to this exact history. Never serialize them to JSONL.
+    tasks: BTreeMap<ToolCallId, (usize, usize)>,
     revision: u64,
     meta: Option<SessionMeta>,
     /// Last prefix that is safe to replay: every assistant tool call has its
@@ -73,6 +77,7 @@ impl History {
             users: 0,
             turn_usage: Vec::new(),
             metadata: Vec::new(),
+            tasks: BTreeMap::new(),
             revision: 0,
             meta: None,
             committed: Committed {
@@ -122,6 +127,7 @@ impl History {
             .count();
         self.messages.truncate(len);
         self.metadata.truncate(len);
+        self.tasks.retain(|_, (message, _)| *message < len);
         if let Some(prefix) = prefix {
             self.record_changes(prefix);
         }
@@ -134,6 +140,18 @@ impl History {
 
     pub(crate) fn push_answer(&mut self, message: Message, model: &str) {
         self.push_at(message, now_ms(), Some(model.into()));
+    }
+
+    pub(crate) fn record_task(&mut self, call: ToolCallId, ordinal: usize) {
+        self.tasks.insert(call, (self.messages.len() - 1, ordinal));
+    }
+
+    pub(crate) fn task_position(&self, call: ToolCallId) -> Option<(usize, usize)> {
+        self.tasks.get(&call).copied()
+    }
+
+    pub(crate) fn retain_tasks(&mut self, mut keep: impl FnMut(ToolCallId) -> bool) {
+        self.tasks.retain(|id, _| keep(*id));
     }
 
     fn push_at(&mut self, m: Message, timestamp: Timestamp, model: Option<Arc<str>>) {
@@ -153,6 +171,9 @@ impl History {
         self.users += usize::from(m.role == Role::User);
         self.messages.insert(0, (Arc::new(m), now_ms()));
         self.metadata.insert(0, MessageMetadata::default());
+        for (message, _) in self.tasks.values_mut() {
+            *message += 1;
+        }
     }
 
     pub(crate) fn replace(&mut self, mut next: Self) -> Self {
@@ -166,6 +187,7 @@ impl History {
         self.users = 0;
         self.turn_usage.clear();
         self.metadata.clear();
+        self.tasks.clear();
         self.meta = None;
         self.note_committed();
     }

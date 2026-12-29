@@ -3,7 +3,11 @@ use super::{
     Activity, Block, BlockKind, Icon, Key, Session, Theme, TranscriptContext, bar, column,
 };
 use super::{branch_arrow, hover::HoverGroup, menu_arrow};
-use crate::{desktop::session::activity::RenderSlice, i18n::Locale, ui};
+use crate::{
+    desktop::session::activity::RenderSlice, i18n::Locale, model::outcome::TaskSource, ui,
+};
+use oven_app::NodeInfo;
+use std::sync::Arc;
 mod answers;
 mod comparison;
 mod files;
@@ -29,6 +33,7 @@ use std::{
 };
 
 const ACTIVITY_INSET: f32 = 32.;
+pub(super) const BUBBLE_WIDTH: f32 = 0.7;
 
 fn message_time_label(
     date: chrono::DateTime<chrono::Local>,
@@ -361,8 +366,7 @@ impl Session {
                     .assistant_message(index, row, slice, view, style, Some(actions))
             }
             BlockKind::Thinking(_) | BlockKind::Tool(_) => {
-                self.reading
-                    .activity_row((index, position), row, view, style, copy, &hover)
+                self.activity_row((index, position), row, view, style, copy, &hover)
             }
         };
         hover
@@ -602,6 +606,76 @@ impl Reading {
             })
             .child(message.children(actions))
     }
+}
+impl Session {
+    fn task_agent(&self, row: &Block) -> Option<&NodeInfo> {
+        let task = row.task()?;
+        let levels = &self.frame.levels;
+        let mut matches = levels.subagents.iter().filter(|node| {
+            node.parent == levels.agent_id
+                && node.dialog.spawn_call.is_some()
+                && match task {
+                    TaskSource::Live(call) => node.dialog.spawn_call == Some(call),
+                    TaskSource::Saved { message, ordinal } => {
+                        node.dialog.spawn_position == Some((message, ordinal))
+                    }
+                }
+        });
+        let node = matches.next()?;
+        matches.next().is_none().then_some(node)
+    }
+
+    fn task_button(
+        &self,
+        index: usize,
+        row: &Block,
+        style: TranscriptContext,
+        view: &WeakEntity<crate::Desktop>,
+    ) -> Option<Stateful<Div>> {
+        let node = self.task_agent(row)?;
+        let source = row.outcome.clone()?;
+        let id = node.id;
+        let call = node.dialog.spawn_call;
+        let view = view.clone();
+        let t = style.theme;
+        let title = format!(
+            "{} · {} · {}",
+            style.lang.get(Key::Open),
+            node.name,
+            node.label
+        );
+        Some(
+            t.control(("task-open-agent", index))
+                .debug_selector(move || format!("task-open-agent-{}", id.0))
+                .aria_label(title.clone())
+                .tooltip(ui::hint(t, title))
+                .h(px(ui::CONTROL))
+                .px_1()
+                .gap_1()
+                .text_color(rgb(t.muted))
+                .child(Icon::Bot.draw(15.))
+                .child(t.muted_marquee(node.name.clone()).max_w(px(110.)))
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |desktop, cx| {
+                        let Some(session) = style.current(desktop) else {
+                            return;
+                        };
+                        if let Some(current) = Activity::block(&session.frame, index)
+                            && current
+                                .outcome
+                                .as_ref()
+                                .is_some_and(|outcome| Arc::ptr_eq(outcome, &source))
+                            && session.task_agent(current).is_some_and(|agent| {
+                                agent.id == id && agent.dialog.spawn_call == call
+                            })
+                        {
+                            desktop.open_child(style.session, id, cx);
+                        }
+                    });
+                }),
+        )
+    }
+
     fn activity_row(
         &self,
         (index, position): (usize, usize),
@@ -613,7 +687,7 @@ impl Reading {
     ) -> Div {
         let TranscriptContext { theme: t, lang, .. } = style;
         let thinking = matches!(row.kind, BlockKind::Thinking(_));
-        let expanded = self.expanded.contains(&index);
+        let expanded = self.reading.expanded.contains(&index);
         let (icon, status) = activity_state(row);
         let toggle = view.clone();
         let label = activity_label(row, lang);
@@ -685,6 +759,7 @@ impl Reading {
                 expanded,
                 theme: t,
             })
+            .children(self.task_button(index, row, style, &view))
             .child(hover.controls(tools));
         let block = column()
             .w_full()
@@ -703,7 +778,7 @@ impl Reading {
         let mut content = block;
         if thinking {
             return content.child(
-                self.text(
+                self.reading.text(
                     (index, 0, 0),
                     row.body.clone(),
                     vec![(
@@ -730,7 +805,7 @@ impl Reading {
             content = content.child(div().px_2().text_size(px(ui::LABEL)).child(summary.clone()));
         }
         if let Some(detail) = &row.detail {
-            content = content.child(self.text(
+            content = content.child(self.reading.text(
                 (index, 0, 1),
                 detail.clone(),
                 diff(detail, t),
@@ -742,7 +817,7 @@ impl Reading {
         if !row.body.is_empty() {
             content = content
                 .child(t.muted(lang.get(Key::Tool)).px_2().pt_1())
-                .child(self.text(
+                .child(self.reading.text(
                     (index, 0, 0),
                     row.body.clone(),
                     vec![],
@@ -753,6 +828,8 @@ impl Reading {
         }
         content
     }
+}
+impl Reading {
     fn table(
         &self,
         (index, offset, first): BlockId,

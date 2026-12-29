@@ -1,4 +1,5 @@
 pub(super) mod activity;
+pub(super) mod agents;
 pub(super) mod archive;
 pub(super) mod attachments;
 mod changes;
@@ -25,15 +26,13 @@ use crate::{
 use activity::Activity;
 use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use links::{Chat, Citation, Citations};
-use oven_app::{
-    AgentId, AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, NodeInfo, UserResponse,
-};
+use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, UserResponse};
 use oven_client::TurnEnd;
 use oven_llm::ReasoningEffort;
 use panels::{Panel, PanelNavigation};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     path::PathBuf,
     sync::Arc,
     time::Instant,
@@ -129,11 +128,6 @@ pub(super) struct Composer {
 pub(super) struct Session {
     pub(super) backup: Option<super::drafts::Backup>,
     pub(super) chat: Chat,
-    pub(super) child: Option<AgentId>,
-    pub(super) children_folded: bool,
-    pub(super) child_drafts: BTreeMap<AgentId, Entity<Field>>,
-    pub(super) child_scroll: ScrollHandle,
-    child_submission: Option<(u64, AgentId, String)>,
     pub(super) dock: Dock,
     pub(super) notes: Notes,
     pub(super) setup: ProviderForm,
@@ -243,11 +237,6 @@ impl Session {
         Self {
             backup: None,
             chat: Chat::default(),
-            child: None,
-            children_folded: false,
-            child_drafts: BTreeMap::new(),
-            child_scroll: ScrollHandle::new(),
-            child_submission: None,
             dock: Dock::new(cx),
             modified,
             root,
@@ -433,11 +422,7 @@ impl Session {
             || self.draft_unsaved(cx)
             || self.composer.edit.is_some()
             || !self.composer.sent.is_empty()
-            || self.child_submission.is_some()
-            || self
-                .child_drafts
-                .values()
-                .any(|f| !f.read(cx).text.is_empty())
+            || self.dock.agents.unsaved(cx)
             || (self.pending().is_some() && !self.prompt.answer.read(cx).text.is_empty())
     }
 
@@ -445,10 +430,7 @@ impl Session {
         !self.draft_unsaved(cx)
             && self.dock.terminal.is_none()
             && !self.dock.unsaved(cx)
-            && self
-                .child_drafts
-                .values()
-                .all(|field| field.read(cx).text.is_empty())
+            && !self.dock.agents.unsaved(cx)
             && self.composer.edit.is_none()
             && self.composer.sent.is_empty()
             && !self.notes.busy
@@ -653,9 +635,8 @@ impl Session {
         {
             self.files.refresh(&frame.history.files);
         }
-        self.update_children(&frame, cx);
+        self.dock.agents.update(&self.frame, &frame, cx);
         if frame.pending.is_some() {
-            self.child = None;
             self.close_pickers();
         }
         if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
@@ -888,7 +869,6 @@ impl Session {
     }
     pub(super) fn switch_panel(&mut self, panel: Panel) {
         if panel != Panel::Session {
-            self.child = None;
             self.composer.expanded = false;
         }
         self.close_pickers();
@@ -965,66 +945,6 @@ impl Session {
         self.composer.submission
     }
 
-    fn update_children(&mut self, frame: &Frame, cx: &mut App) {
-        if self
-            .child_submission
-            .as_ref()
-            .is_some_and(|(n, _, _)| frame.commands_processed >= *n)
-            && let Some((n, id, text)) = self.child_submission.take()
-            && frame.commands_processed == n
-            && frame.error.is_some()
-            && let Some(field) = self.child_drafts.get(&id)
-            && field.read(cx).text.is_empty()
-        {
-            field.update(cx, |field, cx| field.set(text, cx));
-        }
-        if frame.levels.subagents != self.frame.levels.subagents {
-            self.child_drafts
-                .retain(|id, _| frame.levels.subagents.iter().any(|n| n.id == *id));
-            if self
-                .child
-                .is_some_and(|id| !self.child_drafts.contains_key(&id))
-            {
-                self.child = None;
-            }
-            if let Some(id) = self.child
-                && let Some(next) = frame.levels.subagents.iter().find(|n| n.id == id)
-                && self
-                    .selected_child()
-                    .is_none_or(|old| old.dialog.exchanges != next.dialog.exchanges)
-            {
-                self.child_scroll.scroll_to_bottom();
-            }
-        }
-    }
-
-    pub(super) fn selected_child(&self) -> Option<&NodeInfo> {
-        let id = self.child?;
-        self.frame
-            .levels
-            .subagents
-            .iter()
-            .find(|node| node.id == id)
-    }
-
-    pub(super) fn send_child(&mut self, interrupt: bool, cx: &mut App) {
-        let Some(id) = self.child else { return };
-        let field = self.child_drafts[&id].clone();
-        let draft = field.read(cx);
-        let prompt = draft.text.trim().to_owned();
-        if !draft.composing()
-            && !prompt.is_empty()
-            && self.command(Command::FollowUpSubagent {
-                id,
-                prompt,
-                interrupt,
-            })
-        {
-            self.child_submission = Some((self.commands_sent, id, draft.text.clone()));
-            field.update(cx, |field, cx| field.set(String::new(), cx));
-        }
-    }
-
     pub(super) fn send(&mut self, cx: &mut App) {
         if self.read_only() {
             return;
@@ -1032,7 +952,6 @@ impl Session {
         match self.panel() {
             Panel::Setup => self.submit_setup(cx),
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
-            Panel::Session if self.child.is_some() => self.send_child(false, cx),
             Panel::Session if self.feedback.replying.is_some() => {}
             Panel::Session if self.pending().is_some() => self.submit_answer(cx),
             Panel::Session => self.submit_message(cx),
@@ -1081,9 +1000,7 @@ impl Session {
     }
 
     pub(super) fn composer_field(&self) -> &Entity<Field> {
-        if let Some(id) = self.child {
-            &self.child_drafts[&id]
-        } else if self.pending().is_some() {
+        if self.pending().is_some() {
             &self.prompt.answer
         } else {
             self.composer.input()
@@ -1091,7 +1008,7 @@ impl Session {
     }
 
     pub(super) fn showing_draft(&self) -> bool {
-        self.child.is_none() && self.pending().is_none() && self.composer.edit.is_none()
+        self.pending().is_none() && self.composer.edit.is_none()
     }
 
     pub(super) fn draft_needs_setup(&self, cx: &App) -> bool {
@@ -1101,10 +1018,7 @@ impl Session {
     }
 
     pub(super) fn image_model_mismatch(&self, cx: &App) -> bool {
-        if self.child.is_some()
-            || self.pending().is_some()
-            || self.composer.input().read(cx).images().next().is_none()
-        {
+        if self.pending().is_some() || self.composer.input().read(cx).images().next().is_none() {
             return false;
         }
         let levels = &self.frame.levels;

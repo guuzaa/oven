@@ -338,6 +338,14 @@ impl Agent {
         self.history.turn_changes()
     }
 
+    pub fn task_position(&self, call: oven_proto::ToolCallId) -> Option<(usize, usize)> {
+        self.history.task_position(call)
+    }
+
+    pub fn retain_tasks(&mut self, keep: impl FnMut(oven_proto::ToolCallId) -> bool) {
+        self.history.retain_tasks(keep);
+    }
+
     pub fn record_changes(&mut self, changes: oven_proto::TurnChanges) {
         self.history.record_changes(Arc::new(changes));
     }

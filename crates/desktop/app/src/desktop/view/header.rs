@@ -142,7 +142,10 @@ impl Desktop {
                 ));
             }
             let count = c.frame.history.files.len();
-            head.when(count > 0, |b| {
+            head.when(!c.frame.levels.subagents.is_empty(), |b| {
+                b.child(self.agent_button(c, cx))
+            })
+            .when(count > 0, |b| {
                 b.child(
                     t.control("open-changes")
                         .gap_1()

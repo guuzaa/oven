@@ -179,6 +179,7 @@ impl Session {
                 }
             };
             match result {
+                Outcome::Task(_) => {}
                 Outcome::Batch(items) => {
                     for (path, edit) in items {
                         add(path, edit);
@@ -546,7 +547,7 @@ fn result_group(
                 );
             }
         }
-        Outcome::Edit { .. } | Outcome::Batch(_) => unreachable!(),
+        Outcome::Edit { .. } | Outcome::Batch(_) | Outcome::Task(_) => unreachable!(),
     }
     card
 }

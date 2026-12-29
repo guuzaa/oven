@@ -144,7 +144,7 @@ stateDiagram-v2
 
 When a turn ends, the registry records its result and `finished_at`. It either stores the idle agent or transfers it to the next queued turn under the same lock. Each turn gets a fresh `TurnId` and its own result channel. The `AgentId`, name, role and model history stay with the subagent. The concurrency permit is released between turns.
 
-`NodeInfo.dialog` exposes the last eight exchanges with each prompt and answer capped at 16 KiB. Internal tool results stay in the agent's context. A hidden desktop tab with subagents observes the shared session in read-only mode until the tab is reactivated or evicted. A returning tab joins the back of the controller queue.
+`NodeInfo.dialog` exposes the last eight exchanges with each prompt and answer capped at 16 KiB. Internal tool results stay in the agent's context. Desktop displays the exchanges in the [Subagents workbench tab](desktop.md#workbench). A session running a subagent retains control when hidden until its work settles. A hidden read-only observer yields its place in the controller queue.
 
 ### 4.4 Roles and tool sets
 

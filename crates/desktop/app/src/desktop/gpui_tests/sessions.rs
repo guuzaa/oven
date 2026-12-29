@@ -233,7 +233,7 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
     assert!(!highlighted("workspace-row-0", 0.));
     if cfg!(debug_assertions) {
         assert!(ui.cx.debug_bounds("session-branch-0").is_some());
-        assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
+        assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
     }
 }
 
@@ -269,7 +269,7 @@ fn regular_session_tree_ends_at_the_last_visible_session_after_loading_more(
             end.left(),
             ui.cx.debug_bounds("session-branch-0").unwrap().left()
         );
-        assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
+        assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
         assert!(ui.cx.debug_bounds("new-chat").is_some());
     };
     check_end(&mut ui, "session-row-5");
@@ -315,24 +315,22 @@ fn pinned_session_tree_continues_past_side_chats_but_search_stays_flat(cx: &mut 
     let parent = ui.cx.debug_bounds("session-branch-0").unwrap();
     let trunk = ui.cx.debug_bounds("session-trunk-1").unwrap();
     let side = ui.cx.debug_bounds("side-tree-end").unwrap();
-    let child = ui.cx.debug_bounds("subagent-tree-end").unwrap();
+    let toggle = ui.cx.debug_bounds("toggle-side-chats-0").unwrap();
     let end = ui.cx.debug_bounds("session-tree-end").unwrap();
     assert_eq!(parent.left(), trunk.left());
     assert_eq!(trunk.left(), end.left());
-    assert!(parent.left() < side.left() && side.left() < child.left());
+    assert!(parent.left() < side.left());
+    assert_eq!(side.left(), toggle.center().x);
     assert_eq!(parent.bottom(), trunk.top());
-    assert_eq!(trunk.bottom(), child.top());
-    assert_eq!(
-        end.top(),
-        ui.cx.debug_bounds("subagent-row-42").unwrap().bottom()
-    );
-    let toggle = ui.cx.debug_bounds("toggle-subagents-1").unwrap();
-    assert_eq!(child.left(), toggle.center().x);
-    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert_eq!(trunk.bottom(), end.top());
     assert!(ui.cx.debug_bounds("subagent-row-42").is_none());
+    assert!(ui.cx.debug_bounds("toggle-side-chats-1").is_none());
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("side-chat-count-0").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-row-1").is_none());
     assert_eq!(
         ui.cx.debug_bounds("session-tree-end").unwrap().top(),
-        trunk.bottom()
+        parent.bottom()
     );
     ui.step(|d, _, _| {
         let root = d.active_session().unwrap().root.clone();
@@ -343,7 +341,73 @@ fn pinned_session_tree_continues_past_side_chats_but_search_stays_flat(cx: &mut 
     assert!(ui.cx.debug_bounds("session-row-1").is_some());
     assert!(ui.cx.debug_bounds("session-branch-1").is_none());
     assert!(ui.cx.debug_bounds("side-tree-end").is_none());
-    assert!(ui.cx.debug_bounds("toggle-subagents-1").is_none());
+    assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn side_chats_share_their_parent_page_and_remain_searchable_when_folded(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1080.), px(760.)));
+    ui.step(|d, _, _| {
+        let root = d.active_session().unwrap().root.clone();
+        d.sidebar.activate(&root);
+        for id in ["aside-new", "aside-old"] {
+            d.sidebar.parents.insert(id.into(), "parent".into());
+        }
+        let ids = [
+            "aside-new",
+            "parent",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "aside-old",
+        ];
+        for (i, id) in ids.into_iter().rev().enumerate() {
+            d.sidebar.remember(
+                root.clone(),
+                id.into(),
+                runtime::SavedSession {
+                    title: id.into(),
+                    custom_title: None,
+                    modified: SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64),
+                },
+            );
+        }
+    });
+    assert!(ui.cx.debug_bounds("side-chat-row-0").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-row-8").is_some());
+    assert!(ui.cx.debug_bounds("session-row-6").is_some());
+    assert!(ui.cx.debug_bounds("session-row-7").is_none());
+    let toggle = ui.cx.debug_bounds("toggle-side-chats-1").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("side-chat-count-1").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-row-0").is_none());
+    let more = ui.cx.debug_bounds("more-sessions").unwrap();
+    ui.cx.simulate_click(more.center(), Default::default());
+    assert!(ui.cx.debug_bounds("session-row-8").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-row-9").is_none());
+    assert!(ui.cx.debug_bounds("more-sessions").is_none());
+
+    ui.cx.simulate_keystrokes("secondary-f a s i d e");
+    ui.step(|d, _, cx| {
+        let groups = d.sidebar.results(&d.sessions, d.lang, cx);
+        let titles: Vec<_> = groups[0]
+            .sessions
+            .iter()
+            .map(|i| i.title.as_ref())
+            .collect();
+        assert_eq!(titles, ["aside-new", "aside-old"]);
+    });
+    ui.cx.simulate_keystrokes("escape");
+    let toggle = ui.cx.debug_bounds("toggle-side-chats-1").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("side-chat-row-9").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-count-1").is_none());
 }
 
 #[cfg(debug_assertions)]
@@ -1463,12 +1527,13 @@ fn tree_node(parent: oven_app::AgentId) -> oven_app::NodeInfo {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn subagent_tree_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut TestAppContext) {
+fn subagent_workbench_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut TestAppContext) {
     use oven_app::AgentId;
     let mut ui = Ui::new(cx);
     let (sender, mut commands) = mpsc::unbounded_channel();
     let id = AgentId(42);
     ui.step(|d, _, cx| {
+        cx.set_reduce_motion(true);
         let c = d.active_session_mut().unwrap();
         c.tx = sender;
         c.frame.levels.session.id = Some("parent".into());
@@ -1482,19 +1547,26 @@ fn subagent_tree_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut TestA
     });
     let click = |ui: &mut Ui, selector| {
         ui.step(|_, _, _| {});
-        let bounds = ui.cx.debug_bounds(selector).unwrap();
+        let bounds = ui
+            .cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"));
         ui.cx.simulate_click(bounds.center(), Default::default());
     };
-    click(&mut ui, "toggle-subagents-0");
+    assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
+    click(&mut ui, "open-subagents");
+    click(&mut ui, "toggle-completed-subagents");
     ui.step(|_, _, _| {});
     assert!(ui.cx.debug_bounds("subagent-row-42").is_none());
-    click(&mut ui, "toggle-subagents-0");
+    click(&mut ui, "toggle-completed-subagents");
     click(&mut ui, "subagent-row-42");
     ui.session(|c, w, cx| {
-        assert_eq!(c.child, Some(id));
-        assert!(c.composer_field().read(cx).focus.is_focused(w));
-        c.composer_field()
-            .update(cx, |f, cx| f.set("one more".into(), cx));
+        assert_eq!(c.dock.active, Some(crate::desktop::Tool::Subagents));
+        assert_eq!(c.selected_child().map(|node| node.id), Some(id));
+        assert_eq!(c.composer_field().read(cx).text, "driver draft");
+        let field = &c.dock.agents.views[&id].draft;
+        assert!(field.read(cx).focus.is_focused(w));
+        field.update(cx, |f, cx| f.set("one more".into(), cx));
     });
     use crate::runtime::preferences::{Appearance, General};
     for appearance in [Appearance::Light, Appearance::Dark] {
@@ -1527,10 +1599,79 @@ fn subagent_tree_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut TestA
     );
     ui.cx.simulate_keystrokes("escape");
     ui.session(|c, _, cx| {
-        assert_eq!(c.child, None);
+        assert!(!c.dock.open);
         assert_eq!(c.composer_field().read(cx).text, "driver draft");
     });
     assert!(commands.try_recv().is_err());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn subagent_panel_shares_the_minimum_window_and_restores_the_sidebar(cx: &mut TestAppContext) {
+    use oven_app::{AgentId, Input, NodeStatus};
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.step(|d, _, cx| {
+        cx.set_reduce_motion(true);
+        assert!(d.sidebar.open);
+        let c = d.active_session_mut().unwrap();
+        c.frame.levels.provider.has_api_key = true;
+        c.tx = tx;
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set("main".into(), cx));
+        let done = tree_node(c.frame.levels.agent_id);
+        let mut failed = done.clone();
+        failed.id = AgentId(43);
+        failed.status = NodeStatus::Failed {
+            error: "failed".to_owned(),
+        };
+        let mut running = done.clone();
+        running.id = AgentId(44);
+        running.status = NodeStatus::Running {
+            turn_id: TurnId::next(),
+        };
+        c.frame.levels.subagents = Arc::new(vec![done, failed, running]);
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-b a");
+    ui.session(|c, _, _| assert_eq!(c.dock.agents.selected, Some(AgentId(44))));
+    let get = |ui: &mut Ui, selector| {
+        ui.cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"))
+    };
+    let dock = get(&mut ui, "workbench");
+    assert_eq!(dock.left(), px(480.));
+    assert!(get(&mut ui, "open-subagents").right() <= dock.left());
+    let send = get(&mut ui, "send");
+    assert!(send.right() <= dock.left());
+    assert!(get(&mut ui, "subagent-row-44").top() < get(&mut ui, "subagent-row-43").top());
+    assert!(get(&mut ui, "subagent-row-43").top() < get(&mut ui, "subagent-row-42").top());
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    ui.cx.simulate_keystrokes("tab t shift-enter s");
+    ui.step(|d, w, cx| {
+        assert!(d.sidebar.open);
+        assert!(!d.dock_overlay(w));
+        let agents = &d.active_session().unwrap().dock.agents;
+        assert_eq!(agents.selected, Some(AgentId(43)));
+        assert_eq!(agents.current().unwrap().draft.read(cx).text, "t\ns");
+    });
+    ui.cx.simulate_click(send.center(), Default::default());
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        Command::Submit {
+            input: Input::Chat("main".into())
+        }
+    );
+    let side = get(&mut ui, "toggle-sidebar");
+    ui.cx.simulate_click(side.center(), Default::default());
+    ui.step(|d, _, _| {
+        assert!(d.sidebar.open);
+        assert!(!d.active_session().unwrap().dock.open);
+    });
+    assert!(ui.cx.debug_bounds("sidebar").is_some());
+    assert!(rx.try_recv().is_err());
 }
 
 #[cfg(debug_assertions)]
