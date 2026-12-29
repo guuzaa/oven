@@ -751,9 +751,10 @@ the answer to read it again. **Export Markdown** saves the full original
 answer to a new file, including code fences and image references. It skips
 tool output and thinking. Collapsing only changes the view.
 
-Click a workspace file link such as `[Notes](docs/notes.md)` or an inline
-code path such as `src/main.rs` to open it in the workbench editor. The
-usual workspace boundary, size and text file checks apply.
+Click an explicit Markdown link such as `[Notes](docs/notes.md)` or
+`[Entry point](src/main.rs)` to open a file in the workbench editor.
+Plain text and inline code such as `std.mem` stay unlinked even when the
+path exists. Workspace boundaries, size limits and text file checks apply.
 
 Markdown images can refer to a PNG or JPEG inside the workspace or to
 `asset:<digest>` for an image attached to the current session. For HTTP and
