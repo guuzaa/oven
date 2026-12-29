@@ -135,7 +135,7 @@ impl Desktop {
             .debug_selector(|| "settings-back".into())
             .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx)))
         } else {
-            let open = self.sidebar.open;
+            let open = self.sidebar.open && !self.compact_agents(w);
             let (icon, label) = if open {
                 (Icon::SidebarOpen, Key::HideSidebar)
             } else {

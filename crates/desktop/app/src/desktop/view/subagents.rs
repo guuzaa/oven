@@ -5,7 +5,7 @@ use super::{
 };
 use crate::desktop::session::agents::finished;
 use crate::ui::Scrollable;
-use gpui::{Context, Div, SharedString, Stateful, Window, div, prelude::*, px, relative, rgb};
+use gpui::{App, Context, Div, SharedString, Stateful, Window, div, prelude::*, px, relative, rgb};
 use oven_app::{AgentId, Command, NodeInfo, NodeStatus};
 
 const LIST_FRACTION: f32 = 0.32;
@@ -248,12 +248,13 @@ impl Desktop {
                     .child(header)
                     .child(t.muted_marquee(meta).truncate()),
             )
-            .child(self.regions.agent_messages.element(
-                self,
-                w,
-                cx,
-                div().w_full().flex_1().min_h_0(),
-            ))
+            .child(
+                div().flex_1().min_h_0().overflow_hidden().child(
+                    self.regions
+                        .agent_messages
+                        .element(self, w, cx, div().size_full()),
+                ),
+            )
             .child(
                 t.composer_card(draft.read(cx).focus.is_focused(w))
                     .id(("agent-composer", draft.entity_id()))
@@ -274,9 +275,7 @@ impl Desktop {
         let mut messages = column()
             .id(("child-conversation", view.draft.entity_id()))
             .debug_selector(|| "child-conversation".into())
-            .w_full()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .scrollable_with(&view.scroll)
             .gap_4()
             .py_2();
@@ -324,7 +323,7 @@ impl Desktop {
         label: Key,
         primary: bool,
         cx: &Context<Self>,
-        action: impl Fn(&mut Session, &mut gpui::App) + 'static,
+        action: impl Fn(&mut Session, &mut App) + 'static,
     ) -> Stateful<Div> {
         let session = self.active.unwrap();
         let id = node.id;

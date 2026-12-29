@@ -1607,6 +1607,75 @@ fn subagent_workbench_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut 
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn subagent_panel_shares_the_minimum_window_and_restores_the_sidebar(cx: &mut TestAppContext) {
+    use oven_app::{AgentId, Input, NodeStatus};
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.step(|d, _, cx| {
+        cx.set_reduce_motion(true);
+        assert!(d.sidebar.open);
+        let c = d.active_session_mut().unwrap();
+        c.frame.levels.provider.has_api_key = true;
+        c.tx = tx;
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set("main".into(), cx));
+        let done = tree_node(c.frame.levels.agent_id);
+        let mut failed = done.clone();
+        failed.id = AgentId(43);
+        failed.status = NodeStatus::Failed {
+            error: "failed".to_owned(),
+        };
+        let mut running = done.clone();
+        running.id = AgentId(44);
+        running.status = NodeStatus::Running {
+            turn_id: TurnId::next(),
+        };
+        c.frame.levels.subagents = Arc::new(vec![done, failed, running]);
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-b a");
+    ui.session(|c, _, _| assert_eq!(c.dock.agents.selected, Some(AgentId(44))));
+    let get = |ui: &mut Ui, selector| {
+        ui.cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"))
+    };
+    let dock = get(&mut ui, "workbench");
+    assert_eq!(dock.left(), px(480.));
+    assert!(get(&mut ui, "open-subagents").right() <= dock.left());
+    let send = get(&mut ui, "send");
+    assert!(send.right() <= dock.left());
+    assert!(get(&mut ui, "subagent-row-44").top() < get(&mut ui, "subagent-row-43").top());
+    assert!(get(&mut ui, "subagent-row-43").top() < get(&mut ui, "subagent-row-42").top());
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    ui.cx.simulate_keystrokes("tab t shift-enter s");
+    ui.step(|d, w, cx| {
+        assert!(d.sidebar.open);
+        assert!(!d.dock_overlay(w));
+        let agents = &d.active_session().unwrap().dock.agents;
+        assert_eq!(agents.selected, Some(AgentId(43)));
+        assert_eq!(agents.current().unwrap().draft.read(cx).text, "t\ns");
+    });
+    ui.cx.simulate_click(send.center(), Default::default());
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        Command::Submit {
+            input: Input::Chat("main".into())
+        }
+    );
+    let side = get(&mut ui, "toggle-sidebar");
+    ui.cx.simulate_click(side.center(), Default::default());
+    ui.step(|d, _, _| {
+        assert!(d.sidebar.open);
+        assert!(!d.active_session().unwrap().dock.open);
+    });
+    assert!(ui.cx.debug_bounds("sidebar").is_some());
+    assert!(rx.try_recv().is_err());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn attention_shows_waiting_and_failed_sessions_across_collapsed_projects(cx: &mut TestAppContext) {
     use oven_client::Summary;
     let mut ui = Ui::new(cx);

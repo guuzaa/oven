@@ -162,7 +162,8 @@ impl Desktop {
         let snap = cx.reduce_motion() || session.is_none_or(|c| c.pending().is_some());
         let settings = self.in_settings();
         let welcome = session.is_none() && !self.navigation.loading();
-        let show_sidebar = self.sidebar.open || welcome;
+        let compact_agents = self.compact_agents(w);
+        let show_sidebar = (self.sidebar.open || welcome) && !compact_agents;
         let dock = session
             .filter(|c| c.background_panel() == Panel::Session)
             .map(|c| &c.dock);
@@ -188,7 +189,7 @@ impl Desktop {
         }
         layout
             .sidebar
-            .advance(show_sidebar, snap || settings, now, w);
+            .advance(show_sidebar, snap || settings || compact_agents, now, w);
         // A new session or incoming question has its own field and layout.
         if layout.editor_field != editor {
             layout.workspace_composer_height.set(None);

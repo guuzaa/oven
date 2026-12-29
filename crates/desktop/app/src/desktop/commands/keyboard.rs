@@ -613,6 +613,14 @@ impl Desktop {
         cx.stop_propagation();
     }
     pub(in crate::desktop) fn toggle_sidebar(&mut self, w: &Window, cx: &mut Context<Self>) {
+        if self.compact_agents(w) {
+            self.active_session_mut().unwrap().dock.set_open(false);
+            self.refocus = true;
+            if self.sidebar.open {
+                cx.notify();
+                return;
+            }
+        }
         let open = !self.sidebar.open;
         self.dismiss_search(w, cx);
         self.sidebar.open = open;

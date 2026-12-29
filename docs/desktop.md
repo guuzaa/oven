@@ -170,8 +170,10 @@ With the follow-up field focused, Enter sends a question to that subagent.
 Use **Queue** to wait for the current turn. **Stop** cancels the turn and
 clears that subagent’s queue. **Interrupt and send** also starts your new
 question. The main conversation and its draft stay in the center. Respond
-to approvals there before sending a follow-up. In a narrow window, press
-Escape to hide the workbench first.
+to approvals there before sending a follow-up. When both conversations
+need more space, Oven temporarily hides the workspace sidebar. Use the
+sidebar button to return to the session list. Widening the window restores
+the previous layout.
 
 The live session keeps up to eight finished subagents and the latest eight
 exchanges per subagent. Reloading from disk starts with an empty list.
