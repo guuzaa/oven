@@ -1,4 +1,7 @@
-use super::{Desktop, Field, Key, LocalSessionId, Panel, Session, bar, column, tree_guide, ui};
+use super::{
+    Desktop, Field, Key, LocalSessionId, Panel, Session, bar, column, sidebar::SessionRow,
+    tree_guide, ui,
+};
 use crate::ui::Scrollable;
 use gpui::{
     AnyElement, Context, Div, ScrollHandle, SharedString, Window, div, prelude::*, px, relative,
@@ -43,7 +46,7 @@ impl Desktop {
     pub(super) fn child_rows<'a>(
         &'a self,
         id: LocalSessionId,
-        last: bool,
+        parent: SessionRow,
         cx: &'a Context<Self>,
     ) -> impl Iterator<Item = AnyElement> + 'a {
         let session = &self.sessions[&id];
@@ -52,14 +55,14 @@ impl Desktop {
             .iter()
             .enumerate()
             .take_while(move |_| !session.children_folded)
-            .map(move |(i, node)| self.child_row(id, node, last, i + 1 == nodes.len(), cx))
+            .map(move |(i, node)| self.child_row(id, node, parent, i + 1 == nodes.len(), cx))
     }
 
     fn child_row(
         &self,
         session: LocalSessionId,
         node: &NodeInfo,
-        last_parent: bool,
+        parent: SessionRow,
         last: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -76,6 +79,13 @@ impl Desktop {
         } else {
             t.muted
         };
+        // Align the branch with its parent's expand button, including the
+        // additional indent and chat icon when the parent is a side chat.
+        let left = if matches!(parent, SessionRow::Side { .. }) {
+            77.
+        } else {
+            41.
+        };
         t.control(("subagent", id.0))
             .debug_selector(move || format!("subagent-row-{}", id.0))
             .aria_label(label.clone())
@@ -88,14 +98,16 @@ impl Desktop {
                     label
                 },
             ))
-            .pl(px(56.))
+            .pl(px(left + 15.))
             .pr_2()
             .gap_1()
             .when(selected, |row| row.bg(rgb(t.selected)))
             .text_color(rgb(if selected { t.ink } else { t.muted }))
-            .when(!last_parent, |row| {
-                row.child(tree_guide(t, false, false, None, "").left(px(16.)))
-            })
+            .children(parent.trunk(t))
+            .when(
+                matches!(parent, SessionRow::Side { last: false, .. }),
+                |row| row.child(tree_guide(t, false, false, None, "").left(px(34.))),
+            )
             .child(
                 tree_guide(
                     t,
@@ -104,7 +116,7 @@ impl Desktop {
                     Some(relative(0.5).into()),
                     "subagent-tree-end",
                 )
-                .left(px(41.)),
+                .left(px(left)),
             )
             .child(Icon::Bot.draw(14.))
             .child(div().flex_1().min_w_0().truncate().child(t.marquee(title)))

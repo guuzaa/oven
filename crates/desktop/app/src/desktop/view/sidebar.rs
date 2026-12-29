@@ -7,10 +7,25 @@ use super::super::{
     sidebar::SearchTarget,
 };
 
-enum SessionRow {
+#[derive(Clone, Copy)]
+pub(super) enum SessionRow {
     Search,
     Tree { last: bool },
-    Side { last: bool },
+    Side { last: bool, last_parent: bool },
+}
+
+impl SessionRow {
+    pub(super) fn trunk(self, t: Theme) -> Option<Div> {
+        matches!(
+            self,
+            Self::Tree { last: false }
+                | Self::Side {
+                    last_parent: false,
+                    ..
+                }
+        )
+        .then(|| tree_guide(t, false, false, None, "").left(px(16.)))
+    }
 }
 
 fn status_badge(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
@@ -37,16 +52,20 @@ fn status_badge(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
     }
 }
 
-fn session_branch(t: Theme, selected: bool, last: bool) -> Div {
+fn session_branch(t: Theme, selected: bool, last: bool, nested: bool) -> Div {
     // Align the 1px trunk with the folder icon centered at 16.5px.
     tree_guide(
         t,
         selected,
         last,
         Some(relative(0.5).into()),
-        "session-tree-end",
+        if nested {
+            "side-tree-end"
+        } else {
+            "session-tree-end"
+        },
     )
-    .left(px(16.))
+    .left(px(if nested { 34. } else { 16. }))
 }
 
 fn visible_sessions<T>(
@@ -591,12 +610,13 @@ impl Desktop {
             let mut shown = 0;
             for (position, (&j, children)) in tree_rows.iter().enumerate() {
                 let last = position + 1 == tree_rows.len();
-                folder = self.append_session(folder, group, j, SessionRow::Tree { last }, last, cx);
+                folder = self.append_session(folder, group, j, SessionRow::Tree { last }, cx);
                 for (i, &child) in children.iter().enumerate() {
                     let row = SessionRow::Side {
                         last: i + 1 == children.len(),
+                        last_parent: last,
                     };
-                    folder = self.append_session(folder, group, child, row, last, cx);
+                    folder = self.append_session(folder, group, child, row, cx);
                 }
                 shown += 1 + children.len();
             }
@@ -628,13 +648,12 @@ impl Desktop {
         group: &Group,
         index: usize,
         row: SessionRow,
-        last: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let item = &group.sessions[index];
         let folder = folder.child(self.session_row(index, item.clone(), row, cx));
         match item.target {
-            Target::Live(id) => folder.children(self.child_rows(id, last, cx)),
+            Target::Live(id) => folder.children(self.child_rows(id, row, cx)),
             Target::Saved(..) => folder,
         }
     }
@@ -702,14 +721,18 @@ impl Desktop {
             .text_color(rgb(if selected { t.ink } else { t.muted }))
             .when(selected, |b| b.bg(rgb(t.selected)))
             .children(match row {
-                SessionRow::Tree { last } if children.is_some() => {
-                    Some(session_branch(t, selected, last))
-                }
-                SessionRow::Side { last } => Some(session_branch(t, selected, last).left(px(34.))),
-                _ => None,
+                SessionRow::Tree { last } | SessionRow::Side { last, .. } => Some(
+                    session_branch(t, selected, last, nested)
+                        .debug_selector(move || format!("session-branch-{index}")),
+                ),
+                SessionRow::Search => None,
             })
             .when(nested, |b| {
-                b.child(
+                b.children(
+                    row.trunk(t)
+                        .map(|line| line.debug_selector(move || format!("session-trunk-{index}"))),
+                )
+                .child(
                     Icon::Chat
                         .draw(14.)
                         .debug_selector(move || format!("side-chat-row-{index}")),
