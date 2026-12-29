@@ -23,6 +23,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::time::timeout;
 
+const STALE_DETACH_GRACE: Duration = Duration::from_millis(100);
+
 #[derive(Clone)]
 struct Session {
     app: App,
@@ -86,10 +88,23 @@ impl Server {
                 session.app.root() == root,
                 "this session is open in a different workspace"
             );
-            ensure!(
-                session.app.project_current(),
-                "Project access changed. Close the old session and reopen the project."
-            );
+            if !session.app.project_current() {
+                // Detach acknowledges the write before the old runtime processes
+                // Leave. Only a closing writer qualifies for handshake retries.
+                let code = if timeout(STALE_DETACH_GRACE, session.tx.closed())
+                    .await
+                    .is_ok()
+                {
+                    Code::SessionClosing
+                } else {
+                    Code::SessionLocked
+                };
+                return Err(Report::new(
+                    code,
+                    "Project access changed. Close the old session and reopen the project.",
+                )
+                .into());
+            }
             let profile = session.app.state().levels.permissions.settings.profile;
             ensure!(
                 match profile {

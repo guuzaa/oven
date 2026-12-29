@@ -371,6 +371,8 @@ async fn run() {
     check_restored_session(&root, &dir, &id).await;
     background_schedule(&root).await;
     saved_read_only_applies_to_clients_and_schedules(&root).await;
+    reopen_changed_project(&root).await;
+    temporary_project_access(&root).await;
 }
 
 // Exercise a v2 peer that sends neither the capability nor any new frame type.
@@ -1169,4 +1171,125 @@ async fn saved_read_only_applies_to_clients_and_schedules(root: &std::path::Path
     assert!(schedules(Operation::Delete(id)).await.unwrap().is_empty());
     viewer.shutdown().await;
     assert_eq!(project.decision().unwrap(), Some(Environment::ReadOnly));
+}
+
+async fn reopen_changed_project(root: &std::path::Path) {
+    use oven_app::{
+        PermissionProfile,
+        trust::{Environment, Project},
+    };
+    use oven_proto::{Code, Report};
+    use tokio::io::AsyncReadExt;
+
+    // Hold discovery open. Releasing the old writer must not depend on the
+    // provider answering (or on the five-second discovery timeout).
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    std::fs::write(
+        root.join(".oven/config.toml"),
+        format!("active='fixture'\n[providers.fixture]\nmodel='test'\napi_key='fixture'\nbase_url='http://{address}'\n"),
+    )
+    .unwrap();
+    let open = |id, choice| {
+        oven_client::open_paged_interactive(
+            root,
+            Some(id),
+            None,
+            tokio::sync::watch::channel(640).1,
+            choice,
+        )
+    };
+    let project = Project::open(root).unwrap();
+    project.remember(Environment::Sandbox).unwrap();
+    let owner = open("old-12", Environment::Sandbox).await.unwrap();
+    let (mut catalog, _) = listener.accept().await.unwrap();
+    let mut method = [0u8; 4];
+    catalog.read_exact(&mut method).await.unwrap();
+    assert_eq!(&method, b"GET ");
+    let viewer = open("old-12", Environment::Sandbox).await.unwrap();
+    let _events = viewer.subscribe();
+    assert!(viewer.is_read_only());
+    project.forget().unwrap();
+    project.remember(Environment::Sandbox).unwrap();
+    owner.shutdown().await;
+    viewer
+        .watch_state()
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    let Err(error) = open("old-12", Environment::Sandbox).await else {
+        panic!("regranting the same choice must not join the revoked session");
+    };
+    assert_eq!(
+        error.downcast_ref::<Report>().unwrap().code(),
+        Code::SessionLocked
+    );
+    project.remember(Environment::ReadOnly).unwrap();
+    viewer.shutdown().await;
+    let fresh = tokio::time::timeout(
+        Duration::from_secs(3),
+        open("old-12", Environment::ReadOnly),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!fresh.is_read_only());
+    assert_eq!(
+        fresh.state().levels.permissions.settings.profile,
+        PermissionProfile::ReadOnly
+    );
+    assert_eq!(fresh.state().history.len(), 2);
+    fresh.shutdown().await;
+}
+
+async fn temporary_project_access(root: &std::path::Path) {
+    use oven_app::{
+        AppBuilder, PermissionProfile,
+        trust::{Environment, Project},
+    };
+    use oven_proto::{Code, Report};
+
+    let project = Project::open(root).unwrap();
+    let open = |choice| oven_client::open_interactive(root, Some("old-13"), false, choice);
+    let store = root.join(".oven/project-trust-v1");
+    let backup = root.join("held-trust");
+    std::fs::rename(&store, &backup).unwrap();
+    std::fs::write(&store, "not a directory").unwrap();
+    assert!(Project::open(root).is_err());
+    let temporary = open(Environment::ReadOnly).await.unwrap();
+    assert_eq!(
+        temporary.state().levels.permissions.settings.profile,
+        PermissionProfile::ReadOnly
+    );
+    let subdir = root.join("temporary");
+    std::fs::create_dir(&subdir).unwrap();
+    let local = AppBuilder::interactive(&subdir, Environment::ReadOnly)
+        .open_interactive()
+        .await
+        .unwrap();
+    assert!(local.project_current());
+    std::fs::remove_file(&store).unwrap();
+    std::fs::rename(&backup, &store).unwrap();
+    assert!(local.project_current());
+    std::fs::rename(&subdir, root.join("moved")).unwrap();
+    std::fs::create_dir(&subdir).unwrap();
+    assert!(!local.project_current());
+    local.shutdown().await;
+    project.forget().unwrap();
+    let Err(error) = open(Environment::Sandbox).await else {
+        panic!("a temporary read-only runtime cannot adopt a restored choice");
+    };
+    assert_eq!(
+        error.downcast_ref::<Report>().unwrap().code(),
+        Code::SessionLocked
+    );
+    project.remember(Environment::Sandbox).unwrap();
+    temporary.shutdown().await;
+    let restored = open(Environment::Sandbox).await.unwrap();
+    assert!(!restored.is_read_only());
+    assert_eq!(
+        restored.state().levels.permissions.settings.profile,
+        PermissionProfile::Workspace
+    );
+    restored.shutdown().await;
 }

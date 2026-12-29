@@ -374,11 +374,14 @@ impl Runtime {
     async fn bootstrap(&mut self) {
         let router = self.agent.router();
         let timeout = self.control.config.request_timeout();
-        let dynamic = self
-            .control
-            .drive(discover_models(router.as_ref(), timeout))
-            .await
-            .unwrap_or_default();
+        let discovery = self
+            .shared
+            .shutdown
+            .run_until_cancelled(discover_models(router.as_ref(), timeout));
+        let Some(dynamic) = self.control.drive(discovery).await else {
+            return;
+        };
+        let dynamic = dynamic.unwrap_or_default();
         if remember_discovery(&mut self.control.config, &dynamic) {
             self.control.reload_model_metadata();
         }
