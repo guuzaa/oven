@@ -406,10 +406,7 @@ fn host_row(c: &Session, lang: Locale) -> Option<Row> {
     } else if !c.idle()
         || levels.ask_restricted
         || levels.planning
-        || levels
-            .subagents
-            .iter()
-            .any(|child| child.status.is_active())
+        || c.frame.has_active_subagents()
     {
         (label.to_owned(), Action::Disabled, Key::PermissionHostBusy)
     } else {
