@@ -233,7 +233,7 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
     assert!(!highlighted("workspace-row-0", 0.));
     if cfg!(debug_assertions) {
         assert!(ui.cx.debug_bounds("session-branch-0").is_some());
-        assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
+        assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
     }
 }
 
@@ -269,7 +269,7 @@ fn regular_session_tree_ends_at_the_last_visible_session_after_loading_more(
             end.left(),
             ui.cx.debug_bounds("session-branch-0").unwrap().left()
         );
-        assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
+        assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
         assert!(ui.cx.debug_bounds("new-chat").is_some());
     };
     check_end(&mut ui, "session-row-5");
@@ -315,24 +315,22 @@ fn pinned_session_tree_continues_past_side_chats_but_search_stays_flat(cx: &mut 
     let parent = ui.cx.debug_bounds("session-branch-0").unwrap();
     let trunk = ui.cx.debug_bounds("session-trunk-1").unwrap();
     let side = ui.cx.debug_bounds("side-tree-end").unwrap();
-    let child = ui.cx.debug_bounds("subagent-tree-end").unwrap();
+    let toggle = ui.cx.debug_bounds("toggle-side-chats-0").unwrap();
     let end = ui.cx.debug_bounds("session-tree-end").unwrap();
     assert_eq!(parent.left(), trunk.left());
     assert_eq!(trunk.left(), end.left());
-    assert!(parent.left() < side.left() && side.left() < child.left());
+    assert!(parent.left() < side.left());
+    assert_eq!(side.left(), toggle.center().x);
     assert_eq!(parent.bottom(), trunk.top());
-    assert_eq!(trunk.bottom(), child.top());
-    assert_eq!(
-        end.top(),
-        ui.cx.debug_bounds("subagent-row-42").unwrap().bottom()
-    );
-    let toggle = ui.cx.debug_bounds("toggle-subagents-1").unwrap();
-    assert_eq!(child.left(), toggle.center().x);
-    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert_eq!(trunk.bottom(), end.top());
     assert!(ui.cx.debug_bounds("subagent-row-42").is_none());
+    assert!(ui.cx.debug_bounds("toggle-side-chats-1").is_none());
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("side-chat-count-0").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-row-1").is_none());
     assert_eq!(
         ui.cx.debug_bounds("session-tree-end").unwrap().top(),
-        trunk.bottom()
+        parent.bottom()
     );
     ui.step(|d, _, _| {
         let root = d.active_session().unwrap().root.clone();
@@ -343,7 +341,73 @@ fn pinned_session_tree_continues_past_side_chats_but_search_stays_flat(cx: &mut 
     assert!(ui.cx.debug_bounds("session-row-1").is_some());
     assert!(ui.cx.debug_bounds("session-branch-1").is_none());
     assert!(ui.cx.debug_bounds("side-tree-end").is_none());
-    assert!(ui.cx.debug_bounds("toggle-subagents-1").is_none());
+    assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn side_chats_share_their_parent_page_and_remain_searchable_when_folded(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1080.), px(760.)));
+    ui.step(|d, _, _| {
+        let root = d.active_session().unwrap().root.clone();
+        d.sidebar.activate(&root);
+        for id in ["aside-new", "aside-old"] {
+            d.sidebar.parents.insert(id.into(), "parent".into());
+        }
+        let ids = [
+            "aside-new",
+            "parent",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "aside-old",
+        ];
+        for (i, id) in ids.into_iter().rev().enumerate() {
+            d.sidebar.remember(
+                root.clone(),
+                id.into(),
+                runtime::SavedSession {
+                    title: id.into(),
+                    custom_title: None,
+                    modified: SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64),
+                },
+            );
+        }
+    });
+    assert!(ui.cx.debug_bounds("side-chat-row-0").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-row-8").is_some());
+    assert!(ui.cx.debug_bounds("session-row-6").is_some());
+    assert!(ui.cx.debug_bounds("session-row-7").is_none());
+    let toggle = ui.cx.debug_bounds("toggle-side-chats-1").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("side-chat-count-1").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-row-0").is_none());
+    let more = ui.cx.debug_bounds("more-sessions").unwrap();
+    ui.cx.simulate_click(more.center(), Default::default());
+    assert!(ui.cx.debug_bounds("session-row-8").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-row-9").is_none());
+    assert!(ui.cx.debug_bounds("more-sessions").is_none());
+
+    ui.cx.simulate_keystrokes("secondary-f a s i d e");
+    ui.step(|d, _, cx| {
+        let groups = d.sidebar.results(&d.sessions, d.lang, cx);
+        let titles: Vec<_> = groups[0]
+            .sessions
+            .iter()
+            .map(|i| i.title.as_ref())
+            .collect();
+        assert_eq!(titles, ["aside-new", "aside-old"]);
+    });
+    ui.cx.simulate_keystrokes("escape");
+    let toggle = ui.cx.debug_bounds("toggle-side-chats-1").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("side-chat-row-9").is_some());
+    assert!(ui.cx.debug_bounds("side-chat-count-1").is_none());
 }
 
 #[cfg(debug_assertions)]

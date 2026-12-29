@@ -81,6 +81,7 @@ impl Desktop {
             self.reconnect_session(id, cx);
         }
         self.navigation.touch(id);
+        self.sidebar.reveal_side(id, &self.sessions);
         let root = self.sessions[&id].root.clone();
         if self.sidebar.activate(&root) {
             self.load_history(vec![root.clone()], cx);
