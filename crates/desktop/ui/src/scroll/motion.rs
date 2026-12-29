@@ -11,6 +11,12 @@ use std::{
 
 const SCROLL_DURATION: Duration = Duration::from_millis(180);
 const EASE_SECONDS: f32 = 0.055;
+const LIST_LINE_HEIGHT: f32 = 20.;
+
+pub(super) enum Wheel {
+    List,
+    Absolute(Pixels),
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Motion {
@@ -48,9 +54,13 @@ impl Interaction {
         axis: Axis,
         offset: Pixels,
         max: Pixels,
-        line_height: Pixels,
+        wheel: Wheel,
         w: &mut Window,
     ) {
+        let line_height = match wheel {
+            Wheel::List => px(LIST_LINE_HEIGHT),
+            Wheel::Absolute(height) => height,
+        };
         let view = w.current_view();
         let state = self.clone();
         // Children register first and can consume the wheel event before
@@ -81,7 +91,12 @@ impl Interaction {
                 }) if (remaining < px(0.)) == (distance < px(0.)) => (last, position, remaining),
                 _ => (now, offset, px(0.)),
             };
-            let remaining = (pending + distance).clamp(-position, max - position);
+            // Virtual rows can change the estimated range between two events.
+            // Only ListState knows how much of a relative step fits at the edge.
+            let remaining = match wheel {
+                Wheel::List => pending + distance,
+                Wheel::Absolute(_) => (pending + distance).clamp(-position, max - position),
+            };
             if remaining != px(0.) {
                 state.motion.set(Some(Motion::Wheel {
                     last,

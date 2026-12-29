@@ -108,11 +108,17 @@ fn benchmark_scenes_complete_without_native_rendering(cx: &mut TestAppContext) {
             d.render_check = Some(probe);
             cx.notify();
         })?;
-        anyhow::ensure!(
-            run.step("benchmark scenes", super::render_bench::advance)?,
-            "benchmark scene failed"
-        );
-        Ok(())
+        let result = run.step("benchmark scenes", super::render_bench::advance);
+        if matches!(result, Ok(true)) {
+            return Ok(());
+        }
+        let context = run.window.update(&mut run.app, |d, _, _| {
+            super::render_bench::failure_context(d)
+        })?;
+        let failure = result
+            .err()
+            .unwrap_or_else(|| anyhow::anyhow!("benchmark scene failed"));
+        Err(failure.context(context))
     });
 }
 

@@ -263,6 +263,62 @@ mod tests {
     }
 
     #[test]
+    fn reading_an_oversized_page_survives_tail_rollover_by_count_or_bytes() {
+        let earlier = "旧记录".repeat(240_000);
+        let recent = "新消息".repeat(100);
+        let full = state(
+            (0..257).map(|i| Message::assistant_text(if i == 1 { &earlier } else { &recent })),
+        );
+        for added in [
+            state((0..129).map(|_| Message::assistant_text(&recent))),
+            state([Message::assistant_text("长回复".repeat(480_000))]),
+        ] {
+            let mut window = super::HistoryWindow::default();
+            let mut update = Update::State {
+                state: full.clone(),
+                same_history: false,
+            };
+            window.project(&mut update);
+            let Update::State { state: before, .. } = update else {
+                panic!()
+            };
+            assert_eq!(before.history[1].message.text().chars().count(), 220);
+            assert!(!before.deferred_history.contains(&256));
+            let Some(Update::HistoryPage {
+                indices, history, ..
+            }) = window.reveal(1)
+            else {
+                panic!("missing requested history");
+            };
+            assert_eq!(indices, [1]);
+            assert_eq!(history[0].message.text(), earlier);
+            let mut next = full.clone();
+            next.history = full
+                .history
+                .iter()
+                .chain(added.history.iter())
+                .cloned()
+                .collect();
+            let mut update = Update::State {
+                state: next,
+                same_history: false,
+            };
+            window.project(&mut update);
+            let Update::State { state: after, .. } = update else {
+                panic!()
+            };
+            assert!(after.deferred_history.contains(&256));
+            assert!(!after.deferred_history.contains(&1));
+            assert!(Arc::ptr_eq(
+                &after.history[1].message,
+                &full.history[1].message
+            ));
+            assert!(window.reveal(1).is_none());
+            assert!(window.reveal(256).is_some());
+        }
+    }
+
+    #[test]
     fn compacted_summary_is_available_even_when_nearby_pages_are_evicted() {
         let body = "summary".repeat(100);
         let mut full = state((0..600).map(|i| Message::user_text(format!("{i} {body}"))));

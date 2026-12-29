@@ -2,6 +2,8 @@ mod events;
 pub(super) mod fixture;
 #[cfg(debug_assertions)]
 mod inline;
+#[cfg(debug_assertions)]
+mod long_transcript;
 mod menus;
 mod providers;
 mod questions;

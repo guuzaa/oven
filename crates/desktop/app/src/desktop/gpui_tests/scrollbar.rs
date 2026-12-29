@@ -1,4 +1,4 @@
-use super::{TestAppContext, Ui, point, px, questions::toggle_composer};
+use super::{Arc, Block, BlockKind, TestAppContext, Ui, point, px, questions::toggle_composer};
 use crate::desktop::sample_history;
 use crate::runtime::preferences::{Appearance, General};
 use gpui::{Bounds, MouseButton, Pixels, ScrollDelta, ScrollEvent, size};
@@ -58,6 +58,103 @@ fn wheel(ui: &mut Ui, area: Bounds<Pixels>, lines: f32) {
         delta: ScrollDelta::Lines(point(0., lines)),
         ..Default::default()
     });
+}
+
+#[gpui::test]
+fn wheel_preserves_direction_when_a_virtual_row_shrinks(cx: &mut TestAppContext) {
+    const START: usize = 950;
+    const DYNAMIC: usize = START + 5;
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    let (list, original) = ui.session(|c, _, cx| {
+        sample_history::populate(c, cx);
+        let original = c.frame.clone();
+        let mut frame = original.clone();
+        Arc::make_mut(&mut frame.history).blocks[DYNAMIC] = Arc::new(Block::new(
+            BlockKind::Assistant,
+            format!("~~~\n{}~~~", "some code\n".repeat(12)),
+        ));
+        c.update(frame, cx);
+        c.list.scroll_to(gpui::ListOffset {
+            item_ix: START,
+            offset_in_item: px(0.),
+        });
+        (c.list.clone(), original)
+    });
+    let area = session_area(&mut ui, &list);
+    let bounds = || list.bounds_for_item(DYNAMIC).unwrap();
+    let start = bounds();
+    assert!(list.is_scrolled_to_end().is_none());
+    wheel(&mut ui, area, -3.);
+    ui.advance_frame(16);
+    let first = start.top() - bounds().top();
+    assert!(first > px(0.) && first < px(60.));
+    ui.session(|c, _, cx| c.update(original, cx));
+    assert!(bounds().size.height < start.size.height);
+    assert!((start.top() - bounds().top() - first).abs() < px(0.1));
+    wheel(&mut ui, area, -3.);
+    ui.advance_frame(16);
+    let next = start.top() - bounds().top();
+    assert!(next > first && next <= px(120.1), "{first:?} -> {next:?}");
+    ui.advance_frame(400);
+    assert!((start.top() - bounds().top() - px(120.)).abs() < px(0.1));
+}
+
+#[gpui::test]
+fn wheel_returns_to_the_tail_of_a_tall_last_row(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    let list = ui.session(|c, _, cx| {
+        sample_history::populate(c, cx);
+        let mut frame = c.frame.clone();
+        Arc::make_mut(&mut frame.live[0]).body = format!("~~~\n{}~~~", "last line\n".repeat(14));
+        c.update(frame, cx);
+        c.list.set_follow_mode(gpui::FollowMode::Tail);
+        c.list.clone()
+    });
+    let area = session_area(&mut ui, &list);
+    let bottom = || {
+        list.bounds_for_item(list.item_count() - 1)
+            .unwrap()
+            .bottom()
+    };
+    let at_tail = bottom();
+    assert!(list.is_following_tail());
+    assert!(list.is_scrolled_to_end().is_none());
+    assert!(at_tail <= ui.cx.debug_bounds("composer").unwrap().top());
+    wheel(&mut ui, area, 3.);
+    ui.advance_frame(400);
+    assert!(!list.is_following_tail());
+    assert!((bottom() - at_tail - px(60.)).abs() < px(0.1));
+    wheel(&mut ui, area, -3.);
+    ui.advance_frame(400);
+    assert!(
+        (bottom() - at_tail).abs() < px(0.1),
+        "{at_tail:?} -> {:?}",
+        bottom()
+    );
+    assert!(list.is_following_tail());
+    ui.session(|c, _, cx| {
+        let mut frame = c.frame.clone();
+        Arc::make_mut(&mut frame.live[0])
+            .body
+            .push_str("\n\n下一段");
+        c.update(frame, cx);
+    });
+    assert!((bottom() - at_tail).abs() < px(0.1));
+    assert!(list.is_following_tail());
+
+    wheel(&mut ui, area, 1.);
+    ui.advance_frame(400);
+    wheel(&mut ui, area, -10.);
+    ui.advance_frame(16);
+    assert!(list.is_following_tail());
+    wheel(&mut ui, area, 1.);
+    ui.advance_frame(16);
+    assert!(!list.is_following_tail());
+    assert!(bottom() > at_tail);
+    ui.advance_frame(400);
+    assert!((bottom() - at_tail - px(20.)).abs() < px(0.1));
 }
 
 #[gpui::test]
@@ -496,7 +593,6 @@ fn drag_search_results_to_last_row_without_opening_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn drag_within_a_single_long_reply_accounts_for_the_composer(cx: &mut TestAppContext) {
-    use super::{Arc, Block, BlockKind};
     let mut ui = Ui::new(cx);
     let list = ui.session(|c, _, cx| {
         let mut frame = c.frame.clone();
