@@ -21,7 +21,7 @@
       },
       model: {
         description:
-          "Choose a model from list_models. Defaults to your model on spawn and the current subagent model on follow-up.",
+          "Omit, leave blank, or use default to inherit your model on spawn and keep the subagent's model on follow-up or redirect. A qualified ID such as vendor/default selects that model explicitly.",
         type: "string",
       },
       reasoning_effort: {
@@ -52,7 +52,7 @@
     const description =
       this.description +
       names.map((r) => " `" + (r.name ?? "") + "` — " + (r.description ?? "") + ";").join("") +
-      " By default a subagent runs on your model; pass `model` to run it on another, and ask `list_models` which models exist. If the user writes to you while you wait on one, it moves to the background so you can answer, and its report reaches you when it finishes. In plan mode only the read-only roles may run.";
+      " New subagents inherit your model. Follow-ups keep the subagent's model. Use `list_models` to choose an override. If the user writes to you while you wait on one, it moves to the background so you can answer, and its report reaches you when it finishes. In plan mode only the read-only roles may run.";
     const properties = this.parameters.properties;
     return {
       ...this,
@@ -75,7 +75,8 @@
   },
   execute(a, ctx, { request, required }) {
     let r;
-    const model = trim(a.model);
+    const requested = trim(a.model);
+    const model = requested === "default" ? undefined : requested;
     const reasoning_effort = a.reasoning_effort;
     if (reasoning_effort !== undefined)
       check(trim(reasoning_effort), "task: invalid reasoning_effort");
