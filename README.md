@@ -110,8 +110,12 @@ One-shot queries, scheduled runs and subagents cannot inherit Native access.
 They use Sandbox or stricter limits. A saved Read Only choice applies to these
 runs too. If the directory decision cannot be verified, Oven requires Read Only.
 
-Upgrade the CLI and Desktop together. Finish active work, quit old clients and
-restart the session service. Use `/permissions` in the session to check its
+Upgrade the CLI and Desktop together. Finish active work and quit old clients.
+[Windows Setup](docs/desktop.md#install-the-desktop-preview) can stop an idle
+0.4.4 service from the target installation. On other platforms or for an
+unsupported version, run the old installation's `oven stop-server` before
+upgrading. Reopen Oven to resume scheduled work.
+Use `/permissions` in the session to check its
 actual environment, directory choice and configuration limits.
 `oven -Q /permissions` reports a separate, noninteractive run.
 See the [migration guide and platform results](docs/permissions-preview.md).

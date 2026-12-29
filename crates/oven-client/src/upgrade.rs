@@ -105,7 +105,11 @@ async fn stop_if_installed(targets: &[PathBuf], purpose: &Purpose) -> Result<(),
             .filter(|path| **path != image)
             .try_for_each(|path| replaceable(path))?;
     }
-    let reply = stop::request(pipe).await.map_err(|error| {
+    let peer = match purpose {
+        Purpose::Install => stop::Peer::VerifiedInstall,
+        Purpose::Quit => stop::Peer::Current,
+    };
+    let reply = stop::request(pipe, peer).await.map_err(|error| {
         if error.is::<tokio::time::error::Elapsed>() {
             Blocked::Timeout
         } else {

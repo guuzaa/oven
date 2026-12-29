@@ -208,7 +208,16 @@ impl Setup {
                     && let Ok(name) = fs::read_to_string(dir.join("sessions"))
                     && let Ok(mut pipe) = ClientOptions::new().open(name)
                 {
-                    let _: u32 = wire::read(&mut pipe).await?;
+                    let protocol: u32 = wire::read(&mut pipe).await?;
+                    if exe.starts_with(&self.dest)
+                        && std::env::var_os("OVEN_PREVIOUS_INSTALLER").is_some()
+                    {
+                        ensure!(
+                            protocol == 4,
+                            "expected the 0.4.4 server, got protocol v{protocol}"
+                        );
+                        println!("Verified 0.4.4 server protocol v{protocol}");
+                    }
                     wire::send(&mut pipe, &"Desktop").await?;
                     wire::send(&mut pipe, &oven_host::environment::Environment::new()).await?;
                     wire::read::<_, ()>(&mut pipe).await?;

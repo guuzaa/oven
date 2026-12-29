@@ -331,11 +331,14 @@ before launching the installer.
 
 On Windows, exit other Oven terminals before updating. For a manual install,
 quit Desktop with **Ctrl Q** first. Closing the window leaves Oven in the tray.
-Setup can stop an idle server hosted by either executable in the target
-folder, including the 0.4.4 release. It waits for the server to exit and
-checks both files before copying. A busy server refuses the request. Finish
-active tasks, close all clients and retry. If the previous server uses an
-incompatible protocol, run its own `oven stop-server` first. Check write
+Setup verifies that the server belongs to either executable in the target
+folder. On that same connection it can request an idle server to stop using
+the current protocol or the 0.4.4 stop protocol (v4). Sessions and ordinary
+`oven stop-server` commands still require matching versions. Setup waits
+for the server to exit and checks both files before copying. A connected
+Desktop or terminal, an open session or a running scheduled task blocks
+shutdown. Finish active tasks, close all clients and retry. If the previous
+server uses an incompatible protocol, run its own `oven stop-server` first. Check write
 permissions and close any program holding a file open if Setup still cannot
 replace it. A successful in-app update relaunches Desktop. After a manual
 update, reopen Oven to resume schedules.
@@ -1331,8 +1334,9 @@ separate temporary home and a workspace path containing spaces and Chinese
 characters. On macOS it verifies the signature, launches the bundle through
 Launch Services with a minimal PATH and checks the worker shutdown marker.
 On hosted Windows runners, set `OVEN_PREVIOUS_INSTALLER` to the absolute
-path of a verified previous installer to test a release upgrade. The default
-uses the current package for both installs. The check restores the old
+path of a verified 0.4.4 installer to test a release upgrade. The check
+requires both old server hosts to report protocol v4. Without that variable,
+it uses the current package for both installs. The check restores the old
 binaries before each upgrade, exercises both server hosts and a live Desktop
 registration, checks busy and locked-file refusals, and verifies PATH cleanup
 after uninstall. The smoke package passes `--window-check` and a unique
