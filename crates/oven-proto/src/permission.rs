@@ -44,6 +44,58 @@ pub struct PermissionSettings {
     pub allow_host_exception: bool,
 }
 
+/// Protocol v4 carries plain-text notices. Old clients and TUI can display the
+/// entire receipt. The exact match below is for presentation only; authority
+/// always comes from the current permission snapshot and controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionReceipt {
+    ReadOnly,
+    Workspace,
+    HostReview,
+    FullAccess,
+    Never,
+    OnRequest,
+    Retry,
+    Revoke,
+    RevokeOrigin,
+}
+
+impl PermissionReceipt {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "Read Only enabled for this session.",
+            Self::Workspace => "Workspace access enabled.",
+            Self::HostReview => {
+                "Host review enabled. Request a command again for one-time approval."
+            }
+            Self::FullAccess => {
+                "Full Access enabled. The primary agent can run host commands. /permissions revoke"
+            }
+            Self::Never => "Requests requiring approval will be denied.",
+            Self::OnRequest => "On-request approval enabled.",
+            Self::Retry => "Prior refusals cleared. Request the operation again.",
+            Self::Revoke => "Temporary grants revoked.",
+            Self::RevokeOrigin => "Website grant revoked.",
+        }
+    }
+
+    pub fn from_notice(text: &str) -> Option<Self> {
+        [
+            Self::ReadOnly,
+            Self::Workspace,
+            Self::HostReview,
+            Self::FullAccess,
+            Self::Never,
+            Self::OnRequest,
+            Self::Retry,
+            Self::Revoke,
+            Self::RevokeOrigin,
+        ]
+        .into_iter()
+        .find(|v| v.text() == text)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PermissionState {
@@ -344,6 +396,56 @@ mod tests {
             never.decide(Agent, web, false, true),
             Deny("approval_unavailable")
         );
+    }
+
+    #[test]
+    fn host_commands_require_interactive_primary_agent_and_never_skip_confirmation() {
+        use ApprovalMode::{Never, OnRequest};
+        use PermissionProfile::{ReadOnly, Workspace};
+
+        let roles = [
+            Agent,
+            Plugin,
+            Subagent,
+            Automation,
+            ManualShell,
+            Maintenance,
+        ];
+        let modes = [
+            (Workspace, OnRequest),
+            (ReadOnly, OnRequest),
+            (Workspace, Never),
+            (ReadOnly, Never),
+        ];
+        let policies = modes.into_iter().flat_map(|(profile, approval)| {
+            [false, true].map(|allow_host_exception| PermissionSettings {
+                profile,
+                approval,
+                allow_host_exception,
+            })
+        });
+        for settings in policies {
+            for principal in roles {
+                for (ask, interactive) in
+                    [(false, false), (false, true), (true, false), (true, true)]
+                {
+                    let prompt = settings.profile == Workspace
+                        && settings.approval == OnRequest
+                        && settings.allow_host_exception
+                        && principal == Agent
+                        && !ask
+                        && interactive;
+                    let decision = settings.decide(principal, Process, ask, interactive);
+                    assert!(
+                        matches!(
+                            (&decision, prompt),
+                            (Ask(ApprovalScope::HostOnce), true) | (Deny(_), false)
+                        ),
+                        "{settings:?} {principal:?} ask={ask} interactive={interactive}: {decision:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

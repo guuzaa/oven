@@ -152,7 +152,7 @@ impl Services for Invocation<'_> {
                         execution = oven_host::Execution::Direct;
                         ResolvedAction::Process
                     }
-                    Err(_) => return Err("sandbox_unavailable: workspace commands are unavailable. File tools still work.".into()),
+                    Err(_) => return Err("sandbox_unavailable: MXC isolation check failed before launch. File tools still work. Review command options in /permissions.".into()),
                 }
             }
             Run => ResolvedAction::Process,

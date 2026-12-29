@@ -1548,6 +1548,153 @@ fn assert_permission(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>, exp
 }
 
 #[gpui::test]
+fn permissions_receipts_fit_and_revoke_the_current_grant(cx: &mut TestAppContext) {
+    use oven_app::{PermissionProfile as Profile, PermissionReceipt as Receipt};
+    for lang in Locale::ALL {
+        let (mut ui, mut rx) = permission_fixture(cx);
+        ui.cx.simulate_resize(crate::minimum_size());
+        ui.step(|d, _, cx| {
+            cx.set_global(lang);
+            d.lang = lang;
+            let c = d.active_session_mut().unwrap();
+            c.frame.levels.permissions.web_origins = (0..50)
+                .map(|i| format!("https://site{i}.example"))
+                .collect();
+            c.frame.notice = Some((
+                format!("Permissions Workspace\n{}", "origin ".repeat(500)),
+                std::time::Instant::now(),
+            ));
+        });
+        assert!(ui.cx.debug_bounds("permission-report").unwrap().size.height <= px(168.));
+        for receipt in [Receipt::FullAccess, Receipt::HostReview] {
+            let show_receipt = |c: &mut Session| {
+                c.frame.notice = Some((receipt.text().into(), std::time::Instant::now()));
+            };
+            ui.session(|c, _, _| {
+                let settings = &mut c.frame.levels.permissions.settings;
+                settings.allow_host_exception = receipt == Receipt::HostReview;
+                settings.profile = if receipt == Receipt::FullAccess {
+                    Profile::FullAccess
+                } else {
+                    Profile::Workspace
+                };
+                show_receipt(c);
+            });
+            let body = ui.cx.debug_bounds("permission-tip").unwrap();
+            let revoke = ui.cx.debug_bounds("permission-receipt-revoke").unwrap();
+            assert!(
+                body.size.height <= px(44.) && body.right() <= revoke.left(),
+                "{lang:?} {receipt:?} {body:?}"
+            );
+            click(&mut ui, "permission-receipt-details");
+            assert!(ui.cx.debug_bounds("permission-current").is_some());
+            assert!(rx.try_recv().is_err());
+            ui.cx.simulate_keystrokes("escape");
+            let before = ui.session(|c, _, _| {
+                show_receipt(c);
+                c.frame.levels.permissions.settings
+            });
+            click(&mut ui, "permission-receipt-revoke");
+            assert_permission(&mut rx, "workspace");
+            assert!(rx.try_recv().is_err());
+            ui.session(|c, _, cx| {
+                assert_eq!(c.composer.draft.read(cx).text, "unfinished");
+                assert_eq!(c.frame.levels.permissions.settings, before);
+                c.frame.levels.permissions.settings = Default::default();
+                show_receipt(c);
+            });
+            assert!(ui.cx.debug_bounds("permission-receipt-revoke").is_none());
+            assert!(ui.cx.debug_bounds("permission-tip").is_none());
+            ui.session(|c, _, cx| {
+                c.frame.levels.permissions.settings = before;
+                show_receipt(c);
+                let mut frame = c.frame.clone();
+                frame.levels.permissions.controller_epoch += 1;
+                c.update(frame, cx);
+            });
+            assert!(ui.cx.debug_bounds("permission-tip").is_none());
+            assert!(rx.try_recv().is_err());
+        }
+    }
+}
+
+#[gpui::test]
+fn permissions_sandbox_help_never_replays_a_command(cx: &mut TestAppContext) {
+    for lang in Locale::ALL {
+        let (mut ui, mut rx) = permission_fixture(cx);
+        ui.step(|d, _, cx| {
+            cx.set_global(lang);
+            d.lang = lang;
+        });
+        assert!(ui.cx.debug_bounds("sandbox-details").is_none());
+        ui.session(|c, _, _| {
+            let p = &mut c.frame.levels.permissions;
+            p.sandbox_probed = true;
+            p.sandbox_available = true;
+            p.host_exception_allowed = true;
+        });
+        assert!(ui.cx.debug_bounds("sandbox-details").is_none());
+        ui.session(|c, _, _| c.frame.levels.permissions.sandbox_available = false);
+        click(&mut ui, "sandbox-details");
+        assert!(rx.try_recv().is_err());
+        click(&mut ui, "permission-host");
+        assert_permission(&mut rx, "host-once");
+        assert!(rx.try_recv().is_err());
+        ui.session(|c, _, cx| {
+            assert_eq!(c.composer.draft.read(cx).text, "unfinished");
+            assert_eq!(c.frame.levels.permissions.settings, Default::default());
+        });
+    }
+}
+
+#[gpui::test]
+fn permissions_host_review_waits_for_idle_and_respects_policy(cx: &mut TestAppContext) {
+    let (mut ui, mut rx) = permission_fixture(cx);
+    ui.session(|c, _, _| {
+        let levels = &mut c.frame.levels;
+        levels.permissions.sandbox_probed = true;
+        levels.permissions.host_exception_allowed = true;
+        levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+    });
+    click(&mut ui, "sandbox-details");
+    click(&mut ui, "permission-host");
+    assert!(rx.try_recv().is_err());
+    ui.session(|c, _, _| {
+        c.frame.levels.phase = AppPhase::Idle;
+        c.frame.levels.planning = true;
+    });
+    click(&mut ui, "permission-host");
+    assert!(rx.try_recv().is_err());
+    ui.session(|c, _, _| {
+        c.frame.levels.planning = false;
+        c.frame.levels.ask_restricted = true;
+    });
+    click(&mut ui, "permission-host");
+    assert!(rx.try_recv().is_err());
+    ui.session(|c, _, _| {
+        c.frame.levels.ask_restricted = false;
+        c.frame.levels.permissions.settings.approval = oven_app::ApprovalMode::Never;
+    });
+    assert!(ui.cx.debug_bounds("permission-host-off").is_some());
+    assert!(ui.cx.debug_bounds("permission-host").is_none());
+    ui.session(|c, _, _| {
+        let p = &mut c.frame.levels.permissions;
+        p.settings.approval = oven_app::ApprovalMode::OnRequest;
+        p.host_exception_allowed = false;
+    });
+    assert!(ui.cx.debug_bounds("permission-host").is_none());
+    ui.session(|c, _, _| {
+        let p = &mut c.frame.levels.permissions;
+        p.settings.profile = oven_app::PermissionProfile::ReadOnly;
+        p.host_exception_allowed = true;
+    });
+    assert!(ui.cx.debug_bounds("permission-host").is_none());
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
 fn permissions_picker_preserves_mode_draft_and_separates_grants(cx: &mut TestAppContext) {
     let (mut ui, mut rx) = permission_fixture(cx);
     assert!(ui.cx.debug_bounds("permissions").is_none());

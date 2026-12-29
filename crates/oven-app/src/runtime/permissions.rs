@@ -3,7 +3,8 @@ use super::{control::Control, lifecycle::Lifecycle};
 use crate::core::error::AppError;
 use oven_agent::{PendingRequest, Selection, UserRequest};
 use oven_proto::{
-    ApprovalDecision, ApprovalMode, ApprovalScope, PermissionProfile, Principal, UserResponse,
+    ApprovalDecision, ApprovalMode, ApprovalScope, PermissionProfile, PermissionReceipt, Principal,
+    UserResponse,
 };
 use std::collections::{BTreeSet, VecDeque};
 
@@ -141,11 +142,13 @@ impl Control {
 
     pub(super) fn change_policy(&mut self, mut next: Selection) {
         self.approvals.challenge = None;
-        if next.permissions().profile == PermissionProfile::FullAccess
-            && (next.ask() || next.planning() || next.mode() != oven_proto::AgentMode::Agent)
+        let mut settings = next.permissions();
+        let full = settings.profile == PermissionProfile::FullAccess;
+        if (full || settings.allow_host_exception) && (next.ask() || next.planning())
+            || full && next.mode() != oven_proto::AgentMode::Agent
         {
-            let mut settings = next.permissions();
             settings.profile = PermissionProfile::Workspace;
+            settings.allow_host_exception = false;
             next.set_permissions(settings);
         }
         if next.epoch() != self.selection().epoch() {
@@ -184,6 +187,16 @@ impl Control {
         if args == "cancel-full" {
             return Ok(());
         }
+        let idle_controller = matches!(self.lifecycle, Lifecycle::Idle)
+            && !self.approvals.disconnected
+            && !self.shared.inbox().has_input()
+            && self.shared.subagents.active() == 0;
+        if args == "host-once" && (!idle_controller || next.ask() || next.planning()) {
+            return Err(AppError::Runtime(
+                "Finish active tasks and leave Ask and Plan before enabling host command review."
+                    .into(),
+            ));
+        }
         let request_full = matches!(args, "full-access" | "full-access-ui");
         if request_full || args.starts_with("confirm-full ") {
             let Some((path, guard)) = self.approvals.full_root.as_ref() else {
@@ -195,10 +208,7 @@ impl Control {
                 || next.ask()
                 || next.planning()
                 || next.mode() != oven_proto::AgentMode::Agent
-                || !matches!(self.lifecycle, Lifecycle::Idle)
-                || self.approvals.disconnected
-                || self.shared.inbox().has_input()
-                || self.shared.subagents.active() != 0
+                || !idle_controller
                 || !guard.still_at(path)
             {
                 return Err(AppError::Runtime("Full Access requires user allow_full_access=true, an idle controller in Workspace Agent mode, On Request and the original workspace.".into()));
@@ -223,34 +233,54 @@ impl Control {
                 ));
             }
         }
-        match args {
-            "" => {}
+        let receipt = match args {
+            "" => {
+                self.report_permissions();
+                return Ok(());
+            }
             "read-only" => {
                 settings.profile = PermissionProfile::ReadOnly;
                 settings.allow_host_exception = false;
+                PermissionReceipt::ReadOnly
             }
             "workspace" if settings.profile != PermissionProfile::ReadOnly => {
                 settings.profile = PermissionProfile::Workspace;
                 settings.allow_host_exception = false;
+                PermissionReceipt::Workspace
             }
             "host-once" if settings.profile == PermissionProfile::Workspace && settings.approval != ApprovalMode::Never => {
                 settings.allow_host_exception = true;
+                PermissionReceipt::HostReview
             }
             arg if arg.starts_with("confirm-full ") => {
                 settings.profile = PermissionProfile::FullAccess;
                 settings.allow_host_exception = false;
+                PermissionReceipt::FullAccess
             }
-            "never" => settings.approval = ApprovalMode::Never,
-            "on-request" => settings.approval = ApprovalMode::OnRequest,
-            "retry" => self.approvals.denied.clear(),
-            "revoke" => self.approvals.origins.clear(),
+            "never" => {
+                settings.approval = ApprovalMode::Never;
+                PermissionReceipt::Never
+            }
+            "on-request" => {
+                settings.approval = ApprovalMode::OnRequest;
+                PermissionReceipt::OnRequest
+            }
+            "retry" => {
+                self.approvals.denied.clear();
+                PermissionReceipt::Retry
+            }
+            "revoke" => {
+                self.approvals.origins.clear();
+                PermissionReceipt::Revoke
+            }
             arg if arg.starts_with("revoke ") => {
                 if !self.approvals.origins.remove(arg[7..].trim()) {
                     return Err(AppError::Runtime("Unknown web_fetch origin".into()));
                 }
+                PermissionReceipt::RevokeOrigin
             }
             _ => return Err(AppError::Runtime("Use /permissions [read-only | workspace | host-once | full-access | never | on-request | revoke [origin] | retry]. Read Only lasts until this session ends.".into())),
-        }
+        };
         if matches!(args, "never" | "revoke") {
             settings.allow_host_exception = false;
             if settings.profile == PermissionProfile::FullAccess {
@@ -286,7 +316,7 @@ impl Control {
             }
             self.publish_lifecycle();
         }
-        self.report_permissions();
+        self.shared.notify(receipt.text().into());
         Ok(())
     }
 
@@ -298,12 +328,17 @@ impl Control {
             PermissionProfile::Workspace if selection.ask() => {
                 "Ask is active. Agent writes and commands are disabled."
             }
-            PermissionProfile::Workspace if matches!(oven_host::mxc_status(), Some(Err(_))) => {
-                "Workspace commands are unavailable. File tools still work. Public web requests need approval."
-            }
-            PermissionProfile::Workspace => {
-                "Ordinary workspace files can be overwritten. Commands have no network access. Public web requests need approval."
-            }
+            PermissionProfile::Workspace => match oven_host::mxc_status() {
+                None => {
+                    "Ordinary workspace files can be overwritten. Command sandbox not checked yet. Public web requests need approval."
+                }
+                Some(Err(_)) => {
+                    "MXC isolation check failed. File tools can still edit ordinary workspace files. Repair MXC and restart the Oven server to check again. Public web requests need approval."
+                }
+                Some(Ok(())) => {
+                    "Ordinary workspace files can be overwritten. Commands have no network access. Public web requests need approval."
+                }
+            },
             PermissionProfile::ReadOnly => {
                 "Ordinary workspace reads only. No model commands, writes or web requests."
             }
@@ -330,8 +365,14 @@ impl Control {
             "armed, separate approval for each command"
         } else if policy.allow_host_exception != Some(true) {
             "disabled by configuration"
+        } else if settings.profile == PermissionProfile::Workspace
+            && settings.approval == ApprovalMode::OnRequest
+            && !selection.ask()
+            && !selection.planning()
+        {
+            "off, use /permissions host-once when idle, then request the command again for review"
         } else {
-            "off"
+            "disabled by policy or mode"
         };
         let access = if settings.profile == PermissionProfile::FullAccess {
             "active, /permissions revoke to return to Workspace"

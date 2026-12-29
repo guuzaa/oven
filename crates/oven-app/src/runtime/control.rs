@@ -505,6 +505,118 @@ mod tests {
     }
 
     #[test]
+    fn host_review_requires_an_idle_interactive_controller() {
+        let mut c = control();
+        c.config
+            .permissions
+            .get_or_insert_default()
+            .allow_host_exception = Some(true);
+        c.approvals.disconnected = true;
+        assert!(c.permissions_command("host-once").is_err());
+        c.approvals.disconnected = false;
+        let headless = Command::SubmitHeadless {
+            input: Input::Slash {
+                name: "permissions".into(),
+                args: "host-once".into(),
+            },
+        };
+        assert!(matches!(
+            c.handle(headless).unwrap(),
+            CommandResult::Refused
+        ));
+        for plan in [false, true] {
+            c.permissions_command("host-once").unwrap();
+            let mut next = c.selection().with_planning(true);
+            next.set_ask(!plan);
+            next.set_planning(plan).unwrap();
+            c.change_policy(next);
+            assert!(!c.selection().permissions().allow_host_exception);
+            assert!(c.permissions_command("host-once").is_err());
+            let mut next = c.selection();
+            next.set_ask(false);
+            next.set_planning(false).unwrap();
+            c.change_policy(next);
+            assert!(!c.selection().permissions().allow_host_exception);
+        }
+        c.permissions_command("host-once").unwrap();
+        assert!(c.selection().permissions().allow_host_exception);
+        c.permissions_command("revoke").unwrap();
+        assert!(!c.selection().permissions().allow_host_exception);
+        let cancel = CancellationToken::new();
+        c.begin_turn(TurnId::next(), cancel.clone());
+        assert!(c.permissions_command("host-once").is_err());
+        assert!(!cancel.is_cancelled());
+        assert!(!c.selection().permissions().allow_host_exception);
+    }
+
+    #[test]
+    fn permissions_receipts_keep_queries_and_confirmations_complete() {
+        use oven_proto::{PermissionReceipt as Receipt, PermissionSettings};
+        use std::time::Duration;
+        let mut c = control();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("workspace-name-".repeat(4));
+        std::fs::create_dir(&root).unwrap();
+        c.approvals.full_root = Some((root.clone(), oven_host::GuardedRoot::new(&root).unwrap()));
+        let policy = c.config.permissions.get_or_insert_default();
+        policy.allow_full_access = Some(true);
+        policy.allow_host_exception = Some(true);
+        let mut events = subscribe(&c.shared);
+        let mut submit = |c: &mut Control, arg: &str| {
+            c.permissions_command(arg).unwrap();
+            let mut notices = Vec::new();
+            while let Ok(event) = events.try_recv() {
+                if let AppEventKind::Notification { text } = &event.kind {
+                    notices.push(text.clone());
+                }
+            }
+            assert_eq!(notices.len(), 1);
+            notices.pop().unwrap()
+        };
+        for i in 0..40 {
+            c.approvals
+                .origins
+                .insert(format!("https://site{i}.example"));
+        }
+        let report = submit(&mut c, "");
+        assert!(report.contains("https://site0.example"));
+        assert!(report.contains("https://site39.example"));
+        assert_eq!(
+            PermissionSettings::notice_duration(&report),
+            Some(Duration::from_secs(20))
+        );
+        assert_eq!(
+            submit(&mut c, "revoke https://site1.example"),
+            Receipt::RevokeOrigin.text()
+        );
+        let challenge = submit(&mut c, "full-access");
+        let confirm = format!("confirm-full {}", c.approvals.challenge.as_ref().unwrap().0);
+        assert!(challenge.contains(&"workspace-name-".repeat(4)));
+        assert!(challenge.contains("credentials and network"));
+        assert!(challenge.contains(&format!("/permissions {confirm} within 60 seconds")));
+        assert_eq!(
+            PermissionSettings::notice_duration(&challenge),
+            Some(Duration::from_secs(60))
+        );
+        for (arg, receipt) in [
+            (confirm.as_str(), Receipt::FullAccess),
+            ("workspace", Receipt::Workspace),
+            ("host-once", Receipt::HostReview),
+            ("revoke", Receipt::Revoke),
+            ("never", Receipt::Never),
+            ("on-request", Receipt::OnRequest),
+            ("retry", Receipt::Retry),
+            ("read-only", Receipt::ReadOnly),
+        ] {
+            let text = submit(&mut c, arg);
+            assert_eq!(Receipt::from_notice(&text), Some(receipt));
+            assert_eq!(PermissionSettings::notice_duration(&text), None);
+            assert_eq!(text.lines().count(), 1);
+            assert!(text.len() <= 96);
+        }
+    }
+
+    #[test]
     fn full_access_requires_fresh_local_confirmation_and_is_revocable() {
         use oven_proto::PermissionProfile::{FullAccess, Workspace};
         let mut c = control();
@@ -620,6 +732,114 @@ mod tests {
             },
         };
         (request, reply)
+    }
+
+    fn host_controller() -> Control {
+        let mut c = control();
+        c.config
+            .permissions
+            .get_or_insert_default()
+            .allow_host_exception = Some(true);
+        c.permissions_command("workspace").unwrap();
+        c
+    }
+
+    #[test]
+    fn queued_inputs_block_host_review_without_losing_the_input() {
+        let mut c = host_controller();
+        for delivery in [Delivery::CurrentTurn, Delivery::NextTurn] {
+            assert!(
+                c.handle(Command::Schedule {
+                    input: Input::Slash {
+                        name: "permissions".into(),
+                        args: "host-once".into()
+                    },
+                    delivery,
+                })
+                .is_err()
+            );
+        }
+        assert!(!c.selection().permissions().allow_host_exception);
+        let CommandResult::Submitted(queued) = c
+            .handle(Command::Submit {
+                input: Input::Chat("pending".into()),
+            })
+            .unwrap()
+        else {
+            panic!("input refused")
+        };
+        assert!(c.shared.inbox().has_input());
+        assert!(c.permissions_command("host-once").is_err());
+        assert!(!c.selection().permissions().allow_host_exception);
+        assert!(matches!(
+            c.handle(Command::Withdraw { id: queued.id }).unwrap(),
+            CommandResult::Withdrawn(_)
+        ));
+        c.permissions_command("host-once").unwrap();
+    }
+
+    #[test]
+    fn identical_host_commands_each_require_fresh_review_and_confirmation() {
+        use oven_proto::{AgentEvent, ApprovalDecision::*, ApprovalScope, ToolEvent};
+        let mut c = host_controller();
+        c.permissions_command("host-once").unwrap();
+        let id = TurnId::next();
+        c.begin_turn(id, CancellationToken::new());
+        let pending = [(); 2].map(|()| {
+            let (responder, reply) = oneshot::channel();
+            let request_id = UserRequestId::next();
+            let request = UserRequest::ApproveTool {
+                spec: Box::new(oven_proto::ApprovalSpec {
+                    operation_id: UserRequestId::next(),
+                    policy_epoch: c.selection().epoch(),
+                    controller_epoch: 0,
+                    principal: oven_proto::Principal::Agent,
+                    scope: ApprovalScope::HostOnce,
+                }),
+                call_id: oven_proto::ToolCallId::next(),
+                name: "shell".into(),
+                view: oven_proto::ToolView::named("echo identical"),
+                responder,
+            };
+            assert!(c.submit(
+                id,
+                PendingRequest {
+                    request_id,
+                    request
+                }
+            ));
+            (request_id, reply)
+        });
+        let answer = UserResponse::Approval;
+        for (review, mut reply) in pending {
+            assert!(!c.respond(review, answer(Approved)));
+            assert!(!c.respond(review, answer(ConfirmHostOnce)));
+            assert!(c.respond(review, answer(ReviewHost)));
+            assert!(matches!(
+                reply.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            ));
+            let Some((
+                _,
+                AgentEvent::Tool(ToolEvent::ApprovalRequested {
+                    request_id,
+                    spec: Some(spec),
+                    view,
+                    ..
+                }),
+            )) = c.shared.state.borrow().pending_request.clone()
+            else {
+                panic!("missing confirmation")
+            };
+            assert_eq!(spec.scope, ApprovalScope::HostOnce);
+            assert_eq!(view.summary, "echo identical");
+            assert_ne!(request_id, review);
+            assert!(!c.respond(review, answer(ConfirmHostOnce)));
+            assert!(c.respond(request_id, answer(ConfirmHostOnce)));
+            assert_eq!(reply.try_recv().unwrap(), ConfirmHostOnce);
+            assert!(!c.respond(request_id, answer(ConfirmHostOnce)));
+        }
+        assert_eq!(phase(&c.shared), AppPhase::Running { turn_id: id });
     }
 
     #[test]

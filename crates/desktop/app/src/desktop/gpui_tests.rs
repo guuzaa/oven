@@ -7,6 +7,8 @@ mod long_transcript;
 mod menus;
 #[cfg(debug_assertions)]
 mod outline_preview;
+#[cfg(debug_assertions)]
+mod permission_recovery;
 mod providers;
 mod questions;
 mod reading;

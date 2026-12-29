@@ -130,8 +130,21 @@ impl Desktop {
             }
             if let Some(error) = self.alert(c, cx) {
                 error
+            } else if let Some(text) = c.notice() {
+                let receipt = c
+                    .frame
+                    .notice
+                    .as_ref()
+                    .and_then(|(raw, _)| oven_app::PermissionReceipt::from_notice(raw));
+                if let Some(receipt) = receipt {
+                    self.permission_tip(c, Some(receipt), cx)?
+                } else {
+                    self.notice_toast(text, cx)
+                }
+            } else if c.needs_sandbox_help() {
+                self.permission_tip(c, None, cx)?
             } else {
-                self.notice_toast(c.notice()?, cx)
+                return None;
             }
         };
         Some(
@@ -151,6 +164,112 @@ impl Desktop {
                         .border_color(rgb(t.line))
                         .shadow_md()
                         .occlude(),
+                ),
+        )
+    }
+
+    fn permission_tip(
+        &self,
+        c: &Session,
+        receipt: Option<oven_app::PermissionReceipt>,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let t = self.theme;
+        let p = &c.frame.levels.permissions;
+        let settings = p.settings;
+        let epoch = p.controller_epoch;
+        let (label, details) = match receipt {
+            Some(receipt) => (
+                permissions::receipt_label(c, receipt, self.lang)?,
+                "permission-receipt-details",
+            ),
+            None => (
+                self.t(Key::PermissionUnavailable).to_owned(),
+                "sandbox-details",
+            ),
+        };
+        let elevated = settings.profile == oven_app::PermissionProfile::FullAccess
+            || settings.allow_host_exception;
+        let at = c.frame.notice.as_ref().map(|(_, at)| *at);
+        let current = move |c: &Session| {
+            let p = &c.frame.levels.permissions;
+            p.controller_epoch == epoch
+                && p.settings == settings
+                && if receipt.is_some() {
+                    c.notice().is_some() && c.frame.notice.as_ref().map(|(_, at)| *at) == at
+                } else {
+                    c.needs_sandbox_help()
+                }
+        };
+        Some(
+            bar()
+                .px_3()
+                .py_1()
+                .gap_2()
+                .bg(rgb(t.page))
+                .child(Icon::Shield.draw(16.).text_color(rgb(t.muted)))
+                .child(
+                    div()
+                        .debug_selector(|| "permission-tip".into())
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .line_clamp(2)
+                        .child(label),
+                )
+                .when(elevated, |bar| {
+                    bar.child(
+                        self.action(
+                            "permission-receipt-revoke",
+                            self.t(Key::PermissionRevoke),
+                            false,
+                            cx,
+                            move |c, _| {
+                                if current(c) && c.slash("permissions", "workspace".into()) {
+                                    c.dismiss_notice();
+                                }
+                            },
+                        )
+                        .debug_selector(|| "permission-receipt-revoke".into())
+                        .flex_shrink_0(),
+                    )
+                })
+                .when(c.pending().is_none(), |bar| {
+                    bar.child(
+                        self.action(
+                            details,
+                            self.t(Key::PermissionInfo),
+                            false,
+                            cx,
+                            move |c, _| {
+                                if current(c) {
+                                    c.open_permission_details()
+                                }
+                            },
+                        )
+                        .debug_selector(move || details.into())
+                        .flex_shrink_0(),
+                    )
+                })
+                .child(
+                    self.bind_action(
+                        t.icon_button(
+                            "dismiss-permission-tip",
+                            self.t(Key::Dismiss),
+                            Icon::Close.draw(14.),
+                        )
+                        .size(px(26.)),
+                        cx,
+                        move |c, _| {
+                            if !current(c) {
+                                return;
+                            }
+                            if receipt.is_some() {
+                                c.dismiss_notice()
+                            } else {
+                                c.dismiss_sandbox_help()
+                            }
+                        },
+                    ),
                 ),
         )
     }
@@ -187,9 +306,14 @@ impl Desktop {
             .child({
                 let body = div().min_w_0().flex_shrink(1.);
                 if oven_app::PermissionSettings::notice_duration(&text).is_some() {
-                    body.child(text)
+                    body.id("permission-report")
+                        .debug_selector(|| "permission-report".into())
+                        .scrollable()
+                        .max_h(px(168.))
+                        .child(text)
+                        .into_any_element()
                 } else {
-                    body.truncate().child(t.marquee(text))
+                    body.truncate().child(t.marquee(text)).into_any_element()
                 }
             })
             .child(dismiss)

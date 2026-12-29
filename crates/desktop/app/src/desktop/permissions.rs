@@ -2,7 +2,9 @@
 use super::{Key, Locale, Panel, Session, commands::keyboard::next_index};
 use crate::model::Frame;
 use gpui::{Keystroke, ScrollHandle};
-use oven_app::{AgentMode, ApprovalMode, PermissionProfile as Profile, PermissionState};
+use oven_app::{
+    AgentMode, ApprovalMode, PermissionProfile as Profile, PermissionReceipt, PermissionState,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -93,6 +95,52 @@ fn approval_key(p: &PermissionState) -> Key {
     }
 }
 
+pub(super) fn receipt_label(
+    c: &Session,
+    receipt: PermissionReceipt,
+    lang: Locale,
+) -> Option<String> {
+    use PermissionReceipt::*;
+    let p = &c.frame.levels.permissions;
+    let settings = p.settings;
+    let t = |key| lang.get(key);
+    // A receipt can precede the snapshot, outlive a grant or be ordinary plugin
+    // text. Do not announce access based on a matching string alone.
+    if c.read_only() || c.detached() {
+        return None;
+    }
+    let host = settings.approval == ApprovalMode::OnRequest
+        && !c.frame.levels.ask_restricted
+        && !c.frame.levels.planning;
+    Some(match receipt {
+        FullAccess if host && settings.profile == Profile::FullAccess => {
+            t(Key::PermissionFullEnabled).into()
+        }
+        HostReview
+            if host && settings.profile == Profile::Workspace && settings.allow_host_exception =>
+        {
+            t(Key::PermissionHostEnabled).into()
+        }
+        ReadOnly if settings.profile == Profile::ReadOnly => {
+            format!("{} · {}", t(Key::PermissionProfile), t(Key::PermissionRead))
+        }
+        Workspace if settings.profile == Profile::Workspace && !settings.allow_host_exception => {
+            format!(
+                "{} · {}",
+                t(Key::PermissionProfile),
+                t(Key::PermissionWorkspace)
+            )
+        }
+        Never | OnRequest if (receipt == Never) == (settings.approval == ApprovalMode::Never) => {
+            format!("{} · {}", t(Key::PermissionApproval), t(approval_key(p)))
+        }
+        Retry => t(Key::PermissionRetry).into(),
+        Revoke if grant_count(p) == 0 => t(Key::PermissionRevoked).into(),
+        RevokeOrigin => t(Key::PermissionOriginRevoked).into(),
+        _ => return None,
+    })
+}
+
 fn grant_count(p: &PermissionState) -> usize {
     p.web_origins.len()
         + usize::from(p.settings.allow_host_exception)
@@ -104,8 +152,16 @@ fn submit(arg: &str) -> Action {
 }
 
 impl Menu {
-    fn main_rows(&self, lang: Locale) -> Vec<Row> {
+    fn main_rows(&self, c: &Session, lang: Locale) -> Vec<Row> {
         let t = |key| lang.get(key);
+        let mut info = Row::new(
+            "permission-info",
+            t(Key::PermissionInfo),
+            Action::Open(Page::Info),
+        );
+        if c.sandbox_unavailable() {
+            info = info.hint(t(Key::PermissionUnavailable));
+        }
         vec![
             Row::new("permission-modes", t(Key::MenuMode), Action::Modes),
             Row::new(
@@ -123,11 +179,7 @@ impl Menu {
                 t(Key::PermissionGrants),
                 Action::Open(Page::Grants),
             ),
-            Row::new(
-                "permission-info",
-                t(Key::PermissionInfo),
-                Action::Open(Page::Info),
-            ),
+            info,
         ]
     }
 
@@ -213,10 +265,9 @@ impl Menu {
             Profile::ReadOnly => Key::PermissionReadHint,
             Profile::FullAccess | Profile::Legacy => Key::PermissionFullHint,
             Profile::Workspace if levels.ask_restricted => Key::AskHelp,
-            Profile::Workspace if p.sandbox_probed && !p.sandbox_available => {
-                Key::PermissionUnavailable
-            }
-            Profile::Workspace => Key::PermissionWorkspaceHint,
+            Profile::Workspace if !p.sandbox_probed => Key::PermissionProbePending,
+            Profile::Workspace if !p.sandbox_available => Key::PermissionRepair,
+            Profile::Workspace => Key::PermissionProbeReady,
         };
         let approval = if p.settings.approval == ApprovalMode::Never {
             Key::PermissionNeverHint
@@ -225,12 +276,23 @@ impl Menu {
         } else {
             Key::PermissionPrivacy
         };
-        vec![
-            Row::new(
-                "permission-back",
-                t(Key::PermissionMenu),
-                Action::Open(Page::Main),
-            ),
+        let mut rows = vec![Row::new(
+            "permission-back",
+            t(Key::PermissionMenu),
+            Action::Open(Page::Main),
+        )];
+        if c.sandbox_unavailable() {
+            if let Some(row) = host_row(c, lang) {
+                rows.push(row);
+            } else {
+                rows.push(Row::new(
+                    "permission-host-off",
+                    t(Key::PermissionHostOff),
+                    Action::Disabled,
+                ));
+            }
+        }
+        rows.extend([
             Row::new(
                 "permission-current",
                 t(profile_key(profile)),
@@ -248,10 +310,12 @@ impl Menu {
                 &format!("{} · {}", t(Key::PermissionGrants), grant_count(p)),
                 Action::Open(Page::Grants),
             ),
-        ]
+        ]);
+        rows
     }
 
-    fn grant_rows(&self, p: &PermissionState, lang: Locale) -> Vec<Row> {
+    fn grant_rows(&self, c: &Session, lang: Locale) -> Vec<Row> {
+        let p = &c.frame.levels.permissions;
         let t = |key| lang.get(key);
         let mut rows = vec![Row::new(
             "permission-back",
@@ -281,25 +345,7 @@ impl Menu {
                 submit("workspace"),
             ));
         }
-        if p.host_exception_allowed
-            && p.settings.profile == Profile::Workspace
-            && p.settings.approval == ApprovalMode::OnRequest
-        {
-            let armed = p.settings.allow_host_exception;
-            let title = if armed {
-                format!("{} · {}", t(Key::PermissionRevoke), t(Key::PermissionHost))
-            } else {
-                t(Key::PermissionHost).into()
-            };
-            rows.push(
-                Row::new(
-                    "permission-host",
-                    &title,
-                    submit(if armed { "workspace" } else { "host-once" }),
-                )
-                .hint(t(Key::PermissionHostHint)),
-            );
-        }
+        rows.extend(host_row(c, lang));
         for origin in &p.web_origins {
             rows.push(
                 Row::new(
@@ -318,10 +364,10 @@ impl Menu {
         let t = |key| lang.get(key);
         let cancel = Row::new("permission-cancel", t(Key::PermissionCancel), Action::Close);
         match self.page {
-            Page::Main => self.main_rows(lang),
+            Page::Main => self.main_rows(c, lang),
             Page::Access => self.access_rows(&c.frame, lang),
             Page::Info => self.detail_rows(c, lang),
-            Page::Grants => self.grant_rows(p, lang),
+            Page::Grants => self.grant_rows(c, lang),
             Page::Approval => vec![
                 Row::new(
                     "permission-back",
@@ -389,14 +435,60 @@ impl Menu {
     }
 }
 
+fn host_row(c: &Session, lang: Locale) -> Option<Row> {
+    let levels = &c.frame.levels;
+    let p = &levels.permissions;
+    if !p.host_exception_allowed
+        || p.settings.profile != Profile::Workspace
+        || p.settings.approval != ApprovalMode::OnRequest
+    {
+        return None;
+    }
+    let label = lang.get(Key::PermissionHost);
+    let (title, action, hint) = if p.settings.allow_host_exception {
+        (
+            format!("{} · {label}", lang.get(Key::PermissionRevoke)),
+            submit("workspace"),
+            Key::PermissionHostArmed,
+        )
+    } else if !c.idle()
+        || levels.ask_restricted
+        || levels.planning
+        || c.frame.has_active_subagents()
+    {
+        (label.to_owned(), Action::Disabled, Key::PermissionHostBusy)
+    } else {
+        (
+            label.to_owned(),
+            submit("host-once"),
+            Key::PermissionHostHint,
+        )
+    };
+    Some(Row::new("permission-host", &title, action).hint(lang.get(hint)))
+}
+
 impl Session {
+    pub(super) fn sandbox_unavailable(&self) -> bool {
+        let p = &self.frame.levels.permissions;
+        p.settings.profile == Profile::Workspace && p.sandbox_probed && !p.sandbox_available
+    }
+
     pub(super) fn open_permissions(&mut self) {
+        self.open_permission_page(Page::Main);
+    }
+
+    pub(super) fn open_permission_details(&mut self) {
+        self.open_permission_page(Page::Info);
+    }
+
+    fn open_permission_page(&mut self, page: Page) {
         if self.read_only() || self.detached() || self.pending().is_some() {
             return;
         }
         self.switch_panel(Panel::Session);
         self.dismiss_notice();
-        self.change_permission_page(Page::Main);
+        self.dismiss_sandbox_help();
+        self.change_permission_page(page);
     }
 
     fn change_permission_page(&mut self, page: Page) {
@@ -424,13 +516,26 @@ impl Session {
     }
 
     pub(super) fn refresh_permission_menu(&mut self, frame: &Frame) {
+        let next = &frame.levels.permissions;
+        let controller_changed =
+            next.controller_epoch != self.frame.levels.permissions.controller_epoch;
+        if (controller_changed
+            || frame.levels.session.id != self.frame.levels.session.id
+            || frame.levels.session.read_only != self.frame.levels.session.read_only)
+            && self
+                .frame
+                .notice
+                .as_ref()
+                .is_some_and(|(text, _)| PermissionReceipt::from_notice(text).is_some())
+        {
+            self.dismiss_notice();
+        }
         let Some(menu) = &self.permission_menu else {
             return;
         };
-        let next = &frame.levels.permissions;
         let prev = &self.frame.levels.permissions;
         if frame.levels.session.read_only
-            || next.controller_epoch != prev.controller_epoch
+            || controller_changed
             || frame.error.is_some() && frame.error != self.frame.error
             || (menu.page == Page::Full
                 && (next.settings != prev.settings
