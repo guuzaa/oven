@@ -18,6 +18,12 @@ pub(super) fn group_name(choice: &ModelChoice) -> &str {
         .unwrap_or(&choice.provider)
 }
 
+fn matches_filter(model: &ModelChoice, filter: &str) -> bool {
+    filter.is_empty()
+        || model.id.to_lowercase().contains(filter)
+        || model.provider.to_lowercase().contains(filter)
+}
+
 impl Session {
     pub(super) fn missing_provider(&self, choice: &ModelChoice) -> Option<ProviderName> {
         let levels = &self.frame.levels;
@@ -44,6 +50,20 @@ impl Session {
         let levels = &self.frame.levels;
         ModelPicker::new(&levels.models, &levels.model, query)
     }
+
+    pub(super) fn preview_model<'a>(&'a self, cx: &'a App) -> Option<&'a ModelChoice> {
+        let query = self.model.read(cx).text.trim();
+        let Some(id) = &self.model_cursor else {
+            return self.model_picker(query).preview(None);
+        };
+        // Recheck the exact target without grouping the entire catalog for each effort key.
+        self.frame
+            .levels
+            .models
+            .iter()
+            .find(|m| m.id == *id)
+            .filter(|m| matches_filter(m, &query.to_lowercase()))
+    }
 }
 
 impl<'a> ModelPicker<'a> {
@@ -53,10 +73,7 @@ impl<'a> ModelPicker<'a> {
         let filter = query.to_lowercase();
         let mut groups = BTreeMap::<&str, Vec<&ModelChoice>>::new();
         for m in models {
-            if filter.is_empty()
-                || m.id.to_lowercase().contains(&filter)
-                || m.provider.to_lowercase().contains(&filter)
-            {
+            if matches_filter(m, &filter) {
                 groups.entry(group_name(m)).or_default().push(m);
             }
         }
@@ -173,7 +190,6 @@ impl Desktop {
         let t = self.theme;
         let id = self.active.unwrap();
         let model = m.clone();
-        let selector = format!("model-choice-{}", m.id);
         let menu = self.sessions[&id].model_menu;
         let focused =
             !self.preferences.open && self.sessions[&id].model_cursor.as_ref() == Some(&m.id);
@@ -188,7 +204,7 @@ impl Desktop {
             })
         });
         t.menu_item(m.id.clone(), selected, focused)
-            .debug_selector(move || selector.clone())
+            .debug_selector(|| format!("model-choice-{}", m.id))
             .when(menu && self.split_model_menu(), |row| {
                 let target = m.id.clone();
                 row.on_hover(cx.listener(move |s, inside: &bool, _, cx| {

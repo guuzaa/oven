@@ -126,6 +126,29 @@ fn resizing_preserves_the_highlighted_model_and_detail_action(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn detail_action_rechecks_provider_search_even_when_the_id_stays(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let mut rx = models(&mut ui);
+    click(&mut ui, "model");
+    ui.cx.simulate_input(" CuStOm( ");
+    ui.cx.simulate_keystrokes("down right up");
+    assert!(ui.cx.debug_bounds("model-preview-other/shared").is_some());
+    ui.session(|s, _, cx| {
+        let mut frame = s.frame.clone();
+        frame.levels.models[1].provider = "other".into();
+        s.update(frame, cx);
+    });
+    ui.cx.simulate_keystrokes("enter");
+    assert!(rx.try_recv().is_err());
+    assert!(ui.cx.debug_bounds("model-preview-other/shared").is_none());
+    ui.cx.simulate_keystrokes("escape");
+    click(&mut ui, "model");
+    ui.cx.simulate_input(" OTHER/SH ");
+    ui.cx.simulate_keystrokes("down right up enter");
+    command(&mut rx, "other/shared on");
+}
+
+#[gpui::test]
 fn stale_efforts_missing_models_and_read_only_frames_never_send(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let mut rx = models(&mut ui);

@@ -107,16 +107,9 @@ impl Desktop {
             .when_some(effort, |bar, effort| bar.gap(px(1.)).child(effort))
     }
 
-    pub(super) fn model_menu(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
+    fn model_search(&self, c: &Session, back: bool, custom: bool, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let picker = c.model_picker(&c.model.read(cx).text);
-        let custom = picker.groups.is_empty() && picker.valid_id();
-        let split = self.split_model_menu();
-        let preview = picker
-            .preview(c.model_cursor.as_deref())
-            .filter(|_| split || c.model_detail.is_some());
-        let back = !split && preview.is_some();
-        let search = bar()
+        bar()
             .px_2()
             .h(px(38.))
             .flex_shrink_0()
@@ -157,12 +150,31 @@ impl Desktop {
                         }
                     },
                 ))
-            });
-        let list = column().min_w_0().h_full().flex_1().gap_1().child(search);
+            })
+    }
+
+    pub(super) fn model_menu(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let split = self.split_model_menu();
+        let list = column().min_w_0().h_full().flex_1().gap_1();
         let content = div().flex().flex_row().size_full();
-        let content = if let Some(model) = preview.filter(|_| back) {
-            content.child(list.child(self.model_preview(c, model, cx)))
+        let content = if !split
+            && c.model_detail.is_some()
+            && let Some(model) = c.preview_model(cx)
+        {
+            content.child(
+                list.child(self.model_search(c, true, false, cx))
+                    .child(self.model_preview(c, model, cx)),
+            )
         } else {
+            let picker = c.model_picker(&c.model.read(cx).text);
+            let custom = picker.groups.is_empty() && picker.valid_id();
+            let preview = if split {
+                picker.preview(c.model_cursor.as_deref())
+            } else {
+                None
+            };
+            let list = list.child(self.model_search(c, false, custom, cx));
             let rows = self.model_list("model-menu-choices", c, picker, cx);
             let list = list.child(rows).child(
                 bar().border_t_1().border_color(rgb(t.line)).pt_1().child(

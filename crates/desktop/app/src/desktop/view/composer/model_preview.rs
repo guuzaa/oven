@@ -4,7 +4,7 @@ use super::{
 };
 use crate::desktop::session::{ModelAction, ModelDetail};
 use crate::ui::Scrollable;
-use gpui::{App, Context, Div, Keystroke, ScrollHandle, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Keystroke, ScrollHandle, Stateful, div, prelude::*, px, rgb};
 use oven_app::ModelChoice;
 use oven_llm::{EffortSupport, ModelId, ReasoningEffort};
 
@@ -22,11 +22,6 @@ impl Session {
                 .filter(move |_| adjustable)
                 .map(ModelAction::Effort),
         )
-    }
-
-    fn preview_model<'a>(&'a self, cx: &'a App) -> Option<&'a ModelChoice> {
-        self.model_picker(&self.model.read(cx).text)
-            .preview(self.model_cursor.as_deref())
     }
 
     fn open_model_detail(&mut self, target: String) {
