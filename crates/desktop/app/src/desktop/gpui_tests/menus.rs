@@ -866,6 +866,30 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
 #[gpui::test]
 fn window_menu_navigates_back_and_dispatches_to_the_focused_session(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    for lang in Locale::ALL {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            ui.step(|d, _, cx| {
+                d.lang = lang;
+                cx.set_global(lang);
+                cx.set_global(General {
+                    appearance,
+                    ..Default::default()
+                });
+            });
+            for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+                ui.cx.simulate_resize(size);
+                #[cfg(windows)]
+                ui.cx.simulate_keystrokes("f10");
+                #[cfg(not(windows))]
+                ui.step(|d, _, cx| d.toggle_app_menu(cx));
+                ui.cx.simulate_keystrokes("up right");
+                #[cfg(debug_assertions)]
+                assert!(ui.cx.debug_bounds("app-menu-1-0").is_some());
+                ui.cx.simulate_keystrokes("escape escape");
+                ui.step(|d, _, _| assert!(d.app_menu.is_none()));
+            }
+        }
+    }
     ui.step(|d, _, cx| d.toggle_app_menu(cx));
     ui.cx.simulate_keystrokes("down right");
     #[cfg(debug_assertions)]

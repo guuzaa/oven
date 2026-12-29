@@ -1,7 +1,7 @@
 //! GPUI stores the menu tree on Windows but doesn't draw it. Keep the original
 //! focus while browsing so Edit actions still target the selected text.
-use super::{Mode, ThemeChoice, keyboard};
-use crate::desktop::{Desktop, Key};
+use super::{Link, Mode, ThemeChoice, keyboard};
+use crate::desktop::Desktop;
 use crate::runtime::preferences::Appearance;
 use crate::ui::{self, Icon, column};
 use gpui::{
@@ -205,27 +205,50 @@ impl Desktop {
         cx.stop_propagation();
     }
 
-    fn entry_icon(&self, entry: &Entry) -> Icon {
+    fn entry_icon(entry: &Entry, siblings: &[Entry]) -> Icon {
+        macro_rules! icons {
+            ($action:expr; $($name:ident => $icon:ident),+ $(,)?) => {
+                $(if $action.is::<super::$name>() { return Icon::$icon; })+
+            };
+        }
         if let Entry::Submenu(menu) = entry {
-            return [
-                (Key::MenuFile, Icon::Folder),
-                (Key::MenuRecent, Icon::FolderOpen),
-                (Key::MenuEdit, Icon::New),
-                (Key::MenuView, Icon::Monitor),
-                (Key::MenuSession, Icon::Chat),
-                (Key::MenuWindow, Icon::Maximize),
-                (Key::MenuHelp, Icon::Book),
-                (Key::Appearance, Icon::Sun),
-                (Key::MenuMode, Icon::Agent),
-            ]
-            .into_iter()
-            .find(|(key, _)| menu.name.as_ref() == self.lang.get(*key))
-            .map_or(Icon::Oven, |(_, icon)| icon);
+            // GPUI stores no submenu ID. Identify menus by their actions, and
+            // disabled empty lists by their parent actions, in every locale.
+            let entries = if menu.items.is_empty() {
+                siblings
+            } else {
+                &menu.items
+            };
+            for child in entries {
+                let Entry::Action { action, .. } = child else {
+                    continue;
+                };
+                let action = action.as_any();
+                if menu.items.is_empty() {
+                    icons! { action; OpenFolder => Clock, Model => Layers }
+                } else {
+                    icons! { action;
+                        About => Oven, OpenFolder => Folder, Undo => New, Sidebar => Monitor,
+                        Rename => Chat, Minimize => Maximize, Link => Book,
+                        Recent => Clock, ThemeChoice => Sun, Mode => Layers,
+                    }
+                }
+            }
+            return Icon::Oven;
         }
         let Entry::Action { action, .. } = entry else {
             return Icon::Dot;
         };
         let action = action.as_any();
+        if let Some(link) = action.downcast_ref::<Link>() {
+            return match link {
+                Link::Docs => Icon::Book,
+                Link::Website => Icon::External,
+                Link::Repository => Icon::Code,
+                Link::Releases => Icon::Refresh,
+                Link::Feedback => Icon::Chat,
+            };
+        }
         if let Some(theme) = action.downcast_ref::<ThemeChoice>() {
             return match theme.0 {
                 Appearance::System => Icon::Monitor,
@@ -237,22 +260,20 @@ impl Desktop {
             return match mode.0 {
                 AgentMode::Ask => Icon::Ask,
                 AgentMode::Plan => Icon::Plan,
+                AgentMode::Ptc => Icon::Layers,
                 _ => Icon::Agent,
             };
         }
-        macro_rules! icons {
-            ($($name:ident => $icon:ident),+ $(,)?) => {
-                $(if action.is::<super::$name>() { return Icon::$icon; })+
-            };
-        }
-        icons! {
-            Recent => Folder, NewSession => New, OpenFolder => FolderAdd, Reveal => FolderOpen,
+        #[cfg(windows)]
+        icons! { action; QuitAndStop => Server }
+        icons! { action;
+            Recent => Folder, NewSession => Plus, OpenFolder => FolderAdd, Reveal => FolderOpen,
             Settings => Gear, ToggleWorkbench => RightPanel, Sidebar => Sidebar, Usage => PieChart,
-            Pin => Pin, Attach => Paperclip, Model => Agent, Terminal => Terminal, Rename => New,
+            Pin => Pin, Attach => Paperclip, Model => Cpu, Terminal => Terminal, Rename => NotebookPen,
             Stop => Stop, Close => Close, Find => Search, About => About, CheckUpdates => Refresh,
             Quit => Close, FullScreen => Maximize, Zoom => Maximize, Minimize => Down, Front => Up,
-            Link => External, Undo => Undo, Redo => Redo, CopyText => Copy, Cut => Scissors,
-            Paste => Clipboard, SelectAll => SelectAll, Hide => Down, HideOthers => Down, ShowAll => Up,
+            Undo => Undo, Redo => Redo, CopyText => Copy, Cut => Scissors,
+            Paste => Clipboard, SelectAll => SelectAll, Hide => Down, HideOthers => Layers, ShowAll => Up,
         }
         Icon::Oven
     }
@@ -326,9 +347,9 @@ impl Desktop {
                 }))
             });
         let entries = popup.entries_at(depth, cx);
-        for (i, entry) in entries.into_iter().enumerate() {
-            let icon = self.entry_icon(&entry);
-            let enabled = Popup::enabled(&entry, w, cx);
+        for (i, entry) in entries.iter().enumerate() {
+            let icon = Self::entry_icon(entry, &entries);
+            let enabled = Popup::enabled(entry, w, cx);
             let (name, checked, sub, shortcut) = match entry {
                 Entry::Separator => {
                     list = list.child(div().my_1().h(px(1.)).bg(rgb(t.line)));
@@ -341,7 +362,12 @@ impl Desktop {
                     checked,
                     action,
                     ..
-                } => (name, checked, false, shortcut(action.as_ref(), w, cx)),
+                } => (
+                    name.clone(),
+                    *checked,
+                    false,
+                    shortcut(action.as_ref(), w, cx),
+                ),
             };
             let expanded = popup.path.get(depth).is_some_and(|(index, _)| *index == i);
             let selected = expanded || (depth == popup.path.len() && popup.cursor == Some(i));
@@ -430,5 +456,109 @@ impl Desktop {
                     }))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Appearance, Desktop, Entry, Icon};
+    use crate::desktop::{Key, Locale, commands::Bar};
+    use oven_app::AgentMode;
+    use std::{collections::HashSet, mem::discriminant, sync::Arc};
+
+    fn check_icons(items: &[Entry], expected: &[Icon], lang: Locale) {
+        use Icon::*;
+        let mut actual = Vec::new();
+        for item in items {
+            if !matches!(item, Entry::Action { .. } | Entry::Submenu(_)) {
+                continue;
+            }
+            let icon = Desktop::entry_icon(item, items);
+            actual.push(discriminant(&icon));
+            if let Entry::Submenu(menu) = item {
+                let children: &[Icon] = match icon {
+                    Clock => continue, // Recent workspaces all use the same folder.
+                    Folder => &[Plus, FolderAdd, Clock, FolderOpen, Terminal, Close],
+                    Chat => &[Plus, NotebookPen, Pin, Cpu, Layers, Paperclip, Stop],
+                    Book => &[Book, External, Code, Refresh, Chat],
+                    Layers if !menu.items.is_empty() => &[Agent, Layers],
+                    _ => &[],
+                };
+                check_icons(&menu.items, children, lang);
+            }
+        }
+        assert_eq!(
+            actual.len(),
+            actual.iter().collect::<HashSet<_>>().len(),
+            "{lang:?}"
+        );
+        if !expected.is_empty() {
+            assert_eq!(
+                actual,
+                expected.iter().map(discriminant).collect::<Vec<_>>(),
+                "{lang:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn window_menu_icons_follow_actions_even_for_empty_submenus() {
+        use Icon::*;
+        for lang in Locale::ALL {
+            for empty in [true, false] {
+                let menus = Bar {
+                    lang,
+                    recent: Arc::new(if empty {
+                        vec![]
+                    } else {
+                        vec!["one".into(), "two".into()]
+                    }),
+                    sidebar: true,
+                    fullscreen: false,
+                    zoom_label: Key::MenuMaximize,
+                    appearance: Appearance::Light,
+                    modes: Arc::new(if empty {
+                        vec![]
+                    } else {
+                        vec![AgentMode::Agent, AgentMode::Ptc]
+                    }),
+                    mode: (!empty).then_some(AgentMode::Agent),
+                    pinned: false,
+                }
+                .menus()
+                .into_iter()
+                .map(|m| Entry::Submenu(m.owned()))
+                .collect::<Vec<_>>();
+                check_icons(
+                    &menus,
+                    &[Oven, Folder, New, Monitor, Chat, Maximize, Book],
+                    lang,
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn tray_quit_actions_are_distinct(cx: &mut gpui::TestAppContext) {
+        use crate::desktop::{
+            commands::{Quit, QuitAndStop},
+            gpui_tests::fixture::Ui,
+        };
+        Ui::new(cx).step(|d, _, cx| {
+            let items = d
+                .tray_menu(false, cx)
+                .into_iter()
+                .map(|item| item.owned())
+                .collect::<Vec<_>>();
+            let icon = |target: &dyn gpui::Action| {
+                let entry = items.iter().find(|item| {
+                    matches!(item, Entry::Action { action, .. } if action.partial_eq(target))
+                }).unwrap();
+                Desktop::entry_icon(entry, &items)
+            };
+            assert!(matches!(icon(&Quit), Icon::Close));
+            assert!(matches!(icon(&QuitAndStop), Icon::Server));
+        });
     }
 }
