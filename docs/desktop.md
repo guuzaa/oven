@@ -653,8 +653,8 @@ with the arrow keys, select and cut it, or remove it with ×, Backspace or
 Delete. Undo restores the item. A blue highlight marks each quoted range
 while it is in the draft. Quoting the same range again reuses its item.
 Identical words at different positions are separate quotes. Click a quote
-to reveal its source, including inside a folded answer. If the original
-is unavailable, the saved excerpt opens instead. Click a paste to read it.
+to jump to its source in the transcript. If the original is unavailable,
+the saved excerpt opens instead. Click a paste to read it.
 In the compact draft, pastes exceeding six lines or 4,096 characters occupy
 one item. Expand the editor before pasting to edit long text directly.
 To edit a long paste, click it and choose **Expand to edit**. This puts
@@ -745,12 +745,13 @@ weekday and time for the rest of the first week, then the date and time.
 Hover over the time for the full timestamp. The **⋯** menu offers additional
 actions such as **Export Markdown**. Right-click for the full menu.
 
-Answers with at least 12
-lines or more than 600 characters can collapse to a three-line preview
-that keeps the Markdown formatting. Expand
-the answer to read it again. **Export Markdown** saves the full original
-answer to a new file, including code fences and image references. It skips
-tool output and thinking. Collapsing only changes the view.
+Long answers stay open. For a quick look at an earlier answer, hover over
+its turn marker on the left. The preview shows up to three lines with
+Markdown formatting. Older turns can show a saved excerpt until you open
+them. Hovering leaves your selection and reading position in place.
+
+**Export Markdown** saves the full original answer to a new file, including
+code fences and image references. It skips tool output and thinking.
 
 Click an explicit Markdown link such as `[Notes](docs/notes.md)` or
 `[Entry point](src/main.rs)` to open a file in the workbench editor.
@@ -865,7 +866,8 @@ item updates the form draft. Choose **Save** to apply it.
 
 To change the language, choose **General → Language**. On the settings home and General pages,
 use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
-includes appearance, font size, work steps and collapsed replies.
+includes appearance, font size, work steps and which replies to show when
+steps are collapsed.
 Esc goes back one level.
 
 You can change the language before opening a workspace. With a workspace
