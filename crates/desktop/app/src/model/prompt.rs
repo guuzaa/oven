@@ -1,7 +1,7 @@
 use crate::i18n::{Caption, Key};
 use oven_app::{
-    AgentEvent, AnswerResponse, ApprovalDecision, LoopLimitDecision, ToolEvent, TurnEvent,
-    UserRequestId, UserResponse,
+    AgentEvent, AnswerResponse, ApprovalDecision, ApprovalScope, ApprovalSpec, LoopLimitDecision,
+    ToolEvent, ToolView, TurnEvent, UserRequestId, UserResponse,
 };
 #[derive(Clone)]
 pub struct Prompt {
@@ -22,19 +22,7 @@ impl Prompt {
                 ..
             }) => Some(Self {
                 id: request_id,
-                text: Caption::Approval(
-                    name,
-                    format!(
-                        "{}{}",
-                        spec.as_ref()
-                            .map(|s| format!("{:?} · {}\n", s.principal, s.scope.warning()))
-                            .unwrap_or_default(),
-                        match view.detail.filter(|s| !s.is_empty()) {
-                            Some(detail) => format!("{}\n{detail}", view.summary),
-                            None => view.summary,
-                        }
-                    ),
-                ),
+                text: approval_text(name, spec.as_ref(), view),
                 options: spec
                     .as_ref()
                     .map_or(&oven_app::ApprovalScope::Once, |s| &s.scope)
@@ -44,12 +32,8 @@ impl Prompt {
                         let label = match choice {
                             ApprovalDecision::Rejected => Key::Reject.into(),
                             ApprovalDecision::Approved => Key::Approve.into(),
-                            ApprovalDecision::ReviewHost => {
-                                Caption::Original("Review host command".into())
-                            }
-                            ApprovalDecision::ConfirmHostOnce => {
-                                Caption::Original("Run on host once".into())
-                            }
+                            ApprovalDecision::ReviewHost => Key::PermissionReviewHost.into(),
+                            ApprovalDecision::ConfirmHostOnce => Key::PermissionRunHost.into(),
                             ApprovalDecision::AllowSessionOrigin => {
                                 Caption::Original("Allow GET for this origin this session".into())
                             }
@@ -99,5 +83,30 @@ impl Prompt {
             }),
             _ => None,
         }
+    }
+}
+
+fn approval_text(name: String, spec: Option<&ApprovalSpec>, view: ToolView) -> Caption {
+    let body = match view.detail.filter(|s| !s.is_empty()) {
+        Some(detail) => format!("{}\n{detail}", view.summary),
+        None => view.summary,
+    };
+    let Some(spec) = spec else {
+        return Caption::Approval(name, body);
+    };
+    let principal = spec.principal;
+    match spec.scope {
+        ApprovalScope::HostReview => Caption::HostApproval(
+            Key::PermissionReviewWarning,
+            format!("{principal:?} · {name}"),
+        ),
+        ApprovalScope::HostOnce => Caption::HostApproval(
+            Key::PermissionRunWarning,
+            format!("{principal:?} · {name}\n{body}"),
+        ),
+        _ => Caption::Approval(
+            name,
+            format!("{principal:?} · {}\n{body}", spec.scope.warning()),
+        ),
     }
 }

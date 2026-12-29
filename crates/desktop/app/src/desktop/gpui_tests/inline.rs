@@ -1542,6 +1542,70 @@ fn assert_permission(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>, exp
 }
 
 #[gpui::test]
+fn permissions_sandbox_help_never_replays_a_command(cx: &mut TestAppContext) {
+    for lang in Locale::ALL {
+        let (mut ui, mut rx) = permission_fixture(cx);
+        ui.step(|d, _, cx| {
+            cx.set_global(lang);
+            d.lang = lang;
+        });
+        assert!(ui.cx.debug_bounds("sandbox-details").is_none());
+        ui.session(|c, _, _| {
+            let p = &mut c.frame.levels.permissions;
+            p.sandbox_probed = true;
+            p.sandbox_available = true;
+            p.host_exception_allowed = true;
+        });
+        assert!(ui.cx.debug_bounds("sandbox-details").is_none());
+        ui.session(|c, _, _| c.frame.levels.permissions.sandbox_available = false);
+        click(&mut ui, "sandbox-details");
+        assert!(rx.try_recv().is_err());
+        click(&mut ui, "permission-host");
+        assert_permission(&mut rx, "host-once");
+        assert!(rx.try_recv().is_err());
+        ui.session(|c, _, cx| {
+            assert_eq!(c.composer.draft.read(cx).text, "unfinished");
+            assert_eq!(c.frame.levels.permissions.settings, Default::default());
+        });
+    }
+}
+
+#[gpui::test]
+fn permissions_host_review_waits_for_idle_and_respects_policy(cx: &mut TestAppContext) {
+    let (mut ui, mut rx) = permission_fixture(cx);
+    ui.session(|c, _, _| {
+        let levels = &mut c.frame.levels;
+        levels.permissions.sandbox_probed = true;
+        levels.permissions.host_exception_allowed = true;
+        levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+    });
+    click(&mut ui, "sandbox-details");
+    click(&mut ui, "permission-host");
+    assert!(rx.try_recv().is_err());
+    ui.session(|c, _, _| {
+        c.frame.levels.phase = AppPhase::Idle;
+        c.frame.levels.permissions.settings.approval = oven_app::ApprovalMode::Never;
+    });
+    assert!(ui.cx.debug_bounds("permission-host-off").is_some());
+    assert!(ui.cx.debug_bounds("permission-host").is_none());
+    ui.session(|c, _, _| {
+        let p = &mut c.frame.levels.permissions;
+        p.settings.approval = oven_app::ApprovalMode::OnRequest;
+        p.host_exception_allowed = false;
+    });
+    assert!(ui.cx.debug_bounds("permission-host").is_none());
+    ui.session(|c, _, _| {
+        let p = &mut c.frame.levels.permissions;
+        p.settings.profile = oven_app::PermissionProfile::ReadOnly;
+        p.host_exception_allowed = true;
+    });
+    assert!(ui.cx.debug_bounds("permission-host").is_none());
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
 fn permissions_picker_preserves_mode_draft_and_separates_grants(cx: &mut TestAppContext) {
     let (mut ui, mut rx) = permission_fixture(cx);
     assert!(ui.cx.debug_bounds("permissions").is_none());

@@ -362,7 +362,7 @@ catalog! {
     PermissionFullOpt:"允许申请完全访问","Allow Full Access requests","フルアクセスの申請を許可","전체 접근 요청 허용";
     PermissionFullOptHint:"仅允许发起申请，每次开启仍需确认。不会作为默认权限。","Requires separate confirmation each time. Never granted at startup.","有効化には毎回確認が必要です。起動時には付与されません。","매번 별도 확인이 필요하며 시작 시 부여되지 않습니다.";
     PermissionHost:"允许申请单次本机执行","Allow one-time host requests","ホストでの単発実行の申請を許可","일회성 호스트 실행 요청 허용";
-    PermissionHostHint:"仅在工作区命令不可用时申请。每条本机命令都要确认两次。","Only if workspace commands are unavailable. Each command requires two confirmations.","ワークスペースでコマンドを実行できない場合のみ。各コマンドに2回の確認が必要です。","작업 공간에서 명령을 실행할 수 없을 때만 명령마다 두 번 확인합니다.";
+    PermissionHostHint:"仅在沙箱不可用时允许申请。每条命令需先审阅，再单次批准。","Only if the sandbox is unavailable. Review each command before approving a single run.","サンドボックスが使えない場合のみ。コマンドを確認してから1回限りの実行を承認します。","샌드박스를 사용할 수 없을 때만 요청합니다. 각 명령을 검토하고 한 번씩 승인하세요.";
     PermissionApproval:"审批策略","Approval policy","承認ポリシー","승인 정책";
     PermissionAsk:"按需审批","On Request","リクエスト時に確認","요청 시 승인";
     PermissionNever:"拒绝需审批的操作","Deny requests","申請を拒否","요청 거부";
@@ -375,7 +375,17 @@ catalog! {
     PermissionConfirm:"确认开启完全访问","Enable Full Access","フルアクセスを有効にする","전체 접근 활성화";
     PermissionRisk:"请核对工作区。命令将绕过沙箱和逐条审批，后果无法撤回。确认在 60 秒后失效。","Check the workspace. Commands bypass the sandbox and individual approval. Effects cannot be undone. Confirm within 60 seconds.","場所を確認してください。サンドボックスと個別の承認を省略し、結果は元に戻せません。60秒以内に確認してください。","작업 공간을 확인하세요. 샌드박스와 개별 승인 없이 실행되며 되돌릴 수 없습니다. 60초 이내에 확인하세요.";
     PermissionCancel:"取消","Cancel","キャンセル","취소";
-    PermissionUnavailable:"暂时无法执行命令，文件工具仍可用。","Commands are unavailable. File tools still work.","コマンドは現在使えません。ファイル操作は引き続き利用できます。","명령을 실행할 수 없습니다. 파일 도구는 계속 사용할 수 있습니다.";
+    PermissionUnavailable:"命令沙箱不可用，仍可使用文件工具。","Command sandbox unavailable. File tools still work.","コマンド用サンドボックスが使えません。ファイル操作は可能です。","명령 샌드박스를 사용할 수 없습니다. 파일 도구는 계속 사용할 수 있습니다.";
+    PermissionProbePending:"首次执行命令前会检查 MXC，文件工具不受影响。","Oven checks MXC before the first command. File tools work independently.","最初のコマンド実行前に MXC を確認します。ファイル操作には影響しません。","첫 명령을 실행하기 전에 MXC를 확인합니다. 파일 도구에는 영향이 없습니다.";
+    PermissionProbeReady:"MXC 隔离检查已通过，工作区命令无法联网。","MXC isolation check passed. Workspace commands run offline.","MXC の分離確認に成功しました。ワークスペースのコマンドはオフラインで実行されます。","MXC 격리 확인을 통과했습니다. 작업 공간 명령은 오프라인에서 실행됩니다.";
+    PermissionRepair:"MXC 隔离检查失败，仍可使用文件工具。修复环境后，退出所有客户端，运行 oven stop-server 并重开 Oven，再次执行命令时会重新检查。","MXC isolation check failed. File tools still work. After fixing MXC, quit all clients, run oven stop-server and reopen Oven to check again on the next command.","MXC の分離確認に失敗しました。ファイル操作は可能です。修復後は全クライアントを終了し、oven stop-server を実行して Oven を開くと、次のコマンドで再確認します。","MXC 격리 확인에 실패했습니다. 파일 도구는 작동합니다. MXC를 복구한 후 모든 클라이언트를 종료하고 oven stop-server를 실행한 다음 Oven을 다시 열면 다음 명령에서 재확인합니다.";
+    PermissionHostOff:"当前策略不允许申请本机执行。","Current policy blocks host command requests.","現在のポリシーではホスト実行を申請できません。","현재 정책에서는 호스트 실행을 요청할 수 없습니다.";
+    PermissionHostBusy:"请先退出 Ask 模式并等待任务结束。","Finish active tasks and leave Ask before enabling review.","タスクの完了を待ち、Ask モードを終了してください。","작업이 끝난 후 Ask 모드를 종료하세요.";
+    PermissionHostArmed:"请重新提出请求。每条本机命令仍需审阅并单次批准。","Ask again to request a command. Each host command still needs review and one-time approval.","もう一度依頼してください。ホスト上のコマンドごとに確認と1回限りの承認が必要です。","다시 요청하세요. 각 호스트 명령에는 검토와 일회성 승인이 필요합니다.";
+    PermissionReviewHost:"查看本机命令","Review host command","ホストコマンドを確認","호스트 명령 검토";
+    PermissionRunHost:"在本机执行一次","Run on host once","ホストで1回実行","호스트에서 한 번 실행";
+    PermissionReviewWarning:"请求在本机执行命令。查看完整命令后再决定，查看不会执行命令。","Host execution requested. Review the full command before deciding. Review does not run it.","ホストでの実行が求められています。コマンド全体を確認してから判断してください。確認だけでは実行されません。","호스트 실행 요청입니다. 전체 명령을 검토한 후 결정하세요. 검토만으로 실행되지는 않습니다.";
+    PermissionRunWarning:"此命令及子进程将在沙箱外运行，可访问本机文件、凭据和网络。","This command and its children will run outside the sandbox with access to your files, credentials and network.","このコマンドと子プロセスはサンドボックス外で実行され、ファイル、認証情報、ネットワークにアクセスできます。","이 명령 및 하위 프로세스는 샌드박스 밖에서 실행되며 파일, 자격 증명, 네트워크에 접근할 수 있습니다.";
     PermissionPrivacy:"文件内容和工具输出可能发送给模型。","File contents and tool output may be sent to the model.","ファイル内容やツール出力がモデルに送信される場合があります。","파일 내용과 도구 출력이 모델에 전송될 수 있습니다.";
     PermissionWeb:"读取公开网页需要授权。","Reading public web pages requires approval.","公開ウェブページの読み取りには許可が必要です。","공개 웹페이지를 읽으려면 승인이 필요합니다.";
     PermissionInfo:"查看权限详情","Permission details","権限の詳細","권한 세부 정보";
@@ -926,6 +936,7 @@ pub enum Caption {
     Diagnostic(Key, std::sync::Arc<str>),
     Original(String),
     Approval(String, String),
+    HostApproval(Key, String),
     Limit(usize),
     Process(usize, usize, usize, usize),
 }
@@ -951,6 +962,7 @@ impl Caption {
         match self {
             Self::Local(key) | Self::Diagnostic(key, _) => lang.get(*key).into(),
             Self::Original(s) => s.clone(),
+            Self::HostApproval(warning, body) => format!("{}\n{body}", lang.get(*warning)),
             Self::Approval(name, body) => match lang {
                 Locale::Zh => format!("是否允许执行 {name}？\n{body}"),
                 Locale::En => format!("Allow {name}?\n{body}"),

@@ -184,6 +184,15 @@ impl Control {
         if args == "cancel-full" {
             return Ok(());
         }
+        let idle_controller = matches!(self.lifecycle, Lifecycle::Idle)
+            && !self.approvals.disconnected
+            && !self.shared.inbox().has_input()
+            && self.shared.subagents.active() == 0;
+        if args == "host-once" && (!idle_controller || next.ask()) {
+            return Err(AppError::Runtime(
+                "Finish active tasks and leave Ask before enabling host command review.".into(),
+            ));
+        }
         let request_full = matches!(args, "full-access" | "full-access-ui");
         if request_full || args.starts_with("confirm-full ") {
             let Some((path, guard)) = self.approvals.full_root.as_ref() else {
@@ -195,10 +204,7 @@ impl Control {
                 || next.ask()
                 || next.planning()
                 || next.mode() != oven_proto::AgentMode::Agent
-                || !matches!(self.lifecycle, Lifecycle::Idle)
-                || self.approvals.disconnected
-                || self.shared.inbox().has_input()
-                || self.shared.subagents.active() != 0
+                || !idle_controller
                 || !guard.still_at(path)
             {
                 return Err(AppError::Runtime("Full Access requires user allow_full_access=true, an idle controller in Workspace Agent mode, On Request and the original workspace.".into()));
@@ -298,12 +304,17 @@ impl Control {
             PermissionProfile::Workspace if selection.ask() => {
                 "Ask is active. Agent writes and commands are disabled."
             }
-            PermissionProfile::Workspace if matches!(oven_host::mxc_status(), Some(Err(_))) => {
-                "Workspace commands are unavailable. File tools still work. Public web requests need approval."
-            }
-            PermissionProfile::Workspace => {
-                "Ordinary workspace files can be overwritten. Commands have no network access. Public web requests need approval."
-            }
+            PermissionProfile::Workspace => match oven_host::mxc_status() {
+                None => {
+                    "Ordinary workspace files can be overwritten. Command sandbox not checked yet. Public web requests need approval."
+                }
+                Some(Err(_)) => {
+                    "MXC isolation check failed. File tools can still edit ordinary workspace files. Repair MXC and restart the Oven server to check again. Public web requests need approval."
+                }
+                Some(Ok(())) => {
+                    "Ordinary workspace files can be overwritten. Commands have no network access. Public web requests need approval."
+                }
+            },
             PermissionProfile::ReadOnly => {
                 "Ordinary workspace reads only. No model commands, writes or web requests."
             }
@@ -330,8 +341,13 @@ impl Control {
             "armed, separate approval for each command"
         } else if policy.allow_host_exception != Some(true) {
             "disabled by configuration"
+        } else if settings.profile == PermissionProfile::Workspace
+            && settings.approval == ApprovalMode::OnRequest
+            && !selection.ask()
+        {
+            "off, use /permissions host-once when idle, then request the command again for review"
         } else {
-            "off"
+            "disabled by policy or mode"
         };
         let access = if settings.profile == PermissionProfile::FullAccess {
             "active, /permissions revoke to return to Workspace"

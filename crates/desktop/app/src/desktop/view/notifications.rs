@@ -130,8 +130,12 @@ impl Desktop {
             }
             if let Some(error) = self.alert(c, cx) {
                 error
+            } else if let Some(text) = c.notice() {
+                self.notice_toast(text, cx)
+            } else if c.needs_sandbox_help() {
+                self.sandbox_help(cx)
             } else {
-                self.notice_toast(c.notice()?, cx)
+                return None;
             }
         };
         Some(
@@ -153,6 +157,45 @@ impl Desktop {
                         .occlude(),
                 ),
         )
+    }
+
+    fn sandbox_help(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        bar()
+            .px_3()
+            .py_1()
+            .gap_2()
+            .bg(rgb(t.page))
+            .child(Icon::Shield.draw(16.).text_color(rgb(t.muted)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .child(self.t(Key::PermissionUnavailable)),
+            )
+            .child(
+                self.action(
+                    "sandbox-details",
+                    self.t(Key::PermissionInfo),
+                    false,
+                    cx,
+                    |c, _| c.open_permission_details(),
+                )
+                .debug_selector(|| "sandbox-details".into())
+                .flex_shrink_0(),
+            )
+            .child(
+                self.bind_action(
+                    t.icon_button(
+                        "dismiss-sandbox",
+                        self.t(Key::Dismiss),
+                        Icon::Close.draw(14.),
+                    )
+                    .size(px(26.)),
+                    cx,
+                    |c, _| c.dismiss_sandbox_help(),
+                ),
+            )
     }
 
     fn notice_toast(&self, text: &str, cx: &Context<Self>) -> Div {

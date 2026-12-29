@@ -362,6 +362,7 @@ mod recovery;
 
 #[test]
 fn scoped_approval_options_have_separate_host_and_origin_actions() {
+    use crate::i18n::{Key, Locale};
     use ApprovalDecision::*;
     use oven_app::{ApprovalScope, ApprovalSpec, Principal};
     for (scope, expected) in [
@@ -374,9 +375,11 @@ fn scoped_approval_options_have_separate_host_and_origin_actions() {
             vec![Rejected, Approved, AllowSessionOrigin],
         ),
     ] {
+        let mut view = ToolView::named("run command");
+        view.detail = Some("powershell.exe -Command · cwd project · timeout 300000 ms".into());
         let prompt = Prompt::from_event(AgentEvent::Tool(ToolEvent::ApprovalRequested {
             spec: Some(ApprovalSpec {
-                scope,
+                scope: scope.clone(),
                 principal: Principal::Agent,
                 operation_id: UserRequestId::next(),
                 controller_epoch: 1,
@@ -384,10 +387,30 @@ fn scoped_approval_options_have_separate_host_and_origin_actions() {
             }),
             request_id: UserRequestId::next(),
             call_id: ToolCallId::next(),
-            name: "example".into(),
-            view: ToolView::named("summary"),
+            name: "bash".into(),
+            view,
         }))
         .unwrap();
+        for lang in Locale::ALL {
+            let text = prompt.text.render(lang);
+            let option = prompt.options[1].0.render(lang);
+            match scope {
+                ApprovalScope::HostReview => {
+                    assert!(text.contains(lang.get(Key::PermissionReviewWarning)));
+                    assert!(!text.contains("run command"));
+                    assert_eq!(option, lang.get(Key::PermissionReviewHost));
+                }
+                ApprovalScope::HostOnce => {
+                    assert!(text.contains(lang.get(Key::PermissionRunWarning)));
+                    assert!(text.contains("bash") && text.contains("run command"));
+                    assert!(
+                        text.contains("powershell.exe -Command · cwd project · timeout 300000 ms")
+                    );
+                    assert_eq!(option, lang.get(Key::PermissionRunHost));
+                }
+                _ => {}
+            }
+        }
         assert_eq!(
             prompt
                 .options

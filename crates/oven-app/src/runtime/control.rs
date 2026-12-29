@@ -505,6 +505,44 @@ mod tests {
     }
 
     #[test]
+    fn host_review_requires_an_idle_interactive_controller() {
+        let mut c = control();
+        c.config
+            .permissions
+            .get_or_insert_default()
+            .allow_host_exception = Some(true);
+        c.approvals.disconnected = true;
+        assert!(c.permissions_command("host-once").is_err());
+        c.approvals.disconnected = false;
+        let headless = Command::SubmitHeadless {
+            input: Input::Slash {
+                name: "permissions".into(),
+                args: "host-once".into(),
+            },
+        };
+        assert!(matches!(
+            c.handle(headless).unwrap(),
+            CommandResult::Refused
+        ));
+        let mut next = c.selection();
+        next.set_ask(true);
+        c.change_policy(next);
+        assert!(c.permissions_command("host-once").is_err());
+        let mut next = c.selection();
+        next.set_ask(false);
+        c.change_policy(next);
+        c.permissions_command("host-once").unwrap();
+        assert!(c.selection().permissions().allow_host_exception);
+        c.permissions_command("revoke").unwrap();
+        assert!(!c.selection().permissions().allow_host_exception);
+        let cancel = CancellationToken::new();
+        c.begin_turn(TurnId::next(), cancel.clone());
+        assert!(c.permissions_command("host-once").is_err());
+        assert!(!cancel.is_cancelled());
+        assert!(!c.selection().permissions().allow_host_exception);
+    }
+
+    #[test]
     fn full_access_requires_fresh_local_confirmation_and_is_revocable() {
         use oven_proto::PermissionProfile::{FullAccess, Workspace};
         let mut c = control();

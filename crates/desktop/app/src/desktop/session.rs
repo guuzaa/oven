@@ -42,6 +42,7 @@ struct Feedback {
     local: Option<Caption>,
     dismissed: Option<Arc<Caption>>,
     dismissed_notice: Option<std::time::Instant>,
+    dismissed_sandbox_help: bool,
     replying: Option<oven_app::UserRequestId>,
     cancel_sent: Option<oven_app::TurnId>,
 }
@@ -328,6 +329,21 @@ impl Session {
     }
     pub(super) fn dismiss_notice(&mut self) {
         self.feedback.dismissed_notice = self.frame.notice.as_ref().map(|(_, time)| *time);
+    }
+
+    pub(super) fn needs_sandbox_help(&self) -> bool {
+        self.sandbox_unavailable()
+            && !self.feedback.dismissed_sandbox_help
+            && !self.frame.levels.permissions.settings.allow_host_exception
+            && !self.frame.levels.ask_restricted
+            && !self.read_only()
+            && !self.detached()
+            && self.pending().is_none()
+            && !self.picker_open()
+    }
+
+    pub(super) fn dismiss_sandbox_help(&mut self) {
+        self.feedback.dismissed_sandbox_help = self.sandbox_unavailable();
     }
 
     pub(super) fn notice(&self) -> Option<&str> {
