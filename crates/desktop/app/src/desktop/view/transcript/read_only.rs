@@ -3,10 +3,38 @@ use super::{RenderBlock, Theme, column, markdown, selection::inline_code, ui};
 use gpui::{Div, StyledText, div, prelude::*, px, rgb};
 
 const PREVIEW_SOURCE_BYTES: usize = 16 * 1024;
+const PREVIEW_PADDING_CELLS: usize = 16 * 1024;
 const PREVIEW_LINE_HEIGHT: f32 = 19.;
 const PREVIEW_LINES: usize = 3;
 const PREVIEW_COLUMNS: usize = 4;
 const PREVIEW_BYTES: usize = 4096;
+
+fn preview_source(text: &str) -> &str {
+    let source = &text[..text.floor_char_boundary(PREVIEW_SOURCE_BYTES)];
+    if !source.contains('|') {
+        return source;
+    }
+    // GFM pads short rows to the header width before the preview can clip
+    // cells. A wide table needs pipes on two consecutive lines and at least
+    // one dash per column on the second. Leave Markdown recognition to the parser.
+    let mut width = 0usize;
+    let mut previous = 0usize;
+    let mut padding = 0;
+    let mut end = 0;
+    for line in source.split_inclusive(['\r', '\n']) {
+        if !line.trim().is_empty() {
+            let pipes = line.matches('|').count();
+            padding += width.saturating_sub(pipes);
+            if padding > PREVIEW_PADDING_CELLS {
+                return &source[..end];
+            }
+            width = width.max(previous.min(pipes).min(line.matches('-').count()));
+            previous = pipes;
+        }
+        end += line.len();
+    }
+    source
+}
 
 fn clip_preview(text: &mut markdown::RichText) {
     // Clip after parsing so emphasis across the cut retains its style.
@@ -36,10 +64,7 @@ impl Preview {
     ) -> Self {
         let blocks = sources
             .take(PREVIEW_LINES)
-            .flat_map(|text| {
-                // Even one unsplit line can be several megabytes.
-                markdown(&text[..text.floor_char_boundary(PREVIEW_SOURCE_BYTES)], t)
-            })
+            .flat_map(|text| markdown(preview_source(text), t))
             .take(PREVIEW_LINES)
             .map(|mut block| {
                 match &mut block {
@@ -175,6 +200,63 @@ mod tests {
         };
         assert_eq!(table.columns.len(), width);
         assert_eq!(table.rows[1].len(), width);
+    }
+
+    #[test]
+    fn sparse_table_preview_bounds_padding_before_markdown_parsing() {
+        let theme = Theme::new(WindowAppearance::Dark);
+        for newline in ["\n", "\r\n", "\r"] {
+            let source = format!(
+                "{}|{newline}{}|{newline}{}{newline}[r]: docs/file.md{newline}",
+                "|列".repeat(512),
+                "|---".repeat(512),
+                format!("|**值**|{newline}").repeat(512),
+            );
+            let prefix = super::preview_source(&source);
+            assert!(prefix.len() < source.len() && prefix.ends_with(newline));
+            let preview = Preview::new([source.as_str(), "第二段"].into_iter(), theme);
+            let [RenderBlock::Table(table), RenderBlock::Text(second)] = preview.0.as_slice()
+            else {
+                panic!("expected table and next source")
+            };
+            assert_eq!(table.rows.len(), PREVIEW_LINES);
+            assert_eq!(table.rows[2][0].text, "值");
+            assert_eq!(
+                table.rows[2][0].styles[0].1.font_weight,
+                Some(FontWeight::SEMIBOLD)
+            );
+            assert_eq!(second.text, "第二段");
+        }
+    }
+
+    #[test]
+    fn preview_preserves_prose_pipes_and_late_reference_definitions() {
+        let code = format!(
+            "```text\n{}\n{}\n{}```\n\n[入口][r]\n\n[r]: docs/file.md\n",
+            "a|".repeat(512),
+            "b|".repeat(512),
+            "a - b\n".repeat(80)
+        );
+        assert_eq!(super::preview_source(&code), code);
+        let source = format!(
+            "{}[入口][r] · **甲 | 乙\n丙\n丁\n戊**\n\n`a | b`{}\n\n{}[r]: docs/file.md\n",
+            "\n".repeat(80),
+            "|".repeat(5000),
+            "\n".repeat(80)
+        );
+        assert_eq!(super::preview_source(&source), source);
+        let preview = Preview::new(
+            [source.as_str()].into_iter(),
+            Theme::new(WindowAppearance::Light),
+        );
+        let [RenderBlock::Text(text), RenderBlock::Text(next)] = preview.0.as_slice() else {
+            panic!("expected two paragraphs");
+        };
+        assert_eq!(text.text, "入口 · 甲 | 乙\n丙\n丁");
+        assert!(text.styles.iter().any(|(range, style)| {
+            style.font_weight == Some(FontWeight::SEMIBOLD) && &text.text[range.clone()] == "丁"
+        }));
+        assert_eq!(&next.text[next.inline[0].clone()], "a | b");
     }
 
     #[test]
