@@ -19,7 +19,8 @@ rand = "0.9"
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu", any(target_arch = "x86_64", target_arch = "aarch64")), all(windows, target_env = "msvc", any(target_arch = "x86_64", target_arch = "aarch64"))))'.dependencies]
-mxc-sdk = "=1.3.0"
+# Local backends only. Return to crates.io once microsoft/mxc#1805 is resolved.
+mxc-sdk = { git = "https://github.com/guuzaa/mxc.git", rev = "6540b279cefef7b31913af04fc7d768d58f02d5a", version = "=1.3.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 dunce.workspace = true

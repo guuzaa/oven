@@ -1,14 +1,13 @@
 name: Release target
 
 on:
-  # Rebuild an existing tag with updated tooling, without moving the tag or
-  # replacing any release assets. Inspect the artifact before uploading it.
+  # Manual builds only upload an artifact. Omit the tag to test the selected ref.
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag
+        description: Existing release tag (optional)
         type: string
-        required: true
+        required: false
       target:
         description: GNU/Linux CLI to rebuild
         type: choice
@@ -41,7 +40,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       BUILD_TARGET: ${{ inputs.target }}
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || github.sha }}
       ZIG_TARGET: ${{ inputs.zig-target || format('{0}.2.28', inputs.target) }}
       RUSTFLAGS: ${{ startsWith(inputs.os, 'windows') && '-C target-feature=+crt-static' || '' }}
       CFLAGS_x86_64_pc_windows_msvc: /MT
@@ -54,7 +53,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify the requested release tag
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.tag != ''
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           test "$RELEASE_TAG" = "v$version"
@@ -102,35 +101,11 @@ jobs:
         with:
           tool: cargo-zigbuild
 
-      # Host libssl-dev targets the runner's architecture and glibc, not the
-      # CLI's. Use the same Zig target and glibc floor as cargo-zigbuild.
-      - name: Build static OpenSSL for GNU/Linux
-        if: endsWith(inputs.target, '-linux-gnu')
-        shell: bash
-        working-directory: ${{ runner.temp }}
-        env:
-          OPENSSL_VERSION: 3.5.10
-          OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
-        run: |
-          archive="openssl-$OPENSSL_VERSION"
-          curl --retry 3 -fsSLO "https://github.com/openssl/openssl/releases/download/$archive/$archive.tar.gz"
-          echo "$OPENSSL_SHA256  $archive.tar.gz" | sha256sum -c -
-          tar -xzf "$archive.tar.gz"
-          cd "$archive"
-          prefix="$RUNNER_TEMP/openssl"
-          CC="zig cc -target ${ZIG_TARGET/-unknown/}" AR="zig ar" RANLIB="zig ranlib" \
-            ./Configure "linux-${BUILD_TARGET%%-*}" no-shared no-tests no-apps no-docs no-module \
-              --prefix="$prefix" --libdir=lib --openssldir=/etc/ssl
-          make -s -j"$(nproc)" build_libs
-          make -s install_dev
-          echo "OPENSSL_DIR=$prefix" >> "$GITHUB_ENV"
-          echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
-
       - name: Build for Linux
         if: runner.os == 'Linux'
         run: cargo zigbuild -p oven-cli --locked --release --target "$ZIG_TARGET"
 
-      - name: Check the standalone GNU CLI glibc baseline
+      - name: Check standalone GNU CLI dependencies and glibc baseline
         if: endsWith(inputs.target, '-linux-gnu')
         shell: bash
         run: |

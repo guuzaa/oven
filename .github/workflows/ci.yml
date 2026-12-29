@@ -32,6 +32,16 @@ jobs:
           # The merge commit and both parents allow a diff against the PR base.
           fetch-depth: 2
       - run: python3 -B -m unittest discover -s .github/ci
+      - name: Check that native TLS has not returned to the dependency graph
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          with open("Cargo.lock", "rb") as lock:
+              packages = {pkg["name"] for pkg in tomllib.load(lock)["package"]}
+          forbidden = packages & {"native-tls", "openssl-sys"}
+          if forbidden:
+              raise SystemExit(f"Unexpected platform TLS dependencies: {sorted(forbidden)}")
+          PY
       - id: matrix
         shell: bash
         env:
