@@ -731,7 +731,9 @@ immediately. Reaching the bottom of the transcript resumes following new
 replies. The transcript, compact and expanded drafts, questions, and
 answer choices scroll independently.
 
-Click a tool summary for details. The copy button
+Completed steps show the elapsed time when available. Expand the summary
+to see individual tool results, including failed attempts and their reasons.
+The copy button
 copies the original message. Code blocks show the language when supplied
 and have their own copy button. Use Page Up and Page Down in the session
 or file list. During a pending request these keys scroll the question.

@@ -149,6 +149,20 @@ fn activity_label(row: &Block, lang: crate::i18n::Locale) -> String {
     }
 }
 
+fn activity_state(row: &Block) -> (Icon, Option<Key>) {
+    if matches!(row.kind, BlockKind::Thinking(_)) {
+        return (Icon::Brain, None);
+    }
+    let status = row
+        .tool_status
+        .or(row.failed.then_some(Key::Failed))
+        .or(row.running.then_some(Key::Running));
+    match status {
+        Some(_) => (Icon::Terminal, status),
+        None => (Icon::Check, None),
+    }
+}
+
 fn current_line(text: &str) -> &str {
     text.rsplit(['\n', '\r']).next().unwrap_or_default()
 }
@@ -610,15 +624,7 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let thinking = matches!(row.kind, BlockKind::Thinking(_));
         let expanded = self.expanded.contains(&index);
-        let icon = if row.failed {
-            Icon::Close
-        } else if thinking {
-            Icon::Brain
-        } else if row.running {
-            Icon::Terminal
-        } else {
-            Icon::Check
-        };
+        let (icon, status) = activity_state(row);
         let toggle = view.clone();
         let label = activity_label(row, lang);
         let inspect = view.clone();
@@ -632,6 +638,10 @@ impl Reading {
         let button = bar()
             .id(("expand", index))
             .debug_selector(|| "activity-toggle".into())
+            .aria_label(match status {
+                Some(status) => format!("{} · {label}", lang.get(status)),
+                None => label.clone(),
+            })
             .h(px(ui::CONTROL))
             .flex_1()
             .min_w_0()
@@ -653,12 +663,12 @@ impl Reading {
         let title = bar()
             .min_w_0()
             .flex_1()
-            .when_some(row.tool_status, |b, status| b.child(lang.get(status)))
-            .when(row.running && !thinking && row.tool_status.is_none(), |b| {
-                b.child(lang.get(Key::Running))
-            })
-            .when(row.failed && row.tool_status.is_none(), |b| {
-                b.child(lang.get(Key::Failed))
+            .when_some(status, |b, status| {
+                b.child(
+                    div()
+                        .debug_selector(|| "activity-status".into())
+                        .child(lang.get(status)),
+                )
             })
             .child(div().min_w_0().truncate().child(t.marquee(label)));
         let tools = bar()
@@ -832,6 +842,22 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::{RenderBlock, diff, markdown};
+
+    #[test]
+    fn failed_and_stopped_tools_never_show_a_success_check() {
+        use super::{Block, BlockKind, Icon, Key, activity_state};
+        let mut tool = Block::new(BlockKind::Tool("read".into()), "could not read file");
+        tool.failed = true;
+        for status in [None, Some(Key::TraceRejected), Some(Key::Stopped)] {
+            tool.tool_status = status;
+            let (icon, displayed) = activity_state(&tool);
+            assert!(matches!(icon, Icon::Terminal));
+            assert_eq!(displayed, status.or(Some(Key::Failed)));
+        }
+        tool.failed = false;
+        tool.tool_status = None;
+        assert!(matches!(activity_state(&tool), (Icon::Check, None)));
+    }
 
     #[test]
     fn reply_times_switch_from_age_to_local_weekday_then_date() {

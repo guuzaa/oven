@@ -528,30 +528,31 @@ fn status(index: usize, style: TranscriptContext, waiting: bool) -> AnyElement {
 }
 
 fn process_label(
-    first: Option<&Block>,
-    single_tool: bool,
+    single_tool: Option<&Block>,
     failed: usize,
     duration_ms: Option<u64>,
     lang: Locale,
     label: &str,
 ) -> String {
-    match first {
+    if duration_ms.is_some() || failed > 0 || single_tool.is_some_and(|row| row.failed) {
+        return Activity::title(duration_ms, lang);
+    }
+    match single_tool {
         Some(Block {
             kind: BlockKind::Tool(name),
             tool_status: Some(status),
             ..
-        }) if single_tool => {
+        }) => {
             format!(
                 "{} · {}",
                 lang.get(*status),
                 Activity::tool_label(name, lang)
             )
         }
-        _ if duration_ms.is_some() => Activity::title(duration_ms, lang),
         Some(Block {
             kind: BlockKind::Tool(name),
             ..
-        }) if single_tool && failed == 0 => Activity::tool_label(name, lang),
+        }) => Activity::tool_label(name, lang),
         _ => label.to_owned(),
     }
 }
@@ -666,15 +667,15 @@ fn summary_row(
         unreachable!()
     };
     let live = first >= c.frame.history.blocks.len();
-    let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
-    let title = process_label(
-        Activity::block(&c.frame, first),
-        tools == 1 && messages == 0,
-        failed,
-        duration_ms,
-        style.lang,
-        &label,
-    );
+    let single_tool = Activity::block(&c.frame, first).filter(|_| tools == 1 && messages == 0);
+    let mut label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
+    if let Some(status) = single_tool
+        .filter(|row| row.failed)
+        .and_then(|row| row.tool_status)
+    {
+        label = format!("{label} · {}", style.lang.get(status));
+    }
+    let title = process_label(single_tool, failed, duration_ms, style.lang, &label);
     let active = live
         && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
         && c.frame.levels.phase.is_active()
@@ -715,7 +716,7 @@ fn summary_row(
             });
         });
     let container = div().px_6().h(px(40.)).flex().items_center();
-    if !live && duration_ms.is_some() && failed == 0 {
+    if !live && duration_ms.is_some() {
         return container
             .child(
                 button
@@ -736,8 +737,6 @@ fn summary_row(
             title: process_title(title, first, t, active),
             icon: if active {
                 ToggleIcon::Cycle
-            } else if failed > 0 {
-                ToggleIcon::Activity(Icon::Close)
             } else {
                 ToggleIcon::Activity(Icon::Layers)
             },

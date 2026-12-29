@@ -309,9 +309,22 @@ fn expanding_saved_activity_keeps_the_thought_above_the_reply(cx: &mut TestAppCo
 #[gpui::test]
 fn activity_shows_elapsed_time_even_if_a_tool_failed(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    for (failed, end, selector) in [
-        (false, 2500, "process-title-Worked for 1.5s"),
-        (true, 3000, "process-title-Worked for 2s"),
+    for (failed, status, end, selector) in [
+        (false, None, Some(2500), "process-title-Worked for 1.5s"),
+        (true, None, Some(3000), "process-title-Worked for 2s"),
+        (
+            true,
+            Some(Key::TraceRejected),
+            Some(3000),
+            "process-title-Worked for 2s",
+        ),
+        (
+            true,
+            Some(Key::Stopped),
+            Some(3000),
+            "process-title-Worked for 2s",
+        ),
+        (true, None, None, "process-title-Activity"),
     ] {
         ui.session(|session, _, cx| {
             let mut frame = session.frame.clone();
@@ -319,11 +332,22 @@ fn activity_shows_elapsed_time_even_if_a_tool_failed(cx: &mut TestAppContext) {
             user.timestamp_ms = Some(1000);
             let mut tool = Block::new(BlockKind::Tool("read".into()), "output");
             tool.failed = failed;
-            tool.timestamp_ms = Some(end);
+            tool.tool_status = status;
+            tool.timestamp_ms = end;
             Arc::make_mut(&mut frame.history).blocks = vec![Arc::new(user), Arc::new(tool)];
             session.update(frame, cx);
         });
         assert!(ui.cx.debug_bounds(selector).is_some(), "{selector}");
+        if end.is_some() {
+            assert!(ui.cx.debug_bounds("branch-right").is_some());
+            assert!(ui.cx.debug_bounds("activity-icon").is_none());
+        }
+        if failed {
+            let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+            ui.cx.simulate_click(summary.center(), Default::default());
+            assert!(ui.cx.debug_bounds("activity-status").is_some());
+            ui.cx.simulate_click(summary.center(), Default::default());
+        }
     }
 }
 
