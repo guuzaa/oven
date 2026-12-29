@@ -347,6 +347,56 @@ mod tests {
     }
 
     #[test]
+    fn host_commands_require_interactive_primary_agent_and_never_skip_confirmation() {
+        use ApprovalMode::{Never, OnRequest};
+        use PermissionProfile::{ReadOnly, Workspace};
+
+        let roles = [
+            Agent,
+            Plugin,
+            Subagent,
+            Automation,
+            ManualShell,
+            Maintenance,
+        ];
+        let modes = [
+            (Workspace, OnRequest),
+            (ReadOnly, OnRequest),
+            (Workspace, Never),
+            (ReadOnly, Never),
+        ];
+        let policies = modes.into_iter().flat_map(|(profile, approval)| {
+            [false, true].map(|allow_host_exception| PermissionSettings {
+                profile,
+                approval,
+                allow_host_exception,
+            })
+        });
+        for settings in policies {
+            for principal in roles {
+                for (ask, interactive) in
+                    [(false, false), (false, true), (true, false), (true, true)]
+                {
+                    let prompt = settings.profile == Workspace
+                        && settings.approval == OnRequest
+                        && settings.allow_host_exception
+                        && principal == Agent
+                        && !ask
+                        && interactive;
+                    let decision = settings.decide(principal, Process, ask, interactive);
+                    assert!(
+                        matches!(
+                            (&decision, prompt),
+                            (Ask(ApprovalScope::HostOnce), true) | (Deny(_), false)
+                        ),
+                        "{settings:?} {principal:?} ask={ask} interactive={interactive}: {decision:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn old_approval_events_decode_without_grant_metadata() {
         let event = crate::ToolEvent::ApprovalRequested {
             request_id: UserRequestId::next(),

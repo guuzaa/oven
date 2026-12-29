@@ -667,6 +667,114 @@ mod tests {
         (request, reply)
     }
 
+    fn host_controller() -> Control {
+        let mut c = control();
+        c.config
+            .permissions
+            .get_or_insert_default()
+            .allow_host_exception = Some(true);
+        c.permissions_command("workspace").unwrap();
+        c
+    }
+
+    #[test]
+    fn queued_inputs_block_host_review_without_losing_the_input() {
+        let mut c = host_controller();
+        for delivery in [Delivery::CurrentTurn, Delivery::NextTurn] {
+            assert!(
+                c.handle(Command::Schedule {
+                    input: Input::Slash {
+                        name: "permissions".into(),
+                        args: "host-once".into()
+                    },
+                    delivery,
+                })
+                .is_err()
+            );
+        }
+        assert!(!c.selection().permissions().allow_host_exception);
+        let CommandResult::Submitted(queued) = c
+            .handle(Command::Submit {
+                input: Input::Chat("pending".into()),
+            })
+            .unwrap()
+        else {
+            panic!("input refused")
+        };
+        assert!(c.shared.inbox().has_input());
+        assert!(c.permissions_command("host-once").is_err());
+        assert!(!c.selection().permissions().allow_host_exception);
+        assert!(matches!(
+            c.handle(Command::Withdraw { id: queued.id }).unwrap(),
+            CommandResult::Withdrawn(_)
+        ));
+        c.permissions_command("host-once").unwrap();
+    }
+
+    #[test]
+    fn identical_host_commands_each_require_fresh_review_and_confirmation() {
+        use oven_proto::{AgentEvent, ApprovalDecision::*, ApprovalScope, ToolEvent};
+        let mut c = host_controller();
+        c.permissions_command("host-once").unwrap();
+        let id = TurnId::next();
+        c.begin_turn(id, CancellationToken::new());
+        let pending = [(); 2].map(|()| {
+            let (responder, reply) = oneshot::channel();
+            let request_id = UserRequestId::next();
+            let request = UserRequest::ApproveTool {
+                spec: Box::new(oven_proto::ApprovalSpec {
+                    operation_id: UserRequestId::next(),
+                    policy_epoch: c.selection().epoch(),
+                    controller_epoch: 0,
+                    principal: oven_proto::Principal::Agent,
+                    scope: ApprovalScope::HostOnce,
+                }),
+                call_id: oven_proto::ToolCallId::next(),
+                name: "shell".into(),
+                view: oven_proto::ToolView::named("echo identical"),
+                responder,
+            };
+            assert!(c.submit(
+                id,
+                PendingRequest {
+                    request_id,
+                    request
+                }
+            ));
+            (request_id, reply)
+        });
+        let answer = UserResponse::Approval;
+        for (review, mut reply) in pending {
+            assert!(!c.respond(review, answer(Approved)));
+            assert!(!c.respond(review, answer(ConfirmHostOnce)));
+            assert!(c.respond(review, answer(ReviewHost)));
+            assert!(matches!(
+                reply.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            ));
+            let Some((
+                _,
+                AgentEvent::Tool(ToolEvent::ApprovalRequested {
+                    request_id,
+                    spec: Some(spec),
+                    view,
+                    ..
+                }),
+            )) = c.shared.state.borrow().pending_request.clone()
+            else {
+                panic!("missing confirmation")
+            };
+            assert_eq!(spec.scope, ApprovalScope::HostOnce);
+            assert_eq!(view.summary, "echo identical");
+            assert_ne!(request_id, review);
+            assert!(!c.respond(review, answer(ConfirmHostOnce)));
+            assert!(c.respond(request_id, answer(ConfirmHostOnce)));
+            assert_eq!(reply.try_recv().unwrap(), ConfirmHostOnce);
+            assert!(!c.respond(request_id, answer(ConfirmHostOnce)));
+        }
+        assert_eq!(phase(&c.shared), AppPhase::Running { turn_id: id });
+    }
+
     #[test]
     fn scoped_grants_recheck_the_queue_and_revoke_in_flight() {
         let mut c = control();
