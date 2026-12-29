@@ -58,7 +58,7 @@ pub(crate) fn apply(map: UserMap, cx: &mut App) -> Result<(), String> {
         (S::Model, Model.boxed_clone()),
         (S::Attach, Attach.boxed_clone()),
         (S::FullScreen, FullScreen.boxed_clone()),
-        (S::Help, Link(DOCS).boxed_clone()),
+        (S::Help, Link::Docs.boxed_clone()),
         (S::Pin, Pin.boxed_clone()),
         (S::Terminal, Terminal.boxed_clone()),
         (S::Rename, Rename.boxed_clone()),

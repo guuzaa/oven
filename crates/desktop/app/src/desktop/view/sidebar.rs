@@ -204,7 +204,7 @@ impl Desktop {
         let shortcuts = column()
             .flex_shrink_0()
             .child(
-                t.nav("new-chat", Icon::New, self.t(Key::New))
+                t.nav("new-chat", Icon::Plus, self.t(Key::New))
                     .debug_selector(|| "new-chat".into())
                     .h(px(32.))
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -394,9 +394,9 @@ impl Desktop {
             body = body.child(t.muted(self.t(Key::QuickActions)).px_2().py_1());
             for (i, key) in actions.into_iter().enumerate() {
                 let (icon, action) = if key == Key::New {
-                    (Icon::New, Shortcut::New)
+                    (Icon::Plus, Shortcut::New)
                 } else {
-                    (Icon::FolderOpen, Shortcut::Open)
+                    (Icon::FolderAdd, Shortcut::Open)
                 };
                 let shortcut = bindings::current(cx).primary(action);
                 let selected = self.sidebar.search_target == Some(SearchTarget::Action(key));
