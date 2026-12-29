@@ -29,6 +29,7 @@ use oven_app::{
     AgentId, AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, NodeInfo, UserResponse,
 };
 use oven_client::TurnEnd;
+use oven_llm::ReasoningEffort;
 use panels::{Panel, PanelNavigation};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -64,6 +65,17 @@ impl Feedback {
         self.local = None;
         self.dismissed = error;
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ModelAction {
+    Use,
+    Effort(ReasoningEffort),
+}
+
+pub(super) struct ModelDetail {
+    pub(super) action: ModelAction,
+    pub(super) scroll: ScrollHandle,
 }
 
 pub(super) struct PromptState {
@@ -134,6 +146,7 @@ pub(super) struct Session {
     pub(super) model_menu: bool,
     pub(super) effort_cursor: Option<usize>,
     pub(super) model_cursor: Option<String>,
+    pub(super) model_detail: Option<ModelDetail>,
     pub(super) model_scroll: ScrollHandle,
     pub(super) expanded_provider: Option<String>,
     feedback: Feedback,
@@ -211,6 +224,7 @@ impl Session {
                 && session.model == field
             {
                 session.model_cursor = None;
+                session.model_detail = None;
                 session.model_scroll.set_offset(Default::default());
             }
             cx.notify();
@@ -252,6 +266,7 @@ impl Session {
             model_menu: false,
             effort_cursor: None,
             model_cursor: None,
+            model_detail: None,
             model_scroll: ScrollHandle::new(),
             expanded_provider: None,
             permission_menu: None,
@@ -473,6 +488,9 @@ impl Session {
 
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
         self.refresh_permission_menu(&frame);
+        if frame.levels.session.read_only && (self.model_menu || self.effort_cursor.is_some()) {
+            self.close_pickers();
+        }
         if self.effort_cursor.is_some()
             && (frame.levels.model != self.frame.levels.model
                 || frame.levels.effort_support() != self.frame.levels.effort_support())
@@ -779,6 +797,7 @@ impl Session {
         if self.model_menu {
             self.model_menu = false;
             self.model_cursor = None;
+            self.model_detail = None;
         }
     }
     pub(super) fn open_model_menu(&mut self, cx: &mut App) {

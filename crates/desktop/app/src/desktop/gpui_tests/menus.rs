@@ -3,6 +3,9 @@ use crate::desktop::{commands, sessions::Target};
 use oven_app::AgentMode;
 use runtime::preferences::{Appearance, General};
 
+#[cfg(debug_assertions)]
+mod model_preview;
+
 #[gpui::test]
 fn shortcut_search_distinguishes_recorded_keys_from_partial_text(cx: &mut TestAppContext) {
     use oven_app::keybindings::Shortcut;
@@ -131,7 +134,11 @@ fn composer_pickers_share_surface_and_selection(cx: &mut TestAppContext) {
                 ui.cx.simulate_keystrokes("escape");
                 bounds.size.width
             });
-            assert_eq!(widths[0], widths[1]);
+            if size == crate::minimum_size() {
+                assert_eq!(widths[0], widths[1]);
+            } else {
+                assert!(widths[1] > widths[0]);
+            }
         }
     }
 }

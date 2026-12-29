@@ -1,7 +1,26 @@
 use super::*;
 use oven_llm::ModelId;
 
+const SPLIT_WIDTH: f32 = 560.;
+const MENU_WIDTH: f32 = 664.;
+const DETAIL_WIDTH: f32 = 232.;
+
 impl Desktop {
+    pub(super) fn split_model_menu(&self) -> bool {
+        self.session_layout
+            .composer_bounds
+            .get()
+            .is_some_and(|card| card.size.width >= px(SPLIT_WIDTH))
+    }
+
+    pub(super) fn model_menu_width(&self) -> Pixels {
+        px(if self.split_model_menu() {
+            MENU_WIDTH
+        } else {
+            PICKER_WIDTH
+        })
+    }
+
     pub(super) fn model_controls(&self, c: &Session, compact: bool, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let effort = self.effort_trigger(c, compact, cx);
@@ -92,13 +111,38 @@ impl Desktop {
         let t = self.theme;
         let picker = c.model_picker(&c.model.read(cx).text);
         let custom = picker.groups.is_empty() && picker.valid_id();
-        let rows = self.model_list("model-menu-choices", c, picker, cx);
+        let split = self.split_model_menu();
+        let preview = picker
+            .preview(c.model_cursor.as_deref())
+            .filter(|_| split || c.model_detail.is_some());
+        let back = !split && preview.is_some();
         let search = bar()
             .px_2()
             .h(px(38.))
+            .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(t.line))
-            .child(Icon::Search.draw(16.).text_color(rgb(t.muted)))
+            .when_else(
+                back,
+                |b| {
+                    b.child(
+                        t.icon_button(
+                            "model-list-back",
+                            self.t(Key::BackToModels),
+                            Icon::Back.draw(16.),
+                        )
+                        .debug_selector(|| "model-list-back".into())
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if let Some(c) = s.active_session_mut() {
+                                c.model_detail = None;
+                                s.refocus = true;
+                                cx.notify();
+                            }
+                        })),
+                    )
+                },
+                |b| b.child(Icon::Search.draw(16.).text_color(rgb(t.muted))),
+            )
             .child(div().flex_1().min_w_0().child(c.model.clone()))
             .when(custom, |b| {
                 b.child(self.action(
@@ -107,23 +151,54 @@ impl Desktop {
                     true,
                     cx,
                     |session, cx| {
-                        session.select_model(session.model.read(cx).text.trim().to_owned())
+                        let picker = session.model_picker(&session.model.read(cx).text);
+                        if session.model_menu && picker.groups.is_empty() && picker.valid_id() {
+                            session.select_model(picker.query.to_owned());
+                        }
                     },
                 ))
             });
-        t.menu_surface(column())
-            .debug_selector(|| "model-menu".into())
-            .h(self.picker_height(w))
-            .gap_1()
-            .child(search)
-            .child(rows)
-            .child(
+        let list = column().min_w_0().h_full().flex_1().gap_1().child(search);
+        let content = div().flex().flex_row().size_full();
+        let content = if let Some(model) = preview.filter(|_| back) {
+            content.child(list.child(self.model_preview(c, model, cx)))
+        } else {
+            let rows = self.model_list("model-menu-choices", c, picker, cx);
+            let list = list.child(rows).child(
                 bar().border_t_1().border_color(rgb(t.line)).pt_1().child(
                     self.panel_button("model-add", self.t(Key::Configure), Panel::Providers, cx)
                         .flex_row_reverse()
                         .px_2()
                         .child(Icon::Plus.draw(16.)),
                 ),
-            )
+            );
+            content.child(list).when_some(preview, |row, model| {
+                row.child(
+                    column()
+                        .h_full()
+                        .w(px(DETAIL_WIDTH))
+                        .pl_1()
+                        .ml_1()
+                        .border_l_1()
+                        .border_color(rgb(t.line))
+                        .child(self.model_preview(c, model, cx)),
+                )
+            })
+        };
+        t.menu_surface(content)
+            .debug_selector(|| "model-menu".into())
+            .h(self.picker_height(w))
+            .capture_key_down(cx.listener(|s, event: &KeyDownEvent, _, cx| {
+                let k = &event.keystroke;
+                if matches!(k.key.as_str(), "left" | "right")
+                    && k.modifiers == Default::default()
+                    && s.active_session()
+                        .is_some_and(|c| !c.model.read(cx).composing())
+                    && s.model_preview_key(k, cx)
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
     }
 }

@@ -3,6 +3,7 @@ mod permissions;
 pub(super) use effort::label as effort_label;
 mod model_menu;
 mod model_picker;
+mod model_preview;
 mod request;
 mod suggestions;
 mod usage;
@@ -841,17 +842,25 @@ impl Desktop {
                     .child(self.effort_menu(w, c, cursor, cx)),
                 "effort-enter",
             )
+        } else if c.model_menu {
+            (
+                popup
+                    .w_full()
+                    .max_w(self.model_menu_width())
+                    .left_auto()
+                    .child(self.model_menu(w, c, cx)),
+                "model-enter",
+            )
         } else {
-            let popup = popup.w_full().max_w(px(PICKER_WIDTH));
-            if c.model_menu {
-                (
-                    popup.left_auto().child(self.model_menu(w, c, cx)),
-                    "model-enter",
-                )
-            } else {
-                let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
-                (popup.right_auto().child(menu), "mode-enter")
-            }
+            let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
+            (
+                popup
+                    .w_full()
+                    .max_w(px(PICKER_WIDTH))
+                    .right_auto()
+                    .child(menu),
+                "mode-enter",
+            )
         };
         popup.when(!cx.reduce_motion(), |popup| {
             popup.child(ui::fade_overlay(animation, t.page, ui::PANEL_RADIUS))
