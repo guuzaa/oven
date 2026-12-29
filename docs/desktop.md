@@ -483,6 +483,11 @@ follow the selected language, including messages already on screen. When technic
 details are available, use **View error details** or **Copy full error** to inspect
 the original diagnostic.
 
+For long or multiline notifications, choose **View details** or press F6 while
+the notification is visible. You can copy the full text and close it with Esc.
+Custom F6 shortcuts take precedence. Plugin updates show a count followed by
+one inspection command per plugin in the details.
+
 Open the mode menu beside the model to pick **Agent** or [**PTC**](ptc-mode.md)
 where available. Use ↑/↓ and Enter to choose, or Esc to dismiss.
 To start new chats in PTC, choose **Settings → General → Default session mode → PTC**.

@@ -8,6 +8,8 @@ use gpui::{
 use oven_app::AgentMode;
 use std::time::{Duration, Instant};
 
+#[cfg(debug_assertions)]
+mod access;
 mod branching;
 mod e2e;
 mod first_session;

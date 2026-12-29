@@ -636,17 +636,16 @@ impl Runtime {
         self.plugins.entries = next;
         self.publish_plugins();
         self.shared.state.send_modify(|s| s.plugin_review = None);
-        let pending = self
-            .plugins
-            .pending
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
+        let pending = &self.plugins.pending;
         self.shared.notify(if pending.is_empty() {
             "Plugins refreshed".into()
         } else {
-            format!("Review updates with /plugins inspect <id>: {pending}")
+            let mut list = format!("Plugin updates pending ({})", pending.len());
+            for id in pending.keys() {
+                list.push_str("\n/plugins inspect ");
+                list.push_str(id);
+            }
+            list
         });
     }
 
@@ -960,12 +959,13 @@ impl Runtime {
             .iter()
             .filter(|(id, digest)| active.get(*id) != Some(*digest))
             .map(|(id, _)| id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<Vec<_>>();
         if !missing.is_empty() {
             self.shared.state.send_modify(|s| {
                 s.plugin_notice = Some(Arc::new(format!(
-                    "Session plugins missing or changed: {missing}. Check /plugins."
+                    "Session plugins missing or changed ({}). Check /plugins.\n{}",
+                    missing.len(),
+                    missing.join(", ")
                 )))
             });
         }
