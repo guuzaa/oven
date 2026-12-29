@@ -18,6 +18,8 @@ mod questions;
 mod reading;
 #[cfg(debug_assertions)]
 mod scrollbar;
+#[cfg(debug_assertions)]
+mod sending;
 mod session_view;
 mod sessions;
 mod settings;
