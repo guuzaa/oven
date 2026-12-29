@@ -2,7 +2,7 @@
 mod area;
 mod motion;
 pub use area::{ScrollArea, Scrollable, horizontal_scrollbar, list_with_scrollbar};
-use motion::{Interaction, Motion, Step};
+use motion::{Interaction, Motion, Step, Wheel};
 
 use gpui::{
     Along, App, Axis, Bounds, CursorStyle, DispatchPhase, ElementId, Hitbox, HitboxBehavior,
@@ -21,7 +21,6 @@ const TRACK_PADDING: f32 = 1.;
 const MIN_LENGTH: f32 = 24.;
 const HOLD: Duration = Duration::from_millis(800);
 const TRANSITION: Duration = Duration::from_millis(120);
-const LIST_LINE_HEIGHT: f32 = 20.;
 const DRAG_THRESHOLD: f32 = 2.;
 
 // Single-line fields have 2 px below the text. Widen upward only on hover.
@@ -311,7 +310,7 @@ impl Scrollbar {
     ) {
         let estimated = self.estimated_row;
         let max = self.max;
-        self.paint_inner(w, cx, px(LIST_LINE_HEIGHT), move |step, cx| {
+        self.paint_inner(w, cx, Wheel::List, move |step, cx| {
             let fraction = match step {
                 Step::Wheel { distance, .. } => {
                     if distance < px(0.) || !list.is_following_tail() {
@@ -352,7 +351,7 @@ impl Scrollbar {
         seek: impl Fn(f32, &mut App) + Clone + 'static,
     ) {
         let max = self.max;
-        self.paint_inner(w, cx, line_height, move |step, cx| {
+        self.paint_inner(w, cx, Wheel::Absolute(line_height), move |step, cx| {
             let fraction = match step {
                 Step::Seek(fraction) => fraction,
                 Step::Wheel { position, .. } => (position / max).clamp(0., 1.),
@@ -365,7 +364,7 @@ impl Scrollbar {
         &self,
         w: &mut Window,
         cx: &mut App,
-        line_height: Pixels,
+        wheel: Wheel,
         seek: impl Fn(Step, &mut App) + Clone + 'static,
     ) {
         let Some((track, mut rect, viewport)) = self.track.clone() else {
@@ -427,7 +426,7 @@ impl Scrollbar {
             );
         }
         let view = w.current_view();
-        interaction.listen(viewport, axis, offset, max, line_height, w);
+        interaction.listen(viewport, axis, offset, max, wheel, w);
         if interaction.motion.get().is_some() {
             interaction.animate(w, seek.clone());
         }
