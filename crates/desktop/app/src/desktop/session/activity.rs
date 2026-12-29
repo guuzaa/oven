@@ -576,16 +576,39 @@ impl Activity {
         format!("{} {time}", lang.get(Key::WorkedFor))
     }
 
+    fn anchor_index(&self, old: Item) -> Option<usize> {
+        let mut first = None;
+        for (index, &item) in self.items.iter().chain(&self.live).enumerate() {
+            if item.raw() != old.raw() {
+                continue;
+            }
+            // A streamed slice may grow at the end while its start stays put.
+            if item == old
+                || matches!((item, old), (Item::Slice(_, a), Item::Slice(_, b)) if a.start == b.start)
+            {
+                return Some(index);
+            }
+            first.get_or_insert(index);
+        }
+        first
+    }
+
     // Return the first list item whose contents or measurement may have changed.
     pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) -> Option<usize> {
-        let paging = !Arc::ptr_eq(&previous.history, &f.history)
-            && previous.history.same_generation(&f.history)
-            && !Arc::ptr_eq(&previous.history.deferred, &f.history.deferred);
-        // A newly visible Markdown reply can expand into many list items.
-        // Anchor by raw row and slice, not by the old list index.
+        let old = &previous.history;
+        let next = &f.history;
+        // A page can arrive in the same frame as a committed reply. Appending
+        // advances the generation but preserves the previous tail in place.
+        let paging = !Arc::ptr_eq(&old.deferred, &next.deferred)
+            && (old.same_generation(next)
+                || next.blocks.len() > old.blocks.len()
+                    && old
+                        .blocks
+                        .last()
+                        .is_some_and(|tail| Arc::ptr_eq(tail, &next.blocks[old.blocks.len() - 1])));
         let anchor = if paging && !list.is_following_tail() {
             let top = list.logical_scroll_top();
-            self.items.get(top.item_ix).map(|item| (*item, top))
+            (top.item_ix < self.len()).then(|| (self.item(top.item_ix), top))
         } else {
             None
         };
@@ -649,11 +672,7 @@ impl Activity {
             list.remeasure_items(changed..len);
         }
         if let Some((old, mut top)) = anchor
-            && let Some(i) = self
-                .items
-                .iter()
-                .position(|item| *item == old)
-                .or_else(|| self.items.iter().position(|item| item.raw() == old.raw()))
+            && let Some(i) = self.anchor_index(old)
             && i != top.item_ix
         {
             top.item_ix = i;
