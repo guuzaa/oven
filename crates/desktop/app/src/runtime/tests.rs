@@ -7,6 +7,28 @@ use std::{
 };
 use tokio::sync::broadcast;
 
+// Never log a store error's message: it may contain a path, query, or draft data.
+pub(crate) fn snapshot_failure<T>(source: &'static str, result: &oven_store::Result<T>) {
+    use oven_store::Error;
+    let Err(error) = result else { return };
+    match error {
+        Error::Sql(e) => match e.sqlite_error() {
+            Some(code) => eprintln!(
+                "snapshot {source}: sqlite={:?} extended={}",
+                code.code, code.extended_code
+            ),
+            None => eprintln!("snapshot {source}: sql conversion"),
+        },
+        Error::Io(e) | Error::File(_, e) => eprintln!(
+            "snapshot {source}: io={:?} os={:?}",
+            e.kind(),
+            e.raw_os_error()
+        ),
+        Error::Json(_) | Error::Legacy(_, _) => eprintln!("snapshot {source}: decode"),
+        Error::Version(_) => eprintln!("snapshot {source}: schema"),
+    }
+}
+
 // Isolate the actual app's global config, session directory and recent index.
 // Set HOME on the child process before Tokio starts any threads.
 fn isolated(test: &str, run: impl Future<Output = ()>) {

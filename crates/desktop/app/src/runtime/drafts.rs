@@ -82,7 +82,10 @@ pub struct Recovery {
 }
 
 fn load(key: &Key, home: &std::path::Path) -> io::Result<Recovery> {
-    let snapshot = key.load(home).map_err(io::Error::other)?;
+    let snapshot = key.load(home);
+    #[cfg(test)]
+    super::tests::snapshot_failure("draft", &snapshot);
+    let snapshot = snapshot.map_err(io::Error::other)?;
     let data = snapshot
         .payload
         .as_deref()

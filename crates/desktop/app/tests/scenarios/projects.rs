@@ -423,11 +423,24 @@ fn invalid_project_fails_to_open(cx: &mut TestAppContext) {
     });
 }
 
+async fn restart_draft_profiles(test: &str) -> anyhow::Result<()> {
+    const ROUNDS: usize = if cfg!(windows) { 20 } else { 1 };
+    let mut failed = Vec::new();
+    for round in 1..=ROUNDS {
+        eprintln!("draft restart round {round}/{ROUNDS}");
+        if common::restart(test).await.is_err() {
+            failed.push(round);
+        }
+    }
+    anyhow::ensure!(failed.is_empty(), "failed draft restart rounds: {failed:?}");
+    Ok(())
+}
+
 #[gpui::test]
 fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContext) {
     use crate::{desktop::session::links::message_key, ui::input::inline::Item};
     use std::sync::Arc;
-    isolated(cx, module_path!(), common::restart, |run| {
+    isolated(cx, module_path!(), restart_draft_profiles, |run| {
         let root = std::env::current_dir()?.canonicalize()?;
         if !restarted() {
             run.step("edit fresh workspace", |d, _, cx| {
