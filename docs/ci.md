@@ -64,6 +64,10 @@ smoke](../.github/workflows/desktop-smoke.yml) on Linux, macOS and Windows
 x64. The full matrix and PRs touching `crates/desktop/app/benches/` compile
 the render benchmark. Run Desktop smoke manually for the optional
 [packaged application check](desktop.md).
+The Windows x64 package job verifies the published v0.4.4 installer against
+its pinned SHA-256 before passing its path in `OVEN_PREVIOUS_INSTALLER`.
+This exercises an upgrade from a client that can leave a session server
+running. The test installs and uninstalls Oven on a disposable hosted runner.
 
 The [setup action](../.github/actions/rust-ci/action.yml) uses the pinned
 Rust toolchain, disables incremental builds and debug symbols, and keeps

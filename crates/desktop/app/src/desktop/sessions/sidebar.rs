@@ -398,6 +398,18 @@ impl Sidebar {
         session.unsent_draft() && self.can_evict(session, cx)
     }
 
+    pub(in crate::desktop) fn has_active_sessions(
+        &self,
+        live: &BTreeMap<LocalSessionId, Session>,
+    ) -> bool {
+        self.remote
+            .iter()
+            .any(|entry| entry.active || entry.waiting)
+            || live.iter().any(|(&id, session)| {
+                !self.idle(session) || self.status(&Target::Live(id), live).is_some()
+            })
+    }
+
     fn remote_session(&self, root: &Path, id: &str) -> Option<&Summary> {
         self.remote.iter().find(|s| s.root == root && s.id == id)
     }

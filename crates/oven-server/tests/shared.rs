@@ -966,6 +966,14 @@ async fn background_schedule(root: &std::path::Path) {
         }
     };
     assert_eq!(std::fs::read(&pid).unwrap(), original);
+    // No Desktop or terminal is connected. The scheduled run alone must
+    // prevent the installer or an explicit stop request from shutting down.
+    let release = tokio::time::timeout(Duration::from_secs(5), gates.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(oven_client::stop_server().await.is_err());
+    assert_eq!(std::fs::read(&pid).unwrap(), original);
     let app = oven_client::open(root, Some(&session), false)
         .await
         .unwrap();
@@ -974,13 +982,9 @@ async fn background_schedule(root: &std::path::Path) {
     assert_eq!(settings.profile, oven_proto::PermissionProfile::Workspace);
     assert_eq!(settings.approval, oven_proto::ApprovalMode::Never);
     assert!(!settings.allow_host_exception);
-    // The scheduler cannot ask a human. The second provider request carries
-    // the tool denial and holds the turn open for the concurrency checks.
+    // The scheduler cannot ask a human. The second provider request already
+    // contains the denial when the client attaches.
     let _events = app.subscribe();
-    let release = tokio::time::timeout(Duration::from_secs(5), gates.recv())
-        .await
-        .unwrap()
-        .unwrap();
     assert!(app.state().pending_request.is_none());
     assert!(schedules(Operation::Run(id.clone())).await.is_err());
     assert!(schedules(Operation::Delete(id.clone())).await.is_err());

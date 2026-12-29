@@ -1,6 +1,10 @@
 //! Connect an interactive frontend to the local session owner.
 mod desktop;
+mod stop;
+#[cfg(windows)]
+pub mod upgrade;
 pub use desktop::{DesktopConnection, DesktopRegistration};
+pub use stop::stop_server;
 pub mod wire;
 use anyhow::{Result, bail, ensure};
 use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
@@ -456,21 +460,6 @@ pub async fn schedules(operation: schedule::Operation) -> Result<Vec<schedule::S
     timeout(
         Duration::from_secs(10),
         read::<_, schedule::Response>(&mut socket),
-    )
-    .await??
-    .map_err(anyhow::Error::msg)
-}
-
-pub async fn stop_server() -> Result<()> {
-    let mut socket = wire::connect().await?;
-    ensure!(
-        timeout(Duration::from_secs(3), read::<_, u32>(&mut socket)).await?? == VERSION,
-        "incompatible Oven server"
-    );
-    send(&mut socket, &Open::Stop).await?;
-    timeout(
-        Duration::from_secs(5),
-        read::<_, Result<(), String>>(&mut socket),
     )
     .await??
     .map_err(anyhow::Error::msg)

@@ -111,6 +111,16 @@ impl Desktop {
         }
     }
 
+    pub(in crate::desktop) fn update_blocker(&self, cx: &Context<Self>) -> Option<Key> {
+        if !self.unsaved_changes(cx).is_empty() {
+            Some(Key::SaveBeforeUpdate)
+        } else if self.navigation.loading() || self.sidebar.has_active_sessions(&self.sessions) {
+            Some(Key::FinishBeforeUpdate)
+        } else {
+            None
+        }
+    }
+
     fn prompt_update(&self, w: &mut Window, cx: &mut Context<Self>) {
         let Update::Ready(ready) = &self.preferences.update else {
             return;
@@ -118,11 +128,11 @@ impl Desktop {
         if w.has_active_prompt() {
             return;
         }
-        if !self.unsaved_changes(cx).is_empty() {
+        if let Some(reason) = self.update_blocker(cx) {
             drop(w.prompt(
                 gpui::PromptLevel::Info,
                 self.lang.get(Key::UpdateReady),
-                Some(self.lang.get(Key::SaveBeforeUpdate)),
+                Some(self.lang.get(reason)),
                 &[gpui::PromptButton::new(self.lang.get(Key::CancelDelete))],
                 cx,
             ));
@@ -138,10 +148,12 @@ impl Desktop {
             Key::RestartUpdate,
             w,
             cx,
-            |s, _, cx| {
-                if !s.unsaved_changes(cx).is_empty()
-                    || !matches!(s.preferences.update, Update::Ready(_))
-                {
+            |s, w, cx| {
+                if !matches!(s.preferences.update, Update::Ready(_)) {
+                    return;
+                }
+                if s.update_blocker(cx).is_some() {
+                    s.prompt_update(w, cx);
                     return;
                 }
                 let Update::Ready(ready) =
@@ -150,11 +162,16 @@ impl Desktop {
                     return;
                 };
                 cx.notify();
-                let job = s.workers.read(ready.prepare());
+                let job = s.workers.read(ready.clone().prepare());
                 Self::on_result(job, cx, |s, result, cx| {
-                    // Preparation can take several seconds. Don't quit over new edits.
-                    if s.unsaved_changes(cx).is_empty() && result.and_then(|start| start()).is_ok()
-                    {
+                    // Verification can take several seconds. A new task or edit
+                    // keeps the download available for the next explicit retry.
+                    if let Some(reason) = s.update_blocker(cx) {
+                        s.preferences.update = Update::Ready(ready);
+                        s.error.get_or_insert(reason.into());
+                        return;
+                    }
+                    if result.and_then(|start| start()).is_ok() {
                         s.quit(cx);
                         return;
                     }

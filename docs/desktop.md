@@ -57,6 +57,14 @@ that same server before opening its window. Quitting the last TUI leaves it
 running even when Desktop has no workspace open. **⌘ Q** or **Ctrl Q** quits
 Desktop. The session server continues running independently.
 
+On Windows, right-click the tray icon and choose **Quit and stop background
+server** to pause scheduling until you reopen Oven. Save edits and finish
+pending tasks first. If another client is connected, a task is still running
+or a different installation owns the server, Desktop can quit while the server
+stays up. Close remaining clients and run `oven stop-server` from that
+installation. If the CLI is missing from PATH, use `bin\oven.exe stop-server`
+in the installation folder.
+
 1. Open the workspace where the agent should work.
 2. Select **Scheduled tasks** above **Workspaces** in the sidebar, then **New task**.
 3. Enter a name and instructions. Choose **Daily** with a local time such as
@@ -258,6 +266,17 @@ to resume. After reopening Oven, this step needs a connection to
 oven.paulden.site to confirm the release digest. Oven checks the file again
 before launching the installer.
 
+On Windows, exit other Oven terminals before updating. For a manual install,
+quit Desktop with **Ctrl Q** first. Closing the window leaves Oven in the tray.
+Setup can stop an idle server hosted by either executable in the target
+folder, including the 0.4.4 release. It waits for the server to exit and
+checks both files before copying. A busy server refuses the request. Finish
+active tasks, close all clients and retry. If the previous server uses an
+incompatible protocol, run its own `oven stop-server` first. Check write
+permissions and close any program holding a file open if Setup still cannot
+replace it. A successful in-app update relaunches Desktop. After a manual
+update, reopen Oven to resume schedules.
+
 On startup, Oven removes installed and older packages in the background
 and discards partial downloads older than 24 hours. If a file is in use,
 Oven retries during startup and again on the next launch. A verified newer
@@ -270,7 +289,8 @@ After upgrading, open the same workspace and check an existing session
 and its attachments.
 
 **Uninstall.** Quit Oven and run `oven stop-server`. On macOS remove Oven.app and its PATH line.
-On Windows use Installed apps.
+On Windows you can also use **Quit and stop background server** before
+removing Oven from Installed apps.
 Removing the desktop package also removes the bundled CLI. Keep the user
 and workspace data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
 
@@ -1208,8 +1228,14 @@ session to remain byte-for-byte intact. The native package check uses a
 separate temporary home and a workspace path containing spaces and Chinese
 characters. On macOS it verifies the signature, launches the bundle through
 Launch Services with a minimal PATH and checks the worker shutdown marker.
-On hosted Windows runners it installs and upgrades the package, launches
-it once and runs the uninstaller. For a local macOS package check,
+On hosted Windows runners, set `OVEN_PREVIOUS_INSTALLER` to the absolute
+path of a verified previous installer to test a release upgrade. The default
+uses the current package for both installs. The check restores the old
+binaries before each upgrade, exercises both server hosts and a live Desktop
+registration, checks busy and locked-file refusals, and verifies PATH cleanup
+after uninstall. The smoke package passes `--window-check` and a unique
+workspace to the normal update launch. Only a successful in-app update should
+launch it once and save that workspace in Recents. For a local macOS package check,
 run `cargo xtask ci package`.
 
 Distribution signing, notarization,

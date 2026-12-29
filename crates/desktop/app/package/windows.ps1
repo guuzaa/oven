@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$Distribution,
+    [switch]$SmokeTest,
     [string]$BuildDir = $(if ($env:CARGO_TARGET_DIR) {
         Join-Path $env:CARGO_TARGET_DIR 'release'
     } else {
@@ -37,6 +38,10 @@ if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
     throw 'Cannot determine the desktop version'
 }
 $compile = @("/DBuildDir=$BuildDir", "/DAppVersion=$version", "/DAppArch=$arch")
+if ($SmokeTest) {
+    if ($Distribution) { throw 'A package check cannot be distributed' }
+    $compile += '/DOvenWindowCheck'
+}
 
 if ($Distribution) {
     $thumbprint = $env:OVEN_WINDOWS_THUMBPRINT

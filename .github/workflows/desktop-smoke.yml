@@ -103,6 +103,19 @@ jobs:
         if: matrix.task == 'test' && (inputs.bench || github.event_name == 'workflow_dispatch')
         run: cargo xtask ci bench
 
+      - name: Verify the Windows upgrade fixture from v0.4.4
+        if: matrix.task == 'test' && inputs.check-package && runner.os == 'Windows' && runner.arch == 'X64'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'Oven-v0.4.4-x64.exe'
+          $url = 'https://github.com/guuzaa/oven/releases/download/v0.4.4/Oven-Windows-x64.exe'
+          $sha256 = '4872dc9cea1f5356a5f27ea39904970a249bf3ff4adcc4f12383d3af795d6cf4'
+          Invoke-WebRequest -Uri $url -OutFile $installer -MaximumRetryCount 2
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $sha256) {
+            throw 'The v0.4.4 fixture failed its SHA-256 check'
+          }
+          "OVEN_PREVIOUS_INSTALLER=$installer" >> $env:GITHUB_ENV
+
       - name: Verify the packaged application in a temporary workspace
         if: matrix.task == 'test' && inputs.check-package && runner.os != 'Linux'
         env:

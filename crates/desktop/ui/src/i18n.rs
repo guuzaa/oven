@@ -159,6 +159,11 @@ catalog! {
     MenuShowAll:"全部显示","Show All","すべてを表示","모두 보기";
     MenuShowOven:"显示 Oven","Show Oven","Oven を表示","Oven 표시";
     MenuQuit:"退出 Oven","Quit Oven","Oven を終了","Oven 종료";
+    QuitDesktop:"退出桌面端（保留后台服务）","Quit Desktop (keep server running)","デスクトップを終了（サーバーは継続）","데스크톱 종료(서버 유지)";
+    QuitAndStop:"退出并停止后台服务","Quit and stop background server","終了してバックグラウンドサーバーを停止","종료 및 백그라운드 서버 중지";
+    PauseScheduling:"停止服务后，定时任务将暂停，直到再次打开 Oven。如果仍有其他客户端或正在执行的任务，桌面端将退出，但服务会继续运行。","Schedules pause until you reopen Oven. If another client or task is active, Desktop will quit and the server will keep running.","Oven を再度開くまでスケジュールが停止します。他のクライアントやタスクが実行中の場合、デスクトップのみ終了し、サーバーは継続します。","Oven을 다시 열 때까지 예약 작업이 일시 중지됩니다. 다른 클라이언트나 작업이 활성 상태이면 데스크톱만 종료되고 서버는 계속 실행됩니다.";
+    FinishBeforeStop:"请先保存修改、处理待审批请求并等待任务完成，再停止服务。","Save your edits, respond to pending requests and finish active tasks before stopping the server.","変更を保存し、保留中のリクエストに回答してから、タスクの完了を待ってサーバーを停止してください。","변경 사항을 저장하고 대기 중인 요청에 응답한 후 작업이 완료되면 서버를 중지하세요.";
+    StopServerFailed:"无法确认后台服务已停止。请等待任务完成，退出所有 Oven 客户端，再用对应版本运行 oven stop-server。","Could not confirm that the server stopped. Finish active tasks, quit all Oven clients and run oven stop-server from the matching installation.","サーバーの停止を確認できませんでした。タスクの完了を待ち、すべての Oven クライアントを終了してから、該当バージョンの oven stop-server を実行してください。","서버 중지를 확인할 수 없습니다. 작업을 완료하고 모든 Oven 클라이언트를 종료한 후 해당 버전의 oven stop-server를 실행하세요.";
     MenuRecent:"打开最近工作区","Open Recent","最近のワークスペース","최근 작업 공간";
     AppMenu:"主菜单","Main menu","メインメニュー","기본 메뉴";
     MenuExplorer:"在资源管理器中显示工作区","Show Workspace in File Explorer","エクスプローラーで表示","파일 탐색기에서 보기";
@@ -275,7 +280,8 @@ catalog! {
     DownloadFailed:"无法下载或验证更新，请稍后重试","Download or verification failed","ダウンロードまたは検証に失敗しました","다운로드 또는 검증 실패";
     UpdateReady:"更新已下载","Update downloaded","ダウンロード完了","업데이트 다운로드 완료";
     SaveBeforeUpdate:"请先保存修改，再安装更新并重启。","Save your edits before restarting to update.","編集を保存してから再起動して更新してください。","편집 내용을 저장한 후 다시 시작하여 업데이트하세요.";
-    RestartDetail:"重启会中断正在运行的任务。确定安装更新并重启 Oven？","Restarting interrupts running tasks. Install the update and restart Oven now?","実行中のタスクは中断されます。今すぐ更新して Oven を再起動しますか？","실행 중인 작업이 중단됩니다. 지금 업데이트를 설치하고 Oven을 다시 시작할까요?";
+    FinishBeforeUpdate:"请先等待任务完成，处理待审批请求，再安装更新。","Finish active tasks and respond to pending requests before updating.","実行中のタスクを完了し、保留中のリクエストに回答してから更新してください。","작업을 완료하고 대기 중인 요청에 응답한 후 업데이트하세요.";
+    RestartDetail:"请先退出其他 Oven 终端。确定安装更新并重启 Oven？","Close other Oven terminals first. Install the update and restart Oven now?","他の Oven ターミナルを終了してください。今すぐ更新して Oven を再起動しますか？","다른 Oven 터미널을 종료하세요. 지금 업데이트를 설치하고 Oven을 다시 시작할까요?";
     RestartUpdate:"安装并重启","Restart and update","再起動して更新","다시 시작하여 업데이트";
     InstallingUpdate:"正在准备安装...","Preparing to install…","インストールの準備中…","설치 준비 중…";
     InstallFailed:"无法启动安装程序，请重试","Could not start installation","インストールを開始できません","설치를 시작할 수 없음";

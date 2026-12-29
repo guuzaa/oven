@@ -31,6 +31,9 @@ pub struct Cli {
 enum Command {
     /// Stop the background server after all clients and tasks have exited
     StopServer,
+    #[cfg(windows)]
+    #[command(hide = true)]
+    PrepareInstall { directory: PathBuf },
     /// Open a workspace in Oven Desktop
     #[command(long_flag = "desktop")]
     Desktop,
@@ -150,6 +153,8 @@ impl Cli {
         match self.command.take() {
             Some(Command::Manage(command)) => return self.terminal(Some(command)),
             Some(Command::StopServer) => return stop_server(),
+            #[cfg(windows)]
+            Some(Command::PrepareInstall { directory }) => return prepare_install(directory),
             Some(Command::Desktop) => {
                 if self.session_args.requested() {
                     eprintln!(
@@ -210,6 +215,15 @@ async fn stop_server() -> ExitCode {
             eprintln!("Cannot stop Oven server: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(windows)]
+#[tokio::main(flavor = "current_thread")]
+async fn prepare_install(directory: PathBuf) -> ExitCode {
+    match oven_client::upgrade::prepare(&directory).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(reason) => ExitCode::from(reason as u8),
     }
 }
 
