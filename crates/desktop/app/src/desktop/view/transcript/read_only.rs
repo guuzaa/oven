@@ -1,6 +1,8 @@
 //! Markdown without transcript selection, links, or media requests.
 use super::{RenderBlock, Theme, column, markdown, selection::inline_code, ui};
 use gpui::{Div, StyledText, div, prelude::*, px, rgb};
+use pulldown_cmark::{Event, Parser, Tag};
+use std::{iter, ops::Range};
 
 const PREVIEW_SOURCE_BYTES: usize = 16 * 1024;
 const PREVIEW_PADDING_CELLS: usize = 16 * 1024;
@@ -14,6 +16,26 @@ fn preview_source(text: &str) -> &str {
     if !source.contains('|') {
         return source;
     }
+    let prefix = bound_padding(source, iter::empty());
+    if prefix.len() == source.len() {
+        return source;
+    }
+    // Only the over-budget case needs a second look. With tables disabled
+    // the parser can locate literal examples without expanding sparse rows.
+    let mut code = Parser::new(source)
+        .into_offset_iter()
+        .filter_map(|(event, span)| {
+            matches!(event, Event::Start(Tag::CodeBlock(_))).then_some(span)
+        })
+        .peekable();
+    if code.peek().is_some() {
+        bound_padding(source, code)
+    } else {
+        prefix
+    }
+}
+
+fn bound_padding(source: &str, mut code: impl Iterator<Item = Range<usize>>) -> &str {
     // GFM pads short rows to the header width before the preview can clip
     // cells. A wide table needs pipes on two consecutive lines and at least
     // one dash per column on the second. Leave Markdown recognition to the parser.
@@ -21,17 +43,27 @@ fn preview_source(text: &str) -> &str {
     let mut previous = 0usize;
     let mut padding = 0;
     let mut end = 0;
+    let mut block = code.next();
     for line in source.split_inclusive(['\r', '\n']) {
-        if !line.trim().is_empty() {
+        let start = end;
+        end += line.len();
+        if let Some(span) = &block
+            && span.start < end
+        {
+            previous = 0;
+            width = 0;
+            if span.end <= end {
+                block = code.next();
+            }
+        } else if !line.trim().is_empty() {
             let pipes = line.matches('|').count();
             padding += width.saturating_sub(pipes);
             if padding > PREVIEW_PADDING_CELLS {
-                return &source[..end];
+                return &source[..start];
             }
             width = width.max(previous.min(pipes).min(line.matches('-').count()));
             previous = pipes;
         }
-        end += line.len();
     }
     source
 }
