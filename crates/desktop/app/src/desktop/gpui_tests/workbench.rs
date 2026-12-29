@@ -1989,6 +1989,7 @@ fn workspace_undo_stays_disabled_in_a_rewound_execution(cx: &mut TestAppContext)
     }
 }
 
+#[cfg(debug_assertions)]
 #[gpui::test]
 fn workspace_undo_uses_the_execution_span_across_injected_inputs(cx: &mut TestAppContext) {
     use crate::model::{WorkspaceChanges, outcome::Outcome};
