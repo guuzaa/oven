@@ -524,13 +524,20 @@ mod tests {
             c.handle(headless).unwrap(),
             CommandResult::Refused
         ));
-        let mut next = c.selection();
-        next.set_ask(true);
-        c.change_policy(next);
-        assert!(c.permissions_command("host-once").is_err());
-        let mut next = c.selection();
-        next.set_ask(false);
-        c.change_policy(next);
+        for plan in [false, true] {
+            c.permissions_command("host-once").unwrap();
+            let mut next = c.selection().with_planning(true);
+            next.set_ask(!plan);
+            next.set_planning(plan).unwrap();
+            c.change_policy(next);
+            assert!(!c.selection().permissions().allow_host_exception);
+            assert!(c.permissions_command("host-once").is_err());
+            let mut next = c.selection();
+            next.set_ask(false);
+            next.set_planning(false).unwrap();
+            c.change_policy(next);
+            assert!(!c.selection().permissions().allow_host_exception);
+        }
         c.permissions_command("host-once").unwrap();
         assert!(c.selection().permissions().allow_host_exception);
         c.permissions_command("revoke").unwrap();

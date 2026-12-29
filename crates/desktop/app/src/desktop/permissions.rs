@@ -405,6 +405,7 @@ fn host_row(c: &Session, lang: Locale) -> Option<Row> {
         )
     } else if !c.idle()
         || levels.ask_restricted
+        || levels.planning
         || levels
             .subagents
             .iter()

@@ -1586,6 +1586,18 @@ fn permissions_host_review_waits_for_idle_and_respects_policy(cx: &mut TestAppCo
     assert!(rx.try_recv().is_err());
     ui.session(|c, _, _| {
         c.frame.levels.phase = AppPhase::Idle;
+        c.frame.levels.planning = true;
+    });
+    click(&mut ui, "permission-host");
+    assert!(rx.try_recv().is_err());
+    ui.session(|c, _, _| {
+        c.frame.levels.planning = false;
+        c.frame.levels.ask_restricted = true;
+    });
+    click(&mut ui, "permission-host");
+    assert!(rx.try_recv().is_err());
+    ui.session(|c, _, _| {
+        c.frame.levels.ask_restricted = false;
         c.frame.levels.permissions.settings.approval = oven_app::ApprovalMode::Never;
     });
     assert!(ui.cx.debug_bounds("permission-host-off").is_some());

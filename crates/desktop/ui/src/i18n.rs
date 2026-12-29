@@ -380,7 +380,7 @@ catalog! {
     PermissionProbeReady:"MXC 隔离检查已通过，工作区命令无法联网。","MXC isolation check passed. Workspace commands run offline.","MXC の分離確認に成功しました。ワークスペースのコマンドはオフラインで実行されます。","MXC 격리 확인을 통과했습니다. 작업 공간 명령은 오프라인에서 실행됩니다.";
     PermissionRepair:"MXC 隔离检查失败，仍可使用文件工具。修复环境后，退出所有客户端，运行 oven stop-server 并重开 Oven，再次执行命令时会重新检查。","MXC isolation check failed. File tools still work. After fixing MXC, quit all clients, run oven stop-server and reopen Oven to check again on the next command.","MXC の分離確認に失敗しました。ファイル操作は可能です。修復後は全クライアントを終了し、oven stop-server を実行して Oven を開くと、次のコマンドで再確認します。","MXC 격리 확인에 실패했습니다. 파일 도구는 작동합니다. MXC를 복구한 후 모든 클라이언트를 종료하고 oven stop-server를 실행한 다음 Oven을 다시 열면 다음 명령에서 재확인합니다.";
     PermissionHostOff:"当前策略不允许申请本机执行。","Current policy blocks host command requests.","現在のポリシーではホスト実行を申請できません。","현재 정책에서는 호스트 실행을 요청할 수 없습니다.";
-    PermissionHostBusy:"请先退出 Ask 模式并等待任务结束。","Finish active tasks and leave Ask before enabling review.","タスクの完了を待ち、Ask モードを終了してください。","작업이 끝난 후 Ask 모드를 종료하세요.";
+    PermissionHostBusy:"请先关闭 Ask 和 Plan 并等待任务结束。","Finish active tasks and turn off Ask and Plan first.","タスクの完了を待ち、Ask と Plan をオフにしてください。","작업이 끝난 후 Ask와 Plan을 끄세요.";
     PermissionHostArmed:"请重新提出请求。每条本机命令仍需审阅并单次批准。","Ask again to request a command. Each host command still needs review and one-time approval.","もう一度依頼してください。ホスト上のコマンドごとに確認と1回限りの承認が必要です。","다시 요청하세요. 각 호스트 명령에는 검토와 일회성 승인이 필요합니다.";
     PermissionReviewHost:"查看本机命令","Review host command","ホストコマンドを確認","호스트 명령 검토";
     PermissionRunHost:"在本机执行一次","Run on host once","ホストで1回実行","호스트에서 한 번 실행";

@@ -141,11 +141,13 @@ impl Control {
 
     pub(super) fn change_policy(&mut self, mut next: Selection) {
         self.approvals.challenge = None;
-        if next.permissions().profile == PermissionProfile::FullAccess
-            && (next.ask() || next.planning() || next.mode() != oven_proto::AgentMode::Agent)
+        let mut settings = next.permissions();
+        let full = settings.profile == PermissionProfile::FullAccess;
+        if (full || settings.allow_host_exception) && (next.ask() || next.planning())
+            || full && next.mode() != oven_proto::AgentMode::Agent
         {
-            let mut settings = next.permissions();
             settings.profile = PermissionProfile::Workspace;
+            settings.allow_host_exception = false;
             next.set_permissions(settings);
         }
         if next.epoch() != self.selection().epoch() {
@@ -188,9 +190,10 @@ impl Control {
             && !self.approvals.disconnected
             && !self.shared.inbox().has_input()
             && self.shared.subagents.active() == 0;
-        if args == "host-once" && (!idle_controller || next.ask()) {
+        if args == "host-once" && (!idle_controller || next.ask() || next.planning()) {
             return Err(AppError::Runtime(
-                "Finish active tasks and leave Ask before enabling host command review.".into(),
+                "Finish active tasks and leave Ask and Plan before enabling host command review."
+                    .into(),
             ));
         }
         let request_full = matches!(args, "full-access" | "full-access-ui");
@@ -344,6 +347,7 @@ impl Control {
         } else if settings.profile == PermissionProfile::Workspace
             && settings.approval == ApprovalMode::OnRequest
             && !selection.ask()
+            && !selection.planning()
         {
             "off, use /permissions host-once when idle, then request the command again for review"
         } else {
