@@ -59,7 +59,15 @@ pub(in crate::desktop) struct Activity {
 }
 
 fn is_step(row: &Block) -> bool {
-    matches!(row.kind, BlockKind::Thinking(_) | BlockKind::Tool(_))
+    matches!(row.kind, BlockKind::Thinking(_) | BlockKind::Tool(_)) && row.task().is_none()
+}
+
+fn task_links_changed(frame: &Frame, previous: &Frame) -> bool {
+    let nodes = &frame.levels.subagents;
+    let old = &previous.levels.subagents;
+    let key =
+        |n: &oven_app::NodeInfo| (n.id, n.parent, n.dialog.spawn_call, n.dialog.spawn_position);
+    !Arc::ptr_eq(nodes, old) && nodes.iter().map(key).ne(old.iter().map(key))
 }
 
 fn summary<'a>(
@@ -199,14 +207,15 @@ impl Activity {
         let inline = |i| visible(i) && !(trailing_thoughts && in_answer(i));
         let mut begin = 0;
         while begin < turn.len() {
-            let end = if all_replies {
-                let shown = inline(begin);
-                (begin + 1..turn.len())
-                    .find(|&i| inline(i) != shown)
-                    .unwrap_or(turn.len())
-            } else {
-                turn.len()
-            };
+            if turn[begin].task().is_some() {
+                self.push_block(start + begin, &turn[begin]);
+                begin += 1;
+                continue;
+            }
+            let shown = inline(begin);
+            let end = (begin + 1..turn.len())
+                .find(|&i| turn[i].task().is_some() || all_replies && inline(i) != shown)
+                .unwrap_or(turn.len());
             self.push_steps(start, turn, (begin..end).filter(|&i| !visible(i)), duration);
             for i in (begin..end).filter(|&i| visible(i)) {
                 self.push_block(start + i, &turn[i]);
@@ -556,6 +565,10 @@ impl Activity {
     ) -> Option<(usize, usize)> {
         let old = &previous.history;
         let next = &f.history;
+        let relink = task_links_changed(f, previous);
+        if relink {
+            self.revision += 1;
+        }
         // A page can arrive in the same frame as a committed reply. Appending
         // advances the generation but preserves the previous tail in place.
         let paging = !Arc::ptr_eq(&old.deferred, &next.deferred)
@@ -575,7 +588,7 @@ impl Activity {
             let shared = shared_prefix(&previous.live, &f.live);
             let phase_changed = Self::status(f) != Self::status(previous);
             if !phase_changed && shared == f.live.len() && shared == previous.live.len() {
-                return None;
+                return relink.then_some((0, shared));
             }
             let base = f.history.blocks.len();
             self.live_toggled
@@ -592,7 +605,7 @@ impl Activity {
                 && f.live[shared].tool_status == previous.live[shared].tool_status
                 && matches!(self.live.last(), Some(Item::Summary { open: false, .. }))
             {
-                return None;
+                return relink.then_some((0, shared));
             }
             let prefix = self.items.len()
                 + self.update_live(f, shared, previous.live.get(shared).map(Arc::as_ref));
@@ -639,7 +652,7 @@ impl Activity {
             top.item_ix = i;
             list.scroll_to(top);
         }
-        Some((changed, live_from))
+        Some((if relink { 0 } else { changed }, live_from))
     }
 }
 

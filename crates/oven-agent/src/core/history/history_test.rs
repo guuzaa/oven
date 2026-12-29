@@ -15,6 +15,31 @@ fn assistant_tools(id: &str, name: &str, input: serde_json::Value) -> Message {
     Message::assistant(vec![ContentBlock::ToolUse(ToolUse::new(id, name, input))])
 }
 
+#[test]
+fn task_positions_follow_the_live_prefix_and_never_restore_from_disk() {
+    let mut history = History::new();
+    let first = ToolCallId::next();
+    let other = ToolCallId::next();
+    history.push(Message::user_text("delegate"));
+    history.push(assistant_tools("a", "task", serde_json::json!({})));
+    history.record_task(first, 0);
+    history.push(assistant_tools("b", "task", serde_json::json!({})));
+    history.record_task(other, 0);
+    history.insert_system(Message::system("policy"));
+    assert_eq!(history.task_position(first), Some((2, 0)));
+    assert_eq!(history.task_position(other), Some((3, 0)));
+    history.truncate(3);
+    assert_eq!(history.task_position(other), None);
+    history.retain_tasks(|id| id == first);
+    assert_eq!(history.task_position(first), Some((2, 0)));
+    let records = history.records();
+    history.set_messages_with_records(records);
+    assert_eq!(history.task_position(first), None);
+    history.record_task(other, 0);
+    history.retain_tasks(|_| false);
+    assert!(history.tasks.is_empty());
+}
+
 fn usage_inputs(h: &History) -> Vec<u32> {
     h.records()
         .iter()

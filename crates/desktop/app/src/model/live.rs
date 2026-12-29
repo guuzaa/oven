@@ -1,5 +1,5 @@
 //! Fold deltas before publishing a snapshot. A watch receiver may skip frames.
-use super::{Block, BlockKind};
+use super::{Block, BlockKind, outcome::TaskSource};
 use oven_app::{AnswerTool, StreamEvent, ToolCallId, ToolEvent};
 use std::{collections::HashMap, sync::Arc};
 
@@ -43,7 +43,7 @@ impl Turn {
                 // The exclusive answer request carries the full structured question.
                 if name != AnswerTool::NAME {
                     self.calls.insert(*call_id, rows.len());
-                    let mut row = Block::tool(name, view.clone());
+                    let mut row = Block::tool(name, view.clone(), TaskSource::Live(*call_id));
                     row.running = true;
                     rows.push(Arc::new(row));
                 }

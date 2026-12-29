@@ -4981,6 +4981,15 @@ async fn task_runs_a_subagent_and_returns_its_report() {
     assert_eq!(subagents[0].name, "explore#1");
     assert_eq!(subagents[0].role, "explore");
     assert_eq!(subagents[0].label, "read note.txt");
+    let message = history(&handle)
+        .iter()
+        .position(|row| {
+            row.content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolUse(tool) if tool.id() == "c1"))
+        })
+        .unwrap();
+    assert_eq!(subagents[0].dialog.spawn_position, Some((message, 0)));
     assert_eq!(subagents[0].steps, 1, "the subagent ran one step");
     assert!(matches!(subagents[0].status, NodeStatus::Completed));
 
@@ -5030,6 +5039,7 @@ async fn task_runs_a_subagent_and_returns_its_report() {
             _ => None,
         })
         .unwrap();
+    assert_eq!(subagents[0].dialog.spawn_call, Some(call));
     assert!(trace.events.iter().any(|e| e.agent_id == child_ids[0] &&
         matches!(e.event, AgentEvent::Turn(TurnEvent::Context {parent:Some(pair), ..}) if pair == (main_id,call))));
     let stored = std::fs::read_to_string(crate::trace::trace_path(

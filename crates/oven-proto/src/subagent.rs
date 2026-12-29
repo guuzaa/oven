@@ -7,7 +7,7 @@ use oven_llm::{ReasoningEffort, Usage};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::{AgentId, TurnId};
+use crate::{AgentId, ToolCallId, TurnId};
 
 /// What a subagent is doing, from the moment it is created to the moment it
 /// stops. A subagent runs its own turn, so it never enters the caller's
@@ -47,6 +47,13 @@ impl NodeStatus {
 /// Tool results and the full model history stay in the supervisor.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NodeDialog {
+    /// The original delegation, independent of later follow-ups. Older servers
+    /// and calls without a matching task row leave the links unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_call: Option<ToolCallId>,
+    /// Assistant message index and tool ordinal in the current live history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_position: Option<(usize, usize)>,
     pub model: String,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub exchanges: Vec<NodeExchange>,
@@ -177,7 +184,14 @@ mod tests {
 
     #[test]
     fn the_info_survives_the_wire() {
-        let node = info(NodeStatus::Pending, 1, None);
+        let mut node = info(NodeStatus::Pending, 1, None);
+        let json = serde_json::to_string(&node).unwrap();
+        assert!(!json.contains("spawn_call") && !json.contains("spawn_position"));
+        assert_eq!(serde_json::from_str::<NodeInfo>(&json).unwrap(), node);
+
+        let dialog = Arc::make_mut(&mut node.dialog);
+        dialog.spawn_call = Some(ToolCallId::next());
+        dialog.spawn_position = Some((13, 2));
         let json = serde_json::to_string(&node).unwrap();
         assert_eq!(serde_json::from_str::<NodeInfo>(&json).unwrap(), node);
     }

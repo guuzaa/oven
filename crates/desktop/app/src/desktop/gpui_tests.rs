@@ -27,6 +27,8 @@ mod sessions;
 mod settings;
 #[cfg(debug_assertions)]
 mod side_chat;
+#[cfg(debug_assertions)]
+mod task_routes;
 mod workbench;
 
 use crate::model::{Block, BlockKind};

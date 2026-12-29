@@ -637,11 +637,15 @@ impl Runtime {
         self.agent.set_selection(self.control.selection());
     }
 
-    pub(crate) fn sync_state(&self) {
-        let agent = &self.agent;
+    pub(crate) fn sync_state(&mut self) {
+        let agent = &mut self.agent;
         let history = agent.history_snapshot();
+        let positions_changed = self.shared.subagents.sync_positions(agent);
         self.shared.state.send_modify(|state| {
             state.history = history;
+            if positions_changed {
+                state.levels.subagents = Arc::new(self.shared.subagents.snapshot());
+            }
             state.turn_changes = agent.turn_changes();
             state.levels.todos = agent.todos().clone();
             state.levels.last_turn_usage = agent.last_turn_usage();

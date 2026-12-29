@@ -1,4 +1,7 @@
-use super::{diff::unified_edit, outcome::Outcome};
+use super::{
+    diff::unified_edit,
+    outcome::{Outcome, TaskSource},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use oven_app::session::changes::{FileInfo, Source};
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
@@ -37,6 +40,13 @@ pub struct Block {
     pub workspace: Option<Arc<WorkspaceChanges>>,
 }
 impl Block {
+    pub fn task(&self) -> Option<TaskSource> {
+        match self.outcome.as_deref() {
+            Some(Outcome::Task(task)) if self.archive_index.is_none() => Some(*task),
+            _ => None,
+        }
+    }
+
     pub fn with_images(text: String, images: Vec<oven_llm::ImageRef>) -> Self {
         Self {
             images,
@@ -86,13 +96,13 @@ impl Block {
         row
     }
 
-    fn tool_use(call: &ToolUse) -> Self {
+    fn tool_use(call: &ToolUse, source: TaskSource) -> Self {
         if call.name() == AnswerTool::NAME
             && let Ok(q) = AnswerTool::parse(call.input())
         {
             Self::question(q)
         } else {
-            let mut row = Self::tool(call.name(), present_tool(call.name(), call.input()));
+            let mut row = Self::tool(call.name(), present_tool(call.name(), call.input()), source);
             if matches!(call.name(), "file_read" | "file_edit" | "file_write")
                 && let Some(path) = call.input()["path"].as_str()
             {
@@ -102,13 +112,16 @@ impl Block {
         }
     }
 
-    pub fn tool(name: &str, mut view: ToolView) -> Self {
+    pub fn tool(name: &str, mut view: ToolView, source: TaskSource) -> Self {
         // The same label is shown before approval, on refusal and after execution.
         if name == "bash" && view.summary.starts_with("Ran ") {
             view.summary.drain(..4);
         }
         let mut row = Self::new(BlockKind::Tool(view.summary), "");
         row.detail = view.detail;
+        if name == "task" {
+            row.outcome = Some(Arc::new(Outcome::Task(source)));
+        }
         row
     }
 
@@ -689,6 +702,7 @@ impl History {
                     continue;
                 }
             }
+            let mut ordinal = 0;
             for block in &msg.content {
                 match block {
                     ContentBlock::Thinking { thinking }
@@ -706,7 +720,14 @@ impl History {
                         self.blocks.push(Arc::new(Block::assistant_image(source)));
                     }
                     ContentBlock::ToolUse(call) => {
-                        let row = Block::tool_use(call);
+                        let row = Block::tool_use(
+                            call,
+                            TaskSource::Saved {
+                                message: i,
+                                ordinal,
+                            },
+                        );
+                        ordinal += 1;
                         calls.insert(call.id(), (call, self.blocks.len()));
                         self.blocks.push(Arc::new(row));
                     }
