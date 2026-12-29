@@ -210,23 +210,31 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
         session.frame.levels.session.persisted = true;
         d.sidebar.activate(&session.root);
     });
-    let (selected, scale, quads) = ui.step(|d, w, _| {
+    let (selected, scale, quads, tree) = ui.step(|d, w, _| {
         (
             gpui::Background::from(gpui::rgb(d.theme.selected)),
             w.scale_factor(),
             w.painted_quads(),
+            d.sidebar.tree_scroll.bounds(),
         )
     });
-    let mut highlighted = |selector| {
-        let center = ui.cx.debug_bounds(selector).unwrap().center().scale(scale);
+    let mut highlighted = |selector, row: f32| {
+        let center = if cfg!(debug_assertions) {
+            ui.cx.debug_bounds(selector).unwrap().center()
+        } else {
+            point(tree.center().x, tree.top() + px(16. + 32. * row))
+        }
+        .scale(scale);
         quads
             .iter()
             .any(|quad| quad.background == selected && quad.bounds.contains(&center))
     };
-    assert!(highlighted("session-row-0"));
-    assert!(!highlighted("workspace-row-0"));
-    assert!(ui.cx.debug_bounds("session-branch-0").is_some());
-    assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
+    assert!(highlighted("session-row-0", 1.));
+    assert!(!highlighted("workspace-row-0", 0.));
+    if cfg!(debug_assertions) {
+        assert!(ui.cx.debug_bounds("session-branch-0").is_some());
+        assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
+    }
 }
 
 #[cfg(debug_assertions)]

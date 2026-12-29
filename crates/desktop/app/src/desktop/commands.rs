@@ -62,16 +62,32 @@ pub(super) struct Mode(pub(super) AgentMode);
 #[derive(Clone, PartialEq, Action)]
 #[action(no_json)]
 pub(super) struct ThemeChoice(pub(super) Appearance);
-#[derive(Clone, PartialEq, Action)]
+#[derive(Clone, Copy, PartialEq, Action)]
 #[action(no_json)]
-struct Link(&'static str);
+enum Link {
+    Docs,
+    Website,
+    Repository,
+    Releases,
+    Feedback,
+}
+
+impl Link {
+    fn url(self) -> &'static str {
+        match self {
+            Self::Docs => "https://github.com/guuzaa/oven/blob/master/docs/desktop.md",
+            Self::Website => preferences::ABOUT_LINKS[0],
+            Self::Repository => preferences::ABOUT_LINKS[1],
+            Self::Releases => "https://github.com/guuzaa/oven/releases",
+            Self::Feedback => "https://github.com/guuzaa/oven/issues/new",
+        }
+    }
+}
+
 #[cfg(windows)]
 #[derive(Clone, PartialEq, Action)]
 #[action(no_json)]
 pub(super) struct QuitAndStop;
-
-const DOCS: &str = "https://github.com/guuzaa/oven/blob/master/docs/desktop.md";
-const RELEASES: &str = "https://github.com/guuzaa/oven/releases";
 
 pub(crate) fn install(cx: &mut App) {
     let mac = cfg!(target_os = "macos");
@@ -123,7 +139,7 @@ pub(crate) fn install(cx: &mut App) {
     .on_action(|_: &Hide, cx| cx.hide())
     .on_action(|_: &HideOthers, cx| cx.hide_other_apps())
     .on_action(|_: &ShowAll, cx| cx.unhide_other_apps())
-    .on_action(|url: &Link, cx| cx.open_url(url.0))
+    .on_action(|link: &Link, cx| cx.open_url(link.url()))
     .on_action(|_: &Front, cx| {
         cx.activate(true);
         for window in cx.windows() {
@@ -292,15 +308,12 @@ impl Bar {
                 M::action(t(MenuFront), Front),
             ]),
             Menu::new(t(MenuHelp)).items([
-                M::action(t(MenuDocs), Link(DOCS)),
-                M::action(t(Website), Link(preferences::ABOUT_LINKS[0])),
-                M::action("GitHub", Link(preferences::ABOUT_LINKS[1])),
-                M::action(t(MenuReleases), Link(RELEASES)),
+                M::action(t(MenuDocs), Link::Docs),
+                M::action(t(Website), Link::Website),
+                M::action("GitHub", Link::Repository),
+                M::action(t(MenuReleases), Link::Releases),
                 Sep,
-                M::action(
-                    t(MenuIssue),
-                    Link("https://github.com/guuzaa/oven/issues/new"),
-                ),
+                M::action(t(MenuIssue), Link::Feedback),
             ]),
         ]
     }

@@ -1228,8 +1228,17 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
     ui.session(|s, _, _| {
         s.frame.levels.models.pop();
     });
-    let remove = ui.cx.debug_bounds("remove-image-0").unwrap();
-    ui.cx.simulate_click(remove.center(), Default::default());
+    if cfg!(debug_assertions) {
+        let remove = ui.cx.debug_bounds("remove-image-0").unwrap();
+        ui.cx.simulate_click(remove.center(), Default::default());
+    } else {
+        ui.session(|s, w, cx| {
+            s.composer.input().update(cx, |f, cx| {
+                let first = &f.items[0];
+                f.replace_bytes(first.at..first.end(), "", w, cx);
+            });
+        });
+    }
     ui.cx.simulate_keystrokes("enter");
     let Command::Submit {
         input: oven_app::Input::Edit { text, images, .. },
@@ -1387,8 +1396,12 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
 #[gpui::test]
 fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut TestAppContext) {
     let (mut ui, mut rx) = editable_message(cx);
-    let retry = ui.cx.debug_bounds("retry-stopped").unwrap();
-    ui.cx.simulate_click(retry.center(), Default::default());
+    if cfg!(debug_assertions) {
+        let retry = ui.cx.debug_bounds("retry-stopped").unwrap();
+        ui.cx.simulate_click(retry.center(), Default::default());
+    } else {
+        ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    }
     ui.session(|session, _, cx| {
         assert_eq!(session.composer.input().read(cx).text, "original");
     });

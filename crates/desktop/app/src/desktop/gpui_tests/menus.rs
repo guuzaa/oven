@@ -689,23 +689,36 @@ fn menus_follow_language_and_workspace_availability(cx: &mut TestAppContext) {
 #[gpui::test]
 fn search_dialog_switches_scope_and_dismisses_outside(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let button = ui.cx.debug_bounds("search-button").unwrap();
-    ui.cx.simulate_click(button.center(), Default::default());
-    let panel = ui.cx.debug_bounds("search-dialog").unwrap();
+    let (scope, outside) = if cfg!(debug_assertions) {
+        let button = ui.cx.debug_bounds("search-button").unwrap();
+        ui.cx.simulate_click(button.center(), Default::default());
+        let panel = ui.cx.debug_bounds("search-dialog").unwrap();
+        ui.step(|d, w, cx| {
+            let field = d.sidebar.search.read(cx);
+            assert!(field.focus.is_focused(w));
+            assert!(field.bounds().size.width > button.size.width);
+            assert!(panel.contains(&field.bounds().center()));
+        });
+        let sessions = ui.cx.debug_bounds("search-scope-1").unwrap();
+        (sessions.center(), panel.origin - point(px(4.), px(4.)))
+    } else {
+        ui.cx.simulate_keystrokes("secondary-f");
+        let origin = ui.step(|d, w, cx| {
+            let field = d.sidebar.search.read(cx);
+            assert!(field.focus.is_focused(w));
+            field.bounds().origin
+        });
+        // The second scope sits in the footer of the 446 px search dialog.
+        (origin + point(px(44.), px(410.)), point(px(8.), origin.y))
+    };
+    ui.cx.simulate_click(scope, Default::default());
     ui.step(|d, w, cx| {
-        let field = d.sidebar.search.read(cx);
-        assert!(field.focus.is_focused(w));
-        assert!(field.bounds().size.width > button.size.width);
-        assert!(panel.contains(&field.bounds().center()));
-    });
-    let sessions = ui.cx.debug_bounds("search-scope-1").unwrap();
-    ui.cx.simulate_click(sessions.center(), Default::default());
-    ui.step(|d, w, cx| {
+        assert_eq!(d.sidebar.scope, Key::MenuSession);
         assert!(d.search_actions(cx).is_empty());
         assert!(d.sidebar.search.read(cx).focus.is_focused(w));
     });
-    ui.cx
-        .simulate_click(panel.origin - point(px(4.), px(4.)), Default::default());
+    ui.cx.simulate_click(outside, Default::default());
+    ui.step(|d, _, _| assert!(!d.sidebar.filtering));
     assert!(ui.cx.debug_bounds("search-dialog").is_none());
     ui.cx.simulate_keystrokes("secondary-f down down");
     ui.step(|d, _, cx| {
@@ -866,6 +879,30 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
 #[gpui::test]
 fn window_menu_navigates_back_and_dispatches_to_the_focused_session(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    for lang in Locale::ALL {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            ui.step(|d, _, cx| {
+                d.lang = lang;
+                cx.set_global(lang);
+                cx.set_global(General {
+                    appearance,
+                    ..Default::default()
+                });
+            });
+            for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+                ui.cx.simulate_resize(size);
+                #[cfg(windows)]
+                ui.cx.simulate_keystrokes("f10");
+                #[cfg(not(windows))]
+                ui.step(|d, _, cx| d.toggle_app_menu(cx));
+                ui.cx.simulate_keystrokes("up right");
+                #[cfg(debug_assertions)]
+                assert!(ui.cx.debug_bounds("app-menu-1-0").is_some());
+                ui.cx.simulate_keystrokes("escape escape");
+                ui.step(|d, _, _| assert!(d.app_menu.is_none()));
+            }
+        }
+    }
     ui.step(|d, _, cx| d.toggle_app_menu(cx));
     ui.cx.simulate_keystrokes("down right");
     #[cfg(debug_assertions)]
