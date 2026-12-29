@@ -16,6 +16,7 @@ pub trait Scrollable: Element {
         ScrollArea {
             content: self,
             handle: None,
+            show: None,
         }
     }
 
@@ -23,6 +24,7 @@ pub trait Scrollable: Element {
         ScrollArea {
             content: self,
             handle: Some(handle.clone()),
+            show: None,
         }
     }
 }
@@ -49,10 +51,21 @@ impl Scrollable for UniformList {
     }
 }
 
+type ShowScrollbar = fn(&ScrollHandle, &Window) -> bool;
+
 #[derive(IntoElement)]
 pub struct ScrollArea<E: Scrollable = Stateful<Div>> {
     content: E,
     handle: Option<E::Handle>,
+    show: Option<ShowScrollbar>,
+}
+
+impl<E: Scrollable> ScrollArea<E> {
+    /// Evaluate after layout, leaving the content's own scrolling intact.
+    pub fn scrollbar_when(mut self, show: ShowScrollbar) -> Self {
+        self.show = Some(show);
+        self
+    }
 }
 
 impl<E: Scrollable + Styled> Styled for ScrollArea<E> {
@@ -91,13 +104,13 @@ impl<E: Scrollable> RenderOnce for ScrollArea<E> {
         Overlay {
             id,
             element: content.into_any_element(),
-            source: Source::Scroll(scroll, Axis::Vertical),
+            source: Source::Scroll(scroll, Axis::Vertical, self.show),
         }
     }
 }
 
 enum Source {
-    Scroll(ScrollHandle, Axis),
+    Scroll(ScrollHandle, Axis, Option<ShowScrollbar>),
     List(ListState),
 }
 
@@ -106,7 +119,7 @@ pub fn horizontal_scrollbar(content: Stateful<Div>, scroll: &ScrollHandle) -> im
     Overlay {
         id: Element::id(&content).expect("scroll area requires an element id"),
         element: content.into_any_element(),
-        source: Source::Scroll(scroll.clone(), Axis::Horizontal),
+        source: Source::Scroll(scroll.clone(), Axis::Horizontal, None),
     }
 }
 
@@ -126,7 +139,7 @@ struct Overlay {
 
 impl Element for Overlay {
     type RequestLayoutState = ();
-    type PrepaintState = Scrollbar;
+    type PrepaintState = Option<Scrollbar>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -154,10 +167,11 @@ impl Element for Overlay {
         _: &mut (),
         w: &mut Window,
         cx: &mut App,
-    ) -> Scrollbar {
+    ) -> Self::PrepaintState {
         self.element.prepaint(w, cx);
-        match &self.source {
-            Source::Scroll(scroll, axis) => Scrollbar::for_axis(
+        Some(match &self.source {
+            Source::Scroll(scroll, _, Some(show)) if !show(scroll, w) => return None,
+            Source::Scroll(scroll, axis, _) => Scrollbar::for_axis(
                 self.id.clone(),
                 bounds,
                 *axis,
@@ -166,7 +180,7 @@ impl Element for Overlay {
                 w,
             ),
             Source::List(list) => Scrollbar::list(self.id.clone(), bounds, list, w),
-        }
+        })
     }
 
     fn paint(
@@ -175,13 +189,16 @@ impl Element for Overlay {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        scrollbar: &mut Scrollbar,
+        scrollbar: &mut Self::PrepaintState,
         w: &mut Window,
         cx: &mut App,
     ) {
         self.element.paint(w, cx);
+        let Some(scrollbar) = scrollbar else {
+            return;
+        };
         match &self.source {
-            Source::Scroll(scroll, axis) => {
+            Source::Scroll(scroll, axis, _) => {
                 let axis = *axis;
                 let scroll = scroll.clone();
                 scrollbar.paint(w, cx, w.line_height(), move |fraction, _| {

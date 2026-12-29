@@ -61,6 +61,10 @@ fn constrain(width: Pixels, available: Pixels) -> Pixels {
     width.max(px(480.)).min(max)
 }
 
+fn outline_scrollbar(content: Pixels, panel: Pixels, overflow: Pixels) -> bool {
+    content > panel * 0.6 && overflow > px(1.)
+}
+
 fn resize_indicator(selector: &'static str, color: u32) -> Div {
     div()
         .debug_selector(move || selector.into())
@@ -516,6 +520,12 @@ impl Desktop {
             range.map(|i| s.turn_marker(id, i, weak.clone())).collect()
         })
         .scrollable_with(&layout.scroll)
+        .scrollbar_when(|scroll, w| {
+            let overflow = scroll.max_offset().y;
+            let content = scroll.bounds().size.height + overflow;
+            // The enclosing session panel clips this overlay, including below the title bar.
+            outline_scrollbar(content, w.content_mask().bounds.size.height, overflow)
+        })
         .size_full()
     }
 
@@ -679,6 +689,17 @@ impl Render for TurnPreview {
 #[cfg(test)]
 mod tests {
     use super::{Drag, RAIL, px};
+
+    #[test]
+    fn outline_needs_both_length_and_more_than_one_pixel_of_overflow() {
+        let visible =
+            |height, overflow| super::outline_scrollbar(px(height), px(100.), px(overflow));
+        assert!(!visible(59., 2.));
+        assert!(!visible(60., 2.));
+        assert!(!visible(61., 1.));
+        assert!(visible(61., 1.5));
+    }
+
     #[test]
     fn drag_tracks_both_edges_and_fits_small_windows() {
         for right in [false, true] {

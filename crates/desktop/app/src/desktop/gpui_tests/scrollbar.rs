@@ -61,6 +61,61 @@ fn wheel(ui: &mut Ui, area: Bounds<Pixels>, lines: f32) {
 }
 
 #[gpui::test]
+fn outline_scrollbar_requires_real_overflow(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let rail = ui.step(|s, _, _| s.session_layout.scroll.0.borrow().base_handle.clone());
+    for (n, height, expected) in [
+        (24, 712., false),
+        (24, 700., false),
+        (24, 689., false),
+        (26, 700., false),
+        (26, 699., false),
+        (26, 697., true),
+        (120, 700., true),
+    ] {
+        ui.cx
+            .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+        let list = ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
+            Arc::make_mut(&mut frame.history).blocks = (0..n)
+                .flat_map(|i| {
+                    [
+                        Arc::new(Block::new(BlockKind::User, format!("turn {i}"))),
+                        Arc::new(Block::new(BlockKind::Assistant, "ok")),
+                    ]
+                })
+                .collect();
+            session.update(frame, cx);
+            assert_eq!(session.activity.turns.len(), n);
+            session.list.clone()
+        });
+        let chrome =
+            ui.cx.update(|w, _| w.viewport_size().height) - list.viewport_bounds().size.height;
+        ui.cx.simulate_resize(size(px(780.), px(height) + chrome));
+        ui.advance_frame(16);
+        let area = rail.bounds();
+        ui.cx.simulate_mouse_move(
+            point(area.right() - px(2.), area.center().y),
+            None,
+            Default::default(),
+        );
+        ui.advance_frame(1000);
+        let area = rail.bounds();
+        let visible = scrollbar(&mut ui, area).is_some();
+        let max = rail.max_offset().y;
+        assert_eq!(list.viewport_bounds().size.height, px(height));
+        assert_eq!(
+            visible, expected,
+            "{n} turns in {height}px, overflow {max:?}"
+        );
+    }
+    let before = rail.offset().y;
+    wheel(&mut ui, rail.bounds(), 2.);
+    assert!(rail.offset().y > before);
+}
+
+#[gpui::test]
 fn wheel_preserves_direction_when_a_virtual_row_shrinks(cx: &mut TestAppContext) {
     const START: usize = 950;
     const DYNAMIC: usize = START + 5;
