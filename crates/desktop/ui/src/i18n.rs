@@ -793,6 +793,7 @@ catalog! {
     BrowserFailed:"无法打开网页，请检查网址或使用系统浏览器打开","Can’t open this page. Check the URL or open it in your default browser.","ページを開けません。URL を確認するか、既定のブラウザで開いてください。","페이지를 열 수 없습니다. 주소를 확인하거나 기본 브라우저에서 여세요.";
     UsageFailed:"无法读取用量记录，请稍后重试","Can’t load usage. Try again later.","使用量を読み込めません。しばらくしてから再試行してください。","사용량을 읽을 수 없습니다. 잠시 후 다시 시도하세요.";
     ErrorDetails:"查看错误详情","View error details","エラーの詳細を表示","오류 세부 정보 보기";
+    NoticeDetails:"查看详情","View details","詳細を表示","세부 정보 보기";
     RemoteImageFailed:"无法加载图片，请检查网络连接和图片地址","Can’t load the image. Check your connection and the image URL.","画像を読み込めません。ネットワークと画像の URL を確認してください。","이미지를 불러올 수 없습니다. 네트워크와 이미지 주소를 확인하세요.";
     ImageOversize:"图片超过 10 MiB，无法预览","Images over 10 MiB can’t be previewed.","10 MiB を超える画像はプレビューできません。","10 MiB를 초과하는 이미지는 미리 볼 수 없습니다.";
     WorkspaceImageOnly:"只能预览当前工作区内的图片","Only images in this workspace can be previewed.","このワークスペース内の画像のみプレビューできます。","현재 작업 공간의 이미지만 미리 볼 수 있습니다.";

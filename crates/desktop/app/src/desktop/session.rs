@@ -360,6 +360,18 @@ impl Session {
         }
         text.lines().map(str::trim).find(|line| !line.is_empty())
     }
+
+    pub(super) fn notice_details(&self) -> Option<(&str, std::time::Instant)> {
+        let summary = self.notice()?;
+        let (text, at) = self.frame.notice.as_ref()?;
+        if oven_app::PermissionSettings::notice_duration(text).is_some()
+            || oven_app::PermissionReceipt::from_notice(text).is_some()
+        {
+            return None;
+        }
+        (text.trim() != summary || summary.chars().nth(60).is_some()).then_some((text, *at))
+    }
+
     pub(super) fn error(&self) -> Option<&Caption> {
         self.feedback.visible(self.frame.error.as_ref())
     }

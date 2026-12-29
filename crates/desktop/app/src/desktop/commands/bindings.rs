@@ -22,6 +22,12 @@ pub(crate) fn pressed(cx: &App, k: &Keystroke, s: S) -> bool {
     })
 }
 
+pub(in crate::desktop) fn notice_key_available(cx: &App) -> bool {
+    let key = Chord::parse(Client::Desktop, "F6").unwrap();
+    let map = current(cx);
+    !S::ALL.iter().any(|&action| map.keys(action).contains(&key))
+}
+
 fn gpui_key(c: &Chord) -> String {
     let mut text = String::new();
     for (on, prefix) in [

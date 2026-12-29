@@ -139,7 +139,7 @@ impl Desktop {
                 if let Some(receipt) = receipt {
                     self.permission_tip(c, Some(receipt), cx)?
                 } else {
-                    self.notice_toast(text, cx)
+                    self.notice_toast(c, text, cx)
                 }
             } else if c.needs_sandbox_help() {
                 self.permission_tip(c, None, cx)?
@@ -274,7 +274,31 @@ impl Desktop {
         )
     }
 
-    fn notice_toast(&self, text: &str, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop) fn open_notice_details(
+        &mut self,
+        expected: Option<(LocalSessionId, std::time::Instant)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(id) = self.active else { return false };
+        let Some(c) = self.active_session() else {
+            return false;
+        };
+        let Some((text, at)) = c.notice_details() else {
+            return false;
+        };
+        if expected.is_some_and(|expected| expected != (id, at))
+            || self.error.is_some()
+            || (c.showing_draft() && c.can_restore(cx) && c.panel() == Panel::Session && c.idle())
+        {
+            return false;
+        }
+        self.text_preview = Some(TextPreview::new(text.into(), None));
+        self.sessions.get_mut(&id).unwrap().dismiss_notice();
+        cx.notify();
+        true
+    }
+
+    fn notice_toast(&self, c: &Session, text: &str, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let text = match text.strip_prefix("model switched to ") {
             Some(model) if self.lang != Locale::En => {
@@ -315,6 +339,23 @@ impl Desktop {
                 } else {
                     body.truncate().child(t.marquee(text)).into_any_element()
                 }
+            })
+            .when_some(c.notice_details(), |bar, (_, at)| {
+                let expected = (self.active.unwrap(), at);
+                let title = self.t(Key::NoticeDetails);
+                let label = if bindings::notice_key_available(cx) {
+                    format!("{title} · F6")
+                } else {
+                    title.into()
+                };
+                bar.child(
+                    t.button("notice-details", label, false)
+                        .debug_selector(|| "notice-details".into())
+                        .flex_shrink_0()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.open_notice_details(Some(expected), cx);
+                        })),
+                )
             })
             .child(dismiss)
     }

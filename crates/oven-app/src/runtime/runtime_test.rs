@@ -8249,7 +8249,8 @@ async fn js_reload_keeps_last_approved_instance_on_failure() {
         "// @plugin help\n// @api 1\n// @capabilities command\nthrow Error('broken')",
     )
     .unwrap();
-    app.prompt("/plugins reload").await.unwrap();
+    let notice = app.prompt("/plugins reload").await.unwrap();
+    assert_eq!(notice, "Plugin updates pending (1)\n/plugins inspect help");
     app.prompt("/plugins inspect help").await.unwrap();
     let review = app.state().plugin_review.unwrap();
     assert!(review.text.contains("broken"));

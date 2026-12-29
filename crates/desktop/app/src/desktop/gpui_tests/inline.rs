@@ -1548,6 +1548,63 @@ fn assert_permission(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>, exp
 }
 
 #[gpui::test]
+fn long_notices_reveal_the_exact_message_by_mouse_and_keyboard(cx: &mut TestAppContext) {
+    use crate::desktop::commands::bindings;
+    use oven_app::keybindings::{Chord, Client, Shortcut};
+    let text = format!(
+        "Plugin updates pending (2)\n/plugins inspect first\n/plugins inspect last\n{}",
+        "日志".repeat(3000)
+    );
+    for lang in Locale::ALL {
+        let (mut ui, mut rx) = permission_fixture(cx);
+        ui.cx.simulate_resize(crate::minimum_size());
+        ui.step(|d, _, cx| {
+            cx.set_global(lang);
+            d.lang = lang;
+        });
+        for keyboard in [true, false] {
+            ui.session(|c, _, _| {
+                c.frame.notice = Some((text.clone(), std::time::Instant::now()));
+                assert_eq!(c.notice(), Some("Plugin updates pending (2)"));
+            });
+            if keyboard {
+                ui.cx.simulate_keystrokes("f6");
+            } else {
+                click(&mut ui, "notice-details");
+            }
+            assert!(ui.cx.debug_bounds("copy-preview").is_some());
+            ui.step(|d, _, _| assert_eq!(&*d.text_preview.as_ref().unwrap().text, text));
+            ui.cx.simulate_keystrokes("escape");
+            assert!(ui.cx.debug_bounds("text-preview").is_none());
+        }
+        ui.session(|c, _, cx| {
+            assert_eq!(c.composer.draft.read(cx).text, "unfinished");
+            for message in [
+                "Saved",
+                "Permissions Workspace\nDetails",
+                "Full Access for a long path\nConfirm within 60 seconds",
+            ] {
+                c.frame.notice = Some((message.to_owned(), std::time::Instant::now()));
+                assert_eq!(c.notice(), Some(message));
+                assert!(c.notice_details().is_none());
+            }
+            c.frame.notice = Some(("long ".repeat(120), std::time::Instant::now()));
+            assert!(c.notice_details().is_some());
+            let original = bindings::current(cx).clone();
+            let mut custom = original.clone();
+            custom.set(
+                Shortcut::Attach,
+                vec![Chord::parse(Client::Desktop, "F6").unwrap()],
+            );
+            cx.set_global(bindings::Bindings(custom));
+            assert!(!bindings::notice_key_available(cx));
+            cx.set_global(bindings::Bindings(original));
+        });
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[gpui::test]
 fn permissions_receipts_fit_and_revoke_the_current_grant(cx: &mut TestAppContext) {
     use oven_app::{PermissionProfile as Profile, PermissionReceipt as Receipt};
     for lang in Locale::ALL {
