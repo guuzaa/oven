@@ -15,6 +15,7 @@ mod media;
 use super::glass;
 pub(in crate::desktop) use marks::Marks;
 mod passage;
+pub(super) mod read_only;
 mod results;
 mod selection;
 mod stream;
@@ -387,7 +388,7 @@ impl Reading {
         let (index, _, part) = id;
         let source = code.text.clone();
         if folded {
-            answers::clip_preview(&mut code);
+            read_only::clip_preview(&mut code);
         }
         let copy_view = view.clone();
         // Keep the final newline for copying without laying out an extra line.
@@ -494,7 +495,7 @@ impl Reading {
                 RenderBlock::Table(mut table) => {
                     let count = table.rows.len() * table.columns.len();
                     if folded {
-                        table.rows.truncate(answers::PREVIEW_LINES);
+                        table.rows.truncate(read_only::PREVIEW_LINES);
                     }
                     elements.push(
                         self.table(id, slice, table, style, view.clone())
@@ -506,11 +507,11 @@ impl Reading {
             };
             let marker = block.take_marker();
             if folded {
-                answers::clip_preview(&mut block);
+                read_only::clip_preview(&mut block);
                 container = container
                     .flex_shrink_0()
                     .line_height(px(t.session_size + 10.))
-                    .line_clamp(answers::PREVIEW_LINES);
+                    .line_clamp(read_only::PREVIEW_LINES);
             }
             if let Some(marker) = marker {
                 previous_marker = true;

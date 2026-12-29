@@ -1340,6 +1340,50 @@ fn backward_quote_marks_only_selected_parts_and_falls_back_when_stale(cx: &mut T
 }
 
 #[gpui::test]
+fn outline_preview_includes_multiple_answer_blocks_and_live_text(cx: &mut TestAppContext) {
+    use crate::{desktop::commands::ThemeChoice, runtime::preferences::Appearance};
+    use gpui::size;
+
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let mut ui = Ui::new(cx);
+        ui.cx.dispatch_action(ThemeChoice(appearance));
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
+            let reply = |text| {
+                let mut block = Block::new(BlockKind::Assistant, text);
+                block.message_index = Some(1);
+                Arc::new(block)
+            };
+            Arc::make_mut(&mut frame.history).blocks = vec![
+                Arc::new(Block::new(BlockKind::User, "示例")),
+                reply("## 标题"),
+                reply("**第二段** `code`"),
+                Arc::new(Block::new(BlockKind::User, "继续")),
+            ];
+            frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "- 正在输出"))];
+            session.update(frame, cx);
+        });
+        for size in [crate::minimum_size(), size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            for (selector, height) in [("turn-marker-0", 38.), ("turn-marker-1", 19.)] {
+                let marker = ui.cx.debug_bounds(selector).unwrap();
+                ui.cx
+                    .simulate_mouse_move(marker.center(), None, Default::default());
+                ui.advance_frame(1000);
+                let panel = ui.cx.debug_bounds("turn-preview").unwrap();
+                let body = ui.cx.debug_bounds("turn-preview-body").unwrap();
+                assert!(panel.left() >= px(0.) && panel.right() <= size.width);
+                assert!(panel.top() >= px(0.) && panel.bottom() <= size.height);
+                assert!((px(height)..=px(60.)).contains(&body.size.height));
+                ui.cx
+                    .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+                ui.advance_frame(16);
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn folded_answer_renders_complete_markdown_before_clipping(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let detail = "上下文占用的分项统计".repeat(22);

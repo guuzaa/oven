@@ -7,27 +7,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub(super) const PREVIEW_LINES: usize = 3;
-const PREVIEW_BYTES: usize = 4096;
-
-pub(super) fn clip_preview(text: &mut markdown::RichText) {
-    // Clip after parsing so emphasis and links across the cut retain their styles.
-    let prefix = &text.text[..text.text.floor_char_boundary(PREVIEW_BYTES)];
-    let end = prefix
-        .match_indices('\n')
-        .nth(PREVIEW_LINES - 1)
-        .map_or(prefix.len(), |(i, _)| i);
-    text.text.truncate(end);
-    text.styles.retain_mut(|(range, _)| {
-        range.end = range.end.min(end);
-        range.start < range.end
-    });
-    text.inline.retain_mut(|range| {
-        range.end = range.end.min(end);
-        range.start < range.end
-    });
-    text.files.retain(|(range, _)| range.end <= end);
-}
+use super::read_only::PREVIEW_LINES;
 
 fn save_answer(path: &Path, source: &str) -> io::Result<()> {
     let permissions = match path.symlink_metadata() {
