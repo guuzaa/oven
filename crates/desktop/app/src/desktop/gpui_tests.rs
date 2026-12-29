@@ -8,6 +8,8 @@ mod inline;
 mod long_transcript;
 mod menus;
 #[cfg(debug_assertions)]
+mod model_interactions;
+#[cfg(debug_assertions)]
 mod notice_races;
 #[cfg(debug_assertions)]
 mod outline_preview;
