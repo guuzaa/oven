@@ -341,7 +341,22 @@ fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
                 run.app.update(|w, cx| w.simulate_next_frame(cx));
                 run.app.debug_bounds("settings-dialog").unwrap().size.height
             };
-            run.click_setting("mcp-remote", 530., 131.);
+            #[cfg(debug_assertions)]
+            run.click_setting("mcp-remote");
+            #[cfg(not(debug_assertions))]
+            {
+                // The remote half of the transport switch sits above the server name.
+                let name = run.step("Locate the MCP transport switch", |desktop, _, cx| {
+                    Some(
+                        desktop.preferences.extension.as_ref()?.fields[0]
+                            .read(cx)
+                            .bounds(),
+                    )
+                })?;
+                let remote =
+                    gpui::point(name.left() + name.size.width * 0.75, name.top() - px(63.));
+                run.app.simulate_click(remote, Default::default());
+            }
             #[cfg(debug_assertions)]
             {
                 run.app.update(|w, cx| w.simulate_next_frame(cx));
@@ -486,7 +501,7 @@ fn shortcut_editor_saves_and_reloads_without_triggering_recorded_actions(cx: &mu
         })?;
         if !restarted() {
             assert!(!path.exists());
-            run.click_setting("bind-app.settings-0", 0., 0.);
+            run.click_setting("bind-app.settings-0");
             run.app.simulate_keystrokes("secondary-w");
             run.step("Recording close must keep the window open", |d, _, _| {
                 let e = d.preferences.shortcuts.as_ref().unwrap();
@@ -495,9 +510,9 @@ fn shortcut_editor_saves_and_reloads_without_triggering_recorded_actions(cx: &mu
             })?;
             run.app.simulate_keystrokes("escape");
             assert!(!path.exists());
-            run.click_setting("bind-app.settings-0", 0., 0.);
+            run.click_setting("bind-app.settings-0");
             run.app.simulate_keystrokes("f6");
-            run.click_setting("save-key", 0., 0.);
+            run.click_setting("save-key");
             run.step("The new binding is applied after saving", |d, _, cx| {
                 let e = d.preferences.shortcuts.as_ref().unwrap();
                 if e.busy {
@@ -602,7 +617,7 @@ fn add_shortcut_dialog_can_cancel_retry_and_save_an_alternate_key(cx: &mut TestA
         })?;
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         let add = run.app.debug_bounds("add-app.settings").unwrap();
-        run.click_setting("add-app.settings", 0., 0.);
+        run.click_setting("add-app.settings");
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         let dialog = run.app.debug_bounds("settings-dialog").unwrap();
         assert!(dialog.contains(&run.app.debug_bounds("cancel-key").unwrap().center()));
@@ -616,15 +631,15 @@ fn add_shortcut_dialog_can_cancel_retry_and_save_an_alternate_key(cx: &mut TestA
             assert_eq!(editor.status, Some(Key::ShortcutInvalid));
             Some(())
         })?;
-        run.click_setting("settings-close", 0., 0.);
+        run.click_setting("settings-close");
         run.step("Close only the shortcut dialog", |d, _, _| {
             assert_eq!(d.preferences.section, Some(Section::Keybindings));
             assert!(!d.preferences.shortcuts.as_ref()?.dialog_open());
             Some(())
         })?;
-        run.click_setting("add-app.settings", 0., 0.);
+        run.click_setting("add-app.settings");
         run.app.simulate_keystrokes("f6");
-        run.click_setting("record-again", 0., 0.);
+        run.click_setting("record-again");
         run.app.simulate_keystrokes("f7");
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         let dialog = run.app.debug_bounds("settings-dialog").unwrap();
@@ -632,7 +647,7 @@ fn add_shortcut_dialog_can_cancel_retry_and_save_an_alternate_key(cx: &mut TestA
         let body = run.app.debug_bounds("shortcut-dialog-body").unwrap();
         assert!(dialog.contains(&body.center()) && body.size.height > px(60.));
         assert!(!path.exists());
-        run.click_setting("save-key", 0., 0.);
+        run.click_setting("save-key");
         run.step("Saving closes the dialog", |d, _, _| {
             let editor = d.preferences.shortcuts.as_ref()?;
             (!editor.dialog_open()).then_some(())
@@ -662,10 +677,10 @@ fn editing_tui_shortcuts_preserves_desktop_overrides(cx: &mut TestAppContext) {
             d.show_section(Section::Keybindings, cx);
             Some(())
         })?;
-        run.click_setting("shortcuts-tui", 0., 0.);
-        run.click_setting("bind-mode.next-0", 0., 0.);
+        run.click_setting("shortcuts-tui");
+        run.click_setting("bind-mode.next-0");
         run.app.simulate_keystrokes("f7");
-        run.click_setting("save-key", 0., 0.);
+        run.click_setting("save-key");
         for (button, expected) in [
             (None, "F7"),
             (Some("undo-keys"), "Shift+Tab"),
@@ -673,9 +688,9 @@ fn editing_tui_shortcuts_preserves_desktop_overrides(cx: &mut TestAppContext) {
             (Some("reset-keys"), "Shift+Tab"),
         ] {
             if let Some(button) = button {
-                run.click_setting(button, 0., 0.);
+                run.click_setting(button);
                 if button == "reset-keys" {
-                    run.click_setting("save-key", 0., 0.);
+                    run.click_setting("save-key");
                 }
             }
             run.step("Only TUI mode changes", |d, _, cx| {
