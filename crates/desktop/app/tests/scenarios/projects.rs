@@ -424,7 +424,11 @@ fn invalid_project_fails_to_open(cx: &mut TestAppContext) {
 }
 
 async fn restart_draft_profiles(test: &str) -> anyhow::Result<()> {
-    const ROUNDS: usize = if cfg!(windows) { 20 } else { 1 };
+    const ROUNDS: usize = if cfg!(any(windows, target_os = "linux")) {
+        20
+    } else {
+        1
+    };
     let mut failed = Vec::new();
     for round in 1..=ROUNDS {
         eprintln!("draft restart round {round}/{ROUNDS}");

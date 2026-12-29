@@ -29,6 +29,72 @@ pub(crate) fn snapshot_failure<T>(source: &'static str, result: &oven_store::Res
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn desktop_snapshot_concurrent_opens() {
+    use oven_store::{chat, desktop, drafts::Key};
+    use std::{sync::Barrier, thread, time::Instant};
+
+    let directory = tempfile::tempdir().unwrap();
+    let base = directory.path();
+    const ROUNDS: usize = 200;
+    const BUDGET: Duration = Duration::from_millis(100);
+    let mut failures = Vec::new();
+    for round in 0..ROUNDS {
+        let dir = base.join(format!("race-{round}"));
+        std::fs::create_dir(&dir).unwrap();
+        let home = dir.as_path();
+        let key = Key {
+            root: home.join("project"),
+            session: Some("fixture".into()),
+            origin: None,
+        };
+        let existing = round % 2 == 1;
+        if existing {
+            key.save(home, Some(b"[]")).unwrap();
+        }
+        let gate = Barrier::new(5);
+        thread::scope(|scope| {
+            let project = scope.spawn(|| {
+                gate.wait();
+                desktop::projects(home, Some((key.root.clone(), true))).map(drop)
+            });
+            let save = scope.spawn(|| {
+                gate.wait();
+                key.save(home, Some(b"[]"))
+            });
+            let load = scope.spawn(|| {
+                gate.wait();
+                key.load(home).map(drop)
+            });
+            let links = scope.spawn(|| {
+                gate.wait();
+                chat::links_until(home, "fixture", Some(Instant::now() + BUDGET)).map(drop)
+            });
+            let parents = scope.spawn(|| {
+                gate.wait();
+                chat::parents_until(home, Some(Instant::now() + BUDGET)).map(drop)
+            });
+            for (source, job) in [
+                ("project", project),
+                ("save", save),
+                ("load", load),
+                ("links", links),
+                ("parents", parents),
+            ] {
+                let result = job.join().unwrap();
+                if result.is_err() {
+                    snapshot_failure(source, &result);
+                    failures.push((round + 1, existing, source));
+                }
+            }
+        });
+    }
+    assert!(failures.is_empty(), "round, preexisting, job: {failures:?}");
+}
+
+// Isolate the actual app's global config, session directory and recent index.
+
 // Isolate the actual app's global config, session directory and recent index.
 // Set HOME on the child process before Tokio starts any threads.
 fn isolated(test: &str, run: impl Future<Output = ()>) {
