@@ -1201,10 +1201,12 @@ characters. On macOS it verifies the signature, launches the bundle through
 Launch Services with a minimal PATH and checks the worker shutdown marker.
 On hosted Windows runners, set `OVEN_PREVIOUS_INSTALLER` to the absolute
 path of a verified previous installer to test a release upgrade. The default
-uses the current package for both installs. The check opens the installed
-Desktop, exercises both server hosts and a live Desktop registration, checks
-busy and locked-file refusals, upgrades and reopens the workspace, and
-verifies PATH cleanup after uninstall. For a local macOS package check,
+uses the current package for both installs. The check restores the old
+binaries before each upgrade, exercises both server hosts and a live Desktop
+registration, checks busy and locked-file refusals, and verifies PATH cleanup
+after uninstall. The smoke package passes `--window-check` and a unique
+workspace to the normal update launch. Only a successful in-app update should
+launch it once and save that workspace in Recents. For a local macOS package check,
 run `cargo xtask ci package`.
 
 Distribution signing, notarization,

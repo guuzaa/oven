@@ -39,7 +39,7 @@ Source: "{#BuildDir}\oven-desktop.exe"; DestDir: "{app}"; DestName: "Oven.exe"; 
 Name: "{userprograms}\Oven"; Filename: "{app}\Oven.exe"
 
 [Run]
-Filename: "{app}\Oven.exe"; Flags: nowait; Check: IsOvenUpdate
+Filename: "{app}\Oven.exe"; Parameters: "{code:UpdateArguments}"; Flags: nowait; Check: IsOvenUpdate; AfterInstall: RecordLaunch
 
 [Code]
 const
@@ -51,6 +51,20 @@ const
 function IsOvenUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:OVENUPDATE|0}') = '1';
+end;
+
+function UpdateArguments(Param: String): String;
+begin
+#ifdef OvenWindowCheck
+  Result := '--window-check "' + ExpandConstant('{param:OVENPROJECT}') + '"';
+#else
+  Result := '';
+#endif
+end;
+
+procedure RecordLaunch;
+begin
+  Log('Launched updated Oven Desktop');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

@@ -30,7 +30,13 @@ pub(super) async fn platform(root: &Path) -> Result<()> {
     )?;
     run(
         Command::new("pwsh")
-            .args(["-NoProfile", "-File", "package/windows.ps1", "-BuildDir"])
+            .args([
+                "-NoProfile",
+                "-File",
+                "package/windows.ps1",
+                "-SmokeTest",
+                "-BuildDir",
+            ])
             .arg(root),
         120,
         0,
@@ -52,23 +58,43 @@ pub(super) async fn platform(root: &Path) -> Result<()> {
     let setup = Setup {
         home: root.join("启动 用户"),
         project: root.join("启动 项目"),
+        relaunched: root.join("更新 项目"),
         dest: root.join("Oven install"),
         installer,
     };
     fs::create_dir(&setup.home)?;
     fs::create_dir(&setup.project)?;
+    fs::create_dir(&setup.relaunched)?;
     let original_path = user_path().await?;
-    setup.install(&previous, None).await?;
+    let current = [digest(Path::new(EXE))?, digest(&root.join("oven.exe"))?];
+    setup.install(&previous, Trigger::Manual, None).await?;
+    let old = setup.binaries()?;
     // Both executables can host the shared server. Upgrade a running, previously
     // installed Desktop first. Repeat with the CLI as the original owner.
-    setup.upgrade(&setup.dest.join("Oven.exe"), true).await?;
+    setup
+        .upgrade(&setup.dest.join("Oven.exe"), Trigger::Manual)
+        .await?;
     ensure!(
-        setup.binaries()? == [digest(Path::new(EXE))?, digest(&root.join("oven.exe"))?],
-        "upgrade did not install both new binaries"
+        setup.binaries()? == current,
+        "manual upgrade left old files"
+    );
+    setup.uninstall().await?;
+    ensure!(
+        user_path().await? == original_path,
+        "first uninstall changed PATH"
+    );
+    setup.install(&previous, Trigger::Manual, None).await?;
+    ensure!(
+        setup.binaries()? == old,
+        "CLI-first scenario needs the previous package"
     );
     setup
-        .upgrade(&setup.dest.join("bin/oven.exe"), false)
+        .upgrade(&setup.dest.join("bin/oven.exe"), Trigger::Update)
         .await?;
+    ensure!(
+        setup.binaries()? == current,
+        "in-app upgrade left old files"
+    );
     setup.locked_files().await?;
     setup.other_installation(&root.join("oven.exe")).await?;
     ensure!(
@@ -89,8 +115,15 @@ pub(super) async fn platform(root: &Path) -> Result<()> {
 struct Setup {
     home: PathBuf,
     project: PathBuf,
+    relaunched: PathBuf,
     dest: PathBuf,
     installer: PathBuf,
+}
+
+#[derive(PartialEq)]
+enum Trigger {
+    Manual,
+    Update,
 }
 
 impl Setup {
@@ -102,16 +135,20 @@ impl Setup {
         cmd
     }
 
-    async fn install(&self, package: &Path, blocked: Option<Blocked>) -> Result<()> {
+    async fn install(
+        &self,
+        package: &Path,
+        trigger: Trigger,
+        blocked: Option<Blocked>,
+    ) -> Result<()> {
         let mut cmd = self.command(package);
         let log = self.home.join("setup.log");
         cmd.args(FLAGS)
             .args(["/NOICONS", "/TASKS=addtopath"])
             .arg(format!("/DIR={}", self.dest.display()))
             .arg(format!("/LOG={}", log.display()));
-        if blocked == Some(Blocked::Busy) {
-            // Exercise the update flags sent by 0.4.4 without relaunching a
-            // persistent interactive GUI in CI on successful manual installs.
+        if trigger == Trigger::Update {
+            cmd.arg(format!("/OVENPROJECT={}", self.relaunched.display()));
             cmd.args([
                 "/OVENUPDATE=1",
                 "/NOCLOSEAPPLICATIONS",
@@ -124,6 +161,11 @@ impl Setup {
             .lines()
             .find(|line| line.contains("Oven preflight failed"));
         result.with_context(|| format!("setup: {package:?}, {preflight:?}"))?;
+        let launches = contents.matches("Launched updated Oven Desktop").count();
+        ensure!(
+            launches == usize::from(trigger == Trigger::Update && blocked.is_none()),
+            "unexpected update launch count: {launches}"
+        );
         if let Some(reason) = blocked {
             let code = reason as u8;
             ensure!(
@@ -178,20 +220,38 @@ impl Setup {
         .await?
     }
 
-    async fn upgrade(&self, exe: &Path, busy: bool) -> Result<()> {
+    async fn upgrade(&self, exe: &Path, trigger: Trigger) -> Result<()> {
         let (mut server, tray) = self.server(exe).await?;
         self.window().await?;
-        if busy {
-            let old = self.binaries()?;
-            self.install(&self.installer, Some(Blocked::Busy)).await?;
-            ensure!(server.try_wait()?.is_none(), "busy server was stopped");
-            ensure!(self.binaries()? == old, "failed upgrade replaced files");
-        }
+        let old = self.binaries()?;
+        self.install(&self.installer, Trigger::Update, Some(Blocked::Busy))
+            .await?;
+        ensure!(server.try_wait()?.is_none(), "busy server was stopped");
+        ensure!(self.binaries()? == old, "failed upgrade replaced files");
         drop(tray);
-        self.install(&self.installer, None).await?;
-        self.stopped(&mut server).await?;
+        ensure!(server.try_wait()?.is_none(), "expected a resident server");
+        let update = trigger == Trigger::Update;
+        self.install(&self.installer, trigger, None).await?;
         check_cli(&self.dest.join("bin/oven.exe")).await?;
-        self.window().await?;
+        if update {
+            // The same [Run] entry as production opens a unique workspace in
+            // this package. Wait for its saved recent-project record and exit.
+            timeout(Duration::from_secs(45), async {
+                while check_recent(&self.home, &self.relaunched).is_err()
+                    || fs::File::options()
+                        .write(true)
+                        .share_mode(0)
+                        .open(self.dest.join("Oven.exe"))
+                        .is_err()
+                {
+                    sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .context("updated Desktop did not open the relaunch workspace and exit")?;
+        } else {
+            self.window().await?;
+        }
         // --window-check can briefly start an on-demand server for the project.
         timeout(Duration::from_secs(10), async {
             while self.home.join(".oven/run/pid").exists() {
@@ -199,7 +259,7 @@ impl Setup {
             }
         })
         .await?;
-        Ok(())
+        self.stopped(&mut server).await
     }
 
     async fn stopped(&self, server: &mut Child) -> Result<()> {
@@ -231,27 +291,30 @@ impl Setup {
             .read(true)
             .share_mode(0)
             .open(&desktop)?;
-        self.install(&self.installer, Some(Blocked::InUse)).await?;
+        self.install(&self.installer, Trigger::Manual, Some(Blocked::InUse))
+            .await?;
         drop(lock);
         let cli = self.dest.join("bin/oven.exe");
         let original = fs::metadata(&cli)?.permissions();
         let mut readonly = original.clone();
         readonly.set_readonly(true);
         fs::set_permissions(&cli, readonly)?;
-        let denied = self.install(&self.installer, Some(Blocked::Access)).await;
+        let denied = self
+            .install(&self.installer, Trigger::Manual, Some(Blocked::Access))
+            .await;
         fs::set_permissions(&cli, original)?;
         denied?;
         ensure!(
             self.binaries()? == old,
             "blocked installation changed binaries"
         );
-        self.install(&self.installer, None).await
+        self.install(&self.installer, Trigger::Manual, None).await
     }
 
     async fn other_installation(&self, exe: &Path) -> Result<()> {
         let (mut server, tray) = self.server(exe).await?;
         drop(tray);
-        self.install(&self.installer, None).await?;
+        self.install(&self.installer, Trigger::Manual, None).await?;
         ensure!(
             server.try_wait()?.is_none(),
             "stopped another installation's server"
