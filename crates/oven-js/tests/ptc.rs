@@ -15,9 +15,21 @@ fn main() {
             .unwrap()
             .block_on(async {
                 let path = ptc::user_config().unwrap();
-                fs::create_dir(path.parent().unwrap()).unwrap();
+                let mut builder = fs::DirBuilder::new();
+                let mut file = fs::OpenOptions::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+                    builder.mode(0o700);
+                    file.mode(0o600);
+                }
+                builder
+                    .recursive(false)
+                    .create(path.parent().unwrap())
+                    .unwrap();
                 assert_eq!(ptc::configured().unwrap(), ptc::Isolation::Auto);
                 assert_eq!(ptc::available(), ptc::SUPPORTED);
+                file.write(true).create_new(true).open(&path).unwrap();
                 fs::write(&path, "[ptc]\nisolation='required'").unwrap();
                 assert_eq!(ptc::available(), ptc::SUPPORTED);
                 #[cfg(windows)]
@@ -27,6 +39,15 @@ fn main() {
                 assert_eq!(ptc::available(), ptc::SUPPORTED);
                 fs::write(&path, "[ptc]\nisolation='process'").unwrap();
                 check().await;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o660)).unwrap();
+                    assert_eq!(
+                        ptc::configured().unwrap_err().kind(),
+                        std::io::ErrorKind::PermissionDenied
+                    );
+                }
                 #[cfg(windows)]
                 revoked().await;
             });

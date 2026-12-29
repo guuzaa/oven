@@ -234,7 +234,12 @@ protocol="ollama"
     assert_eq!(app.prompt("diagnose").await.unwrap(), "diagnosed");
     if cfg!(windows) {
         ptc::set_isolation(Isolation::Required).unwrap();
-        app.set_mode(AgentMode::Agent).await.unwrap();
+        app.submit(app.classify("/mode")).await.unwrap();
+        app.watch_state()
+            .wait_for(|state| state.levels.ptc_isolation.is_none())
+            .await
+            .unwrap();
+        assert_eq!(app.state().levels.mode, AgentMode::Agent);
         assert!(app.set_mode(AgentMode::Ptc).await.is_err());
         assert_eq!(app.state().levels.ptc_isolation, None);
         assert!(!app.state().modes.contains(&AgentMode::Ptc));

@@ -27,7 +27,7 @@ fn update(path: &Path, isolation: Isolation) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing config directory"))?;
-    fs::create_dir_all(parent)?;
+    crate::platform::dirs::create_private_dir(parent)?;
     let _guard = oven_host::lock_update(path)?;
     let read = || match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),

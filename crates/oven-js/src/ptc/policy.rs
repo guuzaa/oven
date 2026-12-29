@@ -43,6 +43,18 @@ pub fn user_config() -> io::Result<PathBuf> {
     for target in [&home, &path] {
         match target.symlink_metadata() {
             Ok(metadata) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    // SAFETY: geteuid takes no arguments.
+                    if metadata.mode() & 0o022 != 0 || metadata.uid() != unsafe { libc::geteuid() }
+                    {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "PTC settings must be user-owned and protected from other users' writes",
+                        ));
+                    }
+                }
                 #[cfg(windows)]
                 let linked = {
                     use std::os::windows::fs::MetadataExt;

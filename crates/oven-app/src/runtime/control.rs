@@ -215,6 +215,7 @@ impl Control {
                 request_id,
                 response,
             } => {
+                self.refresh_ptc();
                 if !self.respond(request_id, response) {
                     return Ok(CommandResult::Refused);
                 }
@@ -435,11 +436,17 @@ impl Control {
 
     // Revoke on the next mode query or change. A newly authorized tool still
     // needs a fresh session to mount it. The worker checks every host batch.
-    fn refresh_ptc(&self) {
+    fn refresh_ptc(&mut self) {
         if self.shared.state.borrow().levels.ptc_isolation
             == Some(oven_proto::PtcIsolation::Process)
             && !oven_js::ptc::available()
         {
+            let mut next = self.selection();
+            if next.mode() == AgentMode::Ptc {
+                let fallback = next.modes().into_iter().find(|m| *m != AgentMode::Ptc);
+                next.set_mode(fallback.unwrap_or(AgentMode::Agent));
+                self.change_policy(next);
+            }
             self.shared.state.send_modify(|state| {
                 state.levels.ptc_isolation = None;
                 Arc::make_mut(&mut state.modes).retain(|mode| *mode != AgentMode::Ptc);

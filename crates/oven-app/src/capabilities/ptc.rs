@@ -378,6 +378,7 @@ impl Tool for Program {
     }
     async fn run(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
         let code = args["code"].as_str().ok_or("expected code string")?;
+        let cx = &cx.for_ptc(ptc::available);
         let mut allowed: Vec<_> = self
             .functions
             .iter()
