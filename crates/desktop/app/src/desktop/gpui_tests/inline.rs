@@ -1536,6 +1536,53 @@ fn permission_fixture(
     (ui, rx)
 }
 
+#[gpui::test]
+fn ptc_unavailable_is_information_only_and_keeps_saved_defaults(cx: &mut TestAppContext) {
+    use crate::desktop::commands;
+    use oven_app::AgentMode::{Agent, Ptc};
+    use runtime::preferences::General;
+
+    for lang in Locale::ALL {
+        let (mut ui, mut rx) = permission_fixture(cx);
+        ui.cx.simulate_resize(crate::minimum_size());
+        ui.step(|d, _, cx| {
+            cx.set_global(lang);
+            d.lang = lang;
+            let mut g = cx.global::<General>().clone();
+            g.mode = Some(Ptc);
+            cx.set_global(g);
+            let c = d.active_session_mut().unwrap();
+            c.frame.modes = Arc::new(vec![Agent]);
+            c.select_mode(Ptc);
+            assert_eq!(d.preference_modes(), &[Agent]);
+            assert_eq!(Dropdown::Mode.selected(d, cx.global::<General>()), 0);
+        });
+        ui.cx.dispatch_action(commands::Mode(Ptc));
+        click(&mut ui, "mode");
+        click(&mut ui, "permission-modes");
+        assert!(ui.cx.debug_bounds("ptc-unavailable").is_some());
+        assert!(ui.cx.debug_bounds("mode-option-ptc").is_none());
+        click(&mut ui, "ptc-unavailable");
+        for key in ["down", "up"] {
+            ui.cx.simulate_keystrokes(key);
+            ui.session(|c, _, _| assert_eq!(c.mode_cursor, Some(0)));
+        }
+        ui.cx.simulate_keystrokes("enter");
+        ui.session(|c, _, cx| {
+            assert!(c.mode_cursor.is_none());
+            assert_eq!(c.composer.draft.read(cx).text, "unfinished");
+            assert_eq!(cx.global::<General>().mode, Some(Ptc));
+            c.frame.modes = Arc::new(vec![Agent, Ptc]);
+        });
+        assert!(rx.try_recv().is_err());
+        click(&mut ui, "mode");
+        click(&mut ui, "permission-modes");
+        assert!(ui.cx.debug_bounds("ptc-unavailable").is_none());
+        click(&mut ui, "mode-option-ptc");
+        assert!(matches!(rx.try_recv(), Ok(Command::SetMode { mode: Ptc })));
+    }
+}
+
 fn assert_permission(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>, expected: &str) {
     let Command::Submit {
         input: oven_app::Input::Slash { name, args },

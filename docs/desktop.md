@@ -486,10 +486,16 @@ the original diagnostic.
 Open the mode menu beside the model to pick **Agent** or [**PTC**](ptc-mode.md)
 where available. Use ↑/↓ and Enter to choose, or Esc to dismiss.
 To start new chats in PTC, choose **Settings → General → Default session mode → PTC**.
+PTC requires an isolated JavaScript worker on macOS or Linux (x86-64 or Arm64).
+Windows 10 and Windows 11 currently lack this worker, even when the MXC command
+sandbox works. The mode menu explains the limitation below the available modes.
+If a saved PTC default is unavailable, Oven uses the session default and retains
+the saved preference for workspaces where PTC is available.
 If only Agent appears after upgrading on a supported system, a previous
 session server may still be running. Finish active tasks, quit Desktop and
 all TUIs, run `oven stop-server`, then reopen the updated Desktop. The
-server also omits PTC when the workspace disables it or its required tools.
+server also omits PTC when the mode or tool is disabled in configuration or
+when no supported workspace read tools are available.
 Plan and Ask are secondary settings and stay out of the mode menus,
 including the default mode picker in Settings.
 Use `/plan on` to track a checklist and `/ask on` to hide write and external
