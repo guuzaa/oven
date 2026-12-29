@@ -1,5 +1,6 @@
 //! Per-session workbench. A tab identifies a resource, never a layout position.
 use super::commands::bindings::pressed;
+use super::session::agents::Agents;
 use oven_app::keybindings::Shortcut as S;
 mod browser;
 mod files;
@@ -56,6 +57,7 @@ pub(super) struct Dock {
     pub cursor: Option<usize>,
     pub scroll: ScrollHandle,
     pub choices: ScrollHandle,
+    pub agents: Agents,
     pub selection: Panel,
     pub explorer: files::Explorer,
     pub docs: BTreeMap<PathBuf, files::Document>,
@@ -79,6 +81,7 @@ impl Dock {
             cursor: None,
             scroll: ScrollHandle::new(),
             choices: ScrollHandle::new(),
+            agents: Default::default(),
             selection: Panel::Session,
             explorer: Default::default(),
             docs: Default::default(),
@@ -144,6 +147,9 @@ impl Dock {
             }
             Some(Tool::Browser) => self.browser.address.read(cx).focus.clone(),
             Some(Tool::Terminal) if let Some(term) = &self.terminal => term.read(cx).focus.clone(),
+            Some(Tool::Subagents) if let Some(view) = self.agents.current() => {
+                view.draft.read(cx).focus.clone()
+            }
             _ => self.focus.clone(),
         }
     }
@@ -324,6 +330,8 @@ impl Desktop {
         c.close_pickers();
         if tool == Some(Tool::Changes) {
             c.show_files(None);
+        } else if tool == Some(Tool::Subagents) && c.selected_child().is_none() {
+            c.select_child(None, cx);
         }
         let fresh = tool.as_ref().is_some_and(|t| !c.dock.tabs.contains(t));
         let opening = !c.dock.open;
@@ -409,6 +417,44 @@ impl Desktop {
         cx.notify();
     }
 
+    fn child_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let c = &self.sessions[&id];
+        let Some(view) = c.dock.agents.current() else {
+            return;
+        };
+        let draft = view.draft.read(cx);
+        let focused = draft.focus.is_focused(w);
+        if focused && pressed(cx, k, S::CompactSend) {
+            self.sessions.get_mut(&id).unwrap().send_child(false, cx);
+        } else if focused && pressed(cx, k, S::CompactBreak) {
+            view.draft
+                .update(cx, |field, cx| field.draft_newline(true, w, cx));
+        } else if !k.modifiers.alt
+            && !k.modifiers.platform
+            && !k.modifiers.control
+            && (k.key == "tab"
+                || matches!(k.key.as_str(), "up" | "down") && (!focused || draft.text.is_empty()))
+        {
+            let mut rows = c.child_rows_by_status();
+            if c.dock.agents.folded {
+                rows.retain(|n| !session::agents::finished(n));
+            }
+            let i = rows
+                .iter()
+                .position(|n| Some(n.id) == c.dock.agents.selected);
+            if let Some(next) = keyboard::next_index(rows.len(), i, keyboard::backwards(k)) {
+                self.open_child(id, rows[next].id, cx);
+            }
+        } else if k.key == "enter" && !focused {
+            draft.focus.clone().focus(w, cx);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     pub(super) fn dock_key(
         &mut self,
         k: &Keystroke,
@@ -436,6 +482,10 @@ impl Desktop {
         if match &dock.active {
             Some(Tool::Document(path)) => dock.docs[path].field.read(cx).composing(),
             Some(Tool::Browser) => dock.browser.address.read(cx).composing(),
+            Some(Tool::Subagents) => dock
+                .agents
+                .current()
+                .is_some_and(|view| view.draft.read(cx).composing()),
             _ => false,
         } {
             return true;
@@ -501,6 +551,7 @@ impl Desktop {
                 self.save_document(path.clone(), cx)
             }
             Some(Tool::Browser) if k.key == "enter" => self.navigate_browser(false, w, cx),
+            Some(Tool::Subagents) => self.child_key(k, w, cx),
             _ => {}
         }
         true

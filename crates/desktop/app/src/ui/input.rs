@@ -839,8 +839,7 @@ impl Field {
                 self.delete_adjacent(k.key == "delete", false, w, cx)
             }
             (false, "enter")
-                if self.enter_inserts_newline()
-                    || shift && matches!(self.hint, Key::AnswerHint | Key::SubagentHint) =>
+                if self.enter_inserts_newline() || shift && self.hint == Key::AnswerHint =>
             {
                 self.replace_text_in_range(None, "\n", w, cx)
             }

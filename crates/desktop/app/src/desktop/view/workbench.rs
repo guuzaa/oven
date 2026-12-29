@@ -76,6 +76,17 @@ impl Desktop {
     }
 
     pub(super) fn sync_workbench_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(c) = self.active_session_mut()
+            && c.panel() == Panel::Session
+            && c.dock.open
+            && c.dock.active == Some(Tool::Subagents)
+            && c.dock.agents.selected.is_none()
+        {
+            if c.dock.focus.contains_focused(w, cx) || w.focused(cx).is_none() {
+                c.dock.focus.focus(w, cx);
+            }
+            c.select_child(None, cx);
+        }
         let Some(c) = self.visible_dock() else { return };
         if self.in_settings()
             || self.sidebar.filtering
@@ -242,6 +253,7 @@ impl Desktop {
                 .child(self.transcript_view(c, true, cx))
                 .into_any_element(),
             Some(Tool::Trace) => self.trace_panel(c, width, w, cx).into_any_element(),
+            Some(Tool::Subagents) => self.subagent_panel(c, w, cx).into_any_element(),
             Some(Tool::Patch) => self.patch_panel(c, cx).into_any_element(),
             Some(Tool::Terminal) => dock.terminal.as_ref().unwrap().clone().into_any_element(),
             Some(Tool::Files) => self.explorer(c, cx).into_any_element(),

@@ -29,6 +29,7 @@ use std::{
 };
 
 const ACTIVITY_INSET: f32 = 32.;
+pub(super) const BUBBLE_WIDTH: f32 = 0.7;
 
 fn message_time_label(
     date: chrono::DateTime<chrono::Local>,

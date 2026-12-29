@@ -521,7 +521,7 @@ fn plugin_panel_is_live_only_while_registered_and_never_submits(cx: &mut TestApp
         c.update(frame, cx);
     });
     ui.cx.simulate_keystrokes("secondary-shift-b");
-    click(&mut ui, "workbench-tool-6");
+    click(&mut ui, "workbench-tool-7");
     click(&mut ui, "insert-workbench-command");
     ui.session(|c, _, cx| {
         assert_eq!(c.composer.draft.read(cx).text, "/verify ");

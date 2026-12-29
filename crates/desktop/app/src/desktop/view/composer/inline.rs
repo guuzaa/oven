@@ -121,10 +121,7 @@ impl Desktop {
             return;
         };
         cx.notify();
-        let Some(c) = self
-            .active_session_mut()
-            .filter(|c| c.child.is_none() && c.pending().is_none())
-        else {
+        let Some(c) = self.active_session_mut().filter(|c| c.pending().is_none()) else {
             return;
         };
         let draft = c.composer.input();

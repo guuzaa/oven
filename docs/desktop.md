@@ -17,8 +17,10 @@ The default members keep GPUI out of CLI builds on other targets.
 Oven is a task console. Open a folder as a **workspace** in the left sidebar.
 Select a **session** on the left. In the center, submit a task, queue more work,
 answer questions or approve actions. The sidebar shows which sessions are
-running or waiting. Open the **workbench** on the right to review the checklist,
-inspect changes or run a terminal alongside that session.
+running or waiting. Expand a session to see its side chats. Collapse it to
+see their count. Search includes side chats, and each page counts only
+top-level sessions. Open the **workbench** on the right to follow subagents,
+review the checklist, inspect changes or run a terminal alongside that session.
 
 When a workspace is collapsed, its folder shows the highest-priority session
 status, in order of waiting for input, failed, unread and running. An orange
@@ -154,6 +156,25 @@ launcher.
 | R | Trace | Recorded runs and token usage for this session |
 | K | Checklist | Live task status |
 | B | Browser | An HTTP or HTTPS address, including a local dev server |
+| A | Subagents | Delegated tasks, recent exchanges and follow-ups |
+
+Select the subagent count in the session header to open **Subagents**.
+The header also shows active and failed tasks. Select a retained task in
+the conversation to open that subagent directly. Active and failed tasks
+appear first. Collapse **Finished** to hide completed and cancelled tasks.
+An expanded side chat has its own list.
+
+Select a task to read its recent exchanges. Each subagent keeps its own
+draft and reading position. Tab and Shift+Tab cycle through visible tasks.
+With the follow-up field focused, Enter sends a question to that subagent.
+Use **Queue** to wait for the current turn. **Stop** cancels the turn and
+clears that subagent’s queue. **Interrupt and send** also starts your new
+question. The main conversation and its draft stay in the center. Respond
+to approvals there before sending a follow-up. In a narrow window, press
+Escape to hide the workbench first.
+
+The live session keeps up to eight finished subagents and the latest eight
+exchanges per subagent. Reloading from disk starts with an empty list.
 
 Hover over a completed tool step and select its workbench icon to see a
 recorded change, a file or the captured result. Opening output does not

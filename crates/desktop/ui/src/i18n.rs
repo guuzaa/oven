@@ -737,7 +737,12 @@ catalog! {
     MentionKeys:"↑ ↓ 选择   ·   Tab / Enter 插入   ·   Esc 关闭","↑ ↓ select   ·   Tab / Enter insert   ·   Esc dismiss","↑ ↓ 選択   ·   Tab / Enter 挿入   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab / Enter 삽입   ·   Esc 닫기";
     FindingFiles:"正在查找文件...","Finding files…","ファイルを検索中…","파일 찾는 중…";
     NoFiles:"没有匹配的文件","No matching files","該当するファイルなし","일치하는 파일 없음";
-    SubagentHint:"追问这个子智能体…","Ask this subagent…","このサブエージェントに質問…","이 하위 에이전트에 질문…";
+    Subagents:"子代理","Subagents","サブエージェント","하위 에이전트";
+    NoSubagents:"暂无子代理","No subagents yet","サブエージェントはありません","아직 하위 에이전트가 없습니다";
+    NoSubagentsHint:"主智能体分派任务后，可在这里查看进度和结果。","Tasks the main agent delegates will appear here.","メインエージェントが依頼したタスクの進捗と結果をここで確認できます。","주 에이전트가 위임한 작업의 진행 상황과 결과가 여기에 표시됩니다.";
+    FinishedSubagents:"已结束","Finished","終了済み","종료됨";
+    SubagentBlocked:"请先处理主会话中的请求","Respond in the session first","先にセッションのリクエストに回答してください","먼저 세션의 요청에 응답하세요";
+    SubagentHint:"追问这个子代理…","Ask this subagent…","このサブエージェントに質問…","이 하위 에이전트에 질문…";
     MainAgent:"主智能体","Main agent","メインエージェント","주 에이전트";
     SubagentUser:"你","You","あなた","나";
     SubagentQueue:"排队发送","Queue","順番に送信","대기열에 추가";

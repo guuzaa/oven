@@ -11,6 +11,7 @@ pub(in crate::desktop) struct Regions {
     pub(super) modes: Region<ModesKey>,
     pub(super) sidebar: Region<SidebarKey>,
     pub(super) header: Region<HeaderKey>,
+    pub(super) agent_messages: Region<AgentMessagesKey>,
     pub(super) general: Region<GeneralKey>,
     pub(super) outline: Region<OutlineKey>,
     pub(super) notes: Region<NotesKey>,
@@ -30,6 +31,10 @@ impl Regions {
                     .into_any_element()
             }),
             sidebar: Region::new(cx, |s, w, cx| s.sidebar(w, cx).into_any_element()),
+            agent_messages: Region::new(cx, |s, _, _| {
+                s.child_messages(s.active_session().unwrap())
+                    .into_any_element()
+            }),
             header: Region::new(cx, |s, w, cx| {
                 s.header(w, s.active_session().unwrap(), cx)
                     .into_any_element()
@@ -187,7 +192,6 @@ impl Snapshot for ControlsKey {
 
 #[derive(PartialEq)]
 pub(super) struct SidebarKey {
-    child: Option<oven_app::AgentId>,
     active: Option<LocalSessionId>,
     theme: Theme,
     lang: Locale,
@@ -215,7 +219,6 @@ impl Snapshot for SidebarKey {
     fn capture(s: &Desktop, w: &Window, cx: &App) -> Self {
         Self {
             active: s.active,
-            child: s.active.and_then(|id| s.sessions.get(&id)?.child),
             theme: s.sidebar_theme(),
             lang: s.lang,
             content: if s.in_settings() {
@@ -253,6 +256,7 @@ impl Snapshot for SidebarKey {
 
 #[derive(PartialEq)]
 pub(super) struct HeaderKey {
+    agents: subagents::Counts,
     menu_open: bool,
     style: TranscriptContext,
     sidebar: Pixels,
@@ -282,7 +286,30 @@ impl Snapshot for HeaderKey {
             width: w.viewport_size().width,
             title: (!c.is_new_session()).then(|| c.title(s.lang)),
             files: c.frame.history.files.len(),
+            agents: subagents::Counts::new(c),
             dock: c.dock.open,
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct AgentMessagesKey {
+    field: EntityId,
+    theme: Theme,
+    lang: Locale,
+    revision: u64,
+    offset: Point<Pixels>,
+}
+
+impl Snapshot for AgentMessagesKey {
+    fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
+        let view = s.active_session().unwrap().dock.agents.current().unwrap();
+        Self {
+            field: view.draft.entity_id(),
+            theme: s.theme,
+            lang: s.lang,
+            revision: view.revision,
+            offset: view.scroll.offset(),
         }
     }
 }
