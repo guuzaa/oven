@@ -31,6 +31,8 @@ use crate::ui::{self, Icon, Scrollable, Theme, bar, column, heading};
 use oven_app::AgentMode;
 use oven_app::keybindings::Shortcut;
 
+pub(super) const TRANSCRIPT_GAP: f32 = 16.;
+
 fn panel_body_height(w: &Window) -> Pixels {
     let height = w.viewport_size().height;
     #[cfg(windows)]

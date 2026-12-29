@@ -3,7 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use oven_app::session::changes::{FileInfo, Source};
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
 use oven_llm::{ContentBlock, ImageSource, Role, ToolUse};
-use std::sync::Arc;
+use std::{num::NonZeroU64, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockKind {
@@ -22,6 +22,8 @@ pub struct Block {
     pub summary: bool,
     pub(crate) archive_index: Option<usize>,
     pub message_index: Option<usize>,
+    // Only echoes from this connection carry the local command number.
+    pub(crate) local_command: Option<NonZeroU64>,
     pub timestamp_ms: Option<u64>,
     pub model: Option<Arc<str>>,
     pub images: Vec<oven_llm::ImageRef>,
@@ -128,6 +130,7 @@ impl Block {
             summary: false,
             archive_index: None,
             message_index: None,
+            local_command: None,
             timestamp_ms: None,
             model: None,
             images: Vec::new(),

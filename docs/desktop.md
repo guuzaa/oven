@@ -760,6 +760,10 @@ images. If the first model request fails, Oven restores the original session.
 If a later request fails after tools have run, the session keeps those
 completed steps. Editing or branching does not undo changes to workspace files.
 
+A message you send fades into place once when it appears in the conversation.
+Queued messages wait until delivery. With reduced motion enabled, messages
+appear immediately.
+
 Scroll up to read earlier messages and use the jump button to return to
 the latest reply. Scroll or move the pointer to the right edge to reveal
 the scrollbar. Hover over the scrollbar to widen the thumb and reveal

@@ -20,7 +20,7 @@ use super::{
 use crate::ui::input::inline::Fragment;
 use crate::{
     i18n::{Caption, Key, Locale},
-    model::{Frame, History, Prompt},
+    model::{Block, Frame, History, Prompt},
 };
 use activity::Activity;
 use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
@@ -31,9 +31,11 @@ use oven_app::{
 use oven_client::TurnEnd;
 use panels::{Panel, PanelNavigation};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    cell::Cell,
+    collections::{BTreeMap, HashSet, VecDeque},
     path::PathBuf,
     sync::Arc,
+    time::Instant,
 };
 use tokio::sync::mpsc;
 
@@ -84,12 +86,20 @@ impl Composer {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Arrival {
+    Pending,
+    Started(Instant),
+    Skipped,
+}
+
 struct Submission {
     // None once confirmed failed. Keep the draft until it can be restored.
     command: Option<u64>,
     before: usize,
     draft: Fragment,
     citations: Option<Citations>,
+    arrival: Cell<Arrival>,
 }
 
 pub(super) struct Composer {
@@ -472,10 +482,67 @@ impl Session {
     // Hiding a busy writer would revoke its approvals and cancel the turn.
     // The next background frame retries the handoff after settlement.
     pub(super) fn set_visible(&self, shown: bool) {
+        if !shown {
+            for sent in &self.composer.sent {
+                sent.arrival.set(Arrival::Skipped);
+            }
+        }
         if let Some(visible) = &self.visible
             && (shown || self.can_detach())
         {
             visible.send_if_modified(|old| std::mem::replace(old, shown) != shown);
+        }
+    }
+
+    // Timestamp the actual echo once. Virtual rows can unmount and render again.
+    fn record_arrivals(&self, frame: &Frame, live_from: usize, cx: &App) {
+        if self.composer.sent.is_empty() {
+            return;
+        }
+        // A new turn echoes at the history tail. A follow-up at a tool
+        // boundary appends to the live rows instead.
+        let mut echoes = frame
+            .history
+            .blocks
+            .last()
+            .filter(|_| !Arc::ptr_eq(&self.frame.history, &frame.history))
+            .into_iter()
+            .chain(&frame.live[live_from..])
+            .filter_map(|row| row.local_command.map(|id| id.get()));
+        let Some(first) = echoes.next() else {
+            return;
+        };
+        // The common single echo needs no allocation. A batch scans the queue once.
+        let rest: HashSet<_> = echoes.collect();
+        for sent in &self.composer.sent {
+            let Some(command) = sent.command else {
+                continue;
+            };
+            if matches!(sent.arrival.get(), Arrival::Pending)
+                && (command == first || rest.contains(&command))
+            {
+                let play = !cx.reduce_motion()
+                    && self.list.is_following_tail()
+                    && !frame.failed_submissions.contains(&command);
+                sent.arrival.set(if play {
+                    Arrival::Started(cx.background_executor().now())
+                } else {
+                    Arrival::Skipped
+                });
+            }
+        }
+    }
+
+    pub(super) fn bubble_start(&self, row: &Block) -> Option<Instant> {
+        let command = row.local_command?.get();
+        let sent = self
+            .composer
+            .sent
+            .iter()
+            .find(|s| s.command == Some(command))?;
+        match sent.arrival.get() {
+            Arrival::Started(start) => Some(start),
+            Arrival::Pending | Arrival::Skipped => None,
         }
     }
 
@@ -601,7 +668,9 @@ impl Session {
         self.frame = frame;
     }
     fn refresh_transcript(&mut self, frame: &Frame, cx: &mut App) {
-        if let Some(first) = self.activity.update_list(frame, &self.list, &self.frame) {
+        if let Some((first, live_from)) = self.activity.update_list(frame, &self.list, &self.frame)
+        {
+            self.record_arrivals(frame, live_from, cx);
             self.reading.retain_block_state(&self.frame, frame);
             self.transcript
                 .update(cx, |view, cx| view.refresh_from(first, &self.list, cx));
@@ -1109,6 +1178,7 @@ impl Session {
             before: self.frame.history.message_count,
             draft: attachments,
             citations,
+            arrival: Cell::new(Arrival::Pending),
         });
         self.composer.submission = Some(self.commands_sent);
         self.list.set_follow_mode(FollowMode::Tail);

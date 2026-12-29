@@ -168,7 +168,12 @@ impl Desktop {
         let t = self.theme;
         let pending = c.pending();
         c.reading.glass.latest.set(None);
-        let mut footer = column().pb_3().pt_2().gap_2().flex_shrink_0();
+        let gap = if c.background_panel() == Panel::Session {
+            TRANSCRIPT_GAP
+        } else {
+            8.
+        };
+        let mut footer = column().pb_3().pt(px(gap)).gap_2().flex_shrink_0();
         if c.read_only() {
             footer = footer.child(
                 bar()

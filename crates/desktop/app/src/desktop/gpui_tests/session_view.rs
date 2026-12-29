@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(debug_assertions)]
+mod sending;
+
 #[gpui::test]
 fn page_boundaries_survive_streaming_and_replay(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
