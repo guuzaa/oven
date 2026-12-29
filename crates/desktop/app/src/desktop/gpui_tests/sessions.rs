@@ -668,10 +668,12 @@ fn hidden_session_waits_for_local_receipts_and_remote_work(cx: &mut TestAppConte
         assert!(c.command(Command::Rewind));
         let root = c.root.clone();
         d.set_active(None, cx);
+        assert!(!d.sessions[&id].detached());
         assert!(!d.sidebar.can_evict(&d.sessions[&id], cx));
         let mut frame = d.sessions[&id].frame.clone();
         frame.commands_processed += 1;
         d.apply_frame(id, frame, cx);
+        assert!(d.sessions[&id].detached());
         d.apply_directory(
             vec![oven_client::Summary {
                 end: None,
@@ -688,6 +690,72 @@ fn hidden_session_waits_for_local_receipts_and_remote_work(cx: &mut TestAppConte
         assert!(!d.sidebar.can_evict(&d.sessions[&id], cx));
         d.apply_directory(vec![], cx);
         assert!(d.sidebar.can_evict(&d.sessions[&id], cx));
+    });
+}
+
+#[gpui::test]
+fn switching_workspaces_keeps_pending_and_running_turns_attached(cx: &mut TestAppContext) {
+    use oven_app::{InputId, QueuedInputView};
+    let mut ui = Ui::new(cx);
+    let (visible, watch) = watch::channel(true);
+    let (tx, mut commands) = mpsc::unbounded_channel();
+    let (a, b) = ui.step(|d, _, cx| {
+        let b = d.active.unwrap();
+        let a = fixture::add_session(d, cx);
+        let session = d.sessions.get_mut(&a).unwrap();
+        session.root = "other".into();
+        session.tx = tx;
+        session.visible = Some(visible);
+        session.frame.levels.session.id = Some("working".into());
+        session.frame.levels.session.persisted = true;
+        let mut frame = session.frame.clone();
+        frame.awaiting_turn = true;
+        d.apply_frame(a, frame.clone(), cx);
+        d.activate(b, cx);
+        assert!(!d.sessions[&a].detached());
+        frame.awaiting_turn = false;
+        frame.queued_inputs = Arc::new(vec![QueuedInputView {
+            id: InputId::next(),
+            label: "next".into(),
+            deferred: true,
+        }]);
+        d.apply_frame(a, frame.clone(), cx);
+        assert!(!d.sessions[&a].detached());
+        frame.queued_inputs = Arc::default();
+        for phase in [
+            AppPhase::Preparing,
+            AppPhase::Compacting { id: TurnId::next() },
+            AppPhase::Running {
+                turn_id: TurnId::next(),
+            },
+        ] {
+            frame.levels.phase = phase;
+            d.apply_frame(a, frame.clone(), cx);
+            d.activate(a, cx);
+            d.activate(b, cx);
+            assert!(!d.sessions[&a].detached());
+            assert!(!d.sidebar.can_evict(&d.sessions[&a], cx));
+        }
+        (a, b)
+    });
+    let request = super::questions::request_approval(&mut ui, a);
+    ui.step(|d, _, cx| {
+        assert_eq!(d.active, Some(b));
+        assert_eq!(
+            d.sidebar.status(&Target::Live(a), &d.sessions),
+            Some(Key::Waiting)
+        );
+        assert!(!watch.has_changed().unwrap());
+        d.activate(a, cx);
+        assert_eq!(d.sessions[&a].pending().unwrap().id, request);
+        d.activate(b, cx);
+        assert!(commands.try_recv().is_err());
+        let mut frame = d.sessions[&a].frame.clone();
+        frame.levels.phase = AppPhase::Idle;
+        frame.pending = None;
+        d.apply_frame(a, frame, cx);
+        assert!(d.sessions[&a].detached());
+        assert!(d.sidebar.can_evict(&d.sessions[&a], cx));
     });
 }
 

@@ -427,6 +427,22 @@ impl Session {
         self.locally_idle()
             && (self.tx.is_closed() || self.frame.settled() && self.frame.pending.is_none())
     }
+
+    pub(super) fn can_detach(&self) -> bool {
+        self.locally_idle()
+            && (self.tx.is_closed() || self.frame.can_detach() && !self.pending_citations())
+    }
+
+    // Hiding a busy writer would revoke its approvals and cancel the turn.
+    // The next background frame retries the handoff after settlement.
+    pub(super) fn set_visible(&self, shown: bool) {
+        if let Some(visible) = &self.visible
+            && (shown || self.can_detach())
+        {
+            visible.send_if_modified(|old| std::mem::replace(old, shown) != shown);
+        }
+    }
+
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
         self.refresh_permission_menu(&frame);
         if self.effort_cursor.is_some()

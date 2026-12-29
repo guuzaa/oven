@@ -68,12 +68,8 @@ impl Desktop {
             self.copy_feedback = None;
             self.pictures.clear(cx);
             for (id, visible) in [(previous, false), (next, true)] {
-                if let Some(sender) = id
-                    .and_then(|i| self.sessions.get(&i))
-                    .filter(|c| visible || !c.pending_citations())
-                    .and_then(|c| c.visible.as_ref())
-                {
-                    sender.send_replace(visible);
+                if let Some(session) = id.and_then(|i| self.sessions.get(&i)) {
+                    session.set_visible(visible);
                 }
             }
         }

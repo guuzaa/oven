@@ -363,7 +363,7 @@ impl Sidebar {
     // the directory can tell us whether the session is still busy.
     pub(super) fn idle(&self, session: &Session) -> bool {
         if !session.detached() {
-            return session.idle();
+            return session.can_detach();
         }
         session.locally_idle()
             && session
@@ -422,20 +422,12 @@ impl Sidebar {
             Target::Saved(root, id) => return self.remote_status(root, id),
             Target::Live(i) => &live[i],
         };
-        // Hidden sessions keep drafts and their last frame, but are unsubscribed.
         if session.detached() {
             return self.remote_status(&session.root, session.frame.levels.session.id.as_deref()?);
         }
         if session.pending().is_some() {
             Some(Key::Waiting)
-        } else if session.frame.levels.phase.is_active()
-            || session
-                .frame
-                .levels
-                .subagents
-                .iter()
-                .any(|n| n.status.is_active())
-        {
+        } else if session.frame.levels.phase.is_active() || session.frame.has_active_subagents() {
             Some(Key::Running)
         } else {
             None

@@ -46,6 +46,14 @@ impl Frame {
         self.levels.phase.is_idle() && !self.awaiting_turn && self.queued_inputs.is_empty()
     }
 
+    pub fn has_active_subagents(&self) -> bool {
+        self.levels.subagents.iter().any(|n| n.status.is_active())
+    }
+
+    pub fn can_detach(&self) -> bool {
+        self.settled() && self.pending.is_none() && !self.has_active_subagents()
+    }
+
     pub fn archived_segments(&self) -> u32 {
         self.levels
             .session

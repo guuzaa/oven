@@ -180,14 +180,15 @@ async fn connect_with(
     let mut next_frame = tokio::time::Instant::now();
     let mut pending = false;
     let mut observing = false;
+    let mut release_requested = false;
     loop {
         tokio::select! {
             _ = quit.changed() => break,
             _ = tx.closed() => break,
             result = visibility.changed(), if app.is_connected() => {
                 if result.is_err() { break }
-                let visible = *visibility.borrow_and_update();
-                if visible {
+                release_requested = !*visibility.borrow_and_update();
+                if !release_requested {
                     if std::mem::take(&mut observing) && let Err(e) = app.set_observing(false).await {
                         projection.open_failed(e);
                         tx.send_replace(projection.snapshot());
@@ -198,34 +199,7 @@ async fn connect_with(
                 // UI commands and visibility use different channels. A hide
                 // must not overtake submissions accepted by the composer.
                 flush_requests(&app, &mut projection, &mut commands, &mut renames).await;
-                drain_events(&mut events, &mut projection);
-                projection.reconcile(&state.borrow_and_update());
-                tx.send_replace(projection.snapshot());
-                // An idle session with no viewers is released by the server.
-                // Keep its in-memory child conversations until this tab is evicted.
-                if !state.borrow().levels.subagents.is_empty()
-                    && app.set_observing(true).await.is_ok()
-                {
-                    observing = true;
-                    continue;
-                }
-                let saved = app.session_id();
-                app.shutdown().await;
-                if !wait_visible(&mut quit, &tx, &mut visibility).await { break }
-                match open_session(saved.as_deref()).await {
-                    Ok(next) => {
-                        app = next;
-                        events = app.subscribe_bounded();
-                        state = app.watch_state();
-                        projection.resume(&app);
-                        pending = false;
-                    }
-                    Err(e) => {
-                        projection.open_failed(e);
-                        tx.send_replace(projection.snapshot());
-                        break;
-                    }
-                }
+                pending = false;
             }
             Some(request) = renames.recv() => {
                 request.apply(&app).await;
@@ -282,9 +256,39 @@ async fn connect_with(
         drain_events(&mut events, &mut projection);
         let current = state.borrow_and_update().clone();
         projection.reconcile(&current);
-        tx.send_replace(projection.snapshot());
+        let frame = projection.snapshot();
+        let release = release_requested && frame.can_detach() && !*visibility.borrow();
+        tx.send_replace(frame);
         next_frame = tokio::time::Instant::now() + Duration::from_millis(16);
         pending = false;
+        if !release {
+            continue;
+        }
+        release_requested = false;
+        // Keep completed child conversations in memory without holding control.
+        if !current.levels.subagents.is_empty() && app.set_observing(true).await.is_ok() {
+            observing = true;
+            continue;
+        }
+        let saved = app.session_id();
+        app.shutdown().await;
+        if !wait_visible(&mut quit, &tx, &mut visibility).await {
+            break;
+        }
+        match open_session(saved.as_deref()).await {
+            Ok(next) => {
+                app = next;
+                events = app.subscribe_bounded();
+                state = app.watch_state();
+                projection.resume(&app);
+                tx.send_replace(projection.snapshot());
+            }
+            Err(e) => {
+                projection.open_failed(e);
+                tx.send_replace(projection.snapshot());
+                break;
+            }
+        }
     }
     renames.close();
     while let Some(request) = renames.recv().await {

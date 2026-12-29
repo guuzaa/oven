@@ -314,6 +314,49 @@ fn switching_away_waits_for_the_first_side_chat_message_before_detaching(cx: &mu
 }
 
 #[gpui::test]
+fn dismissed_popup_keeps_its_running_subagent_until_completion(cx: &mut TestAppContext) {
+    use oven_app::{AgentId, NodeInfo, NodeStatus};
+    let mut ui = Ui::new(cx);
+    let (child, _commands) = show_popup(&mut ui, false);
+    let (visible, _visibility) = tokio::sync::watch::channel(true);
+    ui.step(|d, _, cx| {
+        let session = d.sessions.get_mut(&child).unwrap();
+        session.visible = Some(visible);
+        let mut frame = session.frame.clone();
+        frame.levels.session.id = Some("side".into());
+        frame.levels.session.persisted = true;
+        frame.levels.subagents = Arc::new(vec![NodeInfo {
+            id: AgentId(42),
+            dialog: Default::default(),
+            name: "explore#1".into(),
+            role: "explore".into(),
+            label: "review".into(),
+            background: true,
+            parent: frame.levels.agent_id,
+            status: NodeStatus::Pending,
+            usage: Default::default(),
+            tool_calls: 0,
+            steps: 0,
+            started_at: 0,
+            finished_at: None,
+        }]);
+        d.apply_frame(child, frame.clone(), cx);
+        d.close_side(cx);
+        assert!(!d.sessions[&child].detached());
+        Arc::make_mut(&mut frame.levels.subagents)[0].status = NodeStatus::Running {
+            turn_id: TurnId::next(),
+        };
+        d.apply_frame(child, frame.clone(), cx);
+        assert!(!d.sessions[&child].detached());
+        assert!(!d.sidebar.can_evict(&d.sessions[&child], cx));
+        Arc::make_mut(&mut frame.levels.subagents)[0].status = NodeStatus::Completed;
+        d.apply_frame(child, frame, cx);
+        assert!(d.sessions[&child].detached());
+        assert!(d.sidebar.can_evict(&d.sessions[&child], cx));
+    });
+}
+
+#[gpui::test]
 fn popup_changes_open_the_child_workbench(cx: &mut TestAppContext) {
     use crate::{desktop::Tool, model::outcome::Outcome};
     let mut ui = Ui::new(cx);
