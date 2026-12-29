@@ -38,6 +38,12 @@ fn main() {
                 assert!(ptc::configured().is_err());
                 assert_eq!(ptc::available(), ptc::SUPPORTED);
                 fs::write(&path, "[ptc]\nisolation='process'").unwrap();
+                let old = ptc::ProcessConsent::read().unwrap();
+                assert!(old.valid());
+                replace("required");
+                replace("process");
+                assert!(!old.valid());
+                assert!(ptc::ProcessConsent::read().unwrap().valid());
                 check().await;
                 #[cfg(unix)]
                 {
@@ -86,24 +92,38 @@ async fn denied() {
     println!("PTC_PROCESS_STARTUP_DENIAL_VERIFIED");
 }
 
+fn replace(preference: &str) {
+    use std::io::Write;
+    let path = ptc::user_config().unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+    write!(file, "[ptc]\nisolation='{preference}'").unwrap();
+    file.persist(path).unwrap();
+}
+
 #[cfg(windows)]
 async fn revoked() {
     use std::cell::Cell;
-    let calls = Cell::new(0);
-    let error = ptc::run(
-        "await read('a'); return await read('b')",
-        &["read"],
-        |_, _| {
-            calls.set(calls.get() + 1);
-            fs::write(ptc::user_config().unwrap(), "[ptc]\nisolation='required'").unwrap();
-            std::future::ready(Ok(json!({})))
-        },
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(calls.get(), 1);
-    assert!(error.contains("authorization"));
-    assert!(!ptc::available());
+    for restore in [true, false] {
+        let calls = Cell::new(0);
+        let error = ptc::run(
+            "await read('a'); return await read('b')",
+            &["read"],
+            |_, _| {
+                calls.set(calls.get() + 1);
+                replace("required");
+                if restore {
+                    replace("process");
+                }
+                std::future::ready(Ok(json!({})))
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls.get(), 1);
+        assert!(error.contains("authorization"));
+        assert_eq!(ptc::available(), restore);
+    }
+    println!("PTC_PROCESS_STALE_BATCH_DENIED");
     println!("PTC_PROCESS_WORKER_VERIFIED");
 }
 

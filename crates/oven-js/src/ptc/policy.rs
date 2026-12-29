@@ -1,7 +1,7 @@
 //! Only the parent reads user policy. A worker receives no configuration,
 //! credentials or environment, and cannot select its own isolation.
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::PathBuf};
+use std::{fs, io, io::Read, path::PathBuf, time::SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,18 +79,59 @@ pub fn user_config() -> io::Result<PathBuf> {
     Ok(path)
 }
 
+fn setting(source: &str) -> io::Result<Isolation> {
+    toml::from_str::<UserConfig>(source)
+        .map(|cfg| cfg.ptc.isolation)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid PTC configuration"))
+}
+
 pub fn configured() -> io::Result<Isolation> {
     match fs::read_to_string(user_config()?) {
-        Ok(source) => toml::from_str::<UserConfig>(&source)
-            .map(|cfg| cfg.ptc.isolation)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid PTC configuration")),
+        Ok(source) => setting(&source),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Isolation::Auto),
         Err(error) => Err(error),
     }
 }
 
+/// One worker's consent. Keep a read-only handle in the parent, so a replaced
+/// file's identity cannot be recycled while an operation awaits approval.
+pub struct ProcessConsent {
+    _file: fs::File,
+    id: String,
+    modified: SystemTime,
+    len: u64,
+}
+
+impl ProcessConsent {
+    pub fn read() -> io::Result<Self> {
+        // File::open permits atomic replacement on Windows (FILE_SHARE_DELETE).
+        let mut file = fs::File::open(user_config()?)?;
+        let metadata = file.metadata()?;
+        let mut source = String::new();
+        file.read_to_string(&mut source)?;
+        if setting(&source)? != Isolation::Process {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "PTC process compatibility is disabled",
+            ));
+        }
+        Ok(Self {
+            id: oven_host::file_id(&file)?,
+            modified: metadata.modified()?,
+            len: metadata.len(),
+            _file: file,
+        })
+    }
+
+    pub fn valid(&self) -> bool {
+        Self::read().is_ok_and(|next| {
+            self.id == next.id && self.modified == next.modified && self.len == next.len
+        })
+    }
+}
+
 pub fn available() -> bool {
-    super::SUPPORTED || cfg!(windows) && matches!(configured(), Ok(Isolation::Process))
+    super::SUPPORTED || cfg!(windows) && ProcessConsent::read().is_ok()
 }
 
 #[cfg(not(windows))]

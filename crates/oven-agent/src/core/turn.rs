@@ -132,6 +132,15 @@ impl Debug for TurnImages {
     }
 }
 
+#[derive(Clone)]
+struct PtcAuthorization(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl Debug for PtcAuthorization {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PtcAuthorization")
+    }
+}
+
 /// Tools receive read-only updates to permissions and the model to inherit
 /// when starting a subagent, even while the turn holds `&mut Agent`.
 #[derive(Debug, Clone)]
@@ -151,7 +160,7 @@ pub struct TurnContext {
     pub(crate) continuation: Option<Arc<str>>,
     pub cancellation: CancellationToken,
     pub(crate) images: TurnImages,
-    ptc_authorized: Option<fn() -> bool>,
+    ptc_authorized: Option<PtcAuthorization>,
     selection: Selection,
     principal: oven_proto::Principal,
     updates: Option<watch::Receiver<Selection>>,
@@ -197,7 +206,11 @@ impl TurnContext {
         if self.cancellation.is_cancelled() {
             return Err(AgentError::cancelled());
         }
-        if self.ptc_authorized.is_some_and(|authorized| !authorized()) {
+        if self
+            .ptc_authorized
+            .as_ref()
+            .is_some_and(|check| !(check.0)())
+        {
             return Err("PTC authorization is no longer available".into());
         }
         if let Some(updates) = &self.updates {
@@ -208,9 +221,9 @@ impl TurnContext {
     }
 
     /// Propagate the parent's live isolation check to nested host calls.
-    pub fn for_ptc(&self, authorized: fn() -> bool) -> Self {
+    pub fn for_ptc(&self, authorized: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         Self {
-            ptc_authorized: Some(authorized),
+            ptc_authorized: Some(PtcAuthorization(Arc::new(authorized))),
             ..self.clone()
         }
     }

@@ -190,6 +190,11 @@ protocol="ollama"
         println!("PTC_PROCESS_DEFAULT_DENIAL_VERIFIED");
     }
     ptc::set_isolation(Isolation::Process).unwrap();
+    let consent = oven_js::ptc::ProcessConsent::read().unwrap();
+    ptc::set_isolation(Isolation::Required).unwrap();
+    ptc::set_isolation(Isolation::Process).unwrap();
+    assert!(!consent.valid());
+    assert!(oven_js::ptc::ProcessConsent::read().unwrap().valid());
     let builder = AppBuilder::new(root).with_config(cfg.clone()).await;
     let app = builder.open().await.unwrap();
     let actual = if oven_js::ptc::SUPPORTED {

@@ -1,6 +1,6 @@
 //! Single-use QuickJS process. The parent treats every frame as untrusted.
 mod policy;
-pub use policy::{Isolation, Settings, available, configured, user_config};
+pub use policy::{Isolation, ProcessConsent, Settings, available, configured, user_config};
 #[cfg(not(windows))]
 mod sandbox;
 
@@ -182,9 +182,12 @@ where
     Fut: Future<Output = Result<Value>>,
 {
     size(code.len(), MAX_CODE)?;
-    if !INITIALIZED.load(Ordering::Relaxed) || !available() {
-        return Err("PTC requires an initialized executable and authorized isolation".into());
+    const UNAVAILABLE: &str = "PTC requires an initialized executable and authorized isolation";
+    if !INITIALIZED.load(Ordering::Relaxed) || !(SUPPORTED || cfg!(windows)) {
+        return Err(UNAVAILABLE.into());
     }
+    #[cfg(windows)]
+    let consent = ProcessConsent::read().map_err(|_| UNAVAILABLE)?;
     let mut child = Command::new(std::env::current_exe().map_err(err)?)
         .arg(WORKER)
         .current_dir(std::env::temp_dir())
@@ -229,7 +232,8 @@ where
                 });
             }
             Message::Batch(batch) => {
-                if !available() {
+                #[cfg(windows)]
+                if !consent.valid() {
                     return Err("PTC authorization is no longer available".into());
                 }
                 calls += batch.len();

@@ -286,8 +286,10 @@ project for this user.
 2. Reopen the project and use `/mode ptc` when available.
 3. Run `oven ptc required` or `oven ptc auto` to revoke process compatibility.
    The parent rechecks before each worker launch and each batch of host
-   operations. Already dispatched operations can finish. Reopen the session
-   to rebuild the list of tools.
+   operations. Changing the configuration file also invalidates pending
+   Windows PTC approvals, even if compatibility is turned back on immediately.
+   Already dispatched operations can finish. Check tool results before
+   retrying and reopen the session to rebuild the list of tools.
 
 The setting lives in `~/.oven/config.toml`. Project `.oven.toml` files cannot
 set it. A malformed or linked user configuration cannot grant process access.
