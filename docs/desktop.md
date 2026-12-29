@@ -201,11 +201,12 @@ Select **Usage** beside **Settings** at the bottom of the sidebar.
 Even with the sidebar hidden, you can open the usage panel with
 **⌘ Shift U** on macOS or **Ctrl Shift U** on Windows. No workspace needs to be open.
 
-The panel shows [local token usage](../README.md#token-usage) across workspaces.
+The panel opens with the last 7 days of [local token usage](../README.md#token-usage) across workspaces.
 Use the arrow keys to select the last 7 days, 30 days, year (365 days), or all history. Models are
 ranked by total tokens. The bar and percentage show each model’s share.
 Hover over a shortened count (K, M, B, T, P, E) for the exact token count.
-Press **R** to refresh the snapshot and **Esc** to return to the session.
+Press **R** to refresh the current range and **Esc** to return to the session.
+Reopening the panel resets the range to the last 7 days.
 
 ## Install the desktop preview
 
