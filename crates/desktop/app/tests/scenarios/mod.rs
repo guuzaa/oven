@@ -33,6 +33,13 @@ mod usage;
 #[path = "../common/mod.rs"]
 mod common;
 
+enum Startup {
+    SavedSandbox,
+    #[cfg(debug_assertions)]
+    Review,
+    Benchmark,
+}
+
 // Relaunch this exact GPUI test because HOME and the working directory are
 // process-wide. Only the parent provisions the fixture and owns the HTTP server.
 fn isolated(
@@ -41,7 +48,7 @@ fn isolated(
     prepare: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
     steps: impl FnOnce(&mut Scenario) -> anyhow::Result<()>,
 ) {
-    run_isolated(cx, module, prepare, steps, true)
+    run_isolated(cx, module, prepare, Startup::SavedSandbox, steps)
 }
 
 #[cfg(debug_assertions)]
@@ -51,15 +58,15 @@ fn isolated_untrusted(
     prepare: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
     steps: impl FnOnce(&mut Scenario) -> anyhow::Result<()>,
 ) {
-    run_isolated(cx, module, prepare, steps, false)
+    run_isolated(cx, module, prepare, Startup::Review, steps)
 }
 
 fn run_isolated(
     cx: &mut TestAppContext,
     module: &str,
     prepare: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
+    startup: Startup,
     steps: impl FnOnce(&mut Scenario) -> anyhow::Result<()>,
-    select_sandbox: bool,
 ) {
     let Some(home) = std::env::var_os("OVEN_SCENARIO_HOME") else {
         let module = module.split_once("::").unwrap().1;
@@ -80,7 +87,8 @@ fn run_isolated(
         project.parent(),
         Some(home.canonicalize().unwrap().as_path())
     );
-    if select_sandbox {
+    let benchmark = matches!(startup, Startup::Benchmark);
+    if matches!(startup, Startup::SavedSandbox) {
         let choice = oven_app::trust::Project::open(&project).unwrap();
         if choice.decision().unwrap().is_none() {
             choice
@@ -107,8 +115,8 @@ fn run_isolated(
     });
     let startup = workers.startup(
         (!guided && !restarted()).then_some(project),
-        state.session,
-        false,
+        if benchmark { None } else { state.session },
+        benchmark,
     );
     cx.set_global(lang);
     cx.set_global(general);
@@ -132,6 +140,9 @@ fn run_isolated(
     workers.shutdown();
     cx.quit();
     result.unwrap();
+    if benchmark {
+        assert!(!home.join(".oven/project-trust-v1").exists());
+    }
     std::fs::write(home.join(common::receipt(restarted())), "").unwrap();
 }
 
@@ -141,25 +152,55 @@ fn restarted() -> bool {
 
 #[gpui::test]
 fn benchmark_scenes_complete_without_native_rendering(cx: &mut TestAppContext) {
-    isolated(cx, module_path!(), common::benchmark, |run| {
-        run.window.update(&mut run.app, |d, _, cx| {
-            let mut probe = super::render_bench::RenderCheck::new(run.started);
-            probe.validate_only = true;
-            d.render_check = Some(probe);
-            cx.notify();
-        })?;
-        let result = run.step("benchmark scenes", super::render_bench::advance);
-        if matches!(result, Ok(true)) {
-            return Ok(());
-        }
-        let context = run.window.update(&mut run.app, |d, _, _| {
+    run_isolated(
+        cx,
+        module_path!(),
+        common::benchmark,
+        Startup::Benchmark,
+        validate_benchmark,
+    );
+}
+
+#[gpui::test]
+fn benchmark_chat_switches_without_native_rendering(cx: &mut TestAppContext) {
+    run_isolated(
+        cx,
+        module_path!(),
+        common::benchmark_chat,
+        Startup::Benchmark,
+        validate_benchmark,
+    );
+}
+
+fn validate_benchmark(run: &mut Scenario) -> anyhow::Result<()> {
+    run.window.update(&mut run.app, |d, _, cx| {
+        let mut probe = super::render_bench::RenderCheck::new(run.started);
+        probe.validate_only = true;
+        d.render_check = Some(probe);
+        cx.notify();
+    })?;
+    let result = run.step("benchmark scenes", |d, w, cx| {
+        assert!(
+            d.project_review.is_none(),
+            "unexpected folder prompt: {}",
             super::render_bench::failure_context(d)
-        })?;
-        let failure = result
-            .err()
-            .unwrap_or_else(|| anyhow::anyhow!("benchmark scene failed"));
-        Err(failure.context(context))
+        );
+        assert!(matches!(
+            d.active_session()?.access,
+            crate::runtime::Access::Sandbox
+        ));
+        super::render_bench::advance(d, w, cx)
     });
+    if matches!(result, Ok(true)) {
+        return Ok(());
+    }
+    let context = run.window.update(&mut run.app, |d, _, _| {
+        super::render_bench::failure_context(d)
+    })?;
+    let failure = result
+        .err()
+        .unwrap_or_else(|| anyhow::anyhow!("benchmark scene failed"));
+    Err(failure.context(context))
 }
 
 fn fixture_home(marker: &str) -> anyhow::Result<std::path::PathBuf> {

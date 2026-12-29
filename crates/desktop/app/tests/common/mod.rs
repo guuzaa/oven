@@ -216,6 +216,20 @@ pub async fn benchmark(test: &str) -> Result<()> {
     fixture.verify()
 }
 
+pub async fn benchmark_chat(test: &str) -> Result<()> {
+    let fixture = Fixture::new()?;
+    for id in ["chat-main", "side-0000"] {
+        fs::copy(
+            &fixture.session,
+            fixture.session.with_file_name(format!("{id}.jsonl")),
+        )?;
+    }
+    let mut cmd = window(test, fixture.home.path(), &fixture.project)?;
+    cmd.env("OVEN_CHAT_BENCH", "1").env("OVEN_CHAT_SWITCH", "1");
+    launch(&mut cmd, fixture.home.path(), false).await?;
+    fixture.verify()
+}
+
 pub async fn remove_project(test: &str) -> Result<()> {
     Fixture::new()?.remove_archived_session(test, true).await
 }

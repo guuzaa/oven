@@ -120,7 +120,7 @@ pub(super) fn advance(desktop: &mut Desktop, cx: &mut Context<Desktop>) -> Optio
                 format_args!("{}", desktop.sidebar.parents.len()),
             );
             check.awaiting_chat = Some(id);
-            desktop.open(s.root.clone(), Some(id.to_owned()), cx);
+            desktop.open_benchmark_session(id, cx);
         }
         6..=13 => {
             let item_ix =

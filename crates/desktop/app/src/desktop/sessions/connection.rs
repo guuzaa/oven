@@ -34,6 +34,25 @@ impl Desktop {
         )
     }
 
+    // The render harness starts with a one-off sandbox. Its fixtures always
+    // belong to that same root and must never prompt or save a decision.
+    #[cfg(test)]
+    pub(in crate::desktop) fn open_benchmark_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        let session = self
+            .active_session()
+            .expect("benchmark requires a workspace");
+        assert!(matches!(session.access, runtime::Access::Sandbox));
+        self.start_open(
+            OpenRequest {
+                root: session.root.clone(),
+                inherited: Some(session.access.clone()),
+                id: Some(id.to_owned()),
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
     pub(super) fn replace_deleted_session(
         &mut self,
         root: PathBuf,
