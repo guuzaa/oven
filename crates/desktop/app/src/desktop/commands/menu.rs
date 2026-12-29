@@ -101,7 +101,7 @@ impl Desktop {
                 ));
                 let read_only = matches!(item.target, sessions::Target::Live(id) if self.sessions.get(&id).is_some_and(Session::read_only));
                 if !read_only && self.session_id(&item.target).is_some() {
-                    items.push((Key::RenameSession, Icon::New));
+                    items.push((Key::RenameSession, Icon::NotebookPen));
                 }
                 items.push((Key::CopyTitle, Icon::Copy));
                 if !read_only {
@@ -109,7 +109,7 @@ impl Desktop {
                 }
             }
             Subject::Workspace(_) => {
-                items.push((Key::New, Icon::New));
+                items.push((Key::New, Icon::Plus));
                 items.push((Key::DeleteWorkspace, Icon::Trash));
             }
         }
@@ -238,5 +238,35 @@ impl Desktop {
             );
         }
         Some(crate::ui::popup(menu.position, content, t))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Icon, Key, Rc, Subject};
+    use crate::desktop::gpui_tests::fixture::Ui;
+
+    #[gpui::test]
+    fn context_menu_icons_match_the_same_window_actions(cx: &mut gpui::TestAppContext) {
+        Ui::new(cx).step(|d, _, _| {
+            let id = d.active.unwrap();
+            let c = d.sessions.get_mut(&id).unwrap();
+            c.frame.levels.session.id = Some("saved".into());
+            c.frame.levels.session.persisted = true;
+            let workspace = Subject::Workspace(c.root.clone());
+            let session = Subject::Session(Rc::new(d.sidebar.live_item(id, c, d.lang)));
+            let icon = |subject, key| {
+                d.menu_items(subject)
+                    .into_iter()
+                    .find(|(action, _)| *action == key)
+                    .unwrap()
+                    .1
+            };
+            assert!(matches!(icon(&workspace, Key::New), Icon::Plus));
+            assert!(matches!(
+                icon(&session, Key::RenameSession),
+                Icon::NotebookPen
+            ));
+        });
     }
 }
