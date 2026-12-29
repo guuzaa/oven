@@ -90,10 +90,11 @@ pub(crate) fn read_snapshot<T>(
     deadline: Option<Instant>,
     mut read: impl FnMut() -> Result<T>,
 ) -> Result<T> {
-    const BACKOFF_MS: [u64; 6] = [1, 2, 4, 8, 16, 32];
-    check(deadline)?;
+    const MAX_BACKOFF: Duration = Duration::from_millis(32);
     let Some(end) = deadline else { return read() };
-    for delay in BACKOFF_MS {
+    let mut delay = Duration::from_millis(1);
+    loop {
+        check(deadline)?;
         match read() {
             Err(crate::Error::Sql(e))
                 if matches!(
@@ -101,15 +102,12 @@ pub(crate) fn read_snapshot<T>(
                     Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
                 ) =>
             {
-                std::thread::sleep(
-                    Duration::from_millis(delay).min(end.saturating_duration_since(Instant::now())),
-                );
-                check(deadline)?;
+                std::thread::sleep(delay.min(end.saturating_duration_since(Instant::now())));
+                delay = (delay * 2).min(MAX_BACKOFF);
             }
             result => return result,
         }
     }
-    read()
 }
 
 pub fn parents(home: &Path) -> Result<HashMap<String, String>> {
@@ -177,8 +175,54 @@ pub fn save(home: &Path, links: &[Link]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Anchor, Link, MessageKey, links, parents, save};
-    use std::time::{Duration, Instant};
+    use rusqlite::{Connection, ErrorCode};
+    use std::{
+        io,
+        time::{Duration, Instant},
+    };
     use tempdir::TempDir;
+
+    #[test]
+    fn locked_snapshot_retries_until_release_or_the_original_deadline() -> crate::Result<()> {
+        let dir = TempDir::new("chat-locked")?;
+        let home = dir.path();
+        save(home, &[link("parent", "child")])?;
+        let writer = Connection::open(crate::state_path(home))?;
+        writer.execute_batch(
+            "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; DELETE FROM chat_links",
+        )?;
+
+        let mut attempts = 0;
+        let immediate = super::read_snapshot(None, || {
+            attempts += 1;
+            parents(home)
+        });
+        assert!(matches!(immediate, Err(crate::Error::Sql(e)) if matches!(
+            e.sqlite_error_code(), Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+        )));
+        assert_eq!(attempts, 1);
+        let deadline = Some(Instant::now() + Duration::from_millis(15));
+        assert!(
+            matches!(super::parents_until(home, deadline), Err(crate::Error::Io(e)) if e.kind() == io::ErrorKind::TimedOut)
+        );
+
+        // Release on the seventh failed read, after the old six backoffs.
+        // Closing the writer rolls back the uncommitted deletion.
+        let mut lock = Some(writer);
+        let mut attempts = 0;
+        let deadline = Some(Instant::now() + Duration::from_secs(5));
+        let restored = super::read_snapshot(deadline, || {
+            attempts += 1;
+            let result = parents(home);
+            if attempts == 7 {
+                drop(lock.take());
+            }
+            result
+        })?;
+        assert_eq!(attempts, 8);
+        assert_eq!(restored["child"], "parent");
+        Ok(())
+    }
 
     #[test]
     fn only_transient_snapshot_errors_retry_within_the_original_deadline() {
@@ -188,7 +232,7 @@ mod tests {
             attempts += 1;
             match attempts {
                 1..=4 => Err(rusqlite::Error::SqliteFailure(
-                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_LOCKED_SHAREDCACHE),
                     None,
                 )
                 .into()),
