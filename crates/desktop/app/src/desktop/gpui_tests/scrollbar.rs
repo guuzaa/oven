@@ -475,7 +475,8 @@ fn clicking_transcript_track_reaches_both_ends(cx: &mut TestAppContext) {
     let area = session_area(&mut ui, &list);
     let x = area.right() - px(5.);
     let top = area.top() + px(crate::ui::HEADER + 1.);
-    let bottom = ui.cx.debug_bounds("composer").unwrap().top() - px(9.);
+    let bottom = ui.cx.debug_bounds("composer").unwrap().top()
+        - px(crate::desktop::view::TRANSCRIPT_GAP + 1.);
     let initial = list.logical_scroll_top().item_ix;
     ui.cx.simulate_click(point(x, top), Default::default());
     ui.advance_frame(90);

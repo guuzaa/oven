@@ -10,7 +10,7 @@ use oven_app::{
     TurnEvent,
 };
 use oven_client::TurnEnd;
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{collections::HashMap, num::NonZeroU64, sync::Arc, time::Instant};
 
 fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Block>)]) -> Arc<History> {
     let mut history = base.clone();
@@ -174,13 +174,12 @@ impl Projection {
                 AgentEvent::TodosChanged { todos } => self.frame.levels.todos.clone_from(todos),
                 AgentEvent::Stream(event) => self.turn.stream(&mut self.frame.live, a.at, event),
                 AgentEvent::Turn(TurnEvent::UserAppended { id, text }) => {
-                    if let Some(id) = id {
-                        self.scheduled.remove(id);
-                    }
+                    let mut row = Block::new(BlockKind::User, text);
+                    row.local_command = id
+                        .and_then(|id| self.scheduled.remove(&id))
+                        .and_then(NonZeroU64::new);
                     live::finish_stream(&mut self.frame.live, None);
-                    self.frame
-                        .live
-                        .push(Block::new(BlockKind::User, text).at(a.at));
+                    self.frame.live.push(row.at(a.at));
                 }
                 AgentEvent::Turn(TurnEvent::StepStarted { model, .. }) => {
                     self.frame.recovering = false;
@@ -260,7 +259,7 @@ impl Projection {
     }
 
     fn start_input(&mut self, queued: QueuedInput) {
-        let row = match queued.input {
+        let mut row = match queued.input {
             Input::Chat(text) => Block::new(BlockKind::User, text),
             Input::Edit { text, images, .. } => {
                 Block::with_images(text, images.unwrap_or_default())
@@ -271,6 +270,7 @@ impl Projection {
             }
             _ => return,
         };
+        row.local_command = self.first_request.and_then(NonZeroU64::new);
         // Local submissions do not carry an agent event timestamp.
         let now = chrono::Utc::now()
             .timestamp_millis()

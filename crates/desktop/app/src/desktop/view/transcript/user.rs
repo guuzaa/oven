@@ -1,10 +1,38 @@
 use super::*;
 use crate::desktop::images;
 use crate::ui::Scrollable;
+use std::time::{Duration, Instant};
 
 const LINES: usize = 6;
 const PAGE_BYTES: usize = 8192;
 const BUBBLE_WIDTH: f32 = 0.7;
+
+#[derive(IntoElement)]
+struct SendingBubble {
+    index: usize,
+    start: Instant,
+    content: Div,
+}
+
+impl RenderOnce for SendingBubble {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        const DURATION: Duration = Duration::from_millis(140);
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.start);
+        if cx.reduce_motion() || elapsed >= DURATION {
+            return self.content;
+        }
+        w.request_animation_frame();
+        let progress = ease_in_out(elapsed.as_secs_f32() / DURATION.as_secs_f32());
+        self.content
+            .debug_selector(move || format!("sending-bubble-{}", self.index))
+            .relative()
+            .top(px(4.) * (1. - progress))
+            .opacity(progress)
+    }
+}
 
 // Bound shaping before copying, highlighting or laying out a multi-megabyte paste.
 fn preview_end(body: &str, size: Pixels, width: Pixels, w: &Window) -> usize {
@@ -359,6 +387,15 @@ impl Session {
                             view,
                             style,
                         ))
+                    })
+                    .map(|content| match self.bubble_start(row) {
+                        Some(start) => SendingBubble {
+                            index,
+                            start,
+                            content,
+                        }
+                        .into_any_element(),
+                        None => content.into_any_element(),
                     }),
             )
     }

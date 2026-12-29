@@ -862,7 +862,7 @@ fn wide_table_keeps_columns_aligned_and_position_while_streaming(cx: &mut TestAp
             .bounds_for_item(session.list.item_count() - 1)
             .unwrap();
         assert!(card.top() < session.list.viewport_bounds().bottom());
-        assert!((card.top() - last.bottom() - px(8.)).abs() <= px(1.));
+        assert!((card.top() - last.bottom() - px(16.)).abs() <= px(1.));
     });
 }
 
@@ -1303,7 +1303,7 @@ fn transcript_extends_behind_usage_and_clears_the_draft_at_the_tail(cx: &mut Tes
             }
             let card = ui.cx.debug_bounds("composer").unwrap();
             let last = list.bounds_for_item(list.item_count() - 1).unwrap();
-            assert!((card.top() - last.bottom() - px(8.)).abs() <= px(1.));
+            assert!((card.top() - last.bottom() - px(16.)).abs() <= px(1.));
         }
     }
 }
