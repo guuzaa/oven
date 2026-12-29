@@ -203,6 +203,11 @@ fn message_times_follow_hover_without_reflow(cx: &mut TestAppContext) {
     let user_time = ui.cx.debug_bounds("message-time-0").unwrap();
     assert!(user_time.top() >= bubble.bottom() && user_time.bottom() <= code.top());
     assert_eq!(user_time.right(), bubble.right());
+    ui.cx
+        .simulate_mouse_move(user_time.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_some());
+    assert_eq!(ui.cx.debug_bounds("message-time-0"), Some(user_time));
     assert!(ui.cx.debug_bounds("reply-model-0").is_none());
     assert!(ui.cx.debug_bounds("reply-model-1").is_none());
     assert!(ui.cx.debug_bounds("message-time-1").is_none());

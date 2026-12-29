@@ -741,10 +741,14 @@ Hold Shift to scroll the options independently.
 
 ### Read and export answers
 
-Hover over a completed answer to see its time and actions such as **Copy**
-and **Fork**. The time shows the answer's age for 24 hours, then the local
-weekday and time for the rest of the first week, then the date and time.
-Hover over the time for the full timestamp. The **⋯** menu offers additional
+Hover over your message or a completed answer to see its time. Messages
+less than 24 hours old show their age. Older messages from the current
+week (starting Monday in your local time zone) show the weekday and time.
+Earlier messages show the date and time. Hover over the time for the full
+timestamp, including seconds.
+
+Hover over a completed answer for actions such as **Copy** and **Fork**.
+The **⋯** menu offers additional
 actions such as **Export Markdown**. Right-click for the full menu.
 
 Long answers stay open. For a quick look at an earlier answer, hover over
