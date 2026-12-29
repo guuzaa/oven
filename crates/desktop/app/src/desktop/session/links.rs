@@ -118,23 +118,15 @@ fn best_effort<T: Send + 'static>(
     async move {
         let work = tokio::task::spawn_blocking(move || {
             if Instant::now() >= deadline {
-                #[cfg(test)]
-                eprintln!("snapshot chat: queue deadline");
                 return None;
             }
             job(deadline)
         });
-        let result = tokio::time::timeout_at(deadline.into(), work).await;
-        #[cfg(test)]
-        match &result {
-            Err(_) => eprintln!("snapshot chat: worker deadline"),
-            Ok(Err(_)) => eprintln!("snapshot chat: worker failed"),
-            Ok(Ok(Some(_))) if Instant::now() >= deadline => {
-                eprintln!("snapshot chat: dispatch deadline")
-            }
-            _ => {}
-        }
-        result.ok()?.ok()?.filter(|_| Instant::now() < deadline)
+        let result = tokio::time::timeout_at(deadline.into(), work)
+            .await
+            .ok()?
+            .ok()?;
+        result.filter(|_| Instant::now() < deadline)
     }
 }
 
@@ -162,8 +154,6 @@ impl Desktop {
             #[cfg(test)]
             crate::desktop::render_bench::chat::event("parents_worker");
             let result = chat::parents_until(&oven_app::dirs::config_home()?, Some(deadline));
-            #[cfg(test)]
-            crate::runtime::tests::snapshot_failure("parents", &result);
             #[cfg(test)]
             crate::desktop::render_bench::chat::event(match &result {
                 Ok(_) => "parents_loaded",
@@ -207,18 +197,10 @@ impl Desktop {
             #[cfg(test)]
             crate::desktop::render_bench::chat::event("worker");
             let home = oven_app::dirs::config_home()?;
-            let links = chat::links_until(&home, &saved, Some(deadline));
-            #[cfg(test)]
-            crate::runtime::tests::snapshot_failure("links", &links);
-            let links = links.ok()?;
+            let links = chat::links_until(&home, &saved, Some(deadline)).ok()?;
             #[cfg(test)]
             crate::desktop::render_bench::chat::event("sql");
-            let marks = Marks::project(&saved, &links, &history, archived, theme, deadline);
-            #[cfg(test)]
-            if marks.is_none() {
-                eprintln!("snapshot links: projection deadline");
-            }
-            let marks = marks?;
+            let marks = Marks::project(&saved, &links, &history, archived, theme, deadline)?;
             #[cfg(test)]
             crate::desktop::render_bench::chat::event("project");
             Some((links, marks))
