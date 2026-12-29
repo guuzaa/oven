@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+mod activity_details;
 mod events;
 pub(super) mod fixture;
 #[cfg(debug_assertions)]
