@@ -188,6 +188,31 @@ fn key(name: &'static str) -> KeyDownEvent {
     }
 }
 
+pub(super) fn failure_context(desktop: &Desktop) -> String {
+    let Some(check) = &desktop.render_check else {
+        return "missing benchmark probe".into();
+    };
+    let scene = format!(
+        "scene={:?} tick={} redraw_pending={}",
+        check.scene, check.ticks, check.redraw_pending
+    );
+    let Some(session) = desktop.active.and_then(|id| desktop.sessions.get(&id)) else {
+        return format!("{scene} no active session");
+    };
+    let list = &session.list;
+    let count = list.item_count();
+    let last = count.checked_sub(1).and_then(|i| list.bounds_for_item(i));
+    format!(
+        "{scene} session_error={} rows={count} top={:?} following={} last_bottom={:?} viewport={:?} notes={}",
+        session.error().is_some(),
+        list.logical_scroll_top(),
+        list.is_following_tail(),
+        last.map(|row| row.bottom()),
+        list.viewport_bounds(),
+        session.notes.rows.len()
+    )
+}
+
 fn tail_visible(list: &gpui::ListState) -> Option<bool> {
     let last = list.bounds_for_item(list.item_count().checked_sub(1)?)?;
     let viewport = list.viewport_bounds();
