@@ -78,6 +78,7 @@ fn desktop_defaults() {
             font_size: 18,
             all_replies: true,
             restore_window: false,
+            windows_quit_confirmed: false,
             auto_download_updates: true,
             expand_steps: true,
             browser_use: false,

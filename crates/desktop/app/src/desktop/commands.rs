@@ -84,11 +84,6 @@ impl Link {
     }
 }
 
-#[cfg(windows)]
-#[derive(Clone, PartialEq, Action)]
-#[action(no_json)]
-pub(super) struct QuitAndStop;
-
 pub(crate) fn install(cx: &mut App) {
     let mac = cfg!(target_os = "macos");
     let bindings = [
@@ -126,6 +121,7 @@ pub(crate) fn install(cx: &mut App) {
         // A hidden window has no focused dispatch path, but still owns edits.
         if let Some(window) = cx.windows().iter().find_map(|w| w.downcast::<Desktop>()) {
             let _ = window.update(cx, |s, w, cx| {
+                #[cfg(not(windows))]
                 if !s.unsaved_changes(cx).is_empty() {
                     cx.activate(true);
                     w.activate_window();
@@ -320,7 +316,7 @@ impl Bar {
 }
 
 impl Desktop {
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub(super) fn tray_menu(&self, hidden: bool, cx: &App) -> Vec<M> {
         let t = |key| self.lang.get(key);
         vec![
@@ -342,8 +338,7 @@ impl Desktop {
             M::action(format!("{}…", t(Key::Preferences)), Settings),
             M::action(t(Key::MenuUpdates), CheckUpdates),
             M::Separator,
-            M::action(t(Key::QuitDesktop), Quit),
-            M::action(t(Key::QuitAndStop), QuitAndStop),
+            M::action(t(Key::MenuQuit), Quit),
         ]
     }
 
@@ -399,8 +394,6 @@ impl Desktop {
         let workspace = main_view && session.is_some() && !self.navigation.loading();
         let session_actions = workspace && !self.sidebar.filtering;
         let composer = session_actions && session.is_some_and(|c| c.showing_draft());
-        #[cfg(windows)]
-        let root = root.on_action(cx.listener(|s, _: &QuitAndStop, w, cx| s.confirm_stop(w, cx)));
         let root = root
             .on_action(cx.listener(|s, _: &Close, w, cx| {
                 s.dismiss_project_review(cx);

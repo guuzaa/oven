@@ -221,7 +221,7 @@ impl Desktop {
         if !c.composer.expanded
             && self.session_layout.editor.fraction() == 0.
             && !c.list.is_following_tail()
-            && c.list.item_count() > 0
+            && c.reading.glass.show_latest.get()
             && pending.is_none()
             && !has_popup
         {

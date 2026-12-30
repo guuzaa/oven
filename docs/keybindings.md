@@ -81,6 +81,7 @@ version = 1
 | `Ctrl+⌘+F` / `F11` | 切换全屏 | macOS / Windows、Linux |
 | `⌘+Shift+/` / `F1` | 打开帮助文档 | macOS / Windows、Linux |
 | `⌘+Q` / `⌘+M` | 退出 / 最小化 | 仅 macOS 显式绑定 |
+| `Ctrl+Q` | 退出 Oven | Windows 同时请求停止空闲的后台服务，Linux 保留后台服务 |
 | `⌘+H` / `Option+⌘+H` | 隐藏 Oven / 隐藏其他应用 | 仅 macOS |
 | `F10` | 打开或收起应用菜单 | Windows |
 

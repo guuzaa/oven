@@ -71,8 +71,8 @@ fn expanding_activity_at_the_tail_keeps_the_clicked_row_in_place(cx: &mut TestAp
     ui.advance_frame(160);
     assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
     let tool = ui.cx.debug_bounds("activity-toggle").unwrap();
-    let latest = ui.cx.debug_bounds("jump-latest").unwrap();
-    ui.cx.simulate_click(latest.center(), Default::default());
+    assert!(ui.cx.debug_bounds("jump-latest").is_none());
+    ui.session(|session, _, _| session.list.set_follow_mode(gpui::FollowMode::Tail));
     ui.session(|session, _, _| assert!(session.list.is_following_tail()));
     let at_tail = ui.cx.debug_bounds("activity-toggle").unwrap();
     assert!(at_tail.top() < tool.top());

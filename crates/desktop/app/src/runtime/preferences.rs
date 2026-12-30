@@ -12,6 +12,7 @@ const WORKSPACE: &str = "last_project";
 const SESSION: &str = "last_session";
 const RELEASE_SAVE: &str = "last_window_save";
 const DEV_SAVE: &str = "last_dev_window_save";
+const QUIT_CONFIRMED: &str = "windows_quit_confirmed";
 const LAST_WINDOW_SAVE: &str = if oven_client::wire::DEVELOPMENT {
     DEV_SAVE
 } else {
@@ -195,6 +196,8 @@ pub struct General {
     pub expand_steps: bool,
     pub all_replies: bool,
     pub restore_window: bool,
+    #[cfg(any(windows, test))]
+    pub windows_quit_confirmed: bool,
     pub auto_download_updates: bool,
     pub browser_use: bool,
     pub browser_screenshots: bool,
@@ -213,6 +216,8 @@ impl Default for General {
             expand_steps: false,
             all_replies: false,
             restore_window: true,
+            #[cfg(any(windows, test))]
+            windows_quit_confirmed: false,
             auto_download_updates: false,
             browser_use: true,
             browser_screenshots: true,
@@ -273,7 +278,13 @@ impl Onboarding {
                 && table.keys().all(|key| {
                     matches!(
                         key.as_str(),
-                        WIDTH | HEIGHT | MAXIMIZED | DISPLAY | RELEASE_SAVE | DEV_SAVE
+                        WIDTH
+                            | HEIGHT
+                            | MAXIMIZED
+                            | DISPLAY
+                            | RELEASE_SAVE
+                            | DEV_SAVE
+                            | QUIT_CONFIRMED
                     )
                 }) =>
             {
@@ -394,6 +405,11 @@ pub async fn save_language(lang: impl Into<Option<Locale>>) -> std::io::Result<(
         }
     })
     .await
+}
+
+#[cfg(any(windows, test))]
+pub fn remember_quit_confirmation() -> std::io::Result<()> {
+    edit_sync(|table| set(table, QUIT_CONFIRMED, true))
 }
 
 pub async fn save_general(g: General) -> std::io::Result<()> {

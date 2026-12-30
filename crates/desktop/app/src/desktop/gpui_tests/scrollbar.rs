@@ -156,6 +156,46 @@ fn wheel_preserves_direction_when_a_virtual_row_shrinks(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn jump_to_latest_ignores_small_scrolls_and_stays_stable_near_the_threshold(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::new(cx);
+    let list = ui.session(|c, _, cx| {
+        sample_history::populate(c, cx);
+        c.list.set_follow_mode(gpui::FollowMode::Tail);
+        c.list.clone()
+    });
+    for (appearance, size) in [
+        (Appearance::Light, crate::minimum_size()),
+        (Appearance::Dark, size(px(1080.), px(760.))),
+    ] {
+        ui.step(|_, _, cx| cx.global_mut::<General>().appearance = appearance);
+        ui.cx.simulate_resize(size);
+        let area = session_area(&mut ui, &list);
+        for (delta, visible) in [
+            (2., false),
+            (58., false),
+            (80., true),
+            (-60., true),
+            (-60., false),
+        ] {
+            scroll(&mut ui, area, delta);
+            ui.advance_frame(16);
+            assert!(!list.is_following_tail());
+            assert_eq!(
+                ui.cx.debug_bounds("jump-latest").is_some(),
+                visible,
+                "{delta}"
+            );
+        }
+        scroll(&mut ui, area, -40.);
+        ui.advance_frame(16);
+        assert!(list.is_following_tail());
+        assert!(ui.cx.debug_bounds("jump-latest").is_none());
+    }
+}
+
+#[gpui::test]
 fn wheel_returns_to_the_tail_of_a_tall_last_row(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|_, _, cx| cx.set_reduce_motion(false));
@@ -181,6 +221,7 @@ fn wheel_returns_to_the_tail_of_a_tall_last_row(cx: &mut TestAppContext) {
     ui.advance_frame(400);
     assert!(!list.is_following_tail());
     assert!((bottom() - at_tail - px(60.)).abs() < px(0.1));
+    assert!(ui.cx.debug_bounds("jump-latest").is_none());
     wheel(&mut ui, area, -3.);
     ui.advance_frame(400);
     assert!(
@@ -210,6 +251,19 @@ fn wheel_returns_to_the_tail_of_a_tall_last_row(cx: &mut TestAppContext) {
     assert!(bottom() > at_tail);
     ui.advance_frame(400);
     assert!((bottom() - at_tail - px(20.)).abs() < px(0.1));
+    assert!(ui.cx.debug_bounds("jump-latest").is_none());
+
+    let anchor = list.logical_scroll_top();
+    ui.session(|c, _, cx| {
+        let mut frame = c.frame.clone();
+        Arc::make_mut(&mut frame.live[0])
+            .body
+            .push_str(&"\n\nMore output".repeat(8));
+        c.update(frame, cx);
+    });
+    ui.advance_frame(16);
+    assert_eq!(list.logical_scroll_top(), anchor);
+    assert!(ui.cx.debug_bounds("jump-latest").is_some());
 }
 
 #[gpui::test]

@@ -1,6 +1,8 @@
 mod focus;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(windows, test))]
+mod quit;
 #[cfg(windows)]
 mod tray;
 

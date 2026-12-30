@@ -128,6 +128,10 @@ fn windows_quit_dismisses_outstanding_toasts_without_reading_sessions(
     use crate::desktop::gpui_tests::fixture::Ui;
     use oven_app::TurnId;
     let mut ui = Ui::new(cx);
+    cx.update(|cx| {
+        cx.global_mut::<crate::runtime::preferences::General>()
+            .windows_quit_confirmed = true;
+    });
     ui.cx.deactivate_window();
     ui.step(|d, _, cx| {
         let root = std::path::Path::new("background");

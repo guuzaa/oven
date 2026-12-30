@@ -287,6 +287,7 @@ fn long_answers_scroll_in_full_without_a_fold_control(cx: &mut TestAppContext) {
             session.update(frame, cx);
         });
         ui.session(|session, _, _| session.list.scroll_to(Default::default()));
+        ui.advance_frame(16);
         if let Some(code) = ui.cx.debug_bounds("code-block-1-0") {
             assert!(code.size.height > px(160.));
         }

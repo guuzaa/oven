@@ -96,14 +96,17 @@ Restore it from the Dock, tray or taskbar, or run `oven desktop -C DIR` to
 bring the same window forward and switch workspaces. You can open multiple
 TUIs alongside Desktop. If a TUI started the server, Desktop registers with
 that same server before opening its window. Quitting the last TUI leaves it
-running even when Desktop has no workspace open. **⌘ Q** or **Ctrl Q** quits
-Desktop. The session server continues running independently.
+running even when Desktop has no workspace open. On macOS and Linux,
+**⌘ Q** or **Ctrl Q** quits Desktop and leaves the server running.
 
-On Windows, right-click the tray icon and choose **Quit and stop background
-server** to pause scheduling until you reopen Oven. Save edits and finish
-pending tasks first. If another client is connected, a task is still running
-or a different installation owns the server, Desktop can quit while the server
-stays up. Close remaining clients and run `oven stop-server` from that
+On Windows, choose **Quit Oven** in the tray or app menu, or press **Ctrl Q**,
+to quit Desktop and stop the idle server. Save edits and finish pending tasks
+first. Oven remembers your first confirmation that schedules will pause until
+you reopen Oven. Close the window to keep schedules running.
+
+If another client is connected, a task is still running or a different
+installation owns the server, Desktop can quit while the server stays up.
+Close remaining clients and run `oven stop-server` from that
 installation. If the CLI is missing from PATH, use `bin\oven.exe stop-server`
 in the installation folder.
 
@@ -364,7 +367,7 @@ it. Cancel leaves the service running. Avoid deleting files in the runtime
 directory or forcing a busy process to quit.
 
 **Uninstall.** Quit Oven and run `oven stop-server`. On macOS remove Oven.app and its PATH line.
-On Windows you can also use **Quit and stop background server** before
+On Windows you can use **Quit Oven** to stop the idle server before
 removing Oven from Installed apps.
 Removing the desktop package also removes the bundled CLI. Keep the user
 and workspace data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
@@ -867,9 +870,10 @@ A message you send fades into place once when it appears in the conversation.
 Queued messages wait until delivery. With reduced motion enabled, messages
 appear immediately.
 
-Scroll up to read earlier messages and use the jump button to return to
-the latest reply. Scroll or move the pointer to the right edge to reveal
-the scrollbar. Hover over the scrollbar to widen the thumb and reveal
+Scroll up to read earlier messages. Once you scroll a few lines away from
+the bottom, **Jump to latest** appears above the composer. It disappears
+as you approach the latest reply. Scroll or move the pointer to the right
+edge to reveal the scrollbar. Hover over the scrollbar to widen the thumb and reveal
 the track. Mouse wheel steps and track clicks scroll smoothly. Drag
 the thumb to take over immediately. Trackpad gestures follow your fingers.
 With reduced motion enabled, wheel steps and track clicks take effect
@@ -1402,7 +1406,9 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
   a window mid-turn, reopening a pending prompt and resuming saved history.
   Check that a second Desktop launch restores the same window with its draft
   and editor intact. Open the same chat from two TUIs and verify handoff.
-  Run a scheduled task after quitting Desktop and reopen the resulting chat.
+  Run a scheduled task with the window closed and reopen the resulting chat.
+  On Windows, confirm **Quit Oven**, reopen Oven and verify that **Ctrl Q**
+  stops the idle server without repeating the scheduling warning.
 - Edit a CRLF file while a question or approval arrives. Verify that typing
   stays in the file and that saving preserves the line endings. Shrink the
   window with the workbench open and verify that the hidden session cannot send.

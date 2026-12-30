@@ -3,6 +3,8 @@ use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
 const WAITING_TITLE: &str = "let's get cooked";
+const SHOW_LATEST_DISTANCE: f32 = 120.;
+const HIDE_LATEST_DISTANCE: f32 = 48.;
 
 impl Session {
     pub(in crate::desktop) fn remeasure_transcript(&self) {
@@ -133,6 +135,7 @@ impl Render for Transcript {
         let parent = owner.entity_id();
         let reader = cx.weak_entity();
         let state = c.list.clone();
+        let glass = c.reading.glass.clone();
         let messages = list(state.clone(), move |index, w, cx| {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
@@ -181,6 +184,21 @@ impl Render for Transcript {
                 messages.prepaint_as_root(bounds.origin, size.into(), w, cx);
                 let mut track = bounds;
                 if !side {
+                    // Measure against the visible edge above the composer. The list
+                    // extends behind it and may have unmeasured rows far from the end.
+                    let threshold = if glass.show_latest.get() {
+                        HIDE_LATEST_DISTANCE
+                    } else {
+                        SHOW_LATEST_DISTANCE
+                    };
+                    let show = !state.is_following_tail()
+                        && state.item_count() > 0
+                        && state
+                            .bounds_for_item(state.item_count() - 1)
+                            .is_none_or(|last| last.bottom() - bounds.bottom() > px(threshold));
+                    if glass.show_latest.replace(show) != show {
+                        w.on_next_frame(move |_, cx| cx.notify(parent));
+                    }
                     track.origin.y += px(ui::HEADER);
                     track.size.height -= px(ui::HEADER);
                     // The transcript column is centered, but its scrollbar belongs to the panel.

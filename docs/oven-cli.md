@@ -61,7 +61,8 @@ session from either interface to continue. If the turn finishes sooner,
 Oven saves the result and releases the runtime. At expiry Oven cancels
 outstanding work. Approvals are never granted by timeout. A TUI-only server exits when
 all clients and runtimes are gone and there are no enabled schedules.
-After a Desktop launch the server stays in the background. Run
+After a Desktop launch the server stays in the background when you close
+the window. On Windows, **Quit Oven** also requests server shutdown. Run
 `oven stop-server` after quitting all clients and finishing active work to
 stop it. The next interactive launch reloads saved schedules.
 A server crash loses in-flight work.

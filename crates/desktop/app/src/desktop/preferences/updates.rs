@@ -111,10 +111,14 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn update_blocker(&self, cx: &Context<Self>) -> Option<Key> {
+    pub(in crate::desktop) fn has_active_work(&self) -> bool {
+        self.navigation.loading() || self.sidebar.has_active_sessions(&self.sessions)
+    }
+
+    fn update_blocker(&self, cx: &Context<Self>) -> Option<Key> {
         if !self.unsaved_changes(cx).is_empty() {
             Some(Key::SaveBeforeUpdate)
-        } else if self.navigation.loading() || self.sidebar.has_active_sessions(&self.sessions) {
+        } else if self.has_active_work() {
             Some(Key::FinishBeforeUpdate)
         } else {
             None

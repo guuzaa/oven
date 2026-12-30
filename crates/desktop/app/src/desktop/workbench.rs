@@ -232,6 +232,7 @@ impl Desktop {
         cx.quit();
     }
 
+    #[cfg(not(windows))]
     pub(super) fn confirm_quit(&self, w: &mut Window, cx: &mut Context<Self>) {
         let changes = self.unsaved_changes(cx);
         if changes.is_empty() {

@@ -1,6 +1,6 @@
-use super::{Desktop, Key, Locale};
+use super::{Desktop, Key, quit};
 use crate::desktop::commands::{Close, Front, Quit, ThemeChoice};
-use gpui::{Action, App, Context, MenuItem, PromptButton, PromptLevel, Window};
+use gpui::{Action, App, Context, MenuItem, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
@@ -39,43 +39,15 @@ enum Click {
 thread_local! {
     static EVENTS: RefCell<Option<mpsc::Sender<Click>>> = const { RefCell::new(None) };
     static HIDE_ON_MINIMIZE: Cell<bool> = const { Cell::new(false) };
-    static STOP_AFTER_QUIT: Cell<Option<Locale>> = const { Cell::new(None) };
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn confirm_stop(&self, w: &mut Window, cx: &mut Context<Self>) {
-        if w.has_active_prompt() {
-            return;
-        }
-        if self.update_blocker(cx).is_some() {
-            drop(w.prompt(
-                PromptLevel::Info,
-                self.lang.get(Key::QuitAndStop),
-                Some(self.lang.get(Key::FinishBeforeStop)),
-                &[PromptButton::new(self.lang.get(Key::Dismiss))],
-                cx,
-            ));
-            return;
-        }
-        self.confirm_warning(
-            Key::QuitAndStop,
-            self.lang.get(Key::PauseScheduling),
-            Key::QuitAndStop,
-            w,
-            cx,
-            |s, w, cx| {
-                if s.update_blocker(cx).is_some() {
-                    s.confirm_stop(w, cx);
-                    return;
-                }
-                STOP_AFTER_QUIT.set(Some(s.lang));
-                s.quit(cx);
-            },
-        );
+    pub(in crate::desktop) fn confirm_quit(&self, w: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_stop(w, cx);
     }
 
     pub(crate) fn stop_server_if_requested() {
-        let Some(lang) = STOP_AFTER_QUIT.take() else {
+        let Some(lang) = quit::take_stop_request() else {
             return;
         };
         if Builder::new_current_thread()
@@ -349,9 +321,6 @@ fn dispatch(
 ) {
     let kind = action.as_any();
     if kind.is::<Quit>() {
-        if !desktop.unsaved_changes(cx).is_empty() {
-            desktop.reopen(None, w, cx);
-        }
         desktop.confirm_quit(w, cx);
         return;
     }
@@ -368,7 +337,7 @@ fn dispatch(
 mod tests {
     use super::{Close, Front, Popup, ThemeChoice};
     use crate::desktop::{
-        commands::{NewSession, QuitAndStop, ScheduledTasks, Usage},
+        commands::{NewSession, Quit, ScheduledTasks, Usage},
         gpui_tests::fixture::Ui,
     };
     use crate::runtime::preferences::Appearance;
@@ -389,6 +358,21 @@ mod tests {
     }
 
     #[gpui::test]
+    fn tray_and_shortcut_share_one_quit_prompt(cx: &mut TestAppContext) {
+        let mut ui = Ui::new(cx);
+        ui.cx.simulate_keystrokes("ctrl-q");
+        assert_eq!(
+            ui.cx.pending_prompt().unwrap().1,
+            crate::i18n::Locale::En.get(super::Key::PauseScheduling)
+        );
+        ui.step(|d, w, cx| super::dispatch(d, Quit.boxed_clone(), w, cx));
+        ui.cx.simulate_prompt_answer("Cancel");
+        ui.cx.run_until_parked();
+        assert!(!ui.cx.has_pending_prompt());
+        assert_eq!(super::quit::take_stop_request(), None);
+    }
+
+    #[gpui::test]
     fn tray_menu_tracks_visibility_appearance_and_modal_actions(cx: &mut TestAppContext) {
         let mut ui = Ui::new(cx);
         ui.step(|d, w, cx| {
@@ -396,7 +380,7 @@ mod tests {
             assert_eq!(state(&popup, &Close) & MF_GRAYED, 0);
             assert_eq!(state(&popup, &NewSession) & MF_GRAYED, 0);
             assert_eq!(state(&popup, &ScheduledTasks) & MF_GRAYED, 0);
-            assert_eq!(state(&popup, &QuitAndStop) & MF_GRAYED, 0);
+            assert_eq!(state(&popup, &Quit) & MF_GRAYED, 0);
         });
         ui.cx.dispatch_action(ThemeChoice(Appearance::Dark));
         ui.cx.dispatch_action(Usage);
@@ -414,29 +398,5 @@ mod tests {
                 0
             );
         });
-    }
-
-    #[gpui::test]
-    fn stop_warns_about_schedules_and_preserves_late_edits(cx: &mut TestAppContext) {
-        use super::{Key, Locale, STOP_AFTER_QUIT};
-        let mut ui = Ui::new(cx);
-        ui.cx.dispatch_action(QuitAndStop);
-        assert_eq!(
-            ui.cx.pending_prompt().unwrap().1,
-            Locale::En.get(Key::PauseScheduling)
-        );
-        ui.session(|s, _, cx| {
-            s.composer
-                .draft
-                .update(cx, |f, cx| f.set("draft".to_owned(), cx));
-        });
-        ui.cx
-            .simulate_prompt_answer(Locale::En.get(Key::QuitAndStop));
-        ui.cx.run_until_parked();
-        assert_eq!(
-            ui.cx.pending_prompt().unwrap().1,
-            Locale::En.get(Key::FinishBeforeStop)
-        );
-        assert_eq!(STOP_AFTER_QUIT.get(), None);
     }
 }

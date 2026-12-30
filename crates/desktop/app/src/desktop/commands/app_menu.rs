@@ -264,8 +264,6 @@ impl Desktop {
                 _ => Icon::Agent,
             };
         }
-        #[cfg(windows)]
-        icons! { action; QuitAndStop => Server }
         icons! { action;
             Recent => Folder, NewSession => Plus, OpenFolder => FolderAdd, Reveal => FolderOpen,
             Settings => Gear, ToggleWorkbench => RightPanel, Sidebar => Sidebar, Usage => PieChart,
@@ -538,27 +536,19 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     #[gpui::test]
-    fn tray_quit_actions_are_distinct(cx: &mut gpui::TestAppContext) {
-        use crate::desktop::{
-            commands::{Quit, QuitAndStop},
-            gpui_tests::fixture::Ui,
-        };
+    fn tray_has_one_quit_action(cx: &mut gpui::TestAppContext) {
+        use crate::desktop::{commands::Quit, gpui_tests::fixture::Ui};
         Ui::new(cx).step(|d, _, cx| {
-            let items = d
-                .tray_menu(false, cx)
-                .into_iter()
-                .map(|item| item.owned())
-                .collect::<Vec<_>>();
-            let icon = |target: &dyn gpui::Action| {
-                let entry = items.iter().find(|item| {
-                    matches!(item, Entry::Action { action, .. } if action.partial_eq(target))
-                }).unwrap();
-                Desktop::entry_icon(entry, &items)
-            };
-            assert!(matches!(icon(&Quit), Icon::Close));
-            assert!(matches!(icon(&QuitAndStop), Icon::Server));
+            for hidden in [true, false] {
+                let items = d.tray_menu(hidden, cx);
+                let mut last = items.iter().rev();
+                assert!(
+                    matches!(last.next(), Some(gpui::MenuItem::Action { name, action, .. })
+                    if name == d.lang.get(Key::MenuQuit) && action.partial_eq(&Quit))
+                );
+                assert!(matches!(last.next(), Some(gpui::MenuItem::Separator)));
+            }
         });
     }
 }
