@@ -1,7 +1,6 @@
 use crate::desktop::{Desktop, Key, LocalSessionId, Panel, runtime};
 use crate::i18n::error::describe;
 use gpui::{App, Context, PathPromptOptions};
-use std::path::PathBuf;
 
 impl Desktop {
     pub(in crate::desktop) fn activate(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
@@ -111,18 +110,6 @@ impl Desktop {
         });
     }
 
-    pub(in crate::desktop) fn switch_workspace(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        let target = root.canonicalize().ok();
-        if let Some(i) = self.navigation.most_recent(|id| {
-            target
-                .as_ref()
-                .is_some_and(|path| &self.sessions[&id].root == path)
-        }) {
-            self.activate(i, cx)
-        } else {
-            self.open(root, None, cx)
-        }
-    }
     pub(in crate::desktop) fn choose(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let picker = cx.prompt_for_paths(PathPromptOptions {

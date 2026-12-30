@@ -248,6 +248,9 @@ impl Desktop {
             .flex_shrink_0()
             .p_2()
             .gap_1()
+            .when(c.access_changed, |b| {
+                b.child(self.changed_project(id, c, cx))
+            })
             .when(c.read_only(), |b| {
                 b.child(t.muted(self.t(Key::ReadOnlySession)))
             })

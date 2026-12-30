@@ -1,207 +1,13 @@
-use crate::desktop::{Desktop, Key, LocalSessionId, NOTICE_DURATION, Panel, Session, runtime};
+use super::OpenRequest;
+use crate::desktop::{Desktop, Key, LocalSessionId, NOTICE_DURATION, Session, runtime};
 use crate::i18n::error::describe;
 use crate::model::Frame;
-use gpui::{Context, Pixels, Point};
+use gpui::Context;
 use oven_client::TurnEnd;
-use oven_store::chat::Anchor;
-use std::{path::PathBuf, sync::Arc, time::SystemTime};
-use tokio::sync::oneshot;
-
-#[derive(Default)]
-pub(in crate::desktop) struct OpenRequest {
-    pub(in crate::desktop) root: PathBuf,
-    inherited: Option<runtime::Access>,
-    id: Option<String>,
-    modified: Option<SystemTime>,
-    origin: Option<Arc<Anchor>>,
-    at: Option<Point<Pixels>>,
-}
+use std::sync::Arc;
+use tokio::sync::{oneshot, watch};
 
 impl Desktop {
-    pub(in crate::desktop) fn open(
-        &mut self,
-        root: PathBuf,
-        id: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_open(
-            OpenRequest {
-                root,
-                id,
-                ..Default::default()
-            },
-            cx,
-        )
-    }
-
-    // The render harness starts with a one-off sandbox. Its fixtures always
-    // belong to that same root and must never prompt or save a decision.
-    #[cfg(test)]
-    pub(in crate::desktop) fn open_benchmark_session(&mut self, id: &str, cx: &mut Context<Self>) {
-        let session = self
-            .active_session()
-            .expect("benchmark requires a workspace");
-        assert!(matches!(session.access, runtime::Access::Sandbox));
-        self.start_open(
-            OpenRequest {
-                root: session.root.clone(),
-                inherited: Some(session.access.clone()),
-                id: Some(id.to_owned()),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
-
-    pub(super) fn replace_deleted_session(
-        &mut self,
-        root: PathBuf,
-        access: runtime::Access,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_open(
-            OpenRequest {
-                root,
-                inherited: Some(access),
-                ..Default::default()
-            },
-            cx,
-        )
-    }
-
-    pub(in crate::desktop) fn open_parent(
-        &mut self,
-        root: PathBuf,
-        anchor: Arc<Anchor>,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_open(
-            OpenRequest {
-                root,
-                id: Some(anchor.session.clone()),
-                origin: Some(anchor),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
-
-    pub(in crate::desktop) fn open_side_chat(
-        &mut self,
-        id: Option<String>,
-        anchor: Arc<Anchor>,
-        at: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(parent) = self.active_session().filter(|c| {
-            c.saved_id() == Some(&anchor.session) && c.chat.origin.is_none() && c.chat.ready()
-        }) else {
-            return;
-        };
-        let root = parent.root.clone();
-        if id.is_none()
-            && let Some((&child, _)) = self
-                .sessions
-                .iter()
-                .find(|(_, c)| c.saved_id().is_none() && c.chat.origin.as_ref() == Some(&anchor))
-        {
-            self.show_side(child, at, cx);
-            return;
-        }
-        self.start_open(
-            OpenRequest {
-                root,
-                id,
-                inherited: Some(parent.access.clone()),
-                origin: Some(anchor),
-                at: Some(at),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
-
-    pub(in crate::desktop) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
-        self.dismiss_project_review(cx);
-        let OpenRequest { root, id, .. } = &request;
-        if request.at.is_some()
-            && !request.origin.as_ref().is_some_and(|origin| {
-                self.active_session()
-                    .is_some_and(|parent| parent.saved_id() == Some(&origin.session))
-            })
-        {
-            return;
-        }
-        if self.deleting.as_ref() == Some(root) {
-            return;
-        }
-        self.dismiss_side(None);
-        if id.is_none()
-            && request.origin.is_none()
-            && let Some(i) = self.navigation.most_recent(|i| {
-                let session = &self.sessions[&i];
-                &session.root == root && self.sidebar.workspace_draft(session)
-            })
-        {
-            self.sessions
-                .get_mut(&i)
-                .unwrap()
-                .switch_panel(Panel::Session);
-            self.activate(i, cx);
-            return;
-        }
-        if let Some(id) = id {
-            if let Some(i) = self.live_session_id(id) {
-                if let Some(at) = request.at {
-                    // The parent may have loaded the link while the child's read timed out.
-                    self.sessions.get_mut(&i).unwrap().chat.origin = request.origin;
-                    self.show_side(i, at, cx);
-                    return;
-                }
-                self.activate(i, cx);
-                if let Some(anchor) = request.origin {
-                    self.reveal_anchor(&anchor);
-                }
-                return;
-            }
-            if self.sidebar.removed(id) {
-                return;
-            }
-        }
-        if let Some(access) = request.inherited.clone() {
-            self.open_checked(request, access, cx);
-        } else {
-            self.review_project(request, cx);
-        }
-    }
-
-    pub(in crate::desktop) fn open_checked(
-        &mut self,
-        mut request: OpenRequest,
-        access: runtime::Access,
-        cx: &mut Context<Self>,
-    ) {
-        match &access {
-            runtime::Access::Saved(grant) => request.root = grant.path().to_owned(),
-            runtime::Access::Temporary(root) => request.root = root.path().to_owned(),
-            runtime::Access::Sandbox => {}
-        }
-        let OpenRequest { root, id, .. } = &request;
-        self.failed_open = None;
-        self.error = None;
-        cx.notify();
-        let opening = self.navigation.begin(id.as_deref());
-        if let Some(at) = request.at
-            && let Some(child) = self.navigation.pending
-        {
-            self.navigation.popup = Some(super::side::Popup { child, at });
-        }
-        let Some(i) = opening else { return };
-        let prior = self.navigation.take_shutdown(id.as_deref());
-        let (rx, done) = self.workers.open(root.clone(), id.clone(), prior, access);
-        self.wait_for_open(i, request, rx, done, cx);
-    }
-
     pub(in crate::desktop) fn resume_open(
         &mut self,
         i: LocalSessionId,
@@ -233,7 +39,7 @@ impl Desktop {
         self.wait_for_open(i, request, ready, done, cx);
     }
 
-    fn wait_for_open(
+    pub(super) fn wait_for_open(
         &mut self,
         i: LocalSessionId,
         request: OpenRequest,
@@ -266,6 +72,7 @@ impl Desktop {
                         drop(result);
                         s.navigation.track_shutdown(request.id, done);
                     }
+                    s.resume_waiting(i, cx);
                     return;
                 }
 
@@ -341,9 +148,7 @@ impl Desktop {
         if let Some(anchor) = reveal {
             self.reveal_anchor(&anchor);
         }
-        Self::watch(conn.frames, cx, move |s, frame, cx| {
-            s.apply_frame(i, frame, cx)
-        });
+        self.watch_session(i, conn.frames, cx);
     }
 
     pub(in crate::desktop) fn observe_attachments(
@@ -381,23 +186,76 @@ impl Desktop {
         .detach();
     }
 
-    pub(super) fn reconnect_session(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
-        let session = self.sessions.get_mut(&i).unwrap();
-        let Some(saved) = session.frame.levels.session.id.clone() else {
-            return;
-        };
-        if session.reconnecting {
+    fn watch_session(
+        &self,
+        i: LocalSessionId,
+        frames: watch::Receiver<Frame>,
+        cx: &mut Context<Self>,
+    ) {
+        // A frame queued before disconnect can arrive after this slot has a
+        // different worker. A weak sender identifies the old worker without
+        // keeping its command channel alive.
+        let source = self.sessions[&i].tx.downgrade();
+        Self::watch(frames, cx, move |s, frame, cx| {
+            if let Some(session) = s.sessions.get(&i)
+                && session.owns_worker(&source)
+            {
+                s.apply_frame(i, frame, cx);
+            }
+        });
+    }
+
+    pub(super) fn renew_session(
+        &mut self,
+        i: LocalSessionId,
+        request: OpenRequest,
+        access: runtime::Access,
+        cx: &mut Context<Self>,
+    ) {
+        let session = &self.sessions[&i];
+        if !self.sidebar.idle(session)
+            || session.submission().is_some()
+            || session.pending().is_some()
+            || !session.frame.queued_inputs.is_empty()
+        {
+            self.error = Some(Key::ProjectBusy.into());
+            self.failed_open = Some(request);
+            cx.notify();
             return;
         }
+        let token = self.navigation.begin_check(&request);
+        self.replace_connection(i, access, Some((token, request)), cx);
+    }
+
+    pub(super) fn reconnect_session(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
+        let session = &self.sessions[&i];
+        if !session.reconnecting && session.frame.levels.session.id.is_some() {
+            self.replace_connection(i, session.access.clone(), None, cx);
+        }
+    }
+
+    fn replace_connection(
+        &mut self,
+        i: LocalSessionId,
+        access: runtime::Access,
+        navigation: Option<(LocalSessionId, OpenRequest)>,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.sessions.get_mut(&i).unwrap();
         session.reconnecting = true;
-        let (ready, done) = self.workers.open(
-            session.root.clone(),
-            Some(saved),
-            None,
-            session.access.clone(),
-        );
+        let saved = if navigation.is_none() {
+            session.frame.levels.session.id.clone()
+        } else {
+            session.saved_id().map(str::to_owned)
+        };
+        let prior = session.disconnect();
+        let (ready, done) = self
+            .workers
+            .open(session.root.clone(), saved, Some(prior), access);
         session.done = done;
         Self::on_result(ready, cx, move |s, result, cx| {
+            let request = navigation
+                .and_then(|(token, request)| s.navigation.finish_check(token).then_some(request));
             let Some(session) = s.sessions.get_mut(&i) else {
                 return;
             };
@@ -415,12 +273,26 @@ impl Desktop {
                     if let Some(browser) = browser {
                         s.listen_browser(i, browser, cx);
                     }
-                    s.apply_frame(i, frames.borrow_and_update().clone(), cx);
-                    Self::watch(frames, cx, move |s, frame, cx| s.apply_frame(i, frame, cx));
+                    if let Some(request) = request {
+                        s.present_existing(i, request, cx);
+                    }
+                    let first = frames.borrow_and_update().clone();
+                    s.watch_session(i, frames, cx);
+                    s.apply_frame(i, first, cx);
                 }
-                Err(e) => session.local_error(describe(Key::SessionOpenFailed, e)),
+                Err(e) => {
+                    let error = describe(Key::SessionOpenFailed, e);
+                    if let Some(request) = request {
+                        s.error = Some(error);
+                        s.failed_open = Some(request);
+                    } else {
+                        session.local_error(error);
+                    }
+                }
             }
+            s.resume_waiting(i, cx);
         });
+        cx.notify();
     }
 
     fn schedule_notice_expiry(

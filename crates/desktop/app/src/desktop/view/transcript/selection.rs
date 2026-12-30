@@ -169,8 +169,10 @@ impl Desktop {
             return;
         }
         let Some(at) = sel.popup else { return };
-        if let Some((child, _)) = c.reading.side_drafts.iter().find(|(_, q)| matches(q)) {
-            self.show_side(*child, at, cx);
+        if let Some((child, _)) = c.reading.side_drafts.iter().find(|(_, q)| matches(q))
+            && let Some(anchor) = self.sessions.get(child).and_then(|s| s.chat.origin.clone())
+        {
+            self.open_side_chat(None, anchor, at, cx);
             return;
         }
         if let Some(anchor) = c

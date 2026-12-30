@@ -185,6 +185,10 @@ impl Project {
         self.location.decision(self.revision.get())
     }
 
+    pub(crate) fn has_record(&self) -> bool {
+        self.revision.get() != 0
+    }
+
     pub fn grant(&self) -> io::Result<Grant> {
         self.decision()?;
         Ok(Grant {
@@ -257,6 +261,7 @@ mod tests {
         let workspace = root.path().join(STORE);
         fs::create_dir_all(&workspace).unwrap();
         assert_eq!(project.decision().unwrap(), None);
+        assert!(!project.has_record());
         assert!(!home.path().join(STORE).exists());
         for environment in [
             Environment::ReadOnly,
@@ -277,7 +282,9 @@ mod tests {
         assert!(!contents.contains(project.path().to_str().unwrap()));
         fs::copy(record.path(), workspace.join(record.file_name())).unwrap();
         project.forget().unwrap();
-        assert_eq!(open(root.path(), home.path()).decision().unwrap(), None);
+        let revoked = open(root.path(), home.path());
+        assert_eq!(revoked.decision().unwrap(), None);
+        assert!(revoked.has_record());
     }
 
     #[test]

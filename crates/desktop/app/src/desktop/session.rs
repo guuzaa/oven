@@ -135,6 +135,7 @@ pub(super) struct Session {
     pub(super) composer: Composer,
     pub(super) root: PathBuf,
     pub(super) access: runtime::Access,
+    pub(super) access_changed: bool,
     pub(super) modified: Option<std::time::SystemTime>,
     pub(super) frame: Frame,
     pub(super) tx: mpsc::UnboundedSender<Command>,
@@ -242,6 +243,7 @@ impl Session {
             modified,
             root,
             access: runtime::Access::Sandbox,
+            access_changed: false,
             tx,
             visible: None,
             viewport: None,
@@ -410,7 +412,7 @@ impl Session {
         self.frame
             .pending
             .as_ref()
-            .filter(|p| Some(p.id) != self.feedback.replying)
+            .filter(|p| !self.access_changed && Some(p.id) != self.feedback.replying)
     }
     pub(super) fn saved_id(&self) -> Option<&str> {
         let session = &self.frame.levels.session;
@@ -688,10 +690,31 @@ impl Session {
             .is_some_and(|v| !*v.borrow() || v.is_closed())
     }
 
+    pub(super) fn owns_worker(&self, source: &mpsc::WeakUnboundedSender<Command>) -> bool {
+        source.upgrade().is_some_and(|tx| tx.same_channel(&self.tx))
+    }
+
+    pub(super) fn controls_unfinished_work(&self) -> bool {
+        !self.read_only()
+            && !self.detached()
+            && !self.tx.is_closed()
+            && !self.reconnecting
+            && (!self.frame.settled()
+                || self.frame.pending.is_some()
+                || self.frame.has_active_subagents())
+    }
+
     // Release the writer while retaining local fields, attachments and workbench tabs.
     pub(super) fn disconnect(&mut self) -> tokio::sync::oneshot::Receiver<()> {
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            self.dock.browser.revoke();
+            self.dock.browser.running = None;
+        }
         self.visible = None;
         self.viewport = None;
+        self.rename = None;
+        self.retry_writer = None;
         self.tx = mpsc::unbounded_channel().0;
         std::mem::replace(&mut self.done, tokio::sync::oneshot::channel().1)
     }
@@ -701,6 +724,8 @@ impl Session {
         conn: runtime::Connection,
     ) -> tokio::sync::watch::Receiver<Frame> {
         self.commands_sent = 0;
+        self.access = conn.access;
+        self.access_changed = false;
         self.feedback = Feedback::default();
         self.composer.submission = None;
         self.tx = conn.send;
@@ -712,7 +737,19 @@ impl Session {
         conn.frames
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
-        if self.read_only() || self.detached() {
+        if self.read_only() || self.detached() || self.reconnecting {
+            return false;
+        }
+        if self.access_changed
+            && !matches!(
+                cmd,
+                Command::Cancel { .. }
+                    | Command::CancelCompaction { .. }
+                    | Command::StopSubagent { .. }
+                    | Command::StopSubagents
+                    | Command::Withdraw { .. }
+            )
+        {
             return false;
         }
         self.dismiss_error();
@@ -948,7 +985,7 @@ impl Session {
     }
 
     pub(super) fn send(&mut self, cx: &mut App) {
-        if self.read_only() {
+        if self.read_only() || self.access_changed || self.reconnecting {
             return;
         }
         match self.panel() {
@@ -1014,7 +1051,8 @@ impl Session {
     }
 
     pub(super) fn draft_needs_setup(&self, cx: &App) -> bool {
-        self.frame.levels.provider.needs_setup()
+        !self.access_changed
+            && self.frame.levels.provider.needs_setup()
             && (!self.composer.draft.read(cx).items.is_empty()
                 || self.composer.draft.read(cx).text.split_whitespace().next() != Some("/plugins"))
     }
@@ -1032,7 +1070,9 @@ impl Session {
     }
 
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
-        if self.composer.edit.is_some()
+        if self.access_changed
+            || self.reconnecting
+            || self.composer.edit.is_some()
             || self.read_only()
             || !(self.frame.levels.phase.is_idle() || self.frame.levels.phase.is_active())
             || self.frame.pending.is_some()

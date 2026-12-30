@@ -1,6 +1,6 @@
 use crate::{
     config::{AppConfig, PermissionConfig, PermissionInputs, SandboxPolicy, StartupProfile},
-    trust::{Environment, Project},
+    trust::{Environment, Project, checked_root},
 };
 use oven_agent::ProjectGuard;
 use oven_proto::{ApprovalMode, PermissionProfile, PermissionSettings};
@@ -24,8 +24,17 @@ impl Access {
                 Ok(saved),
                 ProjectGuard::new(move || grant.decision().is_ok_and(|now| now == saved)),
             ),
-            // A damaged or unavailable user decision store cannot grant writes.
-            Err(_) => (Err(()), ProjectGuard::default()),
+            // Startup may create a missing home. A real choice or revocation
+            // invalidates temporary read-only access, an empty store does not.
+            Err(_) => {
+                let path = root.to_owned();
+                let directory = checked_root(root).ok();
+                let guard = ProjectGuard::new(move || {
+                    directory.as_ref().is_some_and(|dir| dir.still_at(&path))
+                        && !Project::open(&path).as_ref().is_ok_and(Project::has_record)
+                });
+                (Err(()), guard)
+            }
         };
         Self {
             guard,
