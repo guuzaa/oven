@@ -59,10 +59,7 @@ async fn exchange(mut socket: impl AsyncRead + AsyncWrite + Unpin) -> Result<Rep
 
 /// Dial has already read the greeting. These releases use the same atomic
 /// idle check. Older v2 implementations close without acknowledging Stop.
-pub(super) async fn handoff(
-    socket: impl AsyncRead + AsyncWrite + Unpin,
-    version: u32,
-) -> Result<Reply> {
+async fn handoff(socket: impl AsyncRead + AsyncWrite + Unpin, version: u32) -> Result<Reply> {
     if !matches!(version, 2..=4) {
         return Ok(Reply::Incompatible);
     }
@@ -84,15 +81,21 @@ pub(super) async fn handoff(
     }
 }
 
+pub(super) async fn stop_if_idle(
+    socket: impl AsyncRead + AsyncWrite + Unpin,
+    version: u32,
+) -> Result<Reply> {
+    if version < 5 {
+        handoff(socket, version).await
+    } else {
+        management::stop(socket, version).await
+    }
+}
+
 pub async fn stop_server() -> Result<()> {
     let mut socket = connect().await?;
     let version = greeting(&mut socket).await?;
-    let result = if version < 5 {
-        handoff(socket, version).await?
-    } else {
-        management::stop(socket, version).await?
-    };
-    match result {
+    match stop_if_idle(socket, version).await? {
         Reply::Stopped => Ok(()),
         Reply::Incompatible => bail!("incompatible Oven server"),
         Reply::Busy(reason) => bail!(reason),

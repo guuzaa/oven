@@ -122,59 +122,60 @@ async fn launch() -> Result<Stream> {
     bail!("could not start the local Oven server")
 }
 
-async fn connect() -> Result<Stream> {
-    if let Some(socket) = probe().await? {
-        return Ok(socket);
-    }
-    let _local = LAUNCH.lock().await;
-    let _guard = wait_lock("launch.lock").await?;
-    launch().await
+enum Intent {
+    Existing,
+    Start,
+    Upgrade,
 }
 
-async fn check(mut socket: Stream) -> Result<Stream> {
-    let version = stop::greeting(&mut socket).await?;
-    if version != VERSION {
-        return Err(ProtocolMismatch::new(version, false).into());
+/// History lookups and reconnects cannot start or replace a service.
+pub(super) async fn existing() -> Result<Stream> {
+    if !wire::checked_entry("sessions")?.try_exists()? {
+        bail!("no local Oven server");
     }
-    Ok(socket)
+    connect(Intent::Existing).await
 }
 
-/// Background reconnects must never replace a service on their own.
+/// Background requests must never replace a service on their own.
 pub(super) async fn current() -> Result<Stream> {
-    check(connect().await?).await
+    connect(Intent::Start).await
 }
 
 pub(super) async fn dial() -> Result<Stream> {
-    let mut socket = connect().await?;
+    connect(Intent::Upgrade).await
+}
+
+async fn connect(intent: Intent) -> Result<Stream> {
+    // Lock before opening the socket. A legacy owner counts even clients
+    // which have only read its greeting when deciding whether it can stop.
+    let _local = LAUNCH.lock().await;
+    let _owner = wait_lock("launch.lock").await?;
+    let mut socket = match intent {
+        Intent::Existing => wire::connect().await?,
+        Intent::Start | Intent::Upgrade => launch().await?,
+    };
     let found = stop::greeting(&mut socket).await?;
     if found == VERSION {
         return Ok(socket);
     }
     let mismatch = ProtocolMismatch::new(found, false);
-    if !(2..=4).contains(&found) {
+    if !matches!(intent, Intent::Upgrade) || found >= VERSION {
         return Err(mismatch.into());
     }
-    if let Ok(_local) = LAUNCH.try_lock()
-        && let Some(_owner) = try_lock("launch.lock")?
-    {
-        // Only this connection saw the old greeting. A timeout, EOF or
-        // malformed reply never authorizes replacing the old owner.
-        match stop::handoff(socket, found).await {
-            Ok(stop::Reply::Stopped) => {}
-            Ok(stop::Reply::Busy(_)) => return Err(ProtocolMismatch::new(found, true).into()),
-            Ok(stop::Reply::Incompatible) | Err(_) => return Err(mismatch.into()),
-        }
-        // ACK precedes endpoint cleanup. Acquire and release the old
-        // lifetime lock before letting the new child attempt to own it.
-        drop(wait_lock("server.lock").await.map_err(|_| mismatch)?);
-        return check(launch().await?).await;
+    // Use this exact connection. A timeout, EOF or malformed reply never
+    // authorizes taking over the endpoint. A busy response is final.
+    match stop::stop_if_idle(socket, found).await {
+        Ok(stop::Reply::Stopped) => {}
+        Ok(stop::Reply::Busy(_)) => return Err(ProtocolMismatch::new(found, true).into()),
+        Ok(stop::Reply::Incompatible) | Err(_) => return Err(mismatch.into()),
     }
-
-    // A concurrent upgrader must not see us as an active client. Wait for
-    // its result without ever sending a second Stop on this startup path.
-    drop(socket);
-    let _local = LAUNCH.lock().await;
-    let _guard = wait_lock("launch.lock").await.map_err(|_| mismatch)?;
-    let socket = probe().await?.ok_or(mismatch)?;
-    check(socket).await
+    // ACK precedes endpoint cleanup. Release the lifetime lock before
+    // letting the new child acquire it. Never retry Stop on the new peer.
+    drop(wait_lock("server.lock").await.map_err(|_| mismatch)?);
+    let mut socket = launch().await?;
+    let version = stop::greeting(&mut socket).await?;
+    if version != VERSION {
+        return Err(ProtocolMismatch::new(version, false).into());
+    }
+    Ok(socket)
 }

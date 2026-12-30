@@ -15,13 +15,23 @@ pub const DEVELOPMENT: bool = cfg!(any(debug_assertions, feature = "dev-runtime"
 // Keep the same path length on platforms with short Unix socket paths.
 pub const RUNTIME_DIR: &str = if DEVELOPMENT { "dev" } else { "run" };
 
+mod endpoint;
+#[cfg(windows)]
+pub use endpoint::PIPE_PREFIX;
+pub use endpoint::{PublishedEntry, checked_entry, connect_endpoint, lock};
+
 fn home() -> Result<PathBuf> {
     oven_app::dirs::config_home().ok_or_else(|| anyhow::anyhow!("missing Oven home"))
 }
 
 /// Each scheduler owns its recovery database as well as its server lock.
 pub fn schedule_home() -> Result<PathBuf> {
-    if DEVELOPMENT { directory() } else { home() }
+    if !DEVELOPMENT {
+        return home();
+    }
+    let dir = directory()?;
+    endpoint::check_schedules(&dir)?;
+    Ok(dir)
 }
 
 pub fn directory() -> Result<PathBuf> {
@@ -105,31 +115,6 @@ pub type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
 pub async fn connect() -> Result<Stream> {
     connect_endpoint("sessions").await
-}
-
-pub async fn connect_endpoint(name: &str) -> Result<Stream> {
-    // Status and stop requests must leave a fresh profile untouched.
-    let path = runtime_directory(false)?.join(name);
-    #[cfg(unix)]
-    {
-        Ok(Stream::connect(path).await?)
-    }
-    #[cfg(windows)]
-    {
-        Ok(tokio::net::windows::named_pipe::ClientOptions::new()
-            .open(std::fs::read_to_string(path)?)?)
-    }
-}
-
-pub fn lock(name: &str) -> Result<std::fs::File> {
-    let file = std::fs::File::options()
-        .create(true)
-        .write(true)
-        .read(true)
-        .truncate(false)
-        .open(directory()?.join(name))?;
-    file.try_lock().map_err(io::Error::from)?;
-    Ok(file)
 }
 
 mod window;

@@ -3,7 +3,7 @@
 use super::{
     Server,
     schedule::{self, Scheduler},
-    transport::Listener,
+    transport::{Listener, publish},
     wire,
 };
 use anyhow::Result;
@@ -32,9 +32,12 @@ enum Mode {
 
 pub async fn serve() -> Result<()> {
     let _guard = wire::lock("server.lock")?;
+    let schedules = wire::schedule_home()?.join("schedules.json");
+    let pid = wire::checked_entry("pid")?;
     let listener = Listener::bind("sessions")?;
-    let dir = wire::directory()?;
-    std::fs::write(dir.join("pid"), std::process::id().to_string())?;
+    let sessions = wire::PublishedEntry::capture("sessions")?;
+    publish(&pid, &std::process::id().to_string())?;
+    let pid = wire::PublishedEntry::capture("pid")?;
     let _ = std::io::Write::write_all(&mut std::io::stdout(), b"1\n");
     let (loaded, catalog_ready) = watch::channel(false);
     tokio::task::spawn_blocking(move || {
@@ -43,7 +46,7 @@ pub async fn serve() -> Result<()> {
         }
         loaded.send_replace(true);
     });
-    let scheduler = Scheduler::load(wire::schedule_home()?.join("schedules.json")).await;
+    let scheduler = Scheduler::load(schedules).await;
     let (control, messages) = tokio::sync::mpsc::channel(64);
     let server = Arc::new(Server {
         control,
@@ -53,8 +56,8 @@ pub async fn serve() -> Result<()> {
         directory: Default::default(),
     });
     let result = run(listener, server, messages, scheduler).await;
-    let _ = std::fs::remove_file(dir.join("sessions"));
-    let _ = std::fs::remove_file(dir.join("pid"));
+    sessions.remove_if_unchanged();
+    pid.remove_if_unchanged();
     result
 }
 

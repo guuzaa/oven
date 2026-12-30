@@ -16,6 +16,29 @@ fn open(home: &Path) -> Terminal {
     Terminal::spawn(command)
 }
 
+fn status(home: &Path) -> serde_json::Value {
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_oven"))
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("OVEN_SESSION")
+        .current_dir(home)
+        .args(["server-status", "--json"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+fn server_status_does_not_create_a_runtime_or_assume_idle() {
+    let home = tempdir::TempDir::new("oven-no-service").unwrap();
+    let report = status(home.path());
+    assert_eq!(report["running"], false);
+    assert_eq!(report["expected_protocol"], oven_client::SESSION_PROTOCOL);
+    assert!(report["protocol"].is_null() && report["idle"].is_null());
+    assert!(!home.path().join(".oven").join(RUNTIME_DIR).exists());
+}
+
 fn wait_for(terminal: &mut Terminal, text: &str, type_probe: bool) {
     terminal
         .wait(text, type_probe.then_some(text), |screen| {
@@ -44,6 +67,13 @@ fn losing_the_controller_promotes_the_waiting_terminal() {
     let mut first = open(home.path());
     first.choose_sandbox().unwrap();
     wait_for(&mut first, "firstdraft", true);
+    let report = status(home.path());
+    assert_eq!(report["running"], true);
+    assert_eq!(report["idle"], false);
+    assert_eq!(report["protocol"], oven_client::SESSION_PROTOCOL);
+    assert_eq!(report["management"], oven_client::MANAGEMENT_PROTOCOL);
+    assert_eq!(report["sessions"], 1);
+    assert_eq!(report["clients"], 1);
     let mut second = open(home.path());
     wait_for(&mut second, "Read-only", false);
     drop(first);

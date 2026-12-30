@@ -16,9 +16,7 @@ pub use stop::stop_server;
 pub mod wire;
 use anyhow::{Result, bail, ensure};
 use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
-use oven_proto::local::{
-    Action, Capabilities, Open, ProjectEnvironment, SessionAccess, Update, VERSION,
-};
+use oven_proto::local::{Action, Capabilities, Open, ProjectEnvironment, SessionAccess, Update};
 use oven_proto::{Code, Report};
 use startup::dial;
 use std::{path::Path, time::Duration};
@@ -273,11 +271,7 @@ async fn resume(
     let Some(id) = bridge.state.borrow().levels.session.id.clone() else {
         bail!("no active session")
     };
-    let mut socket = wire::connect().await?;
-    ensure!(
-        read::<_, u32>(&mut socket).await? == VERSION,
-        "server changed"
-    );
+    let mut socket = startup::existing().await?;
     send(
         &mut socket,
         &Open::Session {
@@ -468,11 +462,7 @@ pub async fn latest(root: &Path) -> Option<String> {
         .flatten()
 }
 async fn active_session(root: &Path) -> Option<String> {
-    let mut socket = wire::connect().await.ok()?;
-    let version: u32 = read(&mut socket).await.ok()?;
-    if version != VERSION {
-        return None;
-    }
+    let mut socket = startup::existing().await.ok()?;
     send(&mut socket, &Open::Directory).await.ok()?;
     let Update::Directory(entries) = read(&mut socket).await.ok()? else {
         return None;

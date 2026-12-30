@@ -238,8 +238,122 @@ async fn answer_after_takeover(
     c
 }
 
+async fn isolated_endpoints(root: &std::path::Path) {
+    use std::{fs, io};
+    let dir = wire::directory().unwrap();
+    let other = root.join("other");
+    fs::write(&other, "untouched").unwrap();
+    for name in ["server.lock", "launch.lock", "desktop.lock", "pid"] {
+        let path = dir.join(name);
+        fs::hard_link(&other, &path).unwrap();
+        if name == "pid" {
+            assert!(wire::checked_entry(name).is_err());
+        } else {
+            assert!(wire::lock(name).is_err());
+        }
+        fs::remove_file(path).unwrap();
+    }
+    let guard = wire::lock("server.lock").unwrap();
+    let error = wire::lock("server.lock").unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    drop(guard);
+    if wire::DEVELOPMENT {
+        let path = dir.join("state.db");
+        fs::hard_link(&other, &path).unwrap();
+        assert!(wire::schedule_home().is_err());
+        fs::remove_file(path).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::{fs::symlink, net::UnixListener};
+        if wire::DEVELOPMENT {
+            let path = dir.join("state.db");
+            symlink(&other, &path).unwrap();
+            assert!(wire::schedule_home().is_err());
+            fs::remove_file(path).unwrap();
+        }
+        let live = root.join("live");
+        let _listener = UnixListener::bind(&live).unwrap();
+        for name in ["sessions", "desktop"] {
+            let path = dir.join(name);
+            symlink(&live, &path).unwrap();
+            assert!(wire::connect_endpoint(name).await.is_err());
+            assert!(wire::checked_entry(name).is_err());
+            fs::remove_file(&path).unwrap();
+            fs::hard_link(&live, &path).unwrap();
+            assert!(wire::connect_endpoint(name).await.is_err());
+            assert!(wire::checked_entry(name).is_err());
+            fs::remove_file(path).unwrap();
+        }
+        let path = dir.join("desktop.lock");
+        symlink(&other, &path).unwrap();
+        assert!(wire::lock("desktop.lock").is_err());
+        fs::remove_file(path).unwrap();
+        symlink(&other, dir.join("pid")).unwrap();
+        assert!(oven_server::serve().await.is_err());
+        assert!(dir.join("pid").is_symlink());
+        fs::remove_file(dir.join("pid")).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let path = dir.join("sessions");
+        fs::hard_link(&other, &path).unwrap();
+        assert!(wire::checked_entry("sessions").is_err());
+        fs::remove_file(&path).unwrap();
+        let prefix = if wire::DEVELOPMENT {
+            "oven-"
+        } else {
+            "oven-dev-"
+        };
+        fs::write(&path, format!(r"\\.\pipe\{prefix}{}", uuid::Uuid::new_v4())).unwrap();
+        let error = wire::connect().await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        fs::remove_file(path).unwrap();
+    }
+    assert_eq!(fs::read_to_string(other).unwrap(), "untouched");
+    replaced_endpoints(&dir).await;
+}
+
+async fn replaced_endpoints(dir: &std::path::Path) {
+    use std::fs;
+    let sessions = dir.join("sessions");
+    let pid = dir.join("pid");
+    let (served, _replacement) = tokio::join!(oven_server::serve(), async {
+        while !pid.exists() {
+            tokio::task::yield_now().await;
+        }
+        let mut connection = wire::connect().await.unwrap();
+        let version: u32 = wire::read(&mut connection).await.unwrap();
+        assert_eq!(version, oven_proto::local::VERSION);
+        fs::rename(&sessions, dir.join("original-socket")).unwrap();
+        fs::rename(&pid, dir.join("original-pid")).unwrap();
+        // A different file with the same contents still belongs to someone else.
+        fs::copy(dir.join("original-pid"), &pid).unwrap();
+        #[cfg(unix)]
+        let replacement = std::os::unix::net::UnixListener::bind(&sessions).unwrap();
+        #[cfg(windows)]
+        let replacement = fs::copy(dir.join("original-socket"), &sessions).unwrap();
+        wire::send(&mut connection, &"Stop").await.unwrap();
+        let reply: Result<(), String> = wire::read(&mut connection).await.unwrap();
+        reply.unwrap();
+        replacement
+    });
+    served.unwrap();
+    assert!(sessions.exists(), "removed another listener's endpoint");
+    assert!(pid.exists(), "removed a replacement PID record");
+    fs::remove_file(sessions).unwrap();
+    fs::remove_file(pid).unwrap();
+}
+
 async fn run() {
     let root = std::env::current_dir().unwrap();
+    isolated_endpoints(&root).await;
     let (fixture, mut gates) = start_provider();
     let dir = root.join(".oven/sessions");
     std::fs::create_dir_all(&dir).unwrap();
@@ -535,6 +649,19 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
     use oven_proto::local::{Action, Capabilities, Open, VERSION};
     let socket = directory().unwrap().join("sessions");
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    // --continue reads the directory before opening the session. Even a
+    // greeting-only connection counts as a client during a legacy handoff.
+    let ((), latest) = tokio::join!(
+        async {
+            let (mut io, _) = listener.accept().await.unwrap();
+            assert!(wire::lock("launch.lock").is_err());
+            send(&mut io, &4u32).await.unwrap();
+            assert!(read::<_, Open>(&mut io).await.is_err());
+        },
+        oven_client::latest(root)
+    );
+    assert!(latest.is_none());
+    legacy_startup(&listener).await;
     legacy_management(&listener).await;
     browser_advertisements(&listener, root, id, &snapshot).await;
     let server = tokio::spawn(async move {
@@ -1071,13 +1198,7 @@ async fn check_schedule_isolation(root: &std::path::Path) {
     assert_eq!(outcome, running);
 }
 
-async fn background_schedule(root: &std::path::Path) {
-    use oven_client::{
-        schedule::{Operation, Outcome, Task, Timing},
-        schedules,
-    };
-    let (provider, mut gates) = scheduled_provider(root);
-    desktop_lifetime(root).await;
+fn checked_schedule_home(root: &std::path::Path) -> std::path::PathBuf {
     let home = root.join(".oven");
     let expected = if wire::DEVELOPMENT {
         home.join("dev")
@@ -1089,6 +1210,17 @@ async fn background_schedule(root: &std::path::Path) {
         std::fs::canonicalize(&schedule_home).unwrap(),
         std::fs::canonicalize(expected).unwrap()
     );
+    schedule_home
+}
+
+async fn background_schedule(root: &std::path::Path) {
+    use oven_client::{
+        schedule::{Operation, Outcome, Task, Timing},
+        schedules,
+    };
+    let (provider, mut gates) = scheduled_provider(root);
+    desktop_lifetime(root).await;
+    let schedule_home = checked_schedule_home(root);
     let pid = root.join(".oven").join(wire::RUNTIME_DIR).join("pid");
     let original = std::fs::read(&pid).unwrap();
     let task = Task {
@@ -1482,6 +1614,64 @@ async fn management_rechecks_idle() {
     send(&mut io, &Command::StopIfIdle).await.unwrap();
     assert_eq!(read::<_, Reply>(&mut io).await.unwrap(), Reply::Busy);
     drop(pending);
+}
+
+#[cfg(unix)]
+async fn legacy_startup(listener: &tokio::net::UnixListener) {
+    use oven_client::{DesktopConnection, ProtocolMismatch};
+    use oven_proto::local::{Open, VERSION};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    for version in [1, 2, 3, 4, VERSION + 1] {
+        let server = async {
+            let (mut io, _) = listener.accept().await.unwrap();
+            wire::send(&mut io, &version).await.unwrap();
+            if (2..=4).contains(&version) {
+                assert!(matches!(wire::read(&mut io).await.unwrap(), Open::Stop));
+                match version {
+                    2 => return, // Early v2 services closed on unknown requests.
+                    3 => {
+                        io.write_all(&[0]).await.unwrap();
+                        return;
+                    }
+                    4 => wire::send(&mut io, &Err::<(), _>("busy")).await.unwrap(),
+                    _ => unreachable!(),
+                }
+            }
+            assert_eq!(io.read(&mut [0]).await.unwrap(), 0);
+        };
+        let ((), result) = tokio::join!(server, DesktopConnection::connect());
+        let Err(error) = result else {
+            panic!("incompatible owner was accepted");
+        };
+        let error = error.downcast_ref::<ProtocolMismatch>().unwrap();
+        assert_eq!(
+            (error.found, error.expected, error.busy),
+            (version, VERSION, version == 4)
+        );
+    }
+
+    // Two launchers, one confirmed handoff, two fresh session greetings.
+    let owner = wire::lock("server.lock").unwrap();
+    let server = async move {
+        let (mut io, _) = listener.accept().await.unwrap();
+        wire::send(&mut io, &4u32).await.unwrap();
+        assert!(matches!(wire::read(&mut io).await.unwrap(), Open::Stop));
+        assert!(wire::lock("launch.lock").is_err());
+        wire::send(&mut io, &Ok::<(), String>(())).await.unwrap();
+        drop(io);
+        drop(owner);
+        for _ in 0..2 {
+            let (mut io, _) = listener.accept().await.unwrap();
+            wire::send(&mut io, &VERSION).await.unwrap();
+        }
+    };
+    let ((), first, second) = tokio::join!(
+        server,
+        DesktopConnection::connect(),
+        DesktopConnection::connect()
+    );
+    assert!(first.is_ok() && second.is_ok());
 }
 
 #[cfg(unix)]

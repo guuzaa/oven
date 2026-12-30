@@ -1,13 +1,31 @@
 use super::wire;
 use anyhow::Result;
+use std::{fs, io::Write, path::Path};
+use uuid::Uuid;
+
+/// Publish complete records without opening an existing destination for writing.
+pub(super) fn publish(path: &Path, value: &str) -> Result<()> {
+    let temp = path.with_extension(Uuid::new_v4().to_string());
+    let mut file = fs::File::create_new(&temp)?;
+    let result = file.write_all(value.as_bytes());
+    drop(file);
+    if let Err(error) = result.and_then(|()| fs::rename(&temp, path)) {
+        let _ = fs::remove_file(temp);
+        return Err(error.into());
+    }
+    Ok(())
+}
 
 #[cfg(unix)]
 pub(crate) struct Listener(tokio::net::UnixListener);
 #[cfg(unix)]
 impl Listener {
     pub fn bind(endpoint: &str) -> Result<Self> {
-        let path = wire::directory()?.join(endpoint);
-        let _ = std::fs::remove_file(&path);
+        let path = wire::checked_entry(endpoint)?;
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            result => result?,
+        }
         Ok(Self(tokio::net::UnixListener::bind(path)?))
     }
     pub async fn accept(&mut self) -> Result<tokio::net::UnixStream> {
@@ -61,9 +79,10 @@ mod windows {
     pub(crate) struct Listener(String, NamedPipeServer);
     impl Listener {
         pub fn bind(endpoint: &str) -> Result<Self> {
-            let name = format!(r"\\.\pipe\oven-{}", uuid::Uuid::new_v4());
+            let path = wire::checked_entry(endpoint)?;
+            let name = format!("{}{}", wire::PIPE_PREFIX, Uuid::new_v4());
             let first = pipe(&name, true)?;
-            std::fs::write(wire::directory()?.join(endpoint), &name)?;
+            publish(&path, &name)?;
             Ok(Self(name, first))
         }
         pub async fn accept(&mut self) -> Result<NamedPipeServer> {
