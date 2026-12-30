@@ -185,6 +185,9 @@ impl Desktop {
         if !self.can_open(&request) {
             return;
         }
+        if self.skills.take().is_some() {
+            self.refocus = true;
+        }
         self.dismiss_side(None);
         if self.sidebar.filtering {
             self.clear_search(cx);

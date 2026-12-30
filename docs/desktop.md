@@ -169,7 +169,7 @@ and Esc to go back. Menus follow the language selected in Settings.
 - **File** opens workspaces, lists up to 12 recent workspaces and opens the current
   folder in Finder, File Explorer or a terminal.
 - **Edit** acts on the focused field or selected text.
-- **View** controls the sidebar, workbench, usage panel, appearance and full screen.
+- **View** opens Skills and controls the sidebar, workbench, usage panel, appearance and full screen.
 - **Session** switches models and modes, attaches files and stops generation.
   To rename a saved session, choose **Rename Session** here or right-click
   the session in the sidebar. A blank name restores the original title.
@@ -720,6 +720,12 @@ Each field keeps up to 100 steps in memory, with a 2 MiB limit per undo
 or redo stack. Sending a draft or switching to a new question resets the
 corresponding field's history. API key fields disable copy, cut and history.
 
+Open **Skills** above **Workspaces** in the sidebar or choose **View → Skills**.
+The [Skills page](skill-market.md) lists installed skills and offers **Create
+skill** and **Skill marketplace**. The workspace sidebar stays available.
+Use the back arrow or Esc to go back one level. From the installed list this
+returns to your conversation with its draft intact.
+
 The **Workspaces** sidebar groups open and saved sessions under their folders.
 Click a folder to expand or collapse it. Several folders can stay open at
 once. Click a session to resume it, or hover over a folder and click the new
@@ -1055,7 +1061,6 @@ Older sessions without working directory metadata remain available via CLI.
 
 - [Model connections](model-setup.md) explains the separate API and coding plan presets.
 - [Session titles](session-titles.md) covers native generation, choosing a model and disabling generation.
-- [Skill marketplace](skill-market.md) covers reviewing and installing a ModelScope skill for your user account.
 
 Open **Settings** at the bottom of the sidebar or press **⌘,** (**Ctrl+,**
 on Windows and Linux). Settings always shows its category list. The sidebar
@@ -1208,7 +1213,7 @@ debug profile. GPUI records element selectors only with debug assertions.
 Most [stability tests](../crates/desktop/app/tests/scenarios/stability.rs)
 drive an in-memory session through controlled updates. File suggestions use an
 isolated workspace and the real file index. The resize test covers 780 × 580,
-1080 × 760 and 1440 × 900 in Chinese and English with both themes.
+1080 × 760 and 1440 × 900 in all four interface languages with both themes.
 
 For a jump that disappears before the next action, start a
 [recording](../crates/desktop/app/tests/scenarios/observation.rs) before
@@ -1223,7 +1228,8 @@ colors and GPU flicker in a native window.
 | `onboarding_verifies_before_saving_and_restores_project` | First launch, rejected and corrected credentials, workspace selection and restart |
 | `headless_first_session` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history, branching and editing in place |
 | `restore_session_memory` | Loading a format-2 session and retaining unsaved note edits across sections |
-| `settings_and_extensions` | Changing and restoring the default mode, preserving configuration drafts, and navigating MCP and skill editors |
+| `settings_and_extensions` | Changing and restoring the default mode, preserving configuration drafts and navigating the MCP editors |
+| `sidebar_skills_opens_the_local_catalog_and_restores_the_draft` | Opening Skills outside Settings, creating a local skill and returning to the original draft |
 | `invalid_project_fails_to_open` | A malformed configuration reports an error without opening a session |
 | `review_a_fix_after_discussing_an_image` | Image history, a follow-up, model switching and a plugin review that reads the edited CSS |
 | `remove_an_old_project_without_deleting_source_files` | Cancel and confirm deletion, preserving workspace files and unrelated sessions |

@@ -32,6 +32,7 @@ actions!(
         ToggleWorkbench,
         Sidebar,
         Usage,
+        OpenSkills,
         ScheduledTasks,
         Reveal,
         Terminal,
@@ -262,6 +263,7 @@ impl Bar {
                     Sidebar,
                 ),
                 M::action(t(Workbench), ToggleWorkbench),
+                M::action(t(Skills), OpenSkills),
                 M::action(t(TraceUsage), Usage),
                 Sep,
                 appearance_menu(self.lang, self.appearance),
@@ -392,7 +394,7 @@ impl Desktop {
         let free = self.menus_available();
         let main_view = free && !self.in_settings() && !self.branching && self.deleting.is_none();
         let workspace = main_view && session.is_some() && !self.navigation.loading();
-        let session_actions = workspace && !self.sidebar.filtering;
+        let session_actions = workspace && self.skills.is_none() && !self.sidebar.filtering;
         let composer = session_actions && session.is_some_and(|c| c.showing_draft());
         let root = root
             .on_action(cx.listener(|s, _: &Close, w, cx| {
@@ -425,6 +427,7 @@ impl Desktop {
             })
             .when(main_view, |r| {
                 r.on_action(cx.listener(|s, _: &Usage, _, cx| s.show_usage(cx)))
+                    .on_action(cx.listener(|s, _: &OpenSkills, _, cx| s.show_skills(cx)))
                     .on_action(cx.listener(|s, _: &ScheduledTasks, _, cx| s.show_schedules(cx)))
                     .on_action(cx.listener(|s, _: &Find, w, cx| s.show_search(w, cx)))
                     .on_action(cx.listener(|s, _: &OpenFolder, _, cx| s.choose(cx)))

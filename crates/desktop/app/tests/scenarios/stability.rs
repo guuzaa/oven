@@ -521,7 +521,7 @@ fn resize_and_long_labels(cx: &mut TestAppContext) {
         session.frame.levels.model = format!("provider/{}", title.repeat(3));
         conversation(session, &title, cx);
     });
-    for lang in [Locale::En, Locale::Zh] {
+    for lang in Locale::ALL {
         for appearance in [Appearance::Dark, Appearance::Light] {
             ui.step(|d, _, cx| {
                 d.lang = lang;
@@ -539,6 +539,11 @@ fn resize_and_long_labels(cx: &mut TestAppContext) {
                 ui.cx.simulate_resize(window);
                 ui.cx.update(|w, cx| w.simulate_next_frame(cx));
                 assert_eq!(ui.cx.update(|w, _| w.viewport_size()), window);
+                let skills = bounds(&mut ui.cx, "skills-nav");
+                let schedules = bounds(&mut ui.cx, "schedules-nav");
+                assert_eq!(skills.size, schedules.size);
+                assert!(schedules.bottom() <= skills.top());
+                assert!(skills.bottom() <= bounds(&mut ui.cx, "workspaces-title").top());
                 toolbar(&mut ui.cx, "send");
             }
         }

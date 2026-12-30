@@ -366,7 +366,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Result<CancellationToken> {
         ensure!(
-            self.active == Some(id) && !self.in_settings(),
+            self.active == Some(id) && self.showing_workspace(),
             "Session is not visible"
         );
         let prefs = cx.global::<General>();

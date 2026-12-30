@@ -267,6 +267,7 @@ impl Desktop {
         icons! { action;
             Recent => Folder, NewSession => Plus, OpenFolder => FolderAdd, Reveal => FolderOpen,
             Settings => Gear, ToggleWorkbench => RightPanel, Sidebar => Sidebar, Usage => PieChart,
+            OpenSkills => Skill,
             Pin => Pin, Attach => Paperclip, Model => Cpu, Terminal => Terminal, Rename => NotebookPen,
             Stop => Stop, Close => Close, Find => Search, About => About, CheckUpdates => Refresh,
             Quit => Close, FullScreen => Maximize, Zoom => Maximize, Minimize => Down, Front => Up,

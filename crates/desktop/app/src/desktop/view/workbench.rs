@@ -66,7 +66,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn compact_agents(&self, w: &Window) -> bool {
-        !self.in_settings()
+        self.showing_workspace()
             && self.visible_dock().is_some_and(|c| {
                 c.dock.active == Some(Tool::Subagents)
                     && geometry(
@@ -217,7 +217,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn can_show_browser(&self) -> bool {
-        !self.in_settings()
+        self.showing_workspace()
             && !self.sidebar.filtering
             && self.menus_available()
             && self.navigation.popup.is_none()

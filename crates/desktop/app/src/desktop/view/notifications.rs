@@ -125,7 +125,7 @@ impl Desktop {
             error
         } else {
             let c = self.active_session()?;
-            if self.guide.is_some() || self.preferences.open {
+            if self.guide.is_some() || self.preferences.open || self.skills.is_some() {
                 return None;
             }
             if let Some(error) = self.alert(c, cx) {

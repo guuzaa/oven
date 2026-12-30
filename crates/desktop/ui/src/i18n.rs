@@ -527,6 +527,8 @@ catalog! {
     Language:"界面语言","Language","表示言語","표시 언어";
     Mcp:"MCP 服务器","MCP servers","MCP サーバー","MCP 서버";
     Skills:"技能","Skills","スキル","스킬";
+    InstalledSkills:"已安装","Installed","インストール済み","설치됨";
+    NoInstalledSkills:"还没有技能，可以新建或从技能市场安装","Create a skill or install one from the marketplace.","スキルを作成するか、マーケットからインストールしてください。","스킬을 만들거나 마켓에서 설치하세요.";
     SkillHint:"新技能从下次会话起生效。如有同名技能，优先使用工作区 .oven/skills 目录中的版本","New skills take effect in new sessions. A skill with the same name in the workspace’s .oven/skills folder takes priority.","新しいスキルは次のセッションから使えます。ワークスペースの .oven/skills に同名のスキルがある場合は、そちらが優先されます。","새 스킬은 다음 세션부터 쓸 수 있습니다. 작업 공간의 .oven/skills 폴더에 같은 이름의 스킬이 있으면 작업 공간 스킬이 우선합니다.";
     SkillName:"技能名称","Skill name","スキル名","스킬 이름";
     SkillBody:"技能指令","Skill instructions","スキルの指示","스킬 지침";

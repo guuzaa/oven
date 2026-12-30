@@ -67,7 +67,7 @@ impl Desktop {
     }
 
     pub(super) fn visible_session_ids(&self) -> [Option<super::LocalSessionId>; 2] {
-        if self.in_settings() || self.sidebar.filtering || !self.menus_available() {
+        if !self.showing_workspace() || self.sidebar.filtering || !self.menus_available() {
             return [None; 2];
         }
         [self.active, self.side_id()]

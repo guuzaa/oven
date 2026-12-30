@@ -245,7 +245,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         if self.reading_id() != Some(id)
-            || self.preferences.open
+            || !self.showing_workspace()
             || self.sessions[&id].panel() != Panel::Session
             || self.sessions[&id].pending().is_some()
         {

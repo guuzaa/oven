@@ -192,6 +192,12 @@ impl Desktop {
             }
             return;
         }
+        if self.skills.is_some() {
+            if !self.workspace_shortcut(k, w, cx) {
+                self.skills_key(k, w, cx);
+            }
+            return;
+        }
         if k.key == "escape" && !cmd && self.dismiss_selection(w) {
             cx.notify();
             cx.stop_propagation();
@@ -475,9 +481,6 @@ impl Desktop {
         true
     }
     fn preferences_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
-        if self.skill_market().is_some() {
-            return self.market_key(k, cx);
-        }
         if self.preferences.section == Some(Section::Keybindings) {
             return self.shortcut_key(k, w, cx);
         }
@@ -523,7 +526,6 @@ impl Desktop {
         let has_workspace = self.active.is_some();
         let choices = match p.section {
             None => Section::available(has_workspace).count(),
-            Some(Section::Skills) if p.extension.as_ref().is_some_and(|e| !e.busy) => 1,
             Some(Section::Storage) if p.storage.pending.is_none() => {
                 runtime::storage::Cleanup::ALL.len() + 1
             }
@@ -587,7 +589,6 @@ impl Desktop {
                         }
                     }
                     Some(Section::Storage) => self.activate_storage(i, w, cx),
-                    Some(Section::Skills) => self.open_market(cx),
                     Some(Section::About) => match preferences::ABOUT_LINKS.get(i) {
                         Some(url) => cx.open_url(url),
                         None if i == preferences::ABOUT_LINKS.len() => self.toggle_auto_updates(cx),

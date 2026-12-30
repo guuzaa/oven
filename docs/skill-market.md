@@ -1,9 +1,19 @@
-# Skill market
+# Skills
+
+Select **Skills** above **Workspaces** in the sidebar or choose **View → Skills**.
+The page opens the local catalog even before you select a workspace. Use
+**Create skill** to enter a name, summary and instructions. Save with the
+button or ⌘S on macOS and Ctrl+S on Windows and Linux. The list refreshes
+after saving. New skills are available in new sessions.
+
+Tab moves between **Skill marketplace**, **Create skill** and **Reload**.
+Press Enter to activate the focused button. The back arrow and Esc return
+one level at a time. From the installed list they return to the conversation
+or welcome screen. You can also switch conversations in the sidebar.
 
 ## Install a public skill
 
-1. Open **Settings → Skills → Skill marketplace** in Oven Desktop. You can also find Skills by
-   searching for `ModelScope` in Settings. Opening the marketplace starts the first network request.
+1. Select **Skill marketplace** on the Skills page. This starts the first network request.
 2. Browse pages, or type a search and press Enter. Submit a blank search to return to browsing.
    Use Up and Down to select a result, Enter to review it, and Page Up and Page Down to switch pages.
 3. Check the publisher and skill ID, the license when available, the actual instructions and the
@@ -50,7 +60,7 @@ The provider sends the search term and pagination fields to ModelScope. It sends
 workspace paths or conversation content. Empty results can have `skills: null`. Opening a result
 fetches the archive once. Leaving the market or submitting another search cancels the current read.
 Oven discards the ZIP after validation and keeps the reviewed files in memory until you go back,
-close settings or install the package.
+leave Skills or install the package.
 
 ## Installation checks
 
@@ -68,7 +78,7 @@ close settings or install the package.
 ## Add a provider
 
 Implement `oven_app::skill_market::Provider` and pass the provider to `Desktop::browse_market`.
-Update the search placeholder and settings keywords when adding another provider.
+Update the marketplace search placeholder when adding another provider.
 Return a one-based `Page` of listings for search and a validated `Package` for preview. Derive
 the listing URL and download target from trusted provider endpoints. The public
 `Package::from_zip` constructor accepts a root document or one wrapper directory. Run it on a
@@ -79,15 +89,16 @@ a second provider that uses no network.
 
 ```sh
 cargo test --offline --locked -p oven-app --features skill-market --lib skill_market
-cargo test --offline --locked -p oven-desktop --bin oven-desktop skill_market
+cargo test --offline --locked -p oven-desktop --bin oven-desktop -- skills skill_market
 cargo tree --offline --locked -p oven-cli -i zip
 ```
 
 The first command uses a local mock HTTP server and temporary folders. The second covers
-desktop navigation, failure recovery, manual installation and layout in all four languages,
-both themes and 780 × 580 and 1080 × 760 windows. The CLI-only dependency tree excludes
-the ZIP reader. Desktop shares the existing HTTP and PNG compression backend. Before opening
-the market the optional state occupies one pointer, with no allocated results or HTTP client.
+navigation, local creation, draft restoration, failure recovery and manual installation.
+It checks the catalog, editor and marketplace in all four languages and both themes at
+780 × 580 and 1080 × 760. The CLI-only dependency tree excludes the ZIP reader. Desktop
+shares the existing HTTP and PNG compression backend. The closed Skills page occupies
+one pointer. Opening it reads local skills. Only the marketplace starts a network request.
 
 For an optional read-only check against the public service, run
 `cargo test -p oven-app --features skill-market --lib live_modelscope_read_only -- --ignored --nocapture`.

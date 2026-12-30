@@ -1017,7 +1017,10 @@ impl Render for Field {
             .aria_label(cx.global::<Locale>().get(self.hint))
             .relative()
             .w_full()
-            .min_h(px(if self.hint == Key::McpToml { 112. } else { 24. }))
+            .min_h(px(match self.hint {
+                Key::McpToml | Key::SkillBody => 112.,
+                _ => 24.,
+            }))
             .when(self.hint == Key::FileContents, |b| {
                 b.flex_1()
                     .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })

@@ -210,7 +210,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn reading_focused(&self, w: &Window) -> bool {
-        !self.in_settings()
+        self.showing_workspace()
             && self
                 .active_session()
                 .is_some_and(|c| self.focus.is_focused(w) || c.dock.focus.is_focused(w))

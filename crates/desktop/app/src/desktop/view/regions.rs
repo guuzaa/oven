@@ -201,6 +201,7 @@ pub(super) struct SidebarKey {
 #[derive(PartialEq)]
 enum SidebarContent {
     Workspaces {
+        skills: bool,
         update: Option<semver::Version>,
         revision: u64,
         status: Vec<(LocalSessionId, bool, bool)>,
@@ -238,6 +239,7 @@ impl Snapshot for SidebarKey {
                 }
             } else {
                 SidebarContent::Workspaces {
+                    skills: s.skills.is_some(),
                     update: s.preferences.update.ready_version().cloned(),
                     revision: s.sidebar.revision,
                     status: s

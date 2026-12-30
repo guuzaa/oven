@@ -139,7 +139,7 @@ impl Section {
     pub fn group(self) -> Option<Key> {
         match self {
             Self::General | Self::Config | Self::Keybindings => Some(Key::SettingsApp),
-            Self::Models | Self::Skills | Self::Memory => Some(Key::SettingsAgent),
+            Self::Models | Self::Memory => Some(Key::SettingsAgent),
             Self::Plugins | Self::Browser | Self::Mcp => Some(Key::Integrations),
             Self::Storage | Self::About => None,
         }
@@ -201,7 +201,6 @@ impl Section {
                 Key::Website,
             ],
             Self::Mcp => &[Key::McpAdd, Key::EditMcp],
-            Self::Skills => &[Key::AddSkill, Key::SkillMarket, Key::MarketSearch],
             Self::Memory => &[Key::NoteInstruction, Key::NoteReference],
             Self::Plugins => &[Key::EnablePlugin, Key::DisablePlugin],
         }

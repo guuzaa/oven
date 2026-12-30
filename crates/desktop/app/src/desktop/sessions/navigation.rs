@@ -60,6 +60,7 @@ impl Desktop {
     ) {
         self.dismiss_project_review(cx);
         self.dismiss_side(next);
+        self.skills = None;
         let previous = std::mem::replace(&mut self.active, next);
         self.mark_active_read(cx);
         if previous != next {

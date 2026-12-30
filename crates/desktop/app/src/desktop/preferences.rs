@@ -1,7 +1,6 @@
 mod config_focus;
 pub(super) mod extensions;
 mod items;
-pub(super) mod market;
 pub(super) use items::{Setting, browser_values};
 pub(super) mod mcp;
 pub(super) mod memory;
@@ -27,7 +26,6 @@ pub(crate) enum Section {
     Plugins,
     Browser,
     Mcp,
-    Skills,
     Memory,
     Storage,
     About,
@@ -43,12 +41,11 @@ pub(super) const BROWSER_OPTIONS: [(Key, Key); 4] = [
 pub(super) const ABOUT_LINKS: [&str; 2] = [runtime::update::SITE, "https://github.com/guuzaa/oven"];
 
 impl Section {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 10] = [
         Self::General,
         Self::Keybindings,
         Self::Config,
         Self::Models,
-        Self::Skills,
         Self::Memory,
         Self::Plugins,
         Self::Browser,
@@ -73,7 +70,6 @@ impl Section {
             Self::Models => Key::Settings,
             Self::Config => Key::UserConfig,
             Self::Mcp => Key::Mcp,
-            Self::Skills => Key::Skills,
             Self::Memory => Key::Memory,
             Self::Plugins => Key::Plugins,
             Self::Browser => Key::Browser,
@@ -456,7 +452,7 @@ impl Desktop {
                     self.active_session().and_then(|s| s.current_model_group());
             }
             Section::Keybindings => self.open_shortcuts(oven_app::keybindings::Client::Desktop, cx),
-            Section::Mcp | Section::Skills => self.load_extensions(section, cx),
+            Section::Mcp => self.load_mcp(cx),
             Section::Memory => self.reload_notes(cx),
             Section::Storage => self.load_storage(None, cx),
             Section::Config if self.preferences.config.is_none() => self.config_task(false, cx),
@@ -500,6 +496,7 @@ impl Desktop {
     }
 
     pub(super) fn show_settings(&mut self, cx: &mut Context<Self>) {
+        self.skills = None;
         self.dismiss_transient_controls();
         if self.preferences.search.is_none() {
             let field = Field::new(Key::SearchSettings, false, cx);

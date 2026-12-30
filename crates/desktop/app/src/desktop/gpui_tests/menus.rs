@@ -634,11 +634,55 @@ fn settings_navigation_is_visible_before_opening_a_workspace(cx: &mut TestAppCon
     cx.simulate_keystrokes("secondary-, secondary-b");
     assert!(cx.debug_bounds("settings-section-General").is_some());
     assert!(cx.debug_bounds("settings-section-Memory").is_none());
+    assert!(cx.debug_bounds("settings-section-Skills").is_none());
     assert!(cx.debug_bounds("toggle-sidebar").is_none());
     let back = cx.debug_bounds("settings-back").unwrap();
     cx.simulate_click(back.center(), Default::default());
     desktop.read_with(&cx, |d, _| assert!(!d.in_settings()));
     assert!(cx.debug_bounds("settings-nav").is_some());
+    let skills = cx.debug_bounds("skills-nav").unwrap();
+    cx.simulate_click(skills.center(), Default::default());
+    desktop.read_with(&cx, |d, _| {
+        assert!(d.skills.is_some());
+        assert!(!d.in_settings());
+    });
+    assert!(cx.debug_bounds("skills-page").is_some());
+    assert!(cx.debug_bounds("settings-page").is_none());
+    cx.simulate_keystrokes("escape");
+    desktop.read_with(&cx, |d, _| {
+        assert!(d.skills.is_none() && d.active.is_none())
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn skills_menu_works_with_a_hidden_sidebar_and_stays_out_of_settings(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.cx.simulate_keystrokes("secondary-b");
+    ui.cx.dispatch_action(commands::OpenSkills);
+    ui.step(|d, w, cx| {
+        assert!(d.skills.is_some() && !d.in_settings());
+        assert!(!d.sidebar.open);
+        assert!(!w.is_action_available(&commands::ToggleWorkbench, cx));
+        assert!(!w.is_action_available(&commands::Attach, cx));
+        assert!(!w.is_action_available(&commands::Model, cx));
+    });
+    assert!(ui.cx.debug_bounds("skills-back").is_some());
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    ui.cx.simulate_keystrokes("secondary-, secondary-f");
+    ui.cx.simulate_input("ModelScope");
+    ui.step(|d, _, cx| {
+        assert!(d.skills.is_none() && d.in_settings());
+        assert_eq!(d.preferences.query(cx), "ModelScope");
+        assert!(d.settings_results(cx).is_empty());
+    });
+    ui.cx.simulate_keystrokes("secondary-a");
+    ui.cx.simulate_input("Skills");
+    ui.step(|d, _, cx| {
+        assert_eq!(d.preferences.query(cx), "Skills");
+        assert!(d.settings_results(cx).is_empty());
+    });
 }
 
 #[cfg(debug_assertions)]
@@ -965,11 +1009,11 @@ fn windows_menu_opens_beside_hovered_row(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let view = ui.cx.debug_bounds("window-menu-3").unwrap();
     ui.cx.simulate_click(view.center(), Default::default());
-    let appearance = ui.cx.debug_bounds("app-menu-1-4").unwrap();
+    let appearance = ui.cx.debug_bounds("app-menu-1-5").unwrap();
     ui.cx
         .simulate_mouse_move(appearance.center(), None, Default::default());
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    assert_eq!(ui.cx.debug_bounds("app-menu-1-4"), Some(appearance));
+    assert_eq!(ui.cx.debug_bounds("app-menu-1-5"), Some(appearance));
     let child = ui.cx.debug_bounds("app-menu-2-0").unwrap();
     assert!(child.left() >= appearance.right());
     assert_eq!(child.top(), appearance.top());

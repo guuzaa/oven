@@ -291,7 +291,7 @@ impl Desktop {
     }
 
     pub(super) fn toggle_dock(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.in_settings()
+        if !self.showing_workspace()
             || self.schedules.is_some()
             || self.usage.is_some()
             || self.editor.is_some()

@@ -246,7 +246,15 @@ impl Desktop {
                             s.sidebar.reset_results();
                         })),
                 )
-            });
+            })
+            .child(
+                t.nav("skills", Icon::Skill, self.t(Key::Skills))
+                    .debug_selector(|| "skills-nav".into())
+                    .aria_selected(self.skills.is_some())
+                    .when(self.skills.is_some(), |b| b.bg(rgb(t.selected)))
+                    .h(px(32.))
+                    .on_click(cx.listener(|s, _, _, cx| s.show_skills(cx))),
+            );
         side = side
             .child(shortcuts.mb_2())
             .child(
@@ -727,7 +735,8 @@ impl Desktop {
             self.sidebar_theme()
         };
         let selected = !search_result
-            && matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
+            && self.showing_workspace()
+            && matches!(item.target, Target::Live(id) if self.active == Some(id));
         let status = self.sidebar.session_status(&item.target, &self.sessions);
         let highlighted = search_result
             && self

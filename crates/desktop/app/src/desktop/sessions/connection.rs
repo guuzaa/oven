@@ -394,6 +394,7 @@ impl Desktop {
             self.sidebar.invalidate();
         }
         if (self.active == Some(i) || popup)
+            && self.skills.is_none()
             && !self.preferences.open
             && self.editor.is_none()
             && !self.sidebar.filtering

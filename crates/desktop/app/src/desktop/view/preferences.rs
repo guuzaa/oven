@@ -1,4 +1,3 @@
-mod market;
 mod mcp;
 mod memory;
 mod permissions;
@@ -254,7 +253,6 @@ impl Desktop {
                 Section::Models => Icon::Agent,
                 Section::Config => Icon::Settings,
                 Section::Mcp => Icon::Server,
-                Section::Skills => Icon::Skill,
                 Section::Memory => Icon::Book,
                 Section::Plugins => Icon::Plug,
                 Section::Browser => Icon::Language,
@@ -336,12 +334,7 @@ impl Desktop {
             }
             Some(Section::Models) => self.model_preferences(cx),
             Some(Section::Config) => self.config_preferences(w, cx),
-            Some(Section::Skills) if let Some(market) = self.skill_market() => {
-                return page.child(body.child(self.market_panel(market, w, cx)));
-            }
-            Some(section @ (Section::Mcp | Section::Skills)) => {
-                self.extension_preferences(section, w, cx)
-            }
+            Some(Section::Mcp) => self.mcp_preferences(cx),
             Some(Section::Plugins) => self.plugin_preferences(cx),
             Some(Section::Browser) => self.browser_preferences(cx),
             Some(Section::Storage) => self.storage_preferences(cx),
@@ -1282,125 +1275,43 @@ impl Desktop {
             )
     }
 
-    fn extension_preferences(&self, section: Section, w: &Window, cx: &Context<Self>) -> Div {
+    fn mcp_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut content = column().gap_3();
         let Some(ext) = &self.preferences.extension else {
             return content;
         };
-        let mcp = section == Section::Mcp;
-        content =
-            content.child(self.settings_hint(if mcp { Key::McpIntro } else { Key::SkillHint }));
-        if ext.busy && (!mcp || !ext.editing) {
+        content = content.child(self.settings_hint(Key::McpIntro));
+        if ext.busy && !ext.editing {
             return content.child(t.muted(self.t(Key::Running)));
         }
-        if let Some(key) = ext.status.filter(|_| !mcp || !ext.editing) {
-            content = content.child(t.muted(self.t(key)).when(
-                !matches!(key, Key::ConfigSaved | Key::MarketInstalled),
-                |d| d.text_color(rgb(t.bad)),
-            ));
+        if let Some(key) = ext.status.filter(|_| !ext.editing) {
+            content = content.child(
+                t.muted(self.t(key))
+                    .when(key != Key::ConfigSaved, |d| d.text_color(rgb(t.bad))),
+            );
         }
-        if !mcp && ext.editing {
-            for (field, label) in
-                ext.fields
-                    .iter()
-                    .zip([Key::SkillName, Key::NoteSummary, Key::SkillBody])
-            {
-                content = content.child(ui::labeled_field(
-                    t.muted(self.t(label)),
-                    t.field(field, w, cx),
-                ));
-            }
-            return content.child(self.extension_actions(cx));
-        }
-        let mut buttons = bar().flex_wrap().child(
+        let buttons = bar().flex_wrap().child(
             t.button("reload-extension", self.t(Key::Reload), false)
-                .on_click(cx.listener(move |s, _, _, cx| s.load_extensions(section, cx))),
+                .on_click(cx.listener(|s, _, _, cx| s.load_mcp(cx))),
         );
-        if ext.status == Some(Key::BadConfig) {
-            buttons = buttons.child(
+        let buttons = if ext.status == Some(Key::BadConfig) {
+            buttons.child(
                 t.button("open-config", self.t(Key::EditConfig), false)
                     .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
-            );
+            )
         } else {
-            buttons = buttons.child(
-                t.button(
-                    "edit-extension",
-                    self.t(if mcp { Key::EditMcp } else { Key::AddSkill }),
-                    !mcp,
-                )
-                .on_click(cx.listener(|s, _, _, cx| s.edit_extension(true, cx))),
-            );
+            buttons.child(
+                t.button("edit-extension", self.t(Key::EditMcp), false)
+                    .on_click(cx.listener(|s, _, _, cx| s.edit_extension(true, cx))),
+            )
+        };
+        if !ext.editing
+            && ext.status.is_some_and(|key| key != Key::ConfigSaved)
+            && ext.catalog.servers.is_empty()
+        {
+            return content.child(buttons);
         }
-        if mcp {
-            if !ext.editing
-                && ext.status.is_some_and(|key| key != Key::ConfigSaved)
-                && ext.catalog.servers.is_empty()
-            {
-                return content.child(buttons);
-            }
-            return content.child(self.server_list(ext, buttons, cx));
-        }
-        buttons = buttons.child(
-            t.button("skill-market", self.t(Key::SkillMarket), false)
-                .debug_selector(|| "skill-market".into())
-                .bg(rgb(t.surface))
-                .when(self.preferences.cursor == Some(0), |button| {
-                    t.focused_row(button)
-                })
-                .on_click(cx.listener(|s, _, _, cx| s.open_market(cx))),
-        );
-        content = content.child(buttons).child(t.muted(format!(
-            "{} · {}",
-            self.t(section.title()),
-            ext.catalog.rows.len()
-        )));
-        let rows = ext
-            .catalog
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, (name, path))| {
-                let file = path.clone();
-                let reveal = path.clone();
-                bar()
-                    .id(("extension-row", i))
-                    .px(px(ROW_INSET))
-                    .py_3()
-                    .child(
-                        column()
-                            .flex_1()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .truncate()
-                                    .child(t.marquee(name.clone())),
-                            )
-                            .child(
-                                t.muted_marquee(oven_host::display_path(path))
-                                    .text_size(px(ui::LABEL))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis_start(),
-                            ),
-                    )
-                    .child(
-                        t.button(("extension-file", i), self.t(Key::Edit), false)
-                            .on_click(move |_, _, cx| cx.open_with_system(&file)),
-                    )
-                    .child(
-                        t.icon_button(
-                            ("extension-folder", i),
-                            self.t(Key::Reveal),
-                            Icon::Folder.draw(16.),
-                        )
-                        .w(px(34.))
-                        .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
-                    )
-            });
-        content.when(!ext.catalog.rows.is_empty(), |c| {
-            c.child(self.settings_card(rows))
-        })
+        content.child(self.server_list(ext, buttons, cx))
     }
 }

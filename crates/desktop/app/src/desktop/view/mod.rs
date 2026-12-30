@@ -19,6 +19,7 @@ pub(super) use regions::Regions;
 mod schedules;
 mod side_chat;
 mod sidebar;
+mod skills;
 mod subagents;
 pub(in crate::desktop) mod transcript;
 mod usage;
@@ -295,6 +296,10 @@ impl Desktop {
     }
 
     fn workspace_panels(&self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
+        let root = root.capture_key_down(cx.listener(Self::menu_key));
+        if let Some(skills) = &self.skills {
+            return root.child(self.skills_page(skills, w, cx));
+        }
         let mut main = self.main_panel(w, self.active_session(), cx);
         let dock = self.dock_view(w, cx);
         if self.dock_overlay(w) {
@@ -308,8 +313,7 @@ impl Desktop {
                     }),
                 ));
         }
-        root.capture_key_down(cx.listener(Self::menu_key))
-            .capture_key_down(cx.listener(Self::mention_key))
+        root.capture_key_down(cx.listener(Self::mention_key))
             .capture_any_mouse_up(cx.listener(Self::end_selection))
             .child(main)
             .children(dock)
@@ -429,7 +433,7 @@ impl Render for Desktop {
         let t = self.theme;
         self.sync_pictures(cx);
         if self.navigation.popup.is_some()
-            && (self.in_settings()
+            && (!self.showing_workspace()
                 || self
                     .active_session()
                     .is_none_or(|s| s.panel() != Panel::Session))
@@ -442,7 +446,9 @@ impl Render for Desktop {
             self.sessions.get_mut(&id).unwrap().sync_quotes(cx);
         }
         self.advance_panels(w, cx);
-        self.sync_workbench_focus(w, cx);
+        if self.skills.is_none() {
+            self.sync_workbench_focus(w, cx);
+        }
         self.sync_trace(cx);
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
@@ -463,10 +469,12 @@ impl Render for Desktop {
                 .when(visible > px(0.), |root| {
                     root.child(self.sidebar_frame(w, visible, cx))
                 });
-            let root = if settings {
+            if settings || self.skills.is_some() {
                 for session in self.sessions.values() {
                     session.dock.browser.hide();
                 }
+            }
+            let root = if settings {
                 root.debug_selector(|| "settings-page".into())
                     .child(self.settings_panel(w, cx))
             } else {
@@ -479,28 +487,34 @@ impl Render for Desktop {
             if settings {
                 root.children(self.settings_dialog(w, cx))
             } else {
-                root.children(self.resize_layer(cx))
-                    .children(self.sidebar_drag_layer(visible, cx))
-                    .children(self.dock_drag_layer(w, cx))
-                    .when(self.sidebar.filtering, |root| {
-                        root.child(self.search_overlay(cx))
-                    })
-                    .children(self.side_popup(w, cx))
-                    .children(self.selection_popup(w, cx))
-                    .children(self.popup(cx))
-                    .children(self.rename_editor(w, cx))
-                    .when_some(self.schedules.as_ref(), |root, panel| {
-                        root.child(self.schedule_overlay(panel, w, cx))
-                    })
-                    .when_some(self.usage.as_ref(), |root, panel| {
-                        root.child(self.usage_overlay(panel, w, cx))
-                    })
+                root.when(self.skills.is_none(), |root| {
+                    root.children(self.resize_layer(cx))
+                })
+                .children(self.sidebar_drag_layer(visible, cx))
+                .when(self.skills.is_none(), |root| {
+                    root.children(self.dock_drag_layer(w, cx))
+                })
+                .when(self.sidebar.filtering, |root| {
+                    root.child(self.search_overlay(cx))
+                })
+                .when(self.skills.is_none(), |root| {
+                    root.children(self.side_popup(w, cx))
+                        .children(self.selection_popup(w, cx))
+                })
+                .children(self.popup(cx))
+                .children(self.rename_editor(w, cx))
+                .when_some(self.schedules.as_ref(), |root, panel| {
+                    root.child(self.schedule_overlay(panel, w, cx))
+                })
+                .when_some(self.usage.as_ref(), |root, panel| {
+                    root.child(self.usage_overlay(panel, w, cx))
+                })
             }
         };
         #[cfg(target_os = "macos")]
         let root = root.children(
             self.active_session()
-                .filter(|s| !settings && s.panel() == Panel::Session)
+                .filter(|s| self.showing_workspace() && s.panel() == Panel::Session)
                 .and_then(|s| s.reading.warm_glyphs(s, t)),
         );
         #[cfg(test)]

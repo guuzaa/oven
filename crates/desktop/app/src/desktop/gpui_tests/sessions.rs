@@ -1223,6 +1223,36 @@ fn missed_scheduled_runs_restore_only_saved_background_badges(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn skills_keeps_a_background_reply_unread_until_returning_to_chat(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let id = ui.step(|d, w, cx| {
+        w.activate_window();
+        let id = d.active.unwrap();
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.frame.levels.session.id = Some("behind-skills".into());
+        session.frame.levels.session.persisted = true;
+        let mut frame = session.frame.clone();
+        d.show_skills(cx);
+        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
+        d.apply_frame(id, frame, cx);
+        id
+    });
+    ui.step(|d, _, _| {
+        assert!(d.skills.is_some());
+        assert_eq!(
+            d.sidebar.unread(&Target::Live(id), &d.sessions),
+            Some(Key::Unread)
+        );
+    });
+    assert_eq!(cx.delivered_system_notifications().len(), 1);
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, _| {
+        assert!(d.skills.is_none());
+        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
+    });
+}
+
+#[gpui::test]
 fn usage_keeps_covered_reply_unread_until_notification_opens_it(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let id = ui.step(|d, w, cx| {
@@ -1797,6 +1827,9 @@ fn attention_shows_waiting_and_failed_sessions_across_collapsed_projects(cx: &mu
     });
     assert!(ui.cx.debug_bounds("status-waiting").is_some());
     let button = ui.cx.debug_bounds("attention-nav").unwrap();
+    let skills = ui.cx.debug_bounds("skills-nav").unwrap();
+    assert!(button.bottom() <= skills.top());
+    assert!(skills.bottom() <= ui.cx.debug_bounds("workspaces-title").unwrap().top());
     ui.cx.simulate_click(button.center(), Default::default());
     ui.step(|d, w, cx| {
         assert_eq!(d.sidebar.scope, Key::Attention);

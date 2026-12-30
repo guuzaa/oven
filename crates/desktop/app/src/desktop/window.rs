@@ -244,6 +244,7 @@ impl Desktop {
             lang: *cx.global::<Locale>(),
             schedules: None,
             usage: None,
+            skills: None,
             guide: None,
             preferences: Default::default(),
             failed_open: None,

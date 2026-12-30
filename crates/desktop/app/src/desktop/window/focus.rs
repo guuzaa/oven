@@ -42,7 +42,7 @@ impl Desktop {
             self.sidebar.search.read(cx).focus.clone().focus(w, cx);
             return;
         }
-        let returning = if self.usage.is_some() || self.in_settings() {
+        let returning = if self.usage.is_some() || !self.showing_workspace() {
             self.remember_workbench_focus(w, cx);
             None
         } else {
@@ -52,6 +52,20 @@ impl Desktop {
         };
         if self.usage.is_some() {
             self.focus.focus(w, cx);
+            return;
+        }
+        if let Some(skills) = &self.skills {
+            if let Some(market) = &skills.market
+                && market.review.is_none()
+            {
+                market.search.read(cx).focus.clone().focus(w, cx);
+            } else if let Some(form) = &skills.form
+                && !skills.busy
+            {
+                form[0].read(cx).focus.clone().focus(w, cx);
+            } else {
+                self.focus.focus(w, cx);
+            }
             return;
         }
         if self.preferences.open {
@@ -74,10 +88,6 @@ impl Desktop {
                 && let Some(field) = self.sessions[&id].notes.focus()
             {
                 field.read(cx).focus.clone().focus(w, cx);
-            } else if let Some(market) = self.skill_market()
-                && market.review.is_none()
-            {
-                market.search.read(cx).focus.clone().focus(w, cx);
             } else if let Some(ext) = &self.preferences.extension
                 && ext.editing
                 && !ext.busy

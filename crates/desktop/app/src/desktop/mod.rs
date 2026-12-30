@@ -8,6 +8,7 @@ mod preferences;
 mod schedules;
 mod session;
 mod sessions;
+mod skills;
 mod tasks;
 mod usage;
 mod view;
@@ -72,6 +73,7 @@ pub struct Desktop {
     error: Option<Caption>,
     schedules: Option<schedules::Panel>,
     usage: Option<usage::UsagePanel>,
+    skills: Option<Box<skills::Skills>>,
     guide: Option<Box<onboarding::Guide>>,
     preferences: preferences::Preferences,
     lang: Locale,
@@ -87,6 +89,16 @@ pub struct Desktop {
 }
 
 impl Desktop {
+    fn showing_workspace(&self) -> bool {
+        self.skills.is_none() && !self.in_settings()
+    }
+
+    fn extension_root(&self) -> Option<PathBuf> {
+        self.active_session()
+            .filter(|s| !s.frame.levels.permissions.settings.guard_context())
+            .map(|s| s.root.clone())
+    }
+
     fn active_session(&self) -> Option<&Session> {
         self.sessions.get(&self.active?)
     }

@@ -1,6 +1,8 @@
 use super::*;
 
 use crate::desktop::Dropdown;
+#[cfg(debug_assertions)]
+use crate::desktop::skills::SkillControl;
 
 #[cfg(debug_assertions)]
 fn drag_divider(app: &mut VisualTestContext, handle: &'static str, delta: f32) {
@@ -155,6 +157,94 @@ fn settings_and_extensions(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, preferences);
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn sidebar_skills_opens_the_local_catalog_and_restores_the_draft(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, |run| {
+        let session = run.step("Open the conversation", |d, _, _| d.active)?;
+        run.app.simulate_input("未发送的草稿");
+        run.click_setting("skills-nav");
+        run.step(
+            "Load local skills without opening the marketplace",
+            |d, _, _| {
+                assert!(!d.in_settings());
+                assert!(d.preferences.extension.is_none());
+                let skills = d.skills.as_ref()?;
+                if skills.busy {
+                    return None;
+                }
+                assert!(skills.status.is_none() && skills.market.is_none());
+                assert!(!d.showing_workspace());
+                Some(())
+            },
+        )?;
+        for selector in [
+            "skills-page",
+            "skills-nav",
+            "workspaces-title",
+            "skill-market",
+        ] {
+            assert!(run.app.debug_bounds(selector).is_some(), "{selector}");
+        }
+        for selector in [
+            "settings-page",
+            "settings-search",
+            "settings-header",
+            "composer",
+        ] {
+            assert!(run.app.debug_bounds(selector).is_none(), "{selector}");
+        }
+        run.app.simulate_keystrokes("tab");
+        run.step("Focus the marketplace button", |d, _, _| {
+            assert_eq!(d.skills.as_ref()?.cursor, Some(SkillControl::Market));
+            Some(())
+        })?;
+        run.app.simulate_keystrokes("tab enter");
+        run.step("Start creating a skill", |d, w, cx| {
+            let form = d.skills.as_ref()?.form.as_ref()?;
+            assert!(form[0].read(cx).focus.is_focused(w));
+            Some(())
+        })?;
+        run.click_setting("skill-save");
+        run.step("An incomplete skill stays editable", |d, w, cx| {
+            let page = d.skills.as_ref()?;
+            if page.busy {
+                return None;
+            }
+            assert_eq!(page.status, Some(Key::BadSkill));
+            assert!(page.form.as_ref()?[0].read(cx).focus.is_focused(w));
+            Some(())
+        })?;
+        run.app.simulate_input("local-review");
+        run.app.simulate_keystrokes("tab");
+        run.app.simulate_input("本地审查");
+        run.app.simulate_keystrokes("tab");
+        run.app.simulate_input("先运行测试。");
+        run.app.simulate_keystrokes("secondary-s");
+        let home = fixture_home(".settings-test")?;
+        let file = home.join(".oven/skills/local-review/SKILL.md");
+        run.step("The saved skill appears on the same page", |d, _, _| {
+            let page = d.skills.as_ref()?;
+            if page.busy {
+                return None;
+            }
+            assert!(page.form.is_none() && !d.in_settings());
+            assert_eq!(page.rows, [("local-review".to_owned(), file.clone())]);
+            Some(())
+        })?;
+        assert!(std::fs::read_to_string(&file)?.contains("先运行测试。"));
+        assert!(run.app.debug_bounds("skill-row-0").is_some());
+        run.click_setting("skills-back");
+        run.step("Return to the same draft", |d, w, cx| {
+            assert_eq!(d.active, Some(session));
+            let draft = d.sessions[&session].composer.draft.read(cx);
+            assert_eq!(draft.text, "未发送的草稿");
+            assert!(draft.focus.is_focused(w));
+            Some(())
+        })
+    });
+}
+
 fn check_config_draft(desktop: &mut Desktop, cx: &mut Context<Desktop>) -> bool {
     let Some(form) = &desktop.preferences.config else {
         return false;
@@ -286,7 +376,7 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
             assert_eq!(desktop.preferences.status, Some(Key::ConfigSaved));
             assert_eq!(crate::runtime::settings::load().unwrap().inputs()[3], "90");
             desktop.key(&key("escape"), w, cx);
-            for _ in 0..4 {
+            for _ in 0..3 {
                 desktop.key(&key("tab"), w, cx);
             }
             desktop.key(&key("enter"), w, cx);
@@ -313,123 +403,103 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
 }
 
 fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
-    for section in [Section::Mcp, Section::Skills] {
-        run.step("Given a loaded extension catalog", |desktop, _, cx| {
-            assert_eq!(desktop.preferences.section, Some(section));
-            let ext = desktop.preferences.extension.as_ref()?;
-            if ext.busy {
-                return None;
-            }
-            assert!(ext.status.is_none());
-            if section == Section::Mcp {
-                desktop.edit_server(None, cx);
-            } else {
-                desktop.edit_extension(true, cx);
-            }
-            Some(())
-        })?;
-        if section == Section::Mcp {
-            run.step(
-                "When switching from local to remote MCP",
-                |desktop, w, cx| {
-                    let ext = desktop.preferences.extension.as_ref()?;
-                    assert!(!ext.server.as_ref()?.remote);
-                    assert!(ext.fields[0].read(cx).focus.is_focused(w));
-                    desktop.key(&key("tab"), w, cx);
-                    assert!(
-                        desktop.preferences.extension.as_ref()?.fields[1]
-                            .read(cx)
-                            .focus
-                            .is_focused(w)
-                    );
-                    Some(())
-                },
-            )?;
-            #[cfg(debug_assertions)]
-            let local_height = {
-                run.app.simulate_resize(gpui::size(px(1280.), px(1000.)));
-                run.app.update(|w, cx| w.simulate_next_frame(cx));
-                run.app.debug_bounds("settings-dialog").unwrap().size.height
-            };
-            #[cfg(debug_assertions)]
-            run.click_setting("mcp-remote");
-            #[cfg(not(debug_assertions))]
-            {
-                // The remote half of the transport switch sits above the server name.
-                let name = run.step("Locate the MCP transport switch", |desktop, _, cx| {
-                    Some(
-                        desktop.preferences.extension.as_ref()?.fields[0]
-                            .read(cx)
-                            .bounds(),
-                    )
-                })?;
-                let remote =
-                    gpui::point(name.left() + name.size.width * 0.75, name.top() - px(63.));
-                run.app.simulate_click(remote, Default::default());
-            }
-            #[cfg(debug_assertions)]
-            {
-                run.app.update(|w, cx| w.simulate_next_frame(cx));
-                let remote = run.app.debug_bounds("settings-dialog").unwrap();
-                assert!(remote.size.width < px(640.), "remote {:?}", remote.size);
-                assert!(
-                    run.app
-                        .debug_bounds("mcp-remote")
-                        .unwrap()
-                        .is_contained_within(&remote)
-                );
-                assert!(
-                    remote.size.height < local_height && local_height < px(850.),
-                    "remote {:?}, local {:?}",
-                    remote.size.height,
-                    local_height
-                );
-                run.app.simulate_resize(crate::minimum_size());
-            }
-            run.step("Then Tab focuses the URL field", |desktop, w, cx| {
-                let ext = desktop.preferences.extension.as_ref()?;
-                assert!(ext.server.as_ref()?.remote);
-                desktop.key(&key("tab"), w, cx);
-                assert!(
-                    desktop.preferences.extension.as_ref()?.fields[3]
-                        .read(cx)
-                        .focus
-                        .is_focused(w)
-                );
-                Some(())
-            })?;
-            run.step("Then an unnamed server is rejected", |desktop, w, cx| {
-                desktop.save_extension(cx);
-                assert_eq!(
-                    desktop.preferences.extension.as_ref()?.status,
-                    Some(Key::McpBadName)
-                );
-                desktop.key(&key("escape"), w, cx);
-                desktop.edit_extension(true, cx);
-                Some(())
-            })?;
+    run.step("Given a loaded MCP catalog", |desktop, _, cx| {
+        assert_eq!(desktop.preferences.section, Some(Section::Mcp));
+        let ext = desktop.preferences.extension.as_ref()?;
+        if ext.busy {
+            return None;
         }
-        run.step("Then the editor receives focus", |desktop, w, cx| {
+        assert!(ext.status.is_none());
+        desktop.edit_server(None, cx);
+        Some(())
+    })?;
+    run.step(
+        "When switching from local to remote MCP",
+        |desktop, w, cx| {
             let ext = desktop.preferences.extension.as_ref()?;
-            assert!(ext.editing);
+            assert!(!ext.server.as_ref()?.remote);
             assert!(ext.fields[0].read(cx).focus.is_focused(w));
-            desktop.key(&key("escape"), w, cx);
-            desktop.key(&key("escape"), w, cx);
-            if section == Section::Mcp {
-                let sections = Section::available(true).collect::<Vec<_>>();
-                let current = sections.iter().position(|s| *s == Section::Mcp)?;
-                let target = sections.iter().position(|s| *s == Section::Skills)?;
-                for _ in target..current {
-                    desktop.key(&key("up"), w, cx);
-                }
-                desktop.key(&key("enter"), w, cx);
-            } else {
-                desktop.close_settings(cx);
-            }
+            desktop.key(&key("tab"), w, cx);
+            assert!(
+                desktop.preferences.extension.as_ref()?.fields[1]
+                    .read(cx)
+                    .focus
+                    .is_focused(w)
+            );
             Some(())
+        },
+    )?;
+    #[cfg(debug_assertions)]
+    let local_height = {
+        run.app.simulate_resize(gpui::size(px(1280.), px(1000.)));
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        run.app.debug_bounds("settings-dialog").unwrap().size.height
+    };
+    #[cfg(debug_assertions)]
+    run.click_setting("mcp-remote");
+    #[cfg(not(debug_assertions))]
+    {
+        // The remote half of the transport switch sits above the server name.
+        let name = run.step("Locate the MCP transport switch", |desktop, _, cx| {
+            Some(
+                desktop.preferences.extension.as_ref()?.fields[0]
+                    .read(cx)
+                    .bounds(),
+            )
         })?;
+        let remote = gpui::point(name.left() + name.size.width * 0.75, name.top() - px(63.));
+        run.app.simulate_click(remote, Default::default());
     }
-    Ok(())
+    #[cfg(debug_assertions)]
+    {
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        let remote = run.app.debug_bounds("settings-dialog").unwrap();
+        assert!(remote.size.width < px(640.), "remote {:?}", remote.size);
+        assert!(
+            run.app
+                .debug_bounds("mcp-remote")
+                .unwrap()
+                .is_contained_within(&remote)
+        );
+        assert!(
+            remote.size.height < local_height && local_height < px(850.),
+            "remote {:?}, local {:?}",
+            remote.size.height,
+            local_height
+        );
+        run.app.simulate_resize(crate::minimum_size());
+    }
+    run.step("Then Tab focuses the URL field", |desktop, w, cx| {
+        let ext = desktop.preferences.extension.as_ref()?;
+        assert!(ext.server.as_ref()?.remote);
+        desktop.key(&key("tab"), w, cx);
+        assert!(
+            desktop.preferences.extension.as_ref()?.fields[3]
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+        Some(())
+    })?;
+    run.step("Then an unnamed server is rejected", |desktop, w, cx| {
+        desktop.save_extension(cx);
+        assert_eq!(
+            desktop.preferences.extension.as_ref()?.status,
+            Some(Key::McpBadName)
+        );
+        desktop.key(&key("escape"), w, cx);
+        desktop.edit_extension(true, cx);
+        Some(())
+    })?;
+    run.step("Then the editor receives focus", |desktop, w, cx| {
+        let ext = desktop.preferences.extension.as_ref()?;
+        assert!(ext.editing);
+        assert!(ext.fields[0].read(cx).focus.is_focused(w));
+        desktop.key(&key("escape"), w, cx);
+        desktop.key(&key("escape"), w, cx);
+        desktop.close_settings(cx);
+        Some(())
+    })
 }
 
 fn preferred_mode() -> AgentMode {

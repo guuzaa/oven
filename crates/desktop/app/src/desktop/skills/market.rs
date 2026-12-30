@@ -1,5 +1,5 @@
-use super::extensions::{Catalog, catalog, skill_paths};
-use crate::desktop::{Desktop, Field, Key, Section, keyboard};
+use super::{Catalog, catalog, skill_paths};
+use crate::desktop::{Desktop, Field, Key, keyboard};
 use gpui::{Context, Entity, Keystroke, ScrollHandle, px};
 use oven_app::{
     CancellationToken,
@@ -69,16 +69,17 @@ fn error_key(error: MarketError) -> Key {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn skill_market(&self) -> Option<&Market> {
-        self.preferences.extension.as_ref()?.market.as_deref()
+    #[cfg(all(test, debug_assertions))]
+    fn skill_market(&self) -> Option<&Market> {
+        self.skills.as_ref()?.market.as_ref()
     }
 
-    pub(in crate::desktop) fn open_market(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_market(&mut self, cx: &mut Context<Self>) {
         match skill_paths(self.extension_root()) {
             Ok(paths) => self.browse_market(&MODELSCOPE, paths, cx),
             Err(key) => {
-                if let Some(ext) = &mut self.preferences.extension {
-                    ext.status = Some(key);
+                if let Some(skills) = &mut self.skills {
+                    skills.status = Some(key);
                     cx.notify();
                 }
             }
@@ -91,20 +92,16 @@ impl Desktop {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let Some(ext) = &mut self.preferences.extension else {
+        let Some(skills) = &mut self.skills else {
             return;
         };
-        if self.preferences.section != Some(Section::Skills) || ext.busy || ext.editing {
+        if skills.market.is_some() || skills.busy || skills.form.is_some() {
             return;
         }
         let search = Field::new(Key::MarketSearch, false, cx);
         let mut previous = String::new();
         cx.observe(&search, move |s, field, cx| {
-            if let Some(market) = s
-                .preferences
-                .extension
-                .as_mut()
-                .and_then(|e| e.market.as_mut())
+            if let Some(market) = s.skills.as_mut().and_then(|e| e.market.as_mut())
                 && market.search == field
                 && previous != field.read(cx).text
             {
@@ -114,7 +111,7 @@ impl Desktop {
             }
         })
         .detach();
-        ext.market = Some(Box::new(Market {
+        skills.market = Some(Market {
             provider,
             paths,
             request: CancellationToken::new(),
@@ -124,39 +121,38 @@ impl Desktop {
             cursor: None,
             scroll: ScrollHandle::new(),
             review: None,
-        }));
+        });
         self.refocus = true;
         self.market_action(Action::Search(1), cx);
     }
 
     pub(in crate::desktop) fn market_back(&mut self, cx: &mut Context<Self>) {
-        let Some(ext) = &mut self.preferences.extension else {
+        let Some(skills) = &mut self.skills else {
             return;
         };
-        let Some(market) = &mut ext.market else {
+        let Some(market) = &mut skills.market else {
             return;
         };
-        if ext.busy && market.review.is_some() {
+        if skills.busy && market.review.is_some() {
             return;
         }
         if market.review.take().is_none() {
-            ext.market = None;
-            self.preferences.cursor = Some(0);
+            skills.market = None;
         }
-        ext.status = None;
-        ext.busy = false;
+        skills.status = None;
+        skills.busy = false;
         self.refocus = true;
         cx.notify();
     }
 
     pub(in crate::desktop) fn market_action(&mut self, action: Action, cx: &mut Context<Self>) {
-        let Some(ext) = &mut self.preferences.extension else {
+        let Some(skills) = &mut self.skills else {
             return;
         };
-        let Some(market) = &mut ext.market else {
+        let Some(market) = &mut skills.market else {
             return;
         };
-        if ext.busy && !matches!(action, Action::Search(_)) {
+        if skills.busy && !matches!(action, Action::Search(_)) {
             return;
         }
         let provider = market.provider;
@@ -204,8 +200,7 @@ impl Desktop {
             }
             Action::Install => {
                 let Some(review) = &market.review else { return };
-                if ext
-                    .catalog
+                if skills
                     .rows
                     .iter()
                     .any(|(name, _)| name == &review.item.name)
@@ -224,28 +219,26 @@ impl Desktop {
                         .await
                         .map_err(|_| Key::MarketWriteFailed)?
                         .map_err(error_key)?;
-                    catalog(Section::Skills, paths, None)
-                        .await
-                        .map(Outcome::Installed)
+                    catalog(paths, None).await.map(Outcome::Installed)
                 })
             }
         };
         market.request.cancel();
         market.request = token.clone();
-        ext.busy = true;
-        ext.status = None;
+        skills.busy = true;
+        skills.status = None;
         cx.notify();
         Self::on_config(job, cx, move |s, result, _| {
             if token.is_cancelled() {
                 return;
             }
-            let Some(ext) = &mut s.preferences.extension else {
+            let Some(skills) = &mut s.skills else {
                 return;
             };
-            let Some(market) = &mut ext.market else {
+            let Some(market) = &mut skills.market else {
                 return;
             };
-            ext.busy = false;
+            skills.busy = false;
             match result {
                 Ok(Outcome::Results(query, page)) => {
                     market.page = Some(page);
@@ -263,21 +256,21 @@ impl Desktop {
                     s.refocus = true;
                 }
                 Ok(Outcome::Installed(catalog)) => {
-                    ext.catalog = catalog;
-                    ext.status = Some(Key::MarketInstalled);
-                    ext.market = None;
+                    skills.rows = catalog;
+                    skills.status = Some(Key::MarketInstalled);
+                    skills.market = None;
                     s.refocus = true;
                 }
-                Err(key) => ext.status = Some(key),
+                Err(key) => skills.status = Some(key),
             }
         });
     }
 
     pub(in crate::desktop) fn market_key(&mut self, key: &Keystroke, cx: &mut Context<Self>) {
-        let Some(ext) = &mut self.preferences.extension else {
+        let Some(skills) = &mut self.skills else {
             return;
         };
-        let Some(market) = &mut ext.market else {
+        let Some(market) = &mut skills.market else {
             return;
         };
         if market.search.read(cx).composing() {
@@ -286,9 +279,9 @@ impl Desktop {
         let key_name = key.key.as_str();
         if key_name == "escape" {
             self.market_back(cx);
-        } else if ext.busy && market.review.is_none() && key_name == "enter" {
+        } else if skills.busy && market.review.is_none() && key_name == "enter" {
             self.market_action(Action::Search(1), cx);
-        } else if ext.busy {
+        } else if skills.busy {
             return;
         } else if let Some(review) = &mut market.review {
             match key_name {
@@ -343,8 +336,7 @@ impl Desktop {
 mod tests {
     use super::{MarketError, Package, Page, Provider};
     use crate::desktop::gpui_tests::fixture::Ui;
-    use crate::desktop::preferences::extensions::Extensions;
-    use crate::desktop::{Key, Locale, Section};
+    use crate::desktop::{Key, Locale};
     use crate::runtime::preferences::{Appearance, General};
     use async_trait::async_trait;
     use gpui::{TestAppContext, px, size};
@@ -412,7 +404,7 @@ mod tests {
         loop {
             workers.rt.block_on(tokio::task::yield_now());
             ui.cx.run_until_parked();
-            if ui.step(|d, _, _| !d.preferences.extension.as_ref().unwrap().busy) {
+            if ui.step(|d, _, _| !d.skills.as_ref().unwrap().busy) {
                 return;
             }
             assert!(start.elapsed() < Duration::from_secs(5));
@@ -420,11 +412,7 @@ mod tests {
     }
 
     fn open(ui: &mut Ui, home: &Path) {
-        ui.step(|d, _, cx| {
-            d.show_settings(cx);
-            d.preferences.section = Some(Section::Skills);
-            d.preferences.extension = Some(Extensions::new(Section::Skills, cx));
-        });
+        ui.step(|d, _, _| d.skills = Some(Box::default()));
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
         assert!(ui.cx.debug_bounds("skill-market").is_some());
         ui.step(|d, _, cx| d.browse_market(&Fixture, vec![home.join("skills")], cx));
@@ -468,10 +456,10 @@ mod tests {
         settle(&mut ui);
         assert_eq!(fs::read_to_string(&path).unwrap(), DOCUMENT);
         ui.step(|d, _, _| {
-            let ext = d.preferences.extension.as_ref().unwrap();
-            assert!(ext.market.is_none());
-            assert_eq!(ext.catalog.rows, [("review".to_owned(), path)]);
-            assert_eq!(ext.status, Some(Key::MarketInstalled));
+            let skills = d.skills.as_ref().unwrap();
+            assert!(skills.market.is_none());
+            assert_eq!(skills.rows, [("review".to_owned(), path)]);
+            assert_eq!(skills.status, Some(Key::MarketInstalled));
         });
     }
 
@@ -486,8 +474,11 @@ mod tests {
             ui.cx.simulate_keystrokes("enter");
             settle(&mut ui);
             ui.step(|d, _, _| {
-                let ext = d.preferences.extension.as_ref().unwrap();
-                assert_eq!(ext.status, (query == "error").then_some(Key::MarketNetwork));
+                let skills = d.skills.as_ref().unwrap();
+                assert_eq!(
+                    skills.status,
+                    (query == "error").then_some(Key::MarketNetwork)
+                );
                 let page = d.skill_market().unwrap().page.as_ref();
                 assert_eq!(page.is_none(), query == "error");
                 assert_eq!(page.is_some_and(|p| p.items.is_empty()), query == "none");
@@ -500,7 +491,7 @@ mod tests {
         ui.cx.simulate_keystrokes("escape escape");
         ui.step(|d, _, _| {
             assert!(d.skill_market().is_none());
-            assert_eq!(d.preferences.section, Some(Section::Skills));
+            assert!(d.skills.is_some() && !d.in_settings());
         });
         assert!(!home.path().join("skills").exists());
     }
@@ -520,9 +511,9 @@ mod tests {
         settle(&mut ui);
         ui.step(|d, _, _| {
             assert_eq!(d.skill_market().unwrap().query, "review");
-            let ext = d.preferences.extension.as_mut().unwrap();
-            assert_eq!(ext.status, None);
-            ext.catalog
+            let skills = d.skills.as_mut().unwrap();
+            assert_eq!(skills.status, None);
+            skills
                 .rows
                 .push(("review".into(), home.path().join("project/SKILL.md")));
         });
@@ -542,47 +533,130 @@ mod tests {
     }
 
     #[gpui::test]
+    fn leaving_skills_cancels_market_reads_and_restores_the_workspace(cx: &mut TestAppContext) {
+        let home = tempfile::tempdir().unwrap();
+        let mut ui = Ui::new(cx);
+        open(&mut ui, home.path());
+        ui.cx.simulate_input("review");
+        ui.cx.simulate_keystrokes("enter");
+        let request = ui.step(|d, _, _| d.skill_market().unwrap().request.clone());
+        ui.step(|d, _, cx| d.activate(d.active.unwrap(), cx));
+        assert!(request.is_cancelled());
+        ui.step(|d, w, cx| {
+            assert!(d.skills.is_none() && d.showing_workspace());
+            assert!(
+                d.active_session()
+                    .unwrap()
+                    .composer
+                    .draft
+                    .read(cx)
+                    .focus
+                    .is_focused(w)
+            );
+        });
+    }
+
+    fn check_layout(ui: &mut Ui, selectors: &[&'static str]) {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            for lang in Locale::ALL {
+                ui.step(|d, _, cx| {
+                    d.lang = lang;
+                    cx.set_global(lang);
+                    cx.set_global(General {
+                        appearance,
+                        ..General::default()
+                    });
+                });
+                check_sizes(ui, lang, selectors);
+            }
+        }
+    }
+
+    fn check_sizes(ui: &mut Ui, lang: Locale, selectors: &[&'static str]) {
+        for viewport in [crate::minimum_size(), size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(viewport);
+            ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+            let body = ui.cx.debug_bounds("skills-page").unwrap();
+            for &selector in selectors {
+                let control = ui.cx.debug_bounds(selector).expect(selector);
+                assert!(
+                    control.size.width > px(0.)
+                        && control.size.height > px(0.)
+                        && control.is_contained_within(&body),
+                    "{lang:?} {selector} {control:?} {body:?}"
+                );
+            }
+            ui.step(|d, _, cx| {
+                if let Some(form) = &d.skills.as_ref().unwrap().form {
+                    assert!(
+                        form.iter()
+                            .all(|field| field.read(cx).bounds().is_contained_within(&body))
+                    );
+                }
+            });
+        }
+    }
+
+    #[gpui::test]
     fn skill_market_controls_fit_both_sizes_and_themes(cx: &mut TestAppContext) {
         let home = tempfile::tempdir().unwrap();
         let mut ui = Ui::new(cx);
         open(&mut ui, home.path());
-        for selectors in [
+        check_layout(
+            &mut ui,
             &[
+                "market-back",
                 "market-search",
                 "market-submit",
                 "market-skill-0",
                 "market-next",
-            ][..],
-            &["market-back", "market-install"][..],
-        ] {
-            for viewport in [crate::minimum_size(), size(px(1080.), px(760.))] {
-                ui.cx.simulate_resize(viewport);
-                for appearance in [Appearance::Light, Appearance::Dark] {
-                    for lang in Locale::ALL {
-                        ui.step(|d, _, cx| {
-                            d.lang = lang;
-                            cx.set_global(lang);
-                            cx.set_global(General {
-                                appearance,
-                                ..General::default()
-                            });
-                        });
-                        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-                        let body = ui.cx.debug_bounds("settings-body").unwrap();
-                        for &selector in selectors {
-                            let control = ui.cx.debug_bounds(selector).expect(selector);
-                            assert!(
-                                control.size.width > px(0.) && control.is_contained_within(&body),
-                                "{lang:?} {selector} {control:?} {body:?}"
-                            );
-                        }
-                    }
-                }
-            }
-            if ui.cx.debug_bounds("market-search").is_some() {
-                ui.cx.simulate_keystrokes("down enter");
-                settle(&mut ui);
-            }
-        }
+            ],
+        );
+        ui.cx.simulate_keystrokes("down enter");
+        settle(&mut ui);
+        check_layout(&mut ui, &["market-back", "market-install"]);
+    }
+
+    #[gpui::test]
+    fn skills_catalog_and_editor_fit_both_sizes_and_themes(cx: &mut TestAppContext) {
+        let mut ui = Ui::new(cx);
+        ui.step(|d, _, _| {
+            let name = "long-skill-name".repeat(10);
+            let file = Path::new("workspace/.oven/skills")
+                .join(&name)
+                .join(SKILL_FILE);
+            d.skills = Some(Box::default());
+            d.skills.as_mut().unwrap().rows.push((name, file));
+        });
+        check_layout(
+            &mut ui,
+            &[
+                "skills-back",
+                "skill-market",
+                "skill-create",
+                "skill-reload",
+                "skill-row-0",
+                "skill-file-0",
+                "skill-folder-0",
+            ],
+        );
+        let create = ui.cx.debug_bounds("skill-create").unwrap();
+        ui.cx.simulate_click(create.center(), Default::default());
+        check_layout(&mut ui, &["skills-back", "skill-cancel", "skill-save"]);
+        let instructions = ui.step(|d, _, cx| {
+            let form = d.skills.as_ref().unwrap().form.as_ref().unwrap();
+            form[2].read(cx).bounds()
+        });
+        assert!(instructions.size.height >= px(112.));
+        ui.cx
+            .simulate_click(instructions.center(), Default::default());
+        ui.cx.simulate_input("Write here");
+        ui.step(|d, _, cx| {
+            let form = d.skills.as_ref().unwrap().form.as_ref().unwrap();
+            assert_eq!(form[2].read(cx).text, "Write here");
+            assert!(form[0].read(cx).text.is_empty());
+        });
+        ui.cx.simulate_keystrokes("escape");
+        assert!(ui.cx.debug_bounds("skill-row-0").is_some());
     }
 }

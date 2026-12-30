@@ -1,4 +1,7 @@
-use crate::desktop::preferences::market::{Action, Market, Review};
+use crate::desktop::skills::{
+    Skills,
+    market::{Action, Market, Review},
+};
 use crate::desktop::{Desktop, Key};
 use crate::ui::{self, Icon, Scrollable, bar, column};
 use gpui::{
@@ -8,48 +11,28 @@ use gpui::{
 use oven_app::{SKILL_FILE, skill_market::Listing};
 
 impl Desktop {
-    pub(super) fn market_panel(&self, market: &Market, w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn market_panel(
+        &self,
+        skills: &Skills,
+        market: &Market,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
-        let Some(ext) = &self.preferences.extension else {
-            return column();
-        };
         let mut panel = column()
             .flex_1()
-            .py_3()
+            .pb_3()
             .gap_3()
             .debug_selector(|| "market-panel".into())
-            .child(
-                bar()
-                    .child(
-                        t.icon_button("market-back", self.t(Key::GoBack), Icon::Back.draw(18.))
-                            .debug_selector(|| "market-back".into())
-                            .w(px(ui::CONTROL))
-                            .on_click(cx.listener(|s, _, _, cx| s.market_back(cx))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!(
-                                "{} · {}",
-                                self.t(Key::SkillMarket),
-                                market.provider.name()
-                            )),
-                    )
-                    .when(ext.busy, |row| row.child(t.muted(self.t(Key::Running)))),
-            )
-            .when_some(ext.status, |panel, key| {
+            .when_some(skills.status, |panel, key| {
                 panel.child(t.muted(self.t(key)).text_color(rgb(t.bad)).flex_shrink_0())
             });
         if let Some(review) = &market.review {
-            let exists = ext
-                .catalog
+            let exists = skills
                 .rows
                 .iter()
                 .any(|(name, _)| name == &review.item.name);
-            return panel.child(self.market_review(review, exists, ext.busy, cx));
+            return panel.child(self.market_review(review, exists, skills.busy, cx));
         }
         panel = panel.child(
             bar()
@@ -63,7 +46,7 @@ impl Desktop {
                     t.button(
                         "market-submit",
                         self.t(
-                            if ext.status == Some(Key::MarketNetwork) && market.page.is_none() {
+                            if skills.status == Some(Key::MarketNetwork) && market.page.is_none() {
                                 Key::Retry
                             } else {
                                 Key::TraceSearch
