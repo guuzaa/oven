@@ -160,6 +160,15 @@ catalog! {
     MenuShowOven:"显示 Oven","Show Oven","Oven を表示","Oven 표시";
     MenuQuit:"退出 Oven","Quit Oven","Oven を終了","Oven 종료";
     QuitDesktop:"退出桌面端（保留后台服务）","Quit Desktop (keep server running)","デスクトップを終了（サーバーは継続）","데스크톱 종료(서버 유지)";
+    LocalProtocolMismatch:"本机 Oven 服务协议不兼容","Incompatible local Oven service protocol","ローカルの Oven サービスとプロトコルが一致しません","로컬 Oven 서비스 프로토콜이 호환되지 않습니다";
+    LocalProtocol:"后台服务","Background service","バックグラウンドサービス","백그라운드 서비스";
+    RequiredProtocol:"桌面端需要","Desktop requires","デスクトップに必要なバージョン","데스크톱에 필요한 버전";
+    LocalServiceBusy:"服务正忙，已拒绝停止。请勿强制结束进程。","The service is busy and refused to stop. Do not force it to quit.","サービスは使用中のため停止を拒否しました。強制終了しないでください。","서비스가 사용 중이어서 중지를 거부했습니다. 강제로 종료하지 마세요.";
+    DevelopmentServiceStatus:"当前是开发版。请用开发版 CLI 的完整路径运行 oven server-status，切勿使用默认安装的正式版 CLI。","This is a development build. Run oven server-status with the full path to the development CLI. Avoid the installed release CLI.","開発版です。開発版 CLI のフルパスで oven server-status を実行してください。インストール済みの正式版 CLI は使わないでください。","개발판입니다. 개발판 CLI의 전체 경로로 oven server-status를 실행하세요. 설치된 정식판 CLI는 사용하지 마세요.";
+    ReleaseServiceStatus:"当前是正式版。请用正式版 CLI 运行 oven server-status 查看状态。","This is a release build. Run oven server-status with the release CLI to check the service.","正式版です。正式版 CLI で oven server-status を実行し、状態を確認してください。","정식판입니다. 정식판 CLI에서 oven server-status를 실행해 상태를 확인하세요.";
+    LocalServiceStop:"等待任务结束，退出同一渠道的其他 Oven 客户端。如果服务仍在运行，仅用与该服务渠道和协议匹配的 CLI 执行 oven stop-server。统一桌面端和 CLI 版本后重试。","Wait for tasks to finish and quit other Oven clients on this channel. If the service is still running, run oven stop-server only with a CLI matching its channel and protocol. Use matching Desktop and CLI versions, then retry.","タスクの完了を待ち、同じ種類の他の Oven クライアントを終了します。サービスが稼働中なら、種類とプロトコルが一致する CLI でのみ oven stop-server を実行します。デスクトップと CLI のバージョンを揃えて再試行してください。","작업이 끝난 후 같은 채널의 다른 Oven 클라이언트를 종료하세요. 서비스가 계속 실행 중이면 해당 채널과 프로토콜이 일치하는 CLI에서만 oven stop-server를 실행하세요. 데스크톱과 CLI 버전을 맞춘 뒤 다시 시도하세요.";
+    LocalServiceRetryFailed:"仍无法连接到本机 Oven 服务","Could not reconnect to the local Oven service","ローカルの Oven サービスに再接続できません","로컬 Oven 서비스에 다시 연결할 수 없습니다";
+    LocalServiceConnecting:"正在连接…","Connecting…","接続中…","연결 중…";
     QuitAndStop:"退出并停止后台服务","Quit and stop background server","終了してバックグラウンドサーバーを停止","종료 및 백그라운드 서버 중지";
     PauseScheduling:"停止服务后，定时任务将暂停，直到再次打开 Oven。如果仍有其他客户端或正在执行的任务，桌面端将退出，但服务会继续运行。","Schedules pause until you reopen Oven. If another client or task is active, Desktop will quit and the server will keep running.","Oven を再度開くまでスケジュールが停止します。他のクライアントやタスクが実行中の場合、デスクトップのみ終了し、サーバーは継続します。","Oven을 다시 열 때까지 예약 작업이 일시 중지됩니다. 다른 클라이언트나 작업이 활성 상태이면 데스크톱만 종료되고 서버는 계속 실행됩니다.";
     FinishBeforeStop:"请先保存修改、处理待审批请求并等待任务完成，再停止服务。","Save your edits, respond to pending requests and finish active tasks before stopping the server.","変更を保存し、保留中のリクエストに回答してから、タスクの完了を待ってサーバーを停止してください。","변경 사항을 저장하고 대기 중인 요청에 응답한 후 작업이 완료되면 서버를 중지하세요.";

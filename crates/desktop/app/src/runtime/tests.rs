@@ -126,6 +126,7 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("desktop-layout.toml");
             std::fs::write(&path, "language = 'zh-CN'\nappearance = 'dark'\nfont_family = 'Arial'\ntheme = 'unknown'\nmode = 'ask'\nfont_size = 17 # size\nextra = true\n").unwrap();
+            assert_eq!(preferences::startup_language(), Locale::Zh);
             let (lang, general, initial) = preferences::load();
             assert_eq!(lang, Locale::Zh);
             assert_eq!(general.appearance, Appearance::Dark);
@@ -176,6 +177,10 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             );
             assert!(!dir.join("config.toml").exists());
             preferences::save_language(None).await.unwrap();
+            assert_eq!(
+                preferences::startup_language(),
+                preferences::default_language()
+            );
             assert_eq!(preferences::load().0, preferences::default_language());
             assert!(!std::fs::read_to_string(&path).unwrap().contains("language"));
             std::fs::write(
