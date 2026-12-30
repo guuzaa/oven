@@ -8,12 +8,49 @@
 | Archive every protocol type | Requires adapters for dynamic plugin values, tool arguments and recursive message content | Direct reads require retaining frame buffers in both frontends | Adds generated codecs for all commands and events | Requires both peers to upgrade |
 | Archive deltas and history | Targets frequent events and large restores, leaves empty startup unchanged | Borrow strings during encoding, construct the existing owned state on receipt | Adds rkyv and codecs for two payloads | Use the same build for both endpoints |
 
-The server greets clients with protocol version 4. This prevents a new client from silently attaching to a service with the old host-access default. Finish active turns and quit all v1–v3 clients before starting the upgraded CLI or Desktop. The update type determines the frame format. Opening and resuming a session require no codec negotiation. The directory, commands and environment handshake retain their JSON representation. Saved JSONL files require no migration.
+## Session protocol v5
 
-The optional `supports_browser` field in `Ready` advertises browser support.
-Desktop checks it on every connection, including a resume. A missing field
-disables browser messages for that connection. The server sends browser
-requests only after the controlling client opts in with `DesktopBrowser(true)`.
+The server sends a numeric greeting. Opening or resuming a session requires
+an exact v5 match. Earlier services can ignore a project's requested
+environment and join a session with broader access. The directory, commands
+and environment handshake still use JSON. The update type selects the
+frame format. Saved JSONL files need no migration.
+
+Optional features use the existing handshake. A client offers
+`capabilities` in `Open::Session` and the server returns the intersection
+in `Ready`. Missing flags are off and unknown flags are ignored. An empty
+object enables no features. With a v5 peer that omits the entire object,
+the legacy `supports_browser` advertisement in `Ready` still applies.
+Desktop renegotiates on resume. The server sends browser requests only
+after the controlling client opts in with `DesktopBrowser(true)`. A
+capability never grants access or weakens an environment restriction.
+
+## Service management v1
+
+Installed and development builds use [separate endpoints](storage.md).
+On the existing connection, a client can send `Open::Manage { version: 1 }`
+after the numeric greeting. The server replies with `Unsupported` or a
+`Status` containing both versions, activity counts and the `stop_if_idle`
+flag. The caller may disconnect or send one `StopIfIdle` on that connection
+if supported. No project, session or environment data crosses this channel.
+
+The caller is excluded from the client count. The server checks again
+when processing the stop request. Other clients, sessions or running
+schedules produce `Busy`. Only `Stopped` confirms shutdown. An old service
+that only sends its greeting has unknown activity.
+
+Initial Desktop and interactive session launches serialize the greeting
+and handoff. For known legacy protocols v2–v4 the client can ask the
+original connection for an atomic `Open::Stop`. An explicit success
+and release of the lifetime lock are both required before restarting.
+Early v2 builds without a stop acknowledgement require a manual exit.
+A refusal, timeout, malformed reply or newer protocol leaves the owner
+in place. History lookup and reconnect never request a handoff.
+
+For an explicit `oven stop-server`, a pre-management v5 service can close
+the management request without sending any reply bytes. Only in this case
+does the matching v5 client reconnect, verify the greeting again and use
+the legacy atomic stop. A partial reply cannot trigger this fallback.
 
 ## Permission requests since version 3
 
@@ -112,4 +149,4 @@ Each sample sends an update to an in-memory byte buffer and reads it back throug
 
 On macOS arm64 with Rust 1.100.1 the release CLI grew from 41,207,904 bytes at `200f4f36` to 41,403,168 bytes (+0.47%). Empty sessions still use JSON. Measure [startup](startup.md) separately from these codec timings.
 
-To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks replay, cancellation of the previous interactive Workspace stream and a new turn from the promoted terminal. Use `--grace` to check the v4 greeting, stream cancellation and removal from the directory after the last controller disconnects.
+To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks replay, cancellation of the previous interactive Workspace stream and a new turn from the promoted terminal. Use `--grace` to check the v5 greeting, stream cancellation and removal from the directory after the last controller disconnects.

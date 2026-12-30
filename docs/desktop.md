@@ -333,8 +333,9 @@ On Windows, exit other Oven terminals before updating. For a manual install,
 quit Desktop with **Ctrl Q** first. Closing the window leaves Oven in the tray.
 Setup verifies that the server belongs to either executable in the target
 folder. On that same connection it can request an idle server to stop using
-the current protocol or the 0.4.4 stop protocol (v4). Sessions and ordinary
-`oven stop-server` commands still require matching versions. Setup waits
+the current protocol or the 0.4.4 stop protocol (v4). Sessions require a
+matching version. [Service management](oven-cli.md#service-status) can
+work across versions. Setup waits
 for the server to exit and checks both files before copying. A connected
 Desktop or terminal, an open session or a running scheduled task blocks
 shutdown. Finish active tasks, close all clients and retry. If the previous
@@ -353,6 +354,14 @@ folder containing Oven.app. Linux source builds require a manual rebuild.
 Back up the user folder `~/.oven` and workspace-local `.oven` directories first.
 After upgrading, open the same workspace and check an existing session
 and its attachments.
+
+**If Desktop reports a protocol mismatch.** Check the service and client
+versions in the startup window. Run `oven server-status` with a CLI from
+the same build channel. Finish tasks and quit other clients before choosing
+**Retry**. Desktop can replace an idle 0.4.3 or 0.4.4 service. If the
+service cannot confirm shutdown, use its matching installation to stop
+it. Cancel leaves the service running. Avoid deleting files in the runtime
+directory or forcing a busy process to quit.
 
 **Uninstall.** Quit Oven and run `oven stop-server`. On macOS remove Oven.app and its PATH line.
 On Windows you can also use **Quit and stop background server** before
