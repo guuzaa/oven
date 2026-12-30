@@ -78,6 +78,14 @@ fn model(
 fn deepseek_models() -> Vec<ModelInfo> {
     vec![
         model(
+            "deepseek-flash",
+            ProviderName::DeepSeek,
+            (1_000_000, 384_000),
+            caps(true, 64),
+            None,
+            &[ProviderKind::Completions, ProviderKind::Responses],
+        ),
+        model(
             DEEPSEEK_V4_FLASH,
             ProviderName::DeepSeek,
             (1_000_000, 384_000),
@@ -91,7 +99,7 @@ fn deepseek_models() -> Vec<ModelInfo> {
             (1_000_000, 384_000),
             caps(false, 128),
             Some((2.5, 10.0)),
-            &[ProviderKind::Completions],
+            &[ProviderKind::Completions, ProviderKind::Responses],
         ),
     ]
 }
@@ -243,23 +251,21 @@ mod tests {
     }
 
     #[test]
-    fn deepseek_flash_speaks_both_protocols() {
+    fn deepseek_models_speak_both_protocols() {
         let flash = all_models()
             .into_iter()
             .find(|m| m.id == DEEPSEEK_V4_FLASH)
             .unwrap();
         assert_eq!(flash.default_protocol(), ProviderKind::Completions);
         assert!(flash.supports_protocol(ProviderKind::Responses));
-        assert!(
-            !all_models()
-                .iter()
-                .find(|m| m.id == "deepseek-v4-pro")
-                .unwrap()
-                .supports_protocol(ProviderKind::Responses)
-        );
         let responses = models_for(&ProviderName::DeepSeek, ProviderKind::Responses);
         assert!(responses.iter().any(|model| model.id == DEEPSEEK_V4_FLASH));
-        assert!(!responses.iter().any(|model| model.id == "deepseek-v4-pro"));
+        assert!(responses.iter().any(|model| model.id == "deepseek-v4-pro"));
+        assert!(
+            responses
+                .iter()
+                .any(|model| model.id == "deepseek-flash" && model.capabilities.supports_vision)
+        );
     }
 
     #[test]

@@ -68,6 +68,8 @@ pub enum PendingInput {
     /// subagent that outlives the turn it was spawned by still reports: a
     /// late notice is worth more to the next turn than a dropped one.
     Notice { text: String },
+    /// A session watch observed a single file event or reached its deadline.
+    Watch { text: String },
 }
 
 /// What reached the turn while it ran. The driver takes it once, after tool
@@ -75,6 +77,12 @@ pub enum PendingInput {
 #[async_trait]
 pub trait PendingInbox: Debug + Send + Sync {
     fn take(&self) -> Vec<PendingInput>;
+
+    /// Watch events may wait for the next interactive request in a session
+    /// where unattended turns are disabled. Leave mid-turn chats untouched.
+    fn take_watch_notices(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Resolves once a chat the user typed is waiting here, so a tool that
     /// can step aside lets the turn answer it. An inbox nobody types into
@@ -151,6 +159,8 @@ pub struct TurnContext {
     /// the same text as a refusal cannot manufacture a rejected event.
     pub(crate) rejection: Option<Arc<OnceLock<String>>>,
     pub session_id: Option<String>,
+    /// Only the first model request of the turn may fill this slot.
+    pub conversation_title: Option<Arc<OnceLock<String>>>,
     pub turn_id: TurnId,
     pub hooks: Option<Arc<dyn TurnHooks>>,
     pub instructions: Option<Arc<str>>,
@@ -184,6 +194,7 @@ impl TurnContext {
             call_id: None,
             rejection: None,
             session_id: None,
+            conversation_title: None,
             cancellation,
             images: TurnImages::default(),
             ptc_authorized: None,
@@ -303,6 +314,13 @@ impl TurnContext {
         self.inbox
             .as_ref()
             .map(|inbox| inbox.take())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_watch_notices(&self) -> Vec<String> {
+        self.inbox
+            .as_ref()
+            .map(|inbox| inbox.take_watch_notices())
             .unwrap_or_default()
     }
 

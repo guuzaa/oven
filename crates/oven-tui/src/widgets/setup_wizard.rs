@@ -13,16 +13,23 @@ use crate::core::theme;
 
 const KEEP: &str = "keep current";
 
-const NAME_ITEMS: [(&str, &str); 9] = [
+const NAME_ITEMS: [(&str, &str); 17] = [
     ("openai", "OpenAI"),
     ("deepseek", "DeepSeek"),
-    ("zhipu", "Zhipu (GLM)"),
-    // ("moonshot", "Moonshot (Kimi)"),
+    ("zhipu", "Zhipu (GLM) · Pay-as-you-go API"),
     ("xai", "Grok"),
     ("minimax", "MiniMax"),
     ("custom", "Custom gateway"),
     ("llamacpp", "llama.cpp"),
     ("ollama", "Ollama"),
+    ("zhipu-coding", "Zhipu (GLM) · Coding Plan"),
+    ("zai-coding", "Z.AI (GLM) · Coding Plan"),
+    ("bailian-coding", "Alibaba Bailian · Coding Plan"),
+    ("bailian-token", "Alibaba Bailian · Token Plan"),
+    ("volcengine-coding", "Volcengine Ark · Coding Plan"),
+    ("zai", "Z.AI (GLM) · Pay-as-you-go API"),
+    ("bailian", "Alibaba Bailian · Pay-as-you-go API"),
+    ("volcengine", "Volcengine Ark · Pay-as-you-go API"),
     (KEEP, "Keep the current provider"),
 ];
 
@@ -493,6 +500,28 @@ mod tests {
     }
 
     #[test]
+    fn coding_plan_does_not_reuse_an_api_credential() {
+        let mut w = SetupWizard::with_configured(ProviderView::default(), vec!["zhipu".into()]);
+        w.open();
+        type_filter(&mut w, "zhipu-coding");
+        w.handle_key(key(KeyCode::Enter));
+        assert_eq!(w.stage, Stage::ApiKey);
+        assert!(w.requires_new_key());
+        w.paste("plan-key");
+        let SetupWizardAction::Submit(line) = w.handle_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        assert_eq!(line, "/setup name=zhipu-coding api_key=plan-key");
+        let mut cfg = oven_app::parse_provider_setup(line.trim_start_matches("/setup ")).unwrap();
+        cfg.apply_name_presets();
+        assert_eq!(
+            cfg.effective_base_url().as_deref(),
+            Some("https://open.bigmodel.cn/api/coding/paas/v4")
+        );
+        assert_eq!(cfg.effective_model(), "zhipu-coding/glm-5.4");
+    }
+
+    #[test]
     fn enter_on_deepseek_composes_command_without_kind() {
         let mut w = SetupWizard::new(ProviderView {
             name: Some("deepseek".into()),
@@ -819,7 +848,10 @@ mod tests {
             SetupWizardAction::Handled
         ));
         assert_eq!(w.prompt_value().as_deref(), Some("zhipu"));
-        assert_eq!(w.matches(), vec![provider_index("zhipu")]);
+        assert_eq!(
+            w.matches(),
+            vec![provider_index("zhipu"), provider_index("zhipu-coding")]
+        );
     }
 
     #[test]

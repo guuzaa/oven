@@ -1,6 +1,7 @@
 mod config_focus;
 pub(super) mod extensions;
 mod items;
+pub(super) mod market;
 pub(super) use items::{Setting, browser_values};
 pub(super) mod mcp;
 pub(super) mod memory;
@@ -590,7 +591,7 @@ impl Desktop {
         }
         let job = if save {
             let Some(form) = &prefs.config else { return };
-            let old = form.initial;
+            let old = form.initial.clone();
             let inputs = form.fields.each_ref().map(|f| f.read(cx).text.as_str());
             let mut new = match settings::validate(inputs) {
                 Ok(values) => values,
@@ -624,13 +625,15 @@ impl Desktop {
             p.busy = false;
             match result {
                 Ok((values, ptc)) => {
-                    let form = p.config.get_or_insert_with(|| ConfigForm::new(values, cx));
+                    let form = p
+                        .config
+                        .get_or_insert_with(|| ConfigForm::new(values.clone(), cx));
                     form.ptc = ptc.map(std::rc::Rc::new);
-                    form.initial = values;
                     form.permissions = values.permissions;
                     for (field, value) in form.fields.iter().zip(values.inputs()) {
                         field.update(cx, |f, cx| f.set(value, cx))
                     }
+                    form.initial = values;
                     p.status = save.then_some(Key::ConfigSaved);
                     if p.open && p.section == Some(Section::Config) && p.cursor.is_some() {
                         s.refocus = true;

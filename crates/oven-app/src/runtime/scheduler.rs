@@ -1,7 +1,8 @@
 //! All accepted inputs remain here until claimed once by a step, the next
 //! turn, or a withdrawal. Background notices participate only in step delivery.
+use super::watches::Watches;
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use super::snapshot::Publisher;
 use async_trait::async_trait;
@@ -11,6 +12,7 @@ use tokio::sync::watch;
 
 #[derive(Debug)]
 pub(crate) struct Scheduler {
+    pub(crate) watches: Arc<Watches>,
     items: Mutex<Queue>,
     waiting: watch::Sender<bool>,
     state: OnceLock<Publisher>,
@@ -25,6 +27,7 @@ enum Entry {
         paused: bool,
     },
     Notice(String),
+    Watch(String),
 }
 
 #[derive(Debug, Default)]
@@ -32,11 +35,13 @@ struct Queue {
     entries: VecDeque<Entry>,
     chats: usize,
     wakes: bool,
+    watch_wakes: bool,
 }
 
 impl Default for Scheduler {
     fn default() -> Self {
         Self {
+            watches: Arc::default(),
             items: Mutex::default(),
             waiting: watch::Sender::new(false),
             state: OnceLock::new(),
@@ -96,6 +101,7 @@ impl Scheduler {
         let mut items = self.items();
         if failed {
             items.wakes = false;
+            items.watch_wakes = false;
         }
         if items.chats > 0 {
             for entry in &mut items.entries {
@@ -236,8 +242,25 @@ impl Scheduler {
         items.entries.push_back(Entry::Notice(text));
         items.wakes |= wake;
     }
+    #[cfg(test)]
     pub(crate) fn wants_wake(&self) -> bool {
-        self.items().wakes
+        self.should_wake(true)
+    }
+    pub(super) fn should_wake(&self, wake_subagents: bool) -> bool {
+        let queue = self.items();
+        (wake_subagents && queue.wakes) || queue.watch_wakes
+    }
+    pub(super) fn push_watch(&self, text: String) {
+        let mut items = self.items();
+        items.entries.push_back(Entry::Watch(text));
+        items.watch_wakes = true;
+    }
+    pub(super) fn clear_watch_notices(&self) {
+        let mut items = self.items();
+        items
+            .entries
+            .retain(|item| !matches!(item, Entry::Watch(_)));
+        items.watch_wakes = false;
     }
     fn items(&self) -> MutexGuard<'_, Queue> {
         self.items.lock().unwrap_or_else(PoisonError::into_inner)
@@ -254,12 +277,27 @@ impl Scheduler {
 
 #[async_trait]
 impl PendingInbox for Scheduler {
+    fn take_watch_notices(&self) -> Vec<String> {
+        let mut items = self.items();
+        let mut notices = Vec::new();
+        items.entries.retain_mut(|item| {
+            if let Entry::Watch(text) = item {
+                notices.push(std::mem::take(text));
+                return false;
+            }
+            true
+        });
+        items.watch_wakes = false;
+        notices
+    }
+
     fn take(&self) -> Vec<PendingInput> {
         let mut items = self.items();
         let mut taken = Vec::new();
         for entry in std::mem::take(&mut items.entries) {
             match entry {
                 Entry::Notice(text) => taken.push(PendingInput::Notice { text }),
+                Entry::Watch(text) => taken.push(PendingInput::Watch { text }),
                 Entry::Input {
                     queued:
                         QueuedInput {
@@ -274,6 +312,7 @@ impl PendingInbox for Scheduler {
             }
         }
         items.wakes = false;
+        items.watch_wakes = false;
         if items.chats > 0 {
             items.chats = 0;
             self.waiting.send_replace(false);

@@ -1068,6 +1068,71 @@ fn new_session_title_uses_the_first_free_workspace_suffix(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn manual_watches_notify_once_in_the_background_without_previewing_paths(cx: &mut TestAppContext) {
+    use oven_app::{WatchEvent, WatchInfo};
+    let mut ui = Ui::new(cx);
+    let (send, _commands) = mpsc::unbounded_channel();
+    let path = "private-project/report.txt";
+    let id = ui.step(|d, w, cx| {
+        w.activate_window();
+        let id = d.active.unwrap();
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.tx = send;
+        session.frame.levels.session.id = Some("watch-session".into());
+        session.frame.levels.session.persisted = true;
+        let mut frame = session.frame.clone();
+        frame.levels.watches = Arc::new(vec![WatchInfo {
+            id: 4,
+            ready: true,
+            event: WatchEvent::Create,
+            deadline_ms: 5000,
+            path: Some(path.into()),
+        }]);
+        d.apply_frame(id, frame, cx);
+        assert_eq!(
+            d.sidebar.session_status(&Target::Live(id), &d.sessions),
+            Some(Key::Watching)
+        );
+        fixture::add_session(d, cx);
+        id
+    });
+    let message = format!("Watch #4 · created · {path}");
+    ui.step(|d, _, cx| {
+        let mut frame = d.sessions[&id].frame.clone();
+        frame.notice = Some((message.clone(), Instant::now() - Duration::from_secs(90)));
+        d.apply_frame(id, frame.clone(), cx);
+    });
+    assert!(cx.shown_system_notifications().is_empty());
+    ui.step(|d, _, cx| {
+        let mut frame = d.sessions[&id].frame.clone();
+        frame.levels.watches = Arc::default();
+        frame.levels.last_manual_watch = Some(4);
+        d.apply_frame(id, frame.clone(), cx);
+        d.apply_frame(id, frame, cx);
+        assert_eq!(
+            d.sidebar.session_status(&Target::Live(id), &d.sessions),
+            Some(Key::Unread)
+        );
+    });
+    let notifications = cx.shown_system_notifications();
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(notifications[0].title, Locale::En.get(Key::WatchFinished));
+    assert!(!notifications[0].body.contains(path));
+    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+        tag: notifications[0].tag.clone(),
+        action_id: None,
+    });
+    ui.step(|d, _, _| {
+        assert_eq!(d.active, Some(id));
+        assert!(d.sidebar.unread(&Target::Live(id), &d.sessions).is_none());
+        let session = d.sessions.get_mut(&id).unwrap();
+        assert_eq!(session.notice(), Some(message.as_str()));
+        session.dismiss_notice();
+        assert!(session.notice().is_none());
+    });
+}
+
+#[gpui::test]
 fn reply_notifications_follow_window_focus_and_open_the_finished_session(cx: &mut TestAppContext) {
     use oven_client::TurnEnd;
     let mut ui = Ui::new(cx);

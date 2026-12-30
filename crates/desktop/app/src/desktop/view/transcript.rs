@@ -314,6 +314,16 @@ impl Session {
                 });
             });
         let message = match &row.kind {
+            BlockKind::Watch(id, key) => bar()
+                .debug_selector(move || format!("watch-notice-{index}"))
+                .px_6()
+                .py_2()
+                .child(Icon::Clock.draw(14.).text_color(rgb(t.muted)))
+                .child(
+                    t.muted(crate::model::watch::label(lang, *id, *key))
+                        .min_w_0()
+                        .truncate(),
+                ),
             BlockKind::User | BlockKind::Reply | BlockKind::Skipped => {
                 let controls = hover.controls(actions.child(copy));
                 let message = if row.kind == BlockKind::Skipped {

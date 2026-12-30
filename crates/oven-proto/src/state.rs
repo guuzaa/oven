@@ -59,6 +59,15 @@ pub struct PluginReview {
     pub action: Option<String>,
 }
 
+/// Native progress displayed alongside the corresponding plain workflow label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginProgress {
+    pub current: u32,
+    pub total: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 /// Stable plugin order keeps the same workflow in view across updates.
 pub fn workflow_label(status: &std::collections::BTreeMap<String, String>) -> String {
     status
@@ -66,6 +75,26 @@ pub fn workflow_label(status: &std::collections::BTreeMap<String, String>) -> St
         .map(|(id, stage)| format!("{id} · {stage}"))
         .collect::<Vec<_>>()
         .join("  |  ")
+}
+
+/// A single event being observed by this live session. The path is
+/// workspace-relative. Deadlines are milliseconds since the Unix epoch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchInfo {
+    pub id: u64,
+    pub event: WatchEvent,
+    pub path: Option<String>,
+    pub deadline_ms: u64,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchEvent {
+    Change,
+    Create,
+    Remove,
+    After,
 }
 
 /// The whole published state: the levels, plus the conversation.
@@ -79,6 +108,8 @@ pub struct AppState {
     pub bundled_commands: Arc<Vec<(String, String)>>,
     #[serde(default)]
     pub plugin_status: Arc<std::collections::BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_progress: Arc<BTreeMap<String, PluginProgress>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_review: Option<Arc<PluginReview>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,6 +152,14 @@ pub struct AppLevels {
     /// publishing state and telling the frontend it moved cost a refcount
     /// rather than a copy of every subagent.
     pub subagents: Arc<Vec<NodeInfo>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watches: Arc<Vec<WatchInfo>>,
+    /// Only manual completions produce a desktop alert. Never infer one from
+    /// arbitrary plugin notification text or the disappearance of a stopped row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_manual_watch: Option<u64>,
+    #[serde(default)]
+    pub watch_available: bool,
     pub mode: AgentMode,
     #[serde(default)]
     pub planning: bool,
@@ -224,6 +263,23 @@ impl ProviderView {
 }
 
 impl AppState {
+    pub fn remove_plugin_status(&mut self, id: &str) -> bool {
+        let removed = Arc::make_mut(&mut self.plugin_status).remove(id).is_some();
+        Arc::make_mut(&mut self.plugin_progress)
+            .remove(id)
+            .is_some()
+            || removed
+    }
+
+    pub fn clear_plugin_status(&mut self) -> bool {
+        if self.plugin_status.is_empty() && self.plugin_progress.is_empty() {
+            return false;
+        }
+        self.plugin_status = Default::default();
+        self.plugin_progress = Default::default();
+        true
+    }
+
     /// Older servers may still include policy names in their mode list.
     pub fn primary_modes(&self) -> Arc<Vec<AgentMode>> {
         if self.modes.iter().all(|m| m.is_primary()) {
@@ -393,6 +449,7 @@ mod tests {
             plugin_review: None,
             plugin_notice: None,
             plugin_status: Default::default(),
+            plugin_progress: Default::default(),
             revision: 7,
             pending_request: None,
             queued_inputs: Default::default(),
@@ -402,6 +459,9 @@ mod tests {
                 phase: AppPhase::Idle,
                 agent_id: AgentId(1),
                 subagents: Arc::new(Vec::new()),
+                watches: Arc::default(),
+                last_manual_watch: None,
+                watch_available: true,
                 mode: AgentMode::Agent,
                 planning: false,
                 ask_restricted: false,
@@ -454,5 +514,39 @@ mod tests {
             &[AgentMode::Agent, AgentMode::Ptc]
         );
         assert!(Arc::ptr_eq(&state.history, &state.clone().history));
+        assert!(decoded.levels.watch_available);
+        let mut older = serde_json::to_value(&state).unwrap();
+        let levels = older["levels"].as_object_mut().unwrap();
+        assert!(!levels.contains_key("watches"));
+        levels.remove("watch_available");
+        assert!(older.get("plugin_progress").is_none());
+        let older: AppState = serde_json::from_value(older).unwrap();
+        assert!(!older.levels.watch_available);
+        assert!(older.levels.watches.is_empty());
+        assert_eq!(older.levels.last_manual_watch, None);
+        assert!(older.plugin_progress.is_empty());
+
+        let mut active = state;
+        active.levels.watches = Arc::new(vec![WatchInfo {
+            id: 1,
+            event: WatchEvent::Create,
+            path: Some("report.txt".into()),
+            deadline_ms: 1_000,
+            ready: true,
+        }]);
+        let progress = PluginProgress {
+            current: 1,
+            total: 3,
+            detail: Some("Check output".into()),
+        };
+        Arc::make_mut(&mut active.plugin_status).insert("review".into(), "Checking".into());
+        Arc::make_mut(&mut active.plugin_progress).insert("review".into(), progress);
+        let mut restored: AppState =
+            serde_json::from_slice(&serde_json::to_vec(&active).unwrap()).unwrap();
+        assert_eq!(restored.levels.watches, active.levels.watches);
+        assert_eq!(restored.plugin_progress, active.plugin_progress);
+        assert!(restored.remove_plugin_status("review"));
+        assert!(restored.plugin_status.is_empty() && restored.plugin_progress.is_empty());
+        assert_eq!(restored.levels.watches, active.levels.watches);
     }
 }

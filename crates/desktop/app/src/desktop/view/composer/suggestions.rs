@@ -4,7 +4,7 @@ use super::{
 };
 use crate::ui::Scrollable;
 use crate::ui::input::Field;
-use gpui::{AvailableSpace, Entity, Pixels, SharedString, canvas, point, prelude::*, size};
+use gpui::{AvailableSpace, Entity, Pixels, SharedString, canvas, point, prelude::*, rgb, size};
 
 const COMMAND_WIDTH: f32 = 128.;
 const MENU_WIDTH: f32 = 420.;
@@ -144,15 +144,26 @@ impl Desktop {
     }
 
     fn command_rows(&self, c: &Session, cx: &Context<Self>) -> Option<Div> {
-        let commands = c.command_suggestions(self.lang, cx);
+        let commands = self.visible_commands(c, cx);
         if commands.is_empty() {
             return None;
         }
         let t = self.theme;
-        let id = self.active?;
+        let id = c.transcript.read(cx).session;
         Some(
             column().children(commands.into_iter().enumerate().map(|(i, (name, hint))| {
                 let chosen = name.to_owned();
+                let icon = match name.split_whitespace().next().unwrap_or_default() {
+                    "model" => Icon::Cpu,
+                    "mode" => Icon::Layers,
+                    "permissions" => Icon::Shield,
+                    "trace" => Icon::Trace,
+                    "agents" => Icon::Bot,
+                    "usage" => Icon::Usage,
+                    "loop" => Icon::Refresh,
+                    "watch" => Icon::Clock,
+                    _ => Icon::Plug,
+                };
                 let label = SharedString::from(format!("/{name}"));
                 let hint = SharedString::from(hint.to_owned());
                 let row = t
@@ -162,7 +173,8 @@ impl Desktop {
                     .aria_description(hint.clone())
                     .justify_start()
                     .px_2()
-                    .gap_3()
+                    .gap_2()
+                    .child(icon.draw(15.).text_color(rgb(t.muted)))
                     .child(
                         div()
                             .w(px(COMMAND_WIDTH))

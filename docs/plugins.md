@@ -79,10 +79,29 @@ Each declared capability enables the matching API. Register callbacks at load ti
 | `kv` | [Workspace storage](#plugin-storage) via `oven.kv`. |
 | `kv_global` | Cross-workspace storage via `oven.kv.global`. Independent of workspace access. |
 | `emit` | `oven.emit(name, data)` sends structured JSON to app event subscribers. |
-| `status` | `oven.status(text)` sets a live workflow label above the composer. Pass `null` to clear it. |
+| `status` | `oven.status(text)` sets a live workflow label above the composer. Pass a progress object for a meter or `null` to clear it. |
 | Hook name | Declare each hook separately and use `oven.on(name, callback)` once per hook. |
 
 Register synchronously. Await all host operations except synchronous notifications. Use JSON-compatible objects, arrays and null. Tool output follows the standard host truncation policy.
+
+### Composer progress
+
+In an active workflow with the `status` capability, update the same row as
+work advances. Desktop renders the text, optional detail and current step
+using native controls in the main and side conversations. The bundled
+`/loop` command reports implementation as step 1 of 2 and review as step 2
+of 2 within each round. A retry starts a new round.
+
+```js
+await oven.status({ text: "Checking files", detail: "README.md", current: 1, total: 3 });
+// Continue the workflow and update the count after each step.
+await oven.status(null);
+```
+
+Use single lines up to 160 UTF-8 bytes each. Counts are unsigned integers
+with `0 <= current <= total` and a positive total. Sending a string again
+removes the meter. Oven clears the row on cancellation, completion or
+plugin disablement. Clients that only display text still receive the label.
 
 ### Command completion and local output
 

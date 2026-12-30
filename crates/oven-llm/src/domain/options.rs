@@ -6,6 +6,7 @@
 //! being rebuilt.
 
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, OnceLock};
 
 use super::model::ModelId;
 use super::reasoning::ReasoningEffort;
@@ -38,6 +39,9 @@ pub struct CallOptions {
     /// wire JSON body，键名需与 provider wire format 一致，不应与标准字段重名）。
     #[serde(skip, default)]
     pub provider_options: serde_json::Map<String, serde_json::Value>,
+    /// A first-request metadata sink. Never included in the message or transcript.
+    #[serde(skip)]
+    pub conversation_title: Option<Arc<OnceLock<String>>>,
 }
 
 impl CallOptions {
@@ -48,6 +52,7 @@ impl CallOptions {
             sampling: SamplingParams::default(),
             reasoning_effort: None,
             provider_options: serde_json::Map::new(),
+            conversation_title: None,
         }
     }
 

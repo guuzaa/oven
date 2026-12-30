@@ -119,6 +119,18 @@ impl SandboxStatus {
     }
 }
 
+/// Only allowlisted probe results cross the session boundary. SDK errors
+/// can contain host paths, process arguments or environment details.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxIssue {
+    WindowsPsec,
+    PowerShellUi,
+    LinuxLoopback,
+    LoopbackListener,
+    PermissionDenied,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PermissionState {
@@ -129,6 +141,8 @@ pub struct PermissionState {
     pub sandbox_available: bool,
     pub sandbox_probed: bool,
     pub sandbox_unsupported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox_issue: Option<SandboxIssue>,
     pub native_allowed: bool,
     pub limited_review_allowed: bool,
     pub approval_locked: bool,
@@ -218,6 +232,7 @@ pub struct ApprovalSpec {
 impl PermissionState {
     // Keep the original two fields readable by v5 clients.
     pub fn set_sandbox_status(&mut self, status: SandboxStatus) {
+        self.sandbox_issue = None;
         self.sandbox_probed = status != SandboxStatus::Unchecked;
         self.sandbox_available = status == SandboxStatus::Ready;
         self.sandbox_unsupported = status == SandboxStatus::Unsupported;
@@ -506,7 +521,39 @@ mod tests {
         let old: PermissionState =
             serde_json::from_str(r#"{"sandbox_probed":true,"sandbox_available":false}"#).unwrap();
         assert_eq!(old.sandbox_status(), Failed);
+        assert_eq!(old.sandbox_issue, None);
         assert!(!old.native_allowed);
+    }
+
+    #[test]
+    fn probe_diagnostics_round_trip_without_changing_access_or_surviving_a_new_status() {
+        let mut state = PermissionState::default();
+        state.set_sandbox_status(SandboxStatus::Failed);
+        for issue in [
+            SandboxIssue::WindowsPsec,
+            SandboxIssue::PowerShellUi,
+            SandboxIssue::LinuxLoopback,
+            SandboxIssue::LoopbackListener,
+            SandboxIssue::PermissionDenied,
+        ] {
+            state.sandbox_issue = Some(issue);
+            let mut copy: PermissionState =
+                serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+            assert_eq!(copy, state);
+            assert!(
+                !copy
+                    .settings
+                    .commands_available(copy.sandbox_status(), false)
+            );
+            copy.set_sandbox_status(SandboxStatus::Ready);
+            assert_eq!(copy.sandbox_issue, None);
+            assert!(
+                serde_json::to_value(copy)
+                    .unwrap()
+                    .get("sandbox_issue")
+                    .is_none()
+            );
+        }
     }
 
     #[test]

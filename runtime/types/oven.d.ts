@@ -81,7 +81,10 @@ interface OvenPlugin {
   }): void;
   on(hook: OvenHook, fn: (ctx: OvenContext, args: OvenJson) => OvenResult<OvenJson | void>): void;
   notify(message: string): void;
-  status(message: string | null): Promise<void>;
+  /** Show a single-line label or native progress above the composer during this turn.
+   * Each line is at most 160 UTF-8 bytes. 0 <= current <= total, total > 0.
+   * Pass null to clear. */
+  status(message: string | { text: string; detail?: string; current: number; total: number } | null): Promise<void>;
   emit(event: string, data: OvenJson): Promise<void>;
   /** Available during tool execution, after_tool_call, after_step and before_finish. */
   callTool(name: string, args: OvenInput): Promise<{ ok: boolean; output?: string; error?: string }>;

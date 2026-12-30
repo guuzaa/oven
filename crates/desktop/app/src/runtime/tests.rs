@@ -362,6 +362,51 @@ fn startup_without_memory_tools() {
 }
 
 #[test]
+fn watch_commands_leave_the_chat_free_and_keep_the_session_attached() {
+    isolated(
+        "runtime::tests::watch_commands_leave_the_chat_free_and_keep_the_session_attached",
+        async {
+            let root = std::env::current_dir().unwrap();
+            let (shutdown, stop) = watch::channel(false);
+            let (ready, rx) = tokio::sync::oneshot::channel();
+            let worker = tokio::spawn(connect(root, None, stop, ready));
+            let mut conn = rx.await.unwrap().unwrap();
+            for (processed, line, active) in
+                [(1, "/watch after 1h", true), (2, "/watch stop 1", false)]
+            {
+                conn.send
+                    .send(Command::Schedule {
+                        input: Input::Chat(line.into()),
+                        delivery: Delivery::NextTurn,
+                    })
+                    .unwrap();
+                let frame = conn
+                    .frames
+                    .wait_for(|frame| frame.commands_processed == processed)
+                    .await
+                    .unwrap();
+                assert!(frame.error.is_none());
+                assert!(frame.settled());
+                assert_eq!(frame.can_detach(), !active);
+                assert_eq!(frame.levels.watches.len(), usize::from(active));
+                assert!(frame.outbox.scheduled.is_empty());
+                assert!(frame.outbox.waiting.is_empty());
+                assert!(frame.live.is_empty());
+                assert_eq!(frame.history.message_count, 0);
+                assert!(
+                    frame
+                        .notice
+                        .as_ref()
+                        .is_some_and(|(text, _)| text.starts_with("Watch #1"))
+                );
+            }
+            shutdown.send(true).unwrap();
+            worker.await.unwrap();
+        },
+    );
+}
+
+#[test]
 fn startup() {
     isolated("runtime::tests::startup", async {
         let app = AppBuilder::new(std::env::current_dir().unwrap())

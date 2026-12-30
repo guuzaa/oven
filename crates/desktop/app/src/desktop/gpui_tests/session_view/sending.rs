@@ -1,11 +1,12 @@
-use super::{AppPhase, Command, TestAppContext, TurnId, Ui, fixture, px};
+use super::{AppPhase, Command, Key, TestAppContext, TurnId, Ui, fixture, px};
 use crate::model::{BlockKind, Projection};
 use crate::ui::input::inline::{Item, OBJECT};
 use gpui::EntityInputHandler;
 use oven_app::{
-    AgentEvent, AgentEventEnvelope, AppEventKind, AppState, CommandResult, Delivery, Input,
-    InputId, QueuedInput, QueuedInputView, StreamEvent, TurnEvent,
+    AgentEvent, AgentEventEnvelope, AppEventKind, AppState, CommandResult, Delivery, HistoryEntry,
+    Input, InputId, QueuedInput, QueuedInputView, StreamEvent, TurnEvent, WATCH_MARK,
 };
+use oven_llm::Message;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -35,6 +36,141 @@ fn submit(ui: &mut Ui, running: bool) -> (Projection, AppState, QueuedInput) {
         }
     });
     (projection, state, QueuedInput::new(input))
+}
+
+#[gpui::test]
+fn local_commands_can_be_sent_without_provider_setup(cx: &mut TestAppContext) {
+    for (command, args) in [("watch", " after 1h"), ("permissions", "")] {
+        let mut ui = Ui::new(cx);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        ui.step(|d, _, cx| {
+            let id = d.active.unwrap();
+            d.sessions.get_mut(&id).unwrap().tx = tx;
+            d.observe_composer(id, cx);
+        });
+        ui.cx.simulate_input(&format!("/{command}x"));
+        assert!(ui.cx.debug_bounds("choose-provider").is_some());
+        ui.cx.simulate_keystrokes("backspace");
+        if !args.is_empty() {
+            ui.cx.simulate_input(args);
+        }
+        assert!(ui.cx.debug_bounds("choose-provider").is_none(), "{command}");
+        let send = ui.cx.debug_bounds("send").unwrap();
+        ui.cx.simulate_click(send.center(), Default::default());
+        if command == "permissions" {
+            ui.session(|s, _, _| assert!(s.permission_menu.is_some()));
+        } else {
+            assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+                input: Input::Slash { name, args: sent }
+            }) if name == command && sent == args.trim()));
+        }
+        assert!(rx.try_recv().is_err());
+        ui.session(|session, _, cx| assert!(session.composer.draft.read(cx).text.is_empty()));
+    }
+}
+
+#[gpui::test]
+fn an_invalid_or_disabled_watch_preserves_the_draft_without_sending(cx: &mut TestAppContext) {
+    for (enabled, draft) in [
+        (true, "/watch after 0m"),
+        (true, "/watch change .env"),
+        (false, "/watch after 1h"),
+    ] {
+        let mut ui = Ui::new(cx);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        ui.session(|s, _, cx| {
+            s.tx = tx;
+            s.frame.levels.watch_available = enabled;
+            s.composer.draft.update(cx, |f, cx| f.set(draft.into(), cx));
+            s.send(cx);
+            assert_eq!(s.composer.draft.read(cx).text, draft);
+            assert!(s.error().is_some());
+        });
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[gpui::test]
+fn watch_completion_accepts_a_file_argument_only_after_the_verb(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    ui.step(|d, _, cx| {
+        let id = d.active.unwrap();
+        d.sessions.get_mut(&id).unwrap().tx = tx;
+        d.observe_composer(id, cx);
+    });
+    ui.cx.simulate_input("/wat");
+    ui.step(|d, _, cx| {
+        let lang = d.lang;
+        let c = d.active_session_mut().unwrap();
+        c.frame.levels.watch_available = false;
+        assert!(c.command_suggestions(lang, cx).is_empty());
+        c.frame.levels.watch_available = true;
+        assert!(c.command_argument(cx).is_none());
+    });
+    ui.cx.simulate_keystrokes("tab");
+    ui.session(|s, _, cx| {
+        assert_eq!(s.composer.draft.read(cx).text, "/watch ");
+        assert!(s.command_argument(cx).is_none());
+    });
+    ui.cx.simulate_input("ch");
+    ui.cx.simulate_keystrokes("enter");
+    ui.session(|s, _, cx| {
+        assert_eq!(s.composer.draft.read(cx).text, "/watch change ");
+        assert!(matches!(
+            s.command_argument(cx),
+            Some((_, Key::CommandFile))
+        ));
+    });
+    assert!(rx.try_recv().is_err());
+    ui.cx.simulate_input("test result.txt");
+    ui.cx.simulate_keystrokes("enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+        input: Input::Slash { name, args }
+    }) if name == "watch" && args == "change test result.txt"));
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
+fn a_running_watch_command_does_not_queue_or_capture_attachments(cx: &mut TestAppContext) {
+    const TEXT: &str = "/watch change result.txt";
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    ui.session(|session, _, cx| {
+        session.tx = tx;
+        let mut frame = session.frame.clone();
+        frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        frame.levels.provider.has_api_key = true;
+        session.update(frame, cx);
+        session
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set(TEXT.into(), cx));
+        session.send(cx);
+        assert!(session.composer.draft.read(cx).text.is_empty());
+        assert!(session.frame.outbox.waiting.is_empty());
+    });
+    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+        input: Input::Slash { name, args }
+    }) if name == "watch" && args == "change result.txt"));
+    assert!(ui.cx.debug_bounds("waiting-clock-0").is_none());
+    ui.session(|session, _, cx| {
+        let image =
+            oven_app::images::from_bytes(include_bytes!("../../../../tests/scenarios/button.png"))
+                .unwrap();
+        session.composer.draft.update(cx, |f, cx| {
+            f.set(TEXT.into(), cx);
+            f.insert_item(Item::Image(image), cx);
+        });
+        session.send(cx);
+    });
+    assert!(matches!(rx.try_recv(), Ok(Command::Schedule {
+        input: Input::Images { text, images },
+        delivery: Delivery::NextTurn
+    }) if text.starts_with(TEXT) && images.len() == 1));
+    assert!(rx.try_recv().is_err());
 }
 
 #[gpui::test]
@@ -104,6 +240,42 @@ fn appended(state: &AppState, id: InputId) -> AppEventKind {
             text: "repeat".into(),
         }),
     })
+}
+
+#[gpui::test]
+fn watch_events_remain_clock_rows_after_history_reconciliation(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let mut state = fixture::state();
+    let turn_id = TurnId::next();
+    state.levels.phase = AppPhase::Running { turn_id };
+    let mut projection = Projection::new(state.clone(), None);
+    let text = "Watch #12 · changed";
+    projection.event(&AppEventKind::Agent(AgentEventEnvelope {
+        agent_id: state.levels.agent_id,
+        turn_id,
+        elapsed_ms: 0,
+        at: 1,
+        event: AgentEvent::Turn(TurnEvent::NoticeAppended { text: text.into() }),
+    }));
+    let before = projection.snapshot();
+    assert_eq!(before.live[0].kind, BlockKind::Watch(12, Key::WatchChanged));
+    state.levels.phase = AppPhase::Idle;
+    state.history = Arc::from([HistoryEntry {
+        timestamp: 1,
+        message: Arc::new(Message::user_text(format!("{WATCH_MARK} {text}"))),
+        thinking_ms: None,
+        model: None,
+    }]);
+    projection.reconcile(&state);
+    let after = projection.snapshot();
+    assert_eq!(after.history.blocks[0].kind, before.live[0].kind);
+    assert_eq!(after.history.blocks[0].branch_action(), None);
+    for frame in [before, after] {
+        ui.session(|s, _, cx| s.update(frame, cx));
+        ui.advance_frame(16);
+        assert!(ui.cx.debug_bounds("watch-notice-0").is_some());
+        assert!(ui.cx.debug_bounds("sending-bubble-0").is_none());
+    }
 }
 
 #[gpui::test]

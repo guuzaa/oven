@@ -157,7 +157,8 @@ impl Icon {
 
     pub fn provider(name: &str) -> Self {
         match name.trim().to_ascii_lowercase().as_str() {
-            "alibaba" | "qwen" | "dashscope" | "alibaba-cn" => Self::Alibaba,
+            "alibaba" | "qwen" | "dashscope" | "alibaba-cn" | "bailian" | "bailian-coding"
+            | "bailian-token" => Self::Alibaba,
             "anthropic" | "claude" => Self::Anthropic,
             "deepseek" | "deep-seek" => Self::DeepSeek,
             "google" | "gemini" => Self::Google,
@@ -170,7 +171,9 @@ impl Icon {
             "openrouter" => Self::OpenRouter,
             "xai" | "grok" | "x.ai" => Self::Xai,
             "xiaomi" | "mimo" | "xiaomi-mimo" => Self::Xiaomi,
-            "zhipuai" | "zhipu" | "zai" | "z.ai" | "glm" => Self::Zhipu,
+            "zhipuai" | "zhipu" | "zai" | "z.ai" | "glm" | "zhipu-coding" | "zai-coding" => {
+                Self::Zhipu
+            }
             _ => Self::Agent,
         }
     }

@@ -29,7 +29,7 @@ oven-server.workspace = true
 oven-models.workspace = true
 oven-ui.workspace = true
 oven-editor.workspace = true
-oven-app = { workspace = true, features = ["clipboard-bitmaps"] }
+oven-app = { workspace = true, features = ["clipboard-bitmaps", "skill-market"] }
 oven-mem = { workspace = true }
 oven-llm = { workspace = true }
 chrono = { workspace = true }
@@ -85,6 +85,8 @@ gpui = { workspace = true, features = ["windows-manifest"] }
 embed-resource = "3"
 
 [dev-dependencies]
+async-trait.workspace = true
+zip.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempdir = { workspace = true }
 axum = { workspace = true }

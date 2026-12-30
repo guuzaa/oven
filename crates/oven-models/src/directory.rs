@@ -1,4 +1,4 @@
-use super::{Catalog, Models};
+use super::{CONNECTION_PRESETS, Catalog, Models, connection_preset};
 use oven_llm::{ProviderKind, ProviderName};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,11 +29,19 @@ pub struct Connection<'a> {
 
 /// The built-in transports own their canonical addresses and protocols.
 /// Anthropic has no native transport yet and requires a user-provided proxy.
-fn featured_connection(provider: &ProviderName) -> Option<Connection<'static>> {
+pub(super) fn featured_connection(provider: &ProviderName) -> Option<Connection<'static>> {
+    if let Some(preset) = connection_preset(provider.slug()) {
+        return Some(Connection {
+            endpoint: Some(preset.endpoint),
+            model: Some(preset.model),
+            protocol: Some(ProviderKind::Completions),
+        });
+    }
     if !FEATURED.contains(&provider.slug()) {
         return None;
     }
     let (endpoint, model) = match provider.slug() {
+        "deepseek" => (provider.base_url()?, "deepseek-flash"),
         "google" => (
             "https://generativelanguage.googleapis.com/v1beta/openai",
             "gemini-flash-latest",
@@ -141,6 +149,9 @@ impl Catalog {
     }
 
     pub fn provider_title(&self, provider: &ProviderName) -> String {
+        if let Some(preset) = connection_preset(provider.slug()) {
+            return preset.name.into();
+        }
         match provider.slug() {
             "llamacpp" => "llama.cpp".into(),
             "ollama" => "Ollama".into(),
@@ -166,6 +177,7 @@ impl Catalog {
         let extra = (!query.is_empty()).then(|| self.providers.keys().map(String::as_str));
         for id in FEATURED
             .into_iter()
+            .chain(CONNECTION_PRESETS.iter().map(|p| p.slug))
             .chain(configured.iter().map(String::as_str))
             .chain(extra.into_iter().flatten())
         {

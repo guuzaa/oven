@@ -11,6 +11,7 @@ mod projection;
 mod prompt;
 pub mod timeline;
 mod timeline_usage;
+pub(crate) mod watch;
 use crate::i18n::Caption;
 pub use history::{Block, BlockKind, FileChange, History, WorkspaceChanges};
 use oven_app::AppLevels;
@@ -22,6 +23,7 @@ use std::{sync::Arc, time::Instant};
 pub struct Frame {
     pub modes: Arc<Vec<oven_app::AgentMode>>,
     pub plugin_status: Arc<std::collections::BTreeMap<String, String>>,
+    pub plugin_progress: Arc<std::collections::BTreeMap<String, oven_app::PluginProgress>>,
     pub plugins: Arc<Vec<oven_app::PluginInfo>>,
     pub bundled_commands: Arc<Vec<(String, String)>>,
     pub plugin_review: Option<Arc<oven_app::PluginReview>>,
@@ -56,7 +58,10 @@ impl Frame {
     pub fn can_detach(&self) -> bool {
         // A read-only peer can still inherit control if the writer exits.
         self.levels.session.read_only
-            || self.settled() && self.pending.is_none() && !self.has_active_subagents()
+            || self.settled()
+                && self.pending.is_none()
+                && !self.has_active_subagents()
+                && self.levels.watches.is_empty()
     }
 
     pub fn archived_segments(&self) -> u32 {

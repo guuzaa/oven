@@ -190,6 +190,62 @@ mod tests {
 
     use oven_llm::{ModelId, RouterError};
 
+    #[tokio::test]
+    async fn plan_and_metered_presets_reach_their_own_chat_completions_paths() {
+        use oven_models::CONNECTION_PRESETS;
+        use serde_json::json;
+        use wiremock::matchers::{body_partial_json, header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        for preset in CONNECTION_PRESETS {
+            let mut provider = ProviderConfig {
+                name: Some(preset.slug.to_owned()),
+                api_key: Some(format!("test-{}", preset.slug)),
+                ..Default::default()
+            };
+            provider.apply_name_presets();
+            assert_eq!(provider.base_url.as_deref(), Some(preset.endpoint));
+            let url = reqwest::Url::parse(preset.endpoint).unwrap();
+            assert_eq!(url.scheme(), "https");
+            // Replace only the origin. The production client must append exactly
+            // one protocol path and strip the local provider prefix from the ID.
+            provider.base_url = Some(format!("{}{}", server.uri(), url.path()));
+            let expected = match preset.slug {
+                "zhipu-coding" | "zai-coding" => "/api/coding/paas/v4/chat/completions",
+                "zai" => "/api/paas/v4/chat/completions",
+                "bailian-coding" => "/v1/chat/completions",
+                "bailian" | "bailian-token" => "/compatible-mode/v1/chat/completions",
+                "volcengine-coding" => "/api/coding/v3/chat/completions",
+                "volcengine" => "/api/v3/chat/completions",
+                other => panic!("missing protocol expectation for {other}"),
+            };
+            Mock::given(method("POST"))
+                .and(path(expected))
+                .and(header("authorization", format!("Bearer test-{}", preset.slug)))
+                .and(body_partial_json(json!({"model": preset.model})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "id": "mock", "model": preset.model, "object": "chat.completion",
+                    "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            verify(&provider, Duration::from_secs(5)).await.unwrap();
+        }
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), CONNECTION_PRESETS.len());
+        for request in requests {
+            assert!(
+                request
+                    .body_json::<serde_json::Value>()
+                    .unwrap()
+                    .get("title")
+                    .is_none()
+            );
+        }
+    }
+
     #[test]
     fn user_controls_win_over_discovery_and_survive_toml() {
         use oven_llm::{EffortSupport, ReasoningEffort};

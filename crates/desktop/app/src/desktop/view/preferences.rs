@@ -1,3 +1,4 @@
+mod market;
 mod mcp;
 mod memory;
 mod permissions;
@@ -335,6 +336,9 @@ impl Desktop {
             }
             Some(Section::Models) => self.model_preferences(cx),
             Some(Section::Config) => self.config_preferences(w, cx),
+            Some(Section::Skills) if let Some(market) = self.skill_market() => {
+                return page.child(body.child(self.market_panel(market, w, cx)));
+            }
             Some(section @ (Section::Mcp | Section::Skills)) => {
                 self.extension_preferences(section, w, cx)
             }
@@ -1107,6 +1111,60 @@ impl Desktop {
         );
     }
 
+    fn title_model(&self, field: &Entity<Field>, w: &Window, cx: &Context<Self>) -> Div {
+        use oven_app::config::{AppConfig, NATIVE_TITLE, NO_TITLE};
+        let t = self.theme;
+        let current = field.read(cx).text.trim();
+        let mut choices = bar().flex_wrap().gap_1();
+        let offer = |id: &'static str, value: &str, label: String| {
+            let selected = current == value;
+            let value = value.to_owned();
+            let field = field.clone();
+            let button = t
+                .button(id, label, false)
+                .aria_selected(selected)
+                .max_w_full()
+                .bg(rgb(if selected { t.selected } else { t.faint }))
+                .child(t.menu_check(selected))
+                .on_click(move |_, _, cx| field.update(cx, |f, cx| f.set(value.clone(), cx)));
+            self.config_button(id, button, cx)
+        };
+        choices = choices
+            .child(offer(
+                "title-native",
+                NATIVE_TITLE,
+                self.t(Key::NativeTitle).into(),
+            ))
+            .child(offer("title-off", NO_TITLE, self.t(Key::NoTitle).into()));
+        if let Some(session) = self.active_session() {
+            let levels = &session.frame.levels;
+            let models = std::iter::once(&levels.model)
+                .chain(
+                    levels
+                        .models
+                        .iter()
+                        .map(|m| &m.id)
+                        .filter(|id| *id != &levels.model),
+                )
+                .filter(|id| AppConfig::valid_title_model(id) && id.contains('/'));
+            for (id, model) in ["title-model-0", "title-model-1", "title-model-2"]
+                .into_iter()
+                .zip(models)
+            {
+                choices = choices.child(offer(id, model, model.clone()));
+            }
+        }
+        self.settings_card([column()
+            .p(px(ROW_INSET))
+            .gap_2()
+            .child(self.setting_label(Setting::Config(runtime::settings::TITLE_FIELD), cx))
+            .child(
+                t.field(field, w, cx)
+                    .debug_selector(|| "title-model-input".into()),
+            )
+            .child(choices)])
+    }
+
     fn config_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
@@ -1151,9 +1209,10 @@ impl Desktop {
                 .child(self.group_title(Key::RequestGroup))
                 .child(self.settings_card([row(0), row(1)]))
                 .child(self.group_title(Key::ExecutionGroup).mt_4())
-                .child(self.settings_card((2..form.fields.len()).map(row)))
+                .child(self.settings_card((2..runtime::settings::TITLE_FIELD).map(row)))
                 .child(self.permission_defaults(form.permissions, cx))
-                .child(self.ptc_settings(form, cx));
+                .child(self.ptc_settings(form, cx))
+                .child(self.title_model(&form.fields[runtime::settings::TITLE_FIELD], w, cx));
         }
         if let Some(status) = p.status {
             let status = if status == Key::ConfigChanged {
@@ -1236,10 +1295,10 @@ impl Desktop {
             return content.child(t.muted(self.t(Key::Running)));
         }
         if let Some(key) = ext.status.filter(|_| !mcp || !ext.editing) {
-            content = content.child(
-                t.muted(self.t(key))
-                    .when(key != Key::ConfigSaved, |d| d.text_color(rgb(t.bad))),
-            );
+            content = content.child(t.muted(self.t(key)).when(
+                !matches!(key, Key::ConfigSaved | Key::MarketInstalled),
+                |d| d.text_color(rgb(t.bad)),
+            ));
         }
         if !mcp && ext.editing {
             for (field, label) in
@@ -1282,6 +1341,15 @@ impl Desktop {
             }
             return content.child(self.server_list(ext, buttons, cx));
         }
+        buttons = buttons.child(
+            t.button("skill-market", self.t(Key::SkillMarket), false)
+                .debug_selector(|| "skill-market".into())
+                .bg(rgb(t.surface))
+                .when(self.preferences.cursor == Some(0), |button| {
+                    t.focused_row(button)
+                })
+                .on_click(cx.listener(|s, _, _, cx| s.open_market(cx))),
+        );
         content = content.child(buttons).child(t.muted(format!(
             "{} · {}",
             self.t(section.title()),

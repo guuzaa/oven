@@ -151,13 +151,7 @@ impl Runtime {
         {
             tokio::spawn(async move {
                 let _ = oven_host::probe_mxc().await;
-                let status = crate::sandbox_status();
-                state.send_if_modified(|s| {
-                    let p = &mut s.levels.permissions;
-                    let changed = p.sandbox_status() != status;
-                    p.set_sandbox_status(status);
-                    changed
-                });
+                state.send_if_modified(|s| permissions::sync_sandbox(&mut s.levels.permissions));
             });
         }
         self.load_plugins().await;
@@ -185,6 +179,7 @@ impl Runtime {
                     self.shared.inbox().pop()
                 },
                 () = std::future::ready(()), if self.should_wake() => None,
+                () = self.shared.watches().triggered.notified() => continue,
                 Some(()) = self.wake_rx.recv() => {
                     self.control.sync_subagents();
                     continue;
@@ -339,10 +334,11 @@ impl Runtime {
         }
     }
 
-    /// Whether a finished subagent is waiting for the idle agent to answer it.
+    /// A completed watch or opted-in subagent can wake an idle, guarded session.
     fn should_wake(&self) -> bool {
-        self.control.config.subagents.wake_on_finish
-            && self.shared.inbox().wants_wake()
+        self.shared
+            .inbox()
+            .should_wake(self.control.config.subagents.wake_on_finish)
             && !self.control.native()
             && self.shared.project.current()
     }
@@ -419,6 +415,7 @@ impl Runtime {
 
     fn shutdown(&mut self) {
         self.control.shutting_down();
+        self.shared.watches().clear(&self.shared);
         self.shared.subagents.shutdown();
         let unsent = self.shared.inbox().unsent();
         if unsent > 0 {
@@ -909,6 +906,9 @@ impl Runtime {
         if self.agent.archive().is_some() && self.agent.history().len() == 1 {
             return;
         }
+        if let Some(store) = &self.session {
+            store.cancel_title();
+        }
         let _ = self.agent.rewind_last_turn();
         let found = TodoList::from_history(self.agent.history());
         let restored = found.clone().unwrap_or_default();
@@ -1020,6 +1020,11 @@ pub(crate) fn spawn_runtime(
         .map(SessionStore::state)
         .unwrap_or_default();
     let mut state = app_state(&agents.main, provider, configured_providers, session_state);
+    state.levels.watch_available = !config
+        .runtime
+        .disable_tools
+        .iter()
+        .any(|name| name == "watch");
     state.levels.provider_settings = Arc::new(config.provider_settings());
     state.bundled_commands = Arc::new(agents.bundled_commands.clone());
     let state_tx = snapshot::Publisher::new(state);
@@ -1040,6 +1045,7 @@ pub(crate) fn spawn_runtime(
     }
     shared.disabled = config.runtime.disable_tools.clone();
     let shared = Arc::new(shared);
+    shared.watches().attach(&shared, root.clone());
     let runtime = Runtime::new(
         agents,
         root.clone(),
@@ -1239,8 +1245,10 @@ mod plugins;
 pub(crate) mod scheduler;
 pub(crate) mod shared;
 mod snapshot;
+mod title;
 mod turn;
 mod turn_diff;
+pub(crate) mod watches;
 
 #[cfg(test)]
 #[path = "runtime_test.rs"]

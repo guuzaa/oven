@@ -39,6 +39,7 @@ pub(crate) use title::session_title;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 
+use oven_agent::CancellationToken;
 use oven_errors::Report;
 use oven_llm::Usage;
 use oven_proto::{Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
@@ -396,6 +397,7 @@ impl Session {
 struct SharedSession {
     session: Session,
     title: Option<String>,
+    pending_title: Option<CancellationToken>,
     has_content: bool,
     /// The format the session file is in. A file keeps the format it was
     /// written in, so the records written into it are written in that format.
@@ -429,6 +431,7 @@ impl SessionStore {
             shared: Arc::new(Mutex::new(SharedSession {
                 session,
                 title: None,
+                pending_title: None,
                 has_content,
                 format_version,
             })),
@@ -445,6 +448,7 @@ impl SessionStore {
 
     pub(crate) fn set_current(&self, session: Session) {
         let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.cancel_title();
         shared.session = session;
         shared.title = None;
         shared.has_content = false;

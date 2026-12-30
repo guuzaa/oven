@@ -36,6 +36,20 @@ pub enum Kv {
     Clear,
 }
 
+/// The string form keeps existing status callbacks wire-compatible.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Status {
+    Label(String),
+    Progress {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        current: u32,
+        total: u32,
+    },
+}
+
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
     Get(String),
@@ -46,7 +60,7 @@ pub enum Request {
     Clear,
     GlobalKv(Kv),
     Emit(String, Value),
-    Status(Option<String>),
+    Status(Option<Status>),
     Tool(String, Value),
     Read(String, Value),
 }

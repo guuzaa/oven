@@ -84,6 +84,7 @@ impl Projection {
         let frame = Frame {
             modes: initial.primary_modes(),
             plugin_status: initial.plugin_status,
+            plugin_progress: initial.plugin_progress,
             plugins: initial.plugins,
             bundled_commands: initial.bundled_commands,
             plugin_review: initial.plugin_review,
@@ -176,6 +177,12 @@ impl Projection {
                     if self.frame.recovering => {}
                 AgentEvent::TodosChanged { todos } => self.frame.levels.todos.clone_from(todos),
                 AgentEvent::Stream(event) => self.turn.stream(&mut self.frame.live, a.at, event),
+                AgentEvent::Turn(TurnEvent::NoticeAppended { text }) => {
+                    if let Some(row) = Block::watch_notice(text) {
+                        live::finish_stream(&mut self.frame.live, None);
+                        self.frame.live.push(row.at(a.at));
+                    }
+                }
                 AgentEvent::Turn(TurnEvent::UserAppended { id, text }) => {
                     let mut row = Block::new(BlockKind::User, text);
                     row.local_command = id
@@ -358,6 +365,7 @@ impl Projection {
         }
         self.plugin_notice = current.plugin_notice.clone();
         frame.plugin_status = current.plugin_status.clone();
+        frame.plugin_progress = current.plugin_progress.clone();
         frame.modes = current.primary_modes();
         frame.plugins = current.plugins.clone();
         frame.bundled_commands = current.bundled_commands.clone();

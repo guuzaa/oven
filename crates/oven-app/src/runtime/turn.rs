@@ -102,6 +102,19 @@ impl Runtime {
             .await;
     }
 
+    async fn change_baseline(&mut self) -> Option<super::turn_diff::Baseline> {
+        // The Git baseline reads beyond the guarded workspace API.
+        if !self.control.integrations() {
+            return None;
+        }
+        self.control
+            .drive(super::turn_diff::Baseline::start(
+                &self.root,
+                self.session.as_deref(),
+            ))
+            .await
+    }
+
     pub(super) async fn start_with_instructions(
         &mut self,
         turn_id: TurnId,
@@ -134,18 +147,7 @@ impl Runtime {
         } else {
             ctx = ctx.with_principal(oven_proto::Principal::Automation);
         }
-        // The Git baseline runs host Git and reads dirty files outside the
-        // guarded workspace API. Do not collect it for restricted turns.
-        let baseline = if !self.control.integrations() {
-            None
-        } else {
-            self.control
-                .drive(super::turn_diff::Baseline::start(
-                    &self.root,
-                    self.session.as_deref(),
-                ))
-                .await
-        };
+        let baseline = self.change_baseline().await;
         let has_command = command_owner.is_some();
         let hooks = if !self.control.integrations() {
             self.agent.set_extension_tools(Vec::new());
@@ -159,6 +161,10 @@ impl Runtime {
         ctx.prefer_tools = prefer_tools.into();
         ctx.instructions = (!instructions.is_empty()).then(|| instructions.into());
         ctx.session_id = self.session.as_ref().map(|store| store.current_id());
+        let title = prompt
+            .as_ref()
+            .filter(|_| edit.is_none() && !has_command && ctx.instructions.is_none())
+            .and_then(|(text, _)| self.prepare_title(text, &mut ctx));
         self.shared.events.emit_agent(
             self.agent.id(),
             turn_id,
@@ -210,13 +216,9 @@ impl Runtime {
         }
         self.retire_stopped_plugins();
         self.plugins.release_turn();
-        self.shared.state.send_if_modified(|s| {
-            if s.plugin_status.is_empty() {
-                return false;
-            }
-            s.plugin_status = Default::default();
-            true
-        });
+        self.shared
+            .state
+            .send_if_modified(oven_proto::AppState::clear_plugin_status);
 
         if let Some(store) = &self.session {
             self.agent.ensure_session_meta(store.root.clone());
@@ -262,10 +264,20 @@ impl Runtime {
                 auto_compact = None;
             }
         } else if commit {
+            if result.is_ok()
+                && let Some(title) = &title
+            {
+                title.save_native(self, &ctx);
+            }
             self.persist_turn().await;
         }
 
         self.sync_state();
+        if result.is_ok()
+            && let Some(title) = title
+        {
+            title.generate(self);
+        }
         if editing {
             // Readers rebuild from the final edit or the restored original history.
             self.emit_history_changed(HistoryChangeReason::Rewound);

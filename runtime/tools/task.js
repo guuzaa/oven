@@ -7,6 +7,10 @@
         description: "Start it and return immediately instead of waiting for the result.",
         type: "boolean",
       },
+      long_running: {
+        description: "For substantial work only. Run this prompt in the background with the configured long task budget. You can check, interrupt or redirect it by name.",
+        type: "boolean",
+      },
       description: {
         description: "Short label for this subagent, shown to the user. Not a prompt.",
         type: "string",
@@ -75,6 +79,8 @@
   },
   execute(a, ctx, { request, required }) {
     let r;
+    const long_running = a.long_running === true;
+    const background = long_running || a.background === true;
     const requested = trim(a.model);
     const model = requested === "default" ? undefined : requested;
     const reasoning_effort = a.reasoning_effort;
@@ -88,13 +94,15 @@
       const prompt = interrupt && a.prompt === undefined ? undefined : trim(required("prompt"));
       check(prompt || (interrupt && a.prompt === undefined), "task: expected a non-empty prompt");
       check(prompt || (!model && !reasoning_effort), "task: model options require a prompt");
+      check(prompt || !long_running, "task: long_running requires a prompt");
       r = request("agent.control", {
         name,
         prompt,
         interrupt,
         model,
         reasoning_effort,
-        background: a.background === true,
+        background,
+        long_running,
       });
       if (r.stopping) return ["[Stopping " + r.name + "]"];
     } else {
@@ -120,7 +128,8 @@
         role,
         model,
         reasoning_effort,
-        background: a.background === true,
+        background,
+        long_running,
       });
     }
     if (r.background)

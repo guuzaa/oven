@@ -523,6 +523,7 @@ impl AppBuilder {
             roles: self.build_roles(profile, &base, &child_system),
             max_concurrent: self.config.subagents.max_concurrent,
             max_iters: self.config.subagents.max_iters,
+            long_max_iters: self.config.subagents.long_budget(),
             events: events.clone(),
             wake,
             inbox: Arc::clone(&inbox),
@@ -530,6 +531,15 @@ impl AppBuilder {
 
         let mut tools = base;
         let mut resources = Resources::new(&self.root);
+        if profile.tools.iter().any(|name| name == "watch") {
+            let mut registry = ToolRegistry::new();
+            let mut watches = resources.clone();
+            watches.watches = Some(Arc::clone(&inbox.watches));
+            registry
+                .mount(profile, Some("watches"), watches)
+                .map_err(AppError::Runtime)?;
+            tools.extend(registry.merged_tools());
+        }
         if self.config.subagents.enabled && !profile.agents.is_empty() {
             resources.bind_agents(subagents.clone(), subagents.role_specs());
         }

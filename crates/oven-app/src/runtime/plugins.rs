@@ -240,7 +240,7 @@ impl Runtime {
         self.publish_plugins();
         self.shared.state.send_modify(|state| {
             for id in &stopped {
-                Arc::make_mut(&mut state.plugin_status).remove(id);
+                state.remove_plugin_status(id);
             }
             state.plugin_notice = Some(Arc::new(format!(
                 "Plugin stopped: {}. To review and re-enable, run /plugins inspect {}.",
@@ -381,6 +381,8 @@ impl Runtime {
             [
                 "plugins",
                 "mode",
+                "permissions",
+                "watch",
                 "preview",
                 "attach",
                 "detach",

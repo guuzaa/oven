@@ -10,6 +10,14 @@ pub async fn rename(dir: &Path, id: &str, title: Option<String>) -> Result<(), S
     lock_for_update(dir, id).await?.rename(title).await
 }
 
+impl SharedSession {
+    pub(super) fn cancel_title(&mut self) {
+        if let Some(cancel) = self.pending_title.take() {
+            cancel.cancel();
+        }
+    }
+}
+
 impl SessionStore {
     pub(crate) fn title(&self) -> Option<String> {
         self.shared
@@ -20,27 +28,74 @@ impl SessionStore {
     }
 
     pub(crate) fn set_title(&self, title: Option<String>) {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.cancel_title();
+        shared.title = title;
+    }
+
+    pub(crate) fn begin_title(&self, shutdown: &CancellationToken) -> Option<CancellationToken> {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if shared.has_content || shared.title.is_some() || shared.session.writer.is_none() {
+            return None;
+        }
+        shared.cancel_title();
+        let cancel = shutdown.child_token();
+        shared.pending_title = Some(cancel.clone());
+        Some(cancel)
+    }
+
+    pub(crate) fn cancel_title(&self) {
         self.shared
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .title = title;
+            .cancel_title();
+    }
+
+    pub(crate) fn initial_title(&self, cancel: &CancellationToken, title: String) {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if !cancel.is_cancelled() && !shared.has_content && shared.title.is_none() {
+            shared.title = Some(title);
+            shared.pending_title = None;
+        }
     }
 
     pub(crate) async fn rename(&self, id: &str, title: Option<String>) -> Result<(), SessionError> {
+        self.write_title(id, title, None).await
+    }
+
+    pub(crate) async fn write_title(
+        &self,
+        id: &str,
+        title: Option<String>,
+        generation: Option<CancellationToken>,
+    ) -> Result<(), SessionError> {
         let guard = self.writes.clone().lock_owned().await;
-        let session = self.current();
-        if session.id() != id || session.writer.is_none() {
-            return Err(SessionError::ReadOnly);
-        }
+        let session = {
+            let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            if shared.session.id() != id || shared.session.writer.is_none() {
+                return Err(SessionError::ReadOnly);
+            }
+            if let Some(cancel) = &generation {
+                if cancel.is_cancelled() || shared.title.is_some() || !shared.has_content {
+                    return Ok(());
+                }
+            } else {
+                shared.cancel_title();
+            }
+            shared.session.clone()
+        };
         let shared = self.shared.clone();
         let path = session.path.clone();
         tokio::task::spawn_blocking(move || {
             // The write must stay serialized even if the caller goes away.
             let _guard = guard;
-            session.replace_title(title.as_deref())?;
+            if !session.replace_title(title.as_deref(), generation.as_ref())? {
+                return Ok(());
+            }
             let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
             if shared.session.id() == session.id() {
                 shared.title = title;
+                shared.pending_title = None;
             }
             Ok(())
         })
@@ -52,13 +107,17 @@ impl SessionStore {
 impl Session {
     async fn rename(self, title: Option<String>) -> Result<(), SessionError> {
         let path = self.path.clone();
-        tokio::task::spawn_blocking(move || self.replace_title(title.as_deref()))
+        tokio::task::spawn_blocking(move || self.replace_title(title.as_deref(), None).map(|_| ()))
             .await
             .map_err(|error| SessionError::Io(path, error.into()))?
     }
 
     // Copy the body verbatim, including records and fields this build does not know.
-    fn replace_title(&self, title: Option<&str>) -> Result<(), SessionError> {
+    fn replace_title(
+        &self,
+        title: Option<&str>,
+        generation: Option<&CancellationToken>,
+    ) -> Result<bool, SessionError> {
         let path = &self.path;
         let io_error = |e| SessionError::Io(path.clone(), e);
         let mut input = BufReader::new(std::fs::File::open(path).map_err(io_error)?);
@@ -90,8 +149,12 @@ impl Session {
             None => return Err(SessionError::MissingMeta),
         }
         let fields = header.as_object_mut().ok_or(SessionError::MissingMeta)?;
-        if fields.get("title").and_then(|v| v.as_str()) == title {
-            return Ok(());
+        let current = fields.get("title").and_then(|v| v.as_str());
+        if generation.is_some() && current.is_some() {
+            return Ok(false);
+        }
+        if current == title {
+            return Ok(true);
         }
         if let Some(title) = title {
             fields.insert("title".into(), title.into());
@@ -105,9 +168,12 @@ impl Session {
         // Renaming is not a new turn. Keep the original position in recent chats.
         out.as_file().set_modified(modified).map_err(io_error)?;
         out.as_file().sync_all().map_err(io_error)?;
+        if generation.is_some_and(CancellationToken::is_cancelled) {
+            return Ok(false);
+        }
         out.persist(path).map_err(|e| io_error(e.error))?;
         catalog::invalidate(path);
-        Ok(())
+        Ok(true)
     }
 }
 

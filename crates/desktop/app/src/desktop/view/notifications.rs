@@ -355,7 +355,9 @@ impl Desktop {
         {
             return false;
         }
-        self.text_preview = Some(TextPreview::new(text.into(), None));
+        let text = crate::model::watch::notification(self.lang, text)
+            .map_or_else(|| text.into(), Into::into);
+        self.text_preview = Some(TextPreview::new(text, None));
         self.sessions.get_mut(&id).unwrap().dismiss_notice();
         cx.notify();
         true
@@ -369,7 +371,8 @@ impl Desktop {
                     model.replacen(" (effort: ", &format!(" ({} · ", self.t(Key::Effort)), 1);
                 format!("{} {model}", self.t(Key::ModelSwitched))
             }
-            _ => text.to_owned(),
+            _ => crate::model::watch::notification(self.lang, text)
+                .unwrap_or_else(|| text.to_owned()),
         };
         let dismiss = t
             .icon_button(

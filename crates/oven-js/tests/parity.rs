@@ -90,6 +90,11 @@ async fn builtins_match_defaults() {
             json!([{"name":"t","progress":"done","report":"ok"}]),
         ),
         (
+            "watch",
+            json!({"event":"change","path":"report.txt"}),
+            json!("Watch #1 started"),
+        ),
+        (
             "list_models",
             json!({}),
             json!([{"slug":"m","context":100,"output":0}]),

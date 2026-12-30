@@ -6,12 +6,16 @@ Each session has one driver. It can delegate independent work to subagents and c
 
 | Action | Arguments for `task` |
 | --- | --- |
+| Assign a feature | `{"description":"Queue UI","role":"developer","prompt":"Implement cancellation in the queue view. Leave the scheduler to the other developer.","background":true}` |
+| Verify a change over multiple steps | `{"description":"Regression suite","role":"tester","prompt":"Verify queue ordering, cancellation and retry. Add tests for uncovered cases.","long_running":true}` |
 | Start work and get a name immediately | `{"description":"Check tests","role":"explore","prompt":"Find the tests for session handoff.","background":true,"model":"ollama/qwen3.5:9b","reasoning_effort":"none"}` |
 | Ask another question in the same context | `{"name":"explore#1","prompt":"Which case covers two windows?"}` |
 | Interrupt and redirect | `{"name":"explore#1","interrupt":true,"prompt":"Focus on reconnects.","reasoning_effort":"high"}` |
 | Stop without sending a new prompt | `{"name":"explore#1","interrupt":true}` |
 
 Use the name returned by `task`. Call `task_output` to list names or give it a name to check the latest turn. By default the driver waits for the answer.
+
+Set `long_running` on a new task or on an individual follow-up to return its name immediately and use the extended budget for that prompt. Normal follow-ups use the ordinary budget. Concurrent workers share the same workspace, so assign separate file ownership to developers and give testers explicit acceptance criteria. A role guides the work. The parent permissions, available tools, concurrency limit and cancellation rules still apply. Closing the server ends the work.
 
 Omitting `model`, leaving it blank, and passing `"default"` have the same effect. A new subagent inherits the driver's current model. Follow-ups and redirects retain the subagent's model even after the driver switches models. Any other model ID, including a qualified name such as `vendor/default`, requests that specific model. Only the lowercase word `default` has special meaning after trimming whitespace.
 
@@ -150,10 +154,12 @@ When a turn ends, the registry records its result and `finished_at`. It either s
 
 | Role | Tool set | Purpose |
 |------|----------|---------|
-| `explore` | every tool with `permission == Read` | Read-only investigation; the **only** role planning allows |
-| `general` | everything except `answer` / `todo_write` / `task` / `task_output` / `memory_write` / `memory_forget` | The default role |
+| `explore` | permitted read tools | Default role for investigation. Available during planning |
+| `general` | permitted worker tools | General tasks |
+| `developer` | permitted worker tools | Implement a scoped change and verify it |
+| `tester` | permitted worker tools | Reproduce failures, run checks and add regression tests |
 
-The tool subset is **partitioned by capability**, not listed by hand, so a new read-only tool lands in `explore` automatically. The exclusions are the tools that talk to the user, manage the driver's plan, would nest delegation, or would touch durable memory (`memory_write` / `memory_forget` stay with the driver, so a subagent cannot silently rewrite what is remembered). Everything else — including `file_write`, `file_edit`, and `bash` — is available to `general`, and a subagent's `TurnContext` carries no approval channel, so those writes run unapproved. With `/plan on`, `task` refuses a writing role outright, leaving `explore` the only role that may run.
+Worker tools exclude driver-only operations such as delegation, user questions, watch management and changes to durable memory. Workers have no approval channel. Actions requiring approval are unavailable. Planning and read-only sessions only allow read-only roles. The tester's instruction to focus on tests is guidance. Its tool permissions match the developer's.
 
 A subagent's system prompt = the driver's (same instructions / skills / env) + the `subagent.md` preamble (only the final answer comes back; it cannot ask questions; keep it short) + the role guidance.
 
@@ -292,6 +298,7 @@ max_iters = 200        # top level: one driver turn's budget
 enabled = true         # off unmounts task / task_output
 max_concurrent = 4     # spawns past this queue, shown as queued
 max_iters = 60         # one subagent's provider round-trip budget
+# long_max_iters = 200 # explicit long task budget. Otherwise a non-default max_iters applies to both
 wake_on_finish = true  # a background subagent finishing starts a turn on an idle driver
 ```
 

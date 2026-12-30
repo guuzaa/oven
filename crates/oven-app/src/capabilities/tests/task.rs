@@ -232,6 +232,28 @@ async fn foreground_returns_the_report_with_a_tally() {
 }
 
 #[tokio::test]
+async fn long_running_task_returns_a_name_while_the_turn_is_still_active() {
+    let spawner = MockSpawner::running(true);
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tool(spawner.clone()).run(
+            &json!({"description":"run checks", "prompt":"verify", "long_running":true}),
+            &test_context(),
+        ),
+    )
+    .await
+    .expect("the tool must not join a long-running child")
+    .unwrap();
+    assert!(
+        response
+            .output
+            .contains("explore#1 started in the background")
+    );
+    let seen = spawner.seen.lock().unwrap();
+    assert!(seen[0].background && seen[0].long_running);
+}
+
+#[tokio::test]
 async fn background_returns_without_waiting() {
     let spawner = MockSpawner::new(completed());
     let ToolOutcome { output: out, .. } = tool(spawner.clone())

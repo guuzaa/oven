@@ -246,6 +246,7 @@
         {
           "background": false,
           "label": "test",
+          "long_running": false,
           "prompt": "review",
           "role": "general"
         }
@@ -263,6 +264,10 @@
         {}
       ]
     ]
+  ],
+  "watch": [
+    ["Watch #1 started", null],
+    [["session.watch", {"event":"change","path":"report.txt"}]]
   ],
   "list_models": [
     [

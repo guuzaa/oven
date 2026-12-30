@@ -221,7 +221,7 @@ impl Desktop {
             let title = if custom {
                 self.t(Key::CustomProvider).to_owned()
             } else {
-                catalog.provider_title(&provider)
+                self.connection_label(&catalog, &provider, catalog.connection(&provider).endpoint)
             };
             let hint = if custom {
                 self.t(Key::CustomHint)
@@ -258,6 +258,7 @@ impl Desktop {
             .gap_3()
             .child(heading(self.t(Key::Providers)))
             .child(t.muted(self.t(Key::GuideProvider)))
+            .child(self.billing_filters(&guide.filter, cx))
             .child(t.field(&guide.filter, w, cx))
             .child(list)
             .children(custom_row)

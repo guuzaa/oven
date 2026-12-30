@@ -103,15 +103,26 @@ impl Protocol for Responses {
         Ok(decoder::decode_response(wire)?)
     }
 
+    fn response_title(wire: &ResponseObject) -> Option<&str> {
+        wire.title.as_ref()?.as_str()
+    }
+
     fn decode_data(decoder: &mut StreamDecoder, data: &str) -> Result<Frame, ProviderError> {
         if data.trim().is_empty() {
             return Ok(Frame {
+                title: None,
                 events: vec![],
                 terminal: false,
             });
         }
         let event: ResponseEvent = serde_json::from_str(data).map_err(Self::decode_error)?;
         Ok(Frame {
+            title: match &event {
+                ResponseEvent::ResponseCompleted { response } => {
+                    Self::response_title(response).map(str::to_owned)
+                }
+                _ => None,
+            },
             events: decoder.decode_event(event)?,
             terminal: decoder.is_awaiting_done(),
         })

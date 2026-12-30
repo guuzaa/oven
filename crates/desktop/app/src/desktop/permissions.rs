@@ -4,6 +4,7 @@ use crate::model::Frame;
 use gpui::{Context, Keystroke, ScrollHandle};
 use oven_app::{
     AgentMode, ApprovalMode, PermissionProfile as Profile, PermissionReceipt, PermissionState,
+    SandboxIssue,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,6 +93,16 @@ pub(super) fn effective_key(p: &PermissionState) -> Key {
     }
 }
 
+fn sandbox_hint(issue: Option<SandboxIssue>) -> Option<Key> {
+    Some(match issue? {
+        SandboxIssue::PowerShellUi => Key::PermissionSandboxPowerShell,
+        SandboxIssue::WindowsPsec => Key::PermissionSandboxPsec,
+        SandboxIssue::LinuxLoopback => Key::PermissionSandboxLoopback,
+        SandboxIssue::LoopbackListener => Key::PermissionSandboxListener,
+        SandboxIssue::PermissionDenied => Key::PermissionSandboxDenied,
+    })
+}
+
 pub(super) fn workspace_hint(levels: &oven_app::AppLevels) -> Key {
     let p = &levels.permissions;
     if p.settings.limited() {
@@ -112,7 +123,7 @@ pub(super) fn workspace_hint(levels: &oven_app::AppLevels) -> Key {
     } else if p.sandbox_unsupported {
         Key::PermissionUnsupported
     } else if p.sandbox_status().unavailable() {
-        Key::PermissionUnavailable
+        sandbox_hint(p.sandbox_issue).unwrap_or(Key::PermissionUnavailable)
     } else {
         Key::PermissionWorkspaceHint
     }
@@ -342,7 +353,9 @@ impl Menu {
             Profile::Workspace if levels.ask_restricted => Key::AskHelp,
             Profile::Workspace if p.sandbox_unsupported => Key::PermissionUnsupported,
             Profile::Workspace if !p.sandbox_probed => Key::PermissionProbePending,
-            Profile::Workspace if !p.sandbox_available => Key::PermissionRepair,
+            Profile::Workspace if !p.sandbox_available => {
+                sandbox_hint(p.sandbox_issue).unwrap_or(Key::PermissionRepair)
+            }
             Profile::Workspace => Key::PermissionProbeReady,
         };
         let approval = if p.settings.approval == ApprovalMode::Never {
@@ -543,6 +556,20 @@ fn host_row(c: &Session, lang: Locale) -> Option<Row> {
 }
 
 impl Session {
+    pub(super) fn open_modes(&mut self) {
+        self.close_pickers();
+        self.mode_scroll = ScrollHandle::new();
+        self.mode_cursor = self
+            .frame
+            .modes
+            .iter()
+            .position(|m| m == &self.frame.levels.mode)
+            .or_else(|| (!self.frame.modes.is_empty()).then_some(0));
+        if let Some(index) = self.mode_cursor {
+            self.mode_scroll.scroll_to_item(index);
+        }
+    }
+
     pub(super) fn sandbox_unavailable(&self) -> bool {
         let p = &self.frame.levels.permissions;
         p.settings.profile == Profile::Workspace && p.sandbox_status().unavailable()
@@ -655,19 +682,7 @@ impl Desktop {
                 self.show_section(Section::Config, cx);
                 self.edit_project(id, cx);
             }
-            Action::Modes => {
-                c.permission_menu = None;
-                c.mode_scroll = ScrollHandle::new();
-                c.mode_cursor = c
-                    .frame
-                    .modes
-                    .iter()
-                    .position(|m| m == &c.frame.levels.mode)
-                    .or_else(|| (!c.frame.modes.is_empty()).then_some(0));
-                if let Some(index) = c.mode_cursor {
-                    c.mode_scroll.scroll_to_item(index);
-                }
-            }
+            Action::Modes => c.open_modes(),
             Action::Close => c.close_permissions(),
             Action::Open(page) => c.change_permission_page(*page),
             Action::Submit(args) => {

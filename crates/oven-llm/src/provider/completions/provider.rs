@@ -130,15 +130,24 @@ impl<const LLAMA: bool> Protocol for Completions<LLAMA> {
         Ok(decoder::decode_response(wire)?)
     }
 
+    fn response_title(wire: &ChatCompletionResponse) -> Option<&str> {
+        wire.choices.first()?.message.title.as_ref()?.as_str()
+    }
+
     fn decode_data(decoder: &mut StreamDecoder, data: &str) -> Result<Frame, ProviderError> {
         if data == "[DONE]" {
             return Ok(Frame {
+                title: None,
                 events: vec![],
                 terminal: true,
             });
         }
         let chunk: ChatCompletionChunk = serde_json::from_str(data).map_err(Self::decode_error)?;
         Ok(Frame {
+            title: chunk
+                .choices
+                .first()
+                .and_then(|choice| choice.delta.title.as_ref()?.as_str().map(str::to_owned)),
             events: decoder.decode_chunk(chunk)?,
             terminal: false,
         })

@@ -1,4 +1,4 @@
-use super::{Section, mcp};
+use super::{Section, market::Market, mcp};
 use crate::desktop::{Desktop, Field, Key};
 use crate::runtime::settings;
 use gpui::{Context, Entity};
@@ -13,6 +13,7 @@ pub(in crate::desktop) struct Catalog {
 }
 
 pub(in crate::desktop) struct Extensions {
+    pub market: Option<Box<Market>>,
     pub fields: Vec<Entity<Field>>,
     pub catalog: Catalog,
     pub busy: bool,
@@ -22,7 +23,7 @@ pub(in crate::desktop) struct Extensions {
     pub status: Option<Key>,
 }
 
-async fn catalog(
+pub(super) async fn catalog(
     section: Section,
     paths: Vec<PathBuf>,
     save: Option<(String, Vec<String>)>,
@@ -78,14 +79,23 @@ async fn catalog(
     Ok(data)
 }
 
-impl Desktop {
-    pub(in crate::desktop) fn load_extensions(&mut self, section: Section, cx: &mut Context<Self>) {
+pub(super) fn skill_paths(root: Option<PathBuf>) -> Result<Vec<PathBuf>, Key> {
+    let home = dirs::config_home().ok_or(Key::BadConfig)?;
+    Ok(match root {
+        Some(root) => dirs::skill_dirs(&root),
+        None => vec![home.join("skills")],
+    })
+}
+
+impl Extensions {
+    pub(super) fn new(section: Section, cx: &mut Context<Desktop>) -> Self {
         let labels: &[Key] = if section == Section::Mcp {
             &[Key::McpToml]
         } else {
             &[Key::SkillName, Key::NoteSummary, Key::SkillBody]
         };
-        self.preferences.extension = Some(Extensions {
+        Self {
+            market: None,
             fields: labels
                 .iter()
                 .map(|&key| Field::new(key, false, cx))
@@ -96,7 +106,21 @@ impl Desktop {
             server: None,
             removing: None,
             status: None,
-        });
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn extension_root(&self) -> Option<PathBuf> {
+        self.active.and_then(|i| {
+            let session = &self.sessions[&i];
+            (!session.frame.levels.permissions.settings.guard_context())
+                .then(|| session.root.clone())
+        })
+    }
+
+    pub(in crate::desktop) fn load_extensions(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.preferences.extension = Some(Extensions::new(section, cx));
         self.extension_task(false, None, cx);
     }
     pub(in crate::desktop) fn edit_extension(&mut self, editing: bool, cx: &mut Context<Self>) {
@@ -145,6 +169,7 @@ impl Desktop {
         }
     }
     fn extension_task(&mut self, save: bool, remove: Option<usize>, cx: &mut Context<Self>) {
+        let root = self.extension_root();
         let Some(section) = self.preferences.section else {
             return;
         };
@@ -188,21 +213,13 @@ impl Desktop {
         ext.busy = true;
         ext.status = None;
         let token = ext.fields[0].clone();
-        let root = self.active.and_then(|i| {
-            let session = &self.sessions[&i];
-            (!session.frame.levels.permissions.settings.guard_context())
-                .then(|| session.root.clone())
-        });
         let task = async move {
             let paths = if section == Section::Mcp {
                 let mut files = vec![settings::path()?];
                 files.extend(root.map(|r| AppConfig::default_project_config_path(&r)));
                 files
-            } else if let Some(root) = root {
-                dirs::config_home().ok_or(Key::BadConfig)?;
-                dirs::skill_dirs(&root)
             } else {
-                vec![dirs::config_home().ok_or(Key::BadConfig)?.join("skills")]
+                skill_paths(root)?
             };
             catalog(section, paths, input).await
         };

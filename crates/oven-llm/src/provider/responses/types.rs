@@ -117,6 +117,7 @@ pub(crate) struct ResponseTool {
 /// OpenAI Responses API 非流式响应体（`ResponseObject`）。
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub(crate) struct ResponseObject {
+    pub title: Option<serde_json::Value>,
     pub id: String,
     pub model: String,
     #[serde(default)]

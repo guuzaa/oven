@@ -384,6 +384,7 @@ impl Sidebar {
         if !session.detached() {
             return session.idle()
                 && !session.frame.has_active_subagents()
+                && session.frame.levels.watches.is_empty()
                 && !session.pending_citations();
         }
         session.locally_idle()
@@ -479,6 +480,8 @@ impl Sidebar {
             Some(Key::Waiting)
         } else if session.frame.levels.phase.is_active() || session.frame.has_active_subagents() {
             Some(Key::Running)
+        } else if !session.frame.levels.watches.is_empty() {
+            Some(Key::Watching)
         } else {
             None
         }
@@ -488,8 +491,10 @@ impl Sidebar {
         target: &Target,
         live: &BTreeMap<LocalSessionId, Session>,
     ) -> Option<Key> {
-        self.status(target, live)
-            .or_else(|| self.unread(target, live))
+        match self.status(target, live) {
+            status @ (None | Some(Key::Watching)) => self.unread(target, live).or(status),
+            status => status,
+        }
     }
 
     pub(in crate::desktop) fn workspace_status(
@@ -529,9 +534,10 @@ impl Sidebar {
             .chain(remote)
             .chain(unread)
             .max_by_key(|key| match key {
-                Key::Waiting => 3,
-                Key::Failed => 2,
-                Key::Unread => 1,
+                Key::Waiting => 4,
+                Key::Failed => 3,
+                Key::Unread => 2,
+                Key::Running => 1,
                 _ => 0,
             })
     }

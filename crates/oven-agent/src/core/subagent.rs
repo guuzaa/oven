@@ -21,6 +21,12 @@ use oven_proto::{AgentError, AgentId, NodeInfo, NodeStatus, TurnId, progress};
 /// mark is written and read through [`notice_message`] and [`is_notice`]
 /// rather than spelled out anywhere else.
 pub const NOTICE_MARK: &str = "[subagent notice]";
+pub const WATCH_MARK: &str = "[watch notice]";
+
+pub fn notice_body(text: &str) -> Option<&str> {
+    text.strip_prefix(NOTICE_MARK)
+        .or_else(|| text.strip_prefix(WATCH_MARK))
+}
 
 /// The user message a completion notice rides in: the model reads it as
 /// something that happened while it worked, and a reloaded transcript reads
@@ -34,7 +40,7 @@ pub(crate) fn notice_message(text: &str) -> Message {
 pub(crate) fn is_notice(message: &Message) -> bool {
     message.role == Role::User
         && message.content.iter().any(
-            |block| matches!(block, ContentBlock::Text { text } if text.starts_with(NOTICE_MARK)),
+            |block| matches!(block, ContentBlock::Text { text } if notice_body(text).is_some()),
         )
 }
 
@@ -66,6 +72,7 @@ pub struct SpawnRequest {
     pub label: String,
     pub prompt: String,
     pub background: bool,
+    pub long_running: bool,
     pub model: ModelId,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub cancellation: CancellationToken,
@@ -128,6 +135,7 @@ pub struct FollowUp {
     pub prompt: String,
     pub interrupt: bool,
     pub background: bool,
+    pub long_running: bool,
     pub model: Option<ModelId>,
     pub reasoning_effort: Option<ReasoningEffort>,
 }

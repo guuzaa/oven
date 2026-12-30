@@ -137,6 +137,11 @@ impl Agent {
                 step.instructions.as_deref().unwrap_or_default(),
                 &context,
                 image,
+                if index == 1 {
+                    step.conversation_title.take()
+                } else {
+                    None
+                },
                 sink,
             )
             .await
@@ -257,9 +262,16 @@ impl Agent {
                     self.history.push(notice_message(&text));
                     sink.emit(AgentEvent::Turn(TurnEvent::NoticeAppended { text }));
                 }
+                PendingInput::Watch { text } => self.append_watch(text, sink),
             }
         }
         appended
+    }
+
+    fn append_watch(&mut self, text: String, sink: &mut impl EventSink) {
+        self.history
+            .push(Message::user_text(format!("{} {text}", crate::WATCH_MARK)));
+        sink.emit(AgentEvent::Turn(TurnEvent::NoticeAppended { text }));
     }
 
     /// Resolves the response's calls against the mounted tools before any of
@@ -434,6 +446,11 @@ impl Agent {
         // before its future is polled.
         self.history.note_committed();
         let mut pending_candidate = None;
+        if prompt.is_some() {
+            for text in ctx.take_watch_notices() {
+                self.append_watch(text, sink);
+            }
+        }
         let mut prompt_start = prompt.as_ref().map(|_| self.history.messages().len());
         let turn = async {
             match prompt {

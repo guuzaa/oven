@@ -22,7 +22,7 @@ use super::{
 use crate::ui::input::inline::Fragment;
 use crate::{
     i18n::{Caption, Key, Locale},
-    model::{Block, Frame, History, Prompt},
+    model::{Block, BlockKind, Frame, History, Prompt},
 };
 use activity::Activity;
 use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
@@ -233,6 +233,7 @@ impl Session {
         let setup = ProviderForm::new(cx);
         cx.observe(&setup.model, |_, _, cx| cx.notify()).detach();
         cx.observe(&setup.provider, |_, _, cx| cx.notify()).detach();
+        cx.observe(&setup.endpoint, |_, _, cx| cx.notify()).detach();
         let model = Field::new(Key::FilterModels, false, cx);
         cx.observe(&model, |s, field, cx| {
             if let Some(session) = s.active_session_mut()
@@ -333,8 +334,9 @@ impl Session {
         }
         self.frame
             .pages()
-            .find(|page| page.is_input())
-            .and_then(|page| page.blocks().next())
+            .filter(|page| page.is_input())
+            .filter_map(|page| page.blocks().next())
+            .find(|row| row.kind == BlockKind::User)
             .map(|r| {
                 if r.body.is_empty() && !r.images.is_empty() {
                     lang.get(Key::Image).to_owned()
@@ -358,6 +360,12 @@ impl Session {
     }
     pub(super) fn dismiss_notice(&mut self) {
         self.feedback.dismissed_notice = self.frame.notice.as_ref().map(|(_, time)| *time);
+    }
+
+    fn manual_watch_notice(&self) -> bool {
+        self.frame.notice.as_ref().is_some_and(|(text, _)| {
+            crate::model::watch::manual_result(text, self.frame.levels.last_manual_watch)
+        })
     }
 
     pub(super) fn saved_sandbox(&self) -> bool {
@@ -388,7 +396,8 @@ impl Session {
         let duration = oven_app::PermissionSettings::notice_duration(text);
         if self.feedback.dismissed_notice == Some(*time)
             || self.error().is_some()
-            || time.elapsed() >= duration.unwrap_or(NOTICE_DURATION)
+            || (time.elapsed() >= duration.unwrap_or(NOTICE_DURATION)
+                && !self.manual_watch_notice())
         {
             return None;
         }
@@ -724,6 +733,7 @@ impl Session {
             && !self.reconnecting
             && (!self.frame.settled()
                 || self.frame.pending.is_some()
+                || !self.frame.levels.watches.is_empty()
                 || self.frame.has_active_subagents())
     }
 
@@ -782,6 +792,9 @@ impl Session {
             false
         } else {
             self.commands_sent += 1;
+            if self.manual_watch_notice() {
+                self.dismiss_notice();
+            }
             true
         }
     }
@@ -792,6 +805,15 @@ impl Session {
                 args,
             },
         })
+    }
+    pub(super) fn stop_watch(&mut self, id: u64) {
+        if !self.read_only()
+            && !self.access_changed
+            && !self.detached()
+            && self.frame.levels.watches.iter().any(|watch| watch.id == id)
+        {
+            self.slash("watch", format!("stop {id}"));
+        }
     }
     pub(super) fn respond(&mut self, response: UserResponse) {
         if let Some(request_id) = self.pending().map(|p| p.id)
@@ -1074,10 +1096,31 @@ impl Session {
     }
 
     pub(super) fn draft_needs_setup(&self, cx: &App) -> bool {
-        !self.access_changed
-            && self.frame.levels.provider.needs_setup()
-            && (!self.composer.draft.read(cx).items.is_empty()
-                || self.composer.draft.read(cx).text.split_whitespace().next() != Some("/plugins"))
+        if self.access_changed || !self.frame.levels.provider.needs_setup() {
+            return false;
+        }
+        let field = self.composer.draft.read(cx);
+        !field.items.is_empty()
+            || self.has_initial_quote()
+            || !matches!(
+                field.text.split_whitespace().next(),
+                Some(
+                    "/watch"
+                        | "/permissions"
+                        | "/model"
+                        | "/mode"
+                        | "/plugins"
+                        | "/agents"
+                        | "/trace"
+                        | "/usage"
+                )
+            )
+    }
+
+    pub(super) fn has_initial_quote(&self) -> bool {
+        self.chat.origin.is_some()
+            && self.frame.history.message_count == 0
+            && self.composer.sent.is_empty()
     }
 
     pub(super) fn image_model_mismatch(&self, cx: &App) -> bool {
@@ -1119,13 +1162,29 @@ impl Session {
             return;
         }
         let field = self.composer.draft.read(cx);
+        if field.items.is_empty()
+            && !self.has_initial_quote()
+            && field.text.split_whitespace().next() == Some("/watch")
+        {
+            let args = field.text.trim_start()["/watch".len()..].trim();
+            if !self.frame.levels.watch_available {
+                self.local_error(Key::WatchDisabled);
+            } else if !oven_app::valid_watch_args(args) {
+                self.local_error(Key::WatchUsage);
+            } else if self.slash("watch", args.to_owned()) {
+                self.composer
+                    .draft
+                    .update(cx, |field, cx| field.set(String::new(), cx));
+            }
+            return;
+        }
         let attachments = field.fragment(0..field.text.len());
         self.close_pickers();
         let origin = self
             .chat
             .origin
             .as_ref()
-            .filter(|_| self.frame.history.message_count == 0 && self.composer.sent.is_empty());
+            .filter(|_| self.has_initial_quote());
         let owner = self
             .saved_id()
             .map(|key| (self.composer.draft.entity_id(), key));

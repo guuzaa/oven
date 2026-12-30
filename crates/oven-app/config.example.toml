@@ -22,6 +22,13 @@ compact_threshold = 0.8
 # going. Bounds what a single request can spend.
 max_iters = 200
 
+# New saved sessions use native DeepSeek titles when available. No extra call
+# by default. "off" keeps the first-message preview. A configured provider/model
+# opts into a background request with up to 600 characters of the first message
+# (may incur charges). No attachments, tools, project files or history are sent.
+# title_model = "native"
+# title_model = "deepseek/deepseek-flash"
+
 # Keep the newest temporary runs. Zero disables all automatic cleanup.
 trace_keep = 20
 # Soft limit in MiB. Zero disables the size limit. The newest run always stays.
@@ -96,7 +103,7 @@ trace_max_mb = 128
 # reasoning_effort = "low"
 
 # Subagents. `task` delegates a self-contained job to another agent; the roles
-# (explore, general) decide which tools it may use, not this block.
+# (explore, general, developer, tester) select guidance and tools.
 [subagents]
 # Mount the delegation tools. false hides `task` and `task_output`.
 enabled = true
@@ -104,6 +111,9 @@ enabled = true
 max_concurrent = 4
 # Provider round trips one subagent may take.
 max_iters = 60
+# task(long_running=true) returns immediately. It uses up to 200 provider
+# round trips by default, or inherits a customized max_iters unless set here.
+# long_max_iters = 200
 # Start a turn when a background subagent finishes while the agent is idle.
 wake_on_finish = true
 

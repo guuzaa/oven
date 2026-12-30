@@ -3,6 +3,8 @@ mod activity_details;
 #[cfg(debug_assertions)]
 mod agent_workbench;
 mod cache;
+#[cfg(debug_assertions)]
+mod composer_commands;
 mod draft_recovery;
 mod events;
 pub(super) mod fixture;

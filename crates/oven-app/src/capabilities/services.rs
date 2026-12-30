@@ -5,6 +5,7 @@ use super::{
     report::{MAX_REPORT_BYTES, clamp, one_line},
 };
 use crate::core::session::SessionStore;
+use crate::runtime::watches::Watches;
 use async_trait::async_trait;
 use oven_agent::{
     FollowUp, ModelCatalog, NodeHandle, RoleSpec, SpawnRequest, SubagentSpawner, TurnContext,
@@ -32,6 +33,7 @@ pub(crate) struct Resources {
     pub workspace: Workspace,
     pub roles: Value,
     pub spawner: Option<Arc<dyn SubagentSpawner>>,
+    pub watches: Option<Arc<Watches>>,
     pub catalog: Option<Arc<dyn ModelCatalog>>,
     pub memory: Option<Arc<MemoryStore>>,
     pub sessions: Option<SessionStore>,
@@ -44,6 +46,7 @@ impl Resources {
             workspace: Workspace::new(root),
             roles: json!([]),
             spawner: None,
+            watches: None,
             catalog: None,
             memory: None,
             sessions: None,
@@ -132,7 +135,7 @@ impl Services for Invocation<'_> {
             oven_host::Execution::Direct
         };
         let action = match op {
-            Read | List | Stat | Snapshot | Glob | Grep | Batch | Ask | Models => {
+            Read | List | Stat | Snapshot | Glob | Grep | Batch | Ask | Models | Watch => {
                 ResolvedAction::Read
             }
             Write | Todos => ResolvedAction::Write,
@@ -157,13 +160,13 @@ impl Services for Invocation<'_> {
                 }
                 match probe {
                     Ok(()) => ResolvedAction::OfflineProcess,
-                    Err(reason)
+                    Err(_)
                         if settings.allow_host_exception
                             && !cx.ask_restricted()
                             && principal == Principal::Agent
                             && cx.has_user() =>
                     {
-                        tracing::warn!(%reason,"MXC unavailable before launch; requesting host review");
+                        tracing::warn!("MXC unavailable before launch; requesting host review");
                         execution = oven_host::Execution::Direct;
                         ResolvedAction::Process
                     }
@@ -269,6 +272,13 @@ impl Services for Invocation<'_> {
                 }).collect()))
             }
             Spawn => spawn(r, &cx, args).await,
+            Watch => r
+                .watches
+                .as_ref()
+                .ok_or("missing watch service")?
+                .tool(args, &cx)
+                .await
+                .map(Value::String),
             Control => control(r, &cx, args).await,
             Reports => {
                 let reports = r
@@ -313,7 +323,8 @@ async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, S
         return Err("role not allowed in plan mode".into());
     }
     let (model, reasoning_effort) = cx.model();
-    let background = args["background"] == true;
+    let long_running = args["long_running"] == true;
+    let background = long_running || args["background"] == true;
     let request = SpawnRequest {
         call_id: cx.call_id,
         session_id: cx.session_id.clone(),
@@ -321,6 +332,7 @@ async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, S
         model: args["model"].as_str().map(ModelId::from).unwrap_or(model),
         reasoning_effort: effort(args)?.or(reasoning_effort),
         background,
+        long_running,
         role: args["role"].as_str().ok_or("missing role")?.into(),
         label: args["label"].as_str().ok_or("missing label")?.into(),
         prompt: args["prompt"].as_str().ok_or("missing prompt")?.into(),
@@ -338,11 +350,13 @@ async fn control(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value,
         return Ok(json!({"name":name, "stopping":true}));
     }
     let prompt = args["prompt"].as_str().ok_or("missing prompt")?;
-    let background = args["background"] == true;
+    let long_running = args["long_running"] == true;
+    let background = long_running || args["background"] == true;
     let request = FollowUp {
         prompt: prompt.into(),
         interrupt,
         background,
+        long_running,
         model: args["model"].as_str().map(ModelId::from),
         reasoning_effort: effort(args)?,
     };

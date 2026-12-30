@@ -1,6 +1,7 @@
 //! Use the same GPUI click listeners for pointer, Enter and Space. The config
 //! page can be taller than the window, so reveal each newly focused control.
 use super::Desktop;
+use crate::desktop::Field;
 use gpui::{
     Bounds, Context, Div, FocusHandle, Pixels, ScrollHandle, Stateful, Window, canvas, prelude::*,
     px, rgb,
@@ -23,6 +24,15 @@ pub(in crate::desktop) struct ConfigFocus {
 }
 
 impl ConfigFocus {
+    #[cfg(all(test, debug_assertions))]
+    pub(in crate::desktop) fn focused_button(&self, w: &Window) -> Option<&'static str> {
+        self.buttons
+            .borrow()
+            .iter()
+            .find(|(_, button)| button.focus.is_focused(w))
+            .map(|(&id, _)| id)
+    }
+
     fn focused(&self, w: &Window) -> Option<Bounds<Pixels>> {
         self.buttons
             .borrow()
@@ -32,7 +42,8 @@ impl ConfigFocus {
     }
 
     fn reveal(&self, target: Bounds<Pixels>) {
-        let view = self.scroll.bounds().inset(px(8.));
+        // Field bounds measure the text, leaving its border and padding outside.
+        let view = self.scroll.bounds().inset(px(16.));
         let delta = if target.top() < view.top() {
             view.top() - target.top()
         } else if target.bottom() > view.bottom() {
@@ -44,9 +55,47 @@ impl ConfigFocus {
         offset.y = (offset.y + delta).clamp(-self.scroll.max_offset().y, px(0.));
         self.scroll.set_offset(offset);
     }
+
+    pub(in crate::desktop) fn reveal_field(&self, i: usize, bounds: Bounds<Pixels>) {
+        if i == crate::runtime::settings::TITLE_FIELD
+            && let Some(button) = self.buttons.borrow().get("title-off")
+        {
+            let mut target = bounds;
+            target.size.height =
+                (button.bounds.get().bottom() - bounds.top()).max(bounds.size.height);
+            if target.size.height < self.scroll.bounds().size.height - px(32.) {
+                return self.reveal(target);
+            }
+        }
+        self.reveal(bounds);
+    }
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn focus_config_field(
+        &self,
+        index: usize,
+        field: &gpui::Entity<Field>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        field.read(cx).focus.clone().focus(w, cx);
+        // Search can land below the fold. Wait until the new section is laid out.
+        let view = cx.weak_entity();
+        let field = field.clone();
+        w.on_next_frame(move |w, cx| {
+            if let Some(view) = view.upgrade()
+                && field.read(cx).focus.is_focused(w)
+            {
+                view.read(cx)
+                    .preferences
+                    .config_focus
+                    .reveal_field(index, field.read(cx).bounds());
+                w.refresh();
+            }
+        });
+    }
+
     pub(in crate::desktop) fn config_button(
         &self,
         id: &'static str,
@@ -87,21 +136,29 @@ impl Desktop {
             fields?
                 .iter()
                 .map(|f| f.read(cx))
-                .find(|f| f.focus.is_focused(w))
-                .map(|f| f.bounds())
+                .enumerate()
+                .find(|(_, f)| f.focus.is_focused(w))
+                .map(|(i, f)| (i, f.bounds()))
         };
         if let Some(fields) = fields
             && field_bounds(w, cx).is_none()
             && controls.focused(w).is_none()
         {
             // Preserve the first Tab / Shift+Tab destinations for numeric edits.
-            super::super::commands::keyboard::cycle_focus(&fields.each_ref(), reverse, w, cx);
+            super::super::commands::keyboard::cycle_focus(
+                &fields.each_ref()[..crate::runtime::settings::TITLE_FIELD],
+                reverse,
+                w,
+                cx,
+            );
         } else if reverse {
             w.focus_prev(cx);
         } else {
             w.focus_next(cx);
         }
-        if let Some(bounds) = field_bounds(w, cx).or_else(|| controls.focused(w)) {
+        if let Some((i, bounds)) = field_bounds(w, cx) {
+            controls.reveal_field(i, bounds);
+        } else if let Some(bounds) = controls.focused(w) {
             controls.reveal(bounds);
         }
         cx.notify();

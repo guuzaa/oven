@@ -623,13 +623,16 @@ impl TurnPreview {
         let session = desktop.sessions.get(&id)?;
         let turn = session.activity.turns.get(index)?;
         let rows = &session.frame.history.blocks;
-        let mut title = rows[turn.user]
-            .body
-            .trim()
-            .chars()
-            .take(220)
-            .collect::<String>()
-            .replace(['\r', '\n'], " ");
+        let mut title = match rows[turn.user].kind {
+            BlockKind::Watch(id, key) => crate::model::watch::label(desktop.lang, id, key),
+            _ => rows[turn.user]
+                .body
+                .trim()
+                .chars()
+                .take(220)
+                .collect::<String>()
+                .replace(['\r', '\n'], " "),
+        };
         if title.is_empty() {
             title = desktop.lang.get(Key::Image).to_owned();
         }

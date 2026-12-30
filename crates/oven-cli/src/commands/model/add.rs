@@ -5,7 +5,9 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use clap::Args as ClapArgs;
-use oven_app::config::{AppConfig, ModelMetadata, ProviderConfig};
+use oven_app::config::{
+    AppConfig, Billing, CONNECTION_PRESETS, ModelMetadata, ProviderConfig, connection_preset,
+};
 use oven_app::{AppError, provider_catalog, provider_models, verify};
 use oven_llm::{
     ModelInfo, ParseEffortError, ProviderKind, ProviderName, ReasoningEffort, canonical_vendor,
@@ -104,6 +106,17 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
     let existing = ctx.config.providers.get(&slug);
     let mut provider = existing.cloned().unwrap_or_default();
     provider.name = Some(slug.clone());
+    let cloud = connection_preset(&slug);
+    if existing.is_none()
+        && args.base_url.is_none()
+        && let Some(cloud) = cloud
+    {
+        provider.base_url = Some(cloud.endpoint.into());
+        provider.protocol = Some(ProviderKind::Completions);
+        provider.model = Some(cloud.model.into());
+        let access = billing_label(&cloud.billing);
+        p.say(&format!("{} · {access} · {}", cloud.name, cloud.endpoint));
+    }
     let preset = !provider.is_custom_vendor();
 
     if provider.protocol.is_none() && args.protocol.is_none() {
@@ -123,17 +136,24 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
     // The key the user file holds. A key the project file holds stays there:
     // copying it into the user file would carry it out of the project.
     let saved = ctx.user_key(&slug).filter(|key| !key.is_empty());
-    let user_key = if args.api_key.is_none()
+    let user_key = if cloud.is_some() {
+        connection_key(p, ctx, args, &slug, &provider)?
+    } else if args.api_key.is_none()
         && !args.api_key_env
         && (provider.local_protocol().is_some()
             || existing.is_some_and(|previous| {
                 previous.has_api_key() && previous.base_url == provider.base_url
-            })) {
+            }))
+    {
         saved.map(str::to_owned)
     } else {
         resolve_key(p, saved, &provider, args, preset)?
     };
-    provider.api_key = draft_key(ctx, &slug, user_key.as_deref()).await?;
+    provider.api_key = if cloud.is_some() {
+        user_key.clone()
+    } else {
+        draft_key(ctx, &slug, user_key.as_deref()).await?
+    };
     let effort = args
         .reasoning_effort
         .as_deref()
@@ -252,7 +272,7 @@ async fn apply(ctx: &Context, plan: &Plan) -> Result<String, AppError> {
     } else {
         let _ = write!(text, "\nactive model unchanged: {}", active_model(&config));
     }
-    if ctx.project_declares(&slug).await {
+    if connection_preset(&slug).is_none() && ctx.project_declares(&slug).await {
         let _ = write!(
             text,
             "\nnote: {} also declares {} and takes precedence",
@@ -270,6 +290,13 @@ fn active_model(config: &AppConfig) -> String {
         .unwrap_or_else(|| "(none)".to_string())
 }
 
+fn billing_label(billing: &Billing) -> &'static str {
+    match billing {
+        Billing::CodingPlan => "coding plan",
+        Billing::Metered => "pay-as-you-go API",
+    }
+}
+
 fn resolve_slug(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<String, AppError> {
     if let Some(raw) = &args.provider {
         return check_slug(raw);
@@ -280,17 +307,37 @@ fn resolve_slug(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Stri
         .collect();
     let default = items.first().cloned();
     items.extend(["llamacpp".to_owned(), "ollama".to_owned()]);
+    items.extend(CONNECTION_PRESETS.iter().map(|p| p.slug.to_owned()));
     for slug in ctx.config.providers.keys() {
         if !items.contains(slug) {
             items.push(slug.clone());
         }
     }
     items.push(CUSTOM.to_string());
-    let answer = choose(p, "provider", &items, default.as_deref(), "provider")?;
+    let labels: Vec<_> = items
+        .iter()
+        .map(|slug| {
+            if let Some(preset) = connection_preset(slug)
+                && ctx
+                    .config
+                    .providers
+                    .get(slug)
+                    .is_none_or(|p| p.base_url.as_deref() == Some(preset.endpoint))
+            {
+                return format!("{slug} · {}", billing_label(&preset.billing));
+            }
+            slug.clone()
+        })
+        .collect();
+    let answer = choose(p, "provider", &labels, default.as_deref(), "provider")?;
+    let answer = labels
+        .iter()
+        .position(|s| *s == answer)
+        .map_or(answer.as_str(), |index| items[index].as_str());
     if answer == CUSTOM {
         return check_slug(&required_text(p, "provider name", None, "provider")?);
     }
-    check_slug(&answer)
+    check_slug(answer)
 }
 
 fn check_slug(raw: &str) -> Result<String, AppError> {
@@ -378,6 +425,42 @@ fn check_protocol(raw: &str) -> Result<ProviderKind, AppError> {
             PROTOCOLS.join(", ")
         ))
     })
+}
+
+// A plan and its metered API can be operated by the same vendor. Never reuse a
+// key from another URL, the workspace or an implicit environment fallback.
+fn connection_key(
+    p: &mut dyn Prompter,
+    ctx: &Context,
+    args: &Args,
+    slug: &str,
+    provider: &ProviderConfig,
+) -> Result<Option<String>, AppError> {
+    if args.api_key_env {
+        return Ok(None);
+    }
+    let saved = ctx
+        .user_config
+        .providers
+        .get(slug)
+        .filter(|saved| saved.base_url == provider.base_url)
+        .and_then(|saved| saved.api_key.as_deref())
+        .filter(|key| !key.trim().is_empty());
+    let key = if let Some(key) = args.api_key.as_deref().or(saved) {
+        check_key(key)
+    } else {
+        match p.secret("api_key for this connection") {
+            Ok(Some(entered)) => check_key(&entered),
+            Err(PromptError::Cancelled) => return Err(AppError::Runtime("cancelled".into())),
+            _ => String::new(),
+        }
+    };
+    if key.is_empty() {
+        return Err(AppError::Runtime(format!(
+            "an API key for {slug} is required (or --api-key-env)"
+        )));
+    }
+    Ok(Some(key))
 }
 
 /// The key to save in the user file.
@@ -609,6 +692,50 @@ mod tests {
             no_verify: true,
             yes: true,
         }
+    }
+
+    #[tokio::test]
+    async fn coding_plan_needs_explicit_credentials_when_the_address_changes() {
+        let ctx = context(
+            "[providers.zhipu-coding]\napi_key = 'saved'\nbase_url = 'https://local.example/v1'\n",
+        );
+        let mut args = args("zhipu-coding");
+        args.model = Some("glm-5.4".into());
+        let mut p = Scripted::silent();
+        let unchanged = plan(&mut p, &ctx, &args).await.unwrap();
+        assert_eq!(unchanged.provider.api_key.as_deref(), Some("saved"));
+        args.base_url = Some("https://other.example/v1".into());
+        let error = plan(&mut p, &ctx, &args).await.unwrap_err();
+        assert!(error.to_string().contains("--api-key-env"));
+        args.api_key_env = true;
+        let changed = plan(&mut p, &ctx, &args).await.unwrap();
+        assert!(changed.provider.api_key.is_none());
+    }
+
+    #[tokio::test]
+    async fn coding_plan_uses_its_own_key_and_address_without_touching_metered_api() {
+        let ctx = context(
+            "active = 'zhipu'\n[providers.zhipu]\napi_key = 'api-key'\nmodel = 'glm-5.3'\n",
+        );
+        let mut args = args("zhipu-coding");
+        args.model = Some("glm-5.4".into());
+        let mut p = Scripted::new()
+            .secrets(["plan-key"])
+            .texts(["", ""])
+            .confirms([true, false]);
+        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        assert_eq!(plan.provider.api_key.as_deref(), Some("plan-key"));
+        assert_eq!(
+            plan.provider.base_url.as_deref(),
+            Some("https://open.bigmodel.cn/api/coding/paas/v4")
+        );
+        assert_eq!(plan.provider.protocol, Some(ProviderKind::Completions));
+        assert_eq!(plan.provider.effective_model(), "zhipu-coding/glm-5.4");
+        assert!(!plan.activate);
+        assert_eq!(
+            ctx.config.providers["zhipu"].api_key.as_deref(),
+            Some("api-key")
+        );
     }
 
     #[tokio::test]

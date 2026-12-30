@@ -107,6 +107,8 @@ tui-textarea-2 = "0.12"
 unicode-width = "0.2"
 icu_segmenter = { version = "2.4", default-features = false, features = ["compiled_data"] }
 uuid = { version = "1", features = ["v4", "v7"] }
+# Reuse the flate2 backend already enabled by HTTP gzip and PNG decoding.
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1.0.145"
 serde_yaml = "0.9"

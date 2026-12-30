@@ -1,7 +1,43 @@
 use super::reasoning::{ReasoningForm, ReasoningMode};
-use crate::desktop::{Field, Key, Panel, Session};
+use crate::desktop::{Field, Key, Locale, Panel, Session};
 use gpui::{App, Entity, ScrollHandle, Window, px};
 use oven_llm::{ModelId, ProviderKind, ProviderName};
+use oven_models::{Billing, Catalog, billing};
+
+pub(in crate::desktop) fn billing_key(
+    provider: &ProviderName,
+    endpoint: Option<&str>,
+) -> Option<Key> {
+    billing(provider, endpoint).map(|access| match access {
+        Billing::CodingPlan => Key::CodingPlan,
+        Billing::Metered => Key::MeteredApi,
+    })
+}
+
+pub(in crate::desktop) fn connection_choices(
+    catalog: &Catalog,
+    saved: &[String],
+    query: &str,
+) -> Vec<ProviderName> {
+    let query = query.trim();
+    let filter = [Key::CodingPlan, Key::MeteredApi].into_iter().find(|key| {
+        Locale::ALL
+            .into_iter()
+            .any(|lang| lang.get(*key).eq_ignore_ascii_case(query))
+    });
+    let query = match query {
+        "智谱" => "zhipu",
+        "阿里" | "百炼" | "阿里云" => "bailian",
+        "火山" | "火山方舟" => "volcengine",
+        _ if filter.is_some() => "",
+        _ => query,
+    };
+    let mut choices = catalog.choices(saved, query);
+    if let Some(key) = filter {
+        choices.retain(|p| billing_key(p, catalog.connection(p).endpoint) == Some(key));
+    }
+    choices
+}
 
 #[derive(PartialEq, Eq)]
 pub(in crate::desktop) enum SetupMode {

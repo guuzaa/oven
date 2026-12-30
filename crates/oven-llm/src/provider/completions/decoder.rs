@@ -412,6 +412,7 @@ mod tests {
 
     fn assistant_message(content: Option<&str>) -> WireResponseMessage {
         WireResponseMessage {
+            title: None,
             role: "assistant".to_string(),
             content: content.map(|s| s.to_string()),
             reasoning_content: None,

@@ -17,6 +17,18 @@ const MAX_BACKOFF_MS: u64 = 50;
 // Desktop and the initial workspace can start at the same time.
 static LAUNCH: Mutex<()> = Mutex::const_new(());
 
+#[cfg(any(windows, test))]
+const CONTAINER_UI: &str = "OVEN_MXC_WINDOWS_CONTAINER_UI";
+
+// The owner runs MXC on behalf of the desktop. Keep its environment
+// allowlisted, including only an explicit host opt-in for Windows UI.
+#[cfg(any(windows, test))]
+fn configure_windows_mxc(child: &mut tokio::process::Command, value: Option<&std::ffi::OsStr>) {
+    if value == Some(std::ffi::OsStr::new("1")) {
+        child.env(CONTAINER_UI, "1");
+    }
+}
+
 async fn start() -> Result<()> {
     let mut child = tokio::process::Command::new(std::env::current_exe()?);
     child
@@ -48,6 +60,7 @@ async fn start() -> Result<()> {
     }
     #[cfg(windows)]
     {
+        configure_windows_mxc(&mut child, std::env::var_os(CONTAINER_UI).as_deref());
         child.creation_flags(0x08000000 | 0x00000200);
     }
     let mut process = child.spawn()?;
@@ -178,4 +191,36 @@ async fn connect(intent: Intent) -> Result<Stream> {
         return Err(ProtocolMismatch::new(version, false).into());
     }
     Ok(socket)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CONTAINER_UI, configure_windows_mxc};
+    use std::ffi::OsStr;
+    use tokio::process::Command;
+
+    #[test]
+    fn windows_server_forwards_only_an_explicit_container_ui_opt_in() {
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("true"),
+            Some(" 1"),
+            Some("1"),
+        ] {
+            let mut child = Command::new("oven");
+            child.env_clear();
+            configure_windows_mxc(&mut child, value.map(OsStr::new));
+            let forwarded = child.as_std().get_envs().collect::<Vec<_>>();
+            if value == Some("1") {
+                assert_eq!(
+                    forwarded,
+                    [(OsStr::new(CONTAINER_UI), Some(OsStr::new("1")))]
+                );
+            } else {
+                assert!(forwarded.is_empty(), "{value:?}");
+            }
+        }
+    }
 }

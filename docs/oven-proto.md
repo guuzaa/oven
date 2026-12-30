@@ -129,6 +129,7 @@ pub struct AppState {
     pub plugins: Arc<Vec<PluginInfo>>,
     pub plugin_review: Option<Arc<PluginReview>>,
     pub plugin_status: Arc<BTreeMap<String, String>>,
+    pub plugin_progress: Arc<BTreeMap<String, PluginProgress>>,
     pub plugin_notice: Option<Arc<String>>,
     pub revision: u64,
     pub pending_request: Option<(TurnId, AgentEvent)>,
@@ -143,7 +144,20 @@ provider, the checklist, the usage and the context gauge. A frontend keeps it
 current from a stream of updates, and it is cheap enough to send on every
 change.
 
-The `plugin_status` map holds active workflow labels by plugin ID. Render this map from the latest snapshot, including after a subscription gap. The plugin list contains metadata and active commands. A review contains the requested source snapshot or diff and its version-specific action. Both clients submit the action through the existing slash input.
+The `plugin_status` map holds active workflow labels by plugin ID. The optional
+`plugin_progress` entries add a current step, total and optional detail for a
+label. Read both maps from the same snapshot, including after a subscription
+gap. The plugin list contains metadata and active commands. A review contains
+the requested source snapshot or diff and its version-specific action. Both
+clients submit the action through the existing slash input.
+
+`AppLevels.watch_available` advertises the [watch command](watch.md). Older
+snapshots default to false and an empty `watches` list. Each active entry
+has a session-local ID, event kind, optional path, deadline in Unix
+milliseconds and a ready flag. Completed watches leave the list and emit
+a notification. A change to a nonempty `last_manual_watch` identifies a
+new manual result. Use this ID to trigger background alerts. Removing a
+row with Stop or receiving a plugin notification does not signal completion.
 
 Read one snapshot on connection and after lag. Each `HistoryEntry` pairs
 a shared message with its timestamp and thinking duration. Level changes

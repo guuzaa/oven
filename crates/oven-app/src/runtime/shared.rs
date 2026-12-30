@@ -14,6 +14,7 @@ use oven_llm::{EffortSupport, ModelId, ReasoningEffort, Router};
 
 use crate::capabilities::subagent::Subagents;
 use crate::core::event::EventBus;
+use crate::core::session::SessionStore;
 use crate::runtime::scheduler::Scheduler;
 
 /// Published snapshots and the services shared with frontend handles.
@@ -57,14 +58,19 @@ impl Shared {
             .upgrade()
             .ok_or(crate::session::SessionError::ReadOnly)?;
         store.rename(id, title).await?;
+        self.publish_title(id, &store);
+        Ok(())
+    }
+
+    pub(super) fn publish_title(&self, id: &str, store: &SessionStore) {
         self.state.send_if_modified(|state| {
-            if state.levels.session.id.as_deref() != Some(id) {
+            let session = store.state();
+            if state.levels.session.id.as_deref() != Some(id) || session.id.as_deref() != Some(id) {
                 return false;
             }
-            state.levels.session.title = store.title();
+            state.levels.session.title = session.title;
             true
         });
-        Ok(())
     }
 
     pub(crate) fn new(
@@ -111,6 +117,10 @@ impl Shared {
     /// What the running turn reads while it works.
     pub(crate) fn inbox(&self) -> Arc<Scheduler> {
         Arc::clone(&self.inbox)
+    }
+
+    pub(super) fn watches(&self) -> &Arc<super::watches::Watches> {
+        &self.inbox.watches
     }
 }
 

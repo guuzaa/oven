@@ -2,6 +2,7 @@ use super::{
     diff::unified_edit,
     outcome::{Outcome, TaskSource},
 };
+use crate::i18n::Key;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use oven_app::session::changes::{FileInfo, Source};
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
@@ -11,6 +12,7 @@ use std::{num::NonZeroU64, sync::Arc};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     User,
+    Watch(u64, Key),
     Assistant,
     Thinking(Option<u64>),
     Stopped,
@@ -84,6 +86,14 @@ impl Block {
     }
 
     fn text(role: Role, text: &str) -> Self {
+        if role == Role::User
+            && let Some(body) = text
+                .strip_prefix(oven_app::WATCH_MARK)
+                .and_then(|s| s.strip_prefix(' '))
+            && let Some(row) = Self::watch_notice(body)
+        {
+            return row;
+        }
         let kind = if role == Role::User {
             BlockKind::User
         } else {

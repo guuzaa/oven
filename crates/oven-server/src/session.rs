@@ -267,6 +267,7 @@ impl Members {
 pub(super) fn busy(state: &AppState) -> bool {
     !state.levels.phase.is_idle()
         || !state.queued_inputs.is_empty()
+        || !state.levels.watches.is_empty()
         || state
             .levels
             .subagents

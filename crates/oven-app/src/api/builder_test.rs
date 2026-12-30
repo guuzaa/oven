@@ -198,6 +198,7 @@ async fn capture_app(app: AppBuilder) -> CapturedPrompt {
                 label: prompt.into(),
                 prompt: prompt.into(),
                 background: true,
+                long_running: false,
                 model: agents.main.model(),
                 reasoning_effort: None,
                 cancellation: CancellationToken::new(),

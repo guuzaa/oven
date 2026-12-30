@@ -45,13 +45,22 @@ pub fn checked_root(path: &Path) -> io::Result<GuardedRoot> {
     Ok(root)
 }
 
+/// Characters that can change the line or reading order of a UI label.
+pub(crate) fn display_control(ch: char) -> bool {
+    ch.is_control()
+        || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+pub(crate) fn hidden_label_char(ch: char) -> bool {
+    display_control(ch)
+        || matches!(ch, '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// Keep normal separators while escaping terminal and text direction commands.
 pub fn display_root(root: &GuardedRoot) -> String {
     let mut text = String::new();
     for ch in oven_host::display_path(root.path()).chars() {
-        if ch.is_control()
-            || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
+        if display_control(ch) {
             text.extend(ch.escape_unicode());
         } else {
             text.push(ch);

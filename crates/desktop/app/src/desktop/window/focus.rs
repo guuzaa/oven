@@ -68,12 +68,16 @@ impl Desktop {
                 && let Some(form) = &self.preferences.config
                 && let Some(field) = form.fields.get(i)
             {
-                field.read(cx).focus.clone().focus(w, cx);
+                self.focus_config_field(i, field, w, cx);
                 self.preferences.cursor = None;
             } else if let Some(id) = self.memory_session()
                 && let Some(field) = self.sessions[&id].notes.focus()
             {
                 field.read(cx).focus.clone().focus(w, cx);
+            } else if let Some(market) = self.skill_market()
+                && market.review.is_none()
+            {
+                market.search.read(cx).focus.clone().focus(w, cx);
             } else if let Some(ext) = &self.preferences.extension
                 && ext.editing
                 && !ext.busy

@@ -80,6 +80,11 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether a title can be returned as part of the first response.
+    fn supports_conversation_title(&self) -> bool {
+        false
+    }
+
     /// 从 provider 的 `/models` 端点动态获取模型列表（能力字段通常不可用）。
     async fn list_models(&self) -> Result<Vec<ModelInfo>> {
         Ok(vec![])
@@ -163,6 +168,10 @@ macro_rules! impl_boxed_provider {
 
             fn protocol(&self) -> Option<ProviderKind> {
                 Provider::protocol(&**self)
+            }
+
+            fn supports_conversation_title(&self) -> bool {
+                Provider::supports_conversation_title(&**self)
             }
 
             async fn list_models(&self) -> Result<Vec<ModelInfo>> {

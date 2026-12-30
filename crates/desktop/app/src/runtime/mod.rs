@@ -411,7 +411,7 @@ fn classify_command(app: &App, command: Command) -> Command {
     };
     // As in the TUI, provider setup and model selection take effect immediately.
     match delivery {
-        Some(delivery) if !matches!(&input, Input::Slash { name, .. } if name == "model" || name == "setup" || name=="permissions") => {
+        Some(delivery) if !matches!(&input, Input::Slash { name, .. } if matches!(name.as_str(), "model" | "setup" | "permissions" | "watch")) => {
             Command::Schedule { input, delivery }
         }
         _ => Command::Submit { input },

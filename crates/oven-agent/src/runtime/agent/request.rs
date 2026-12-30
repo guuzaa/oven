@@ -3,7 +3,7 @@
 
 mod ptc;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use oven_llm::{
@@ -223,10 +223,12 @@ impl Agent {
         instructions: &str,
         context: &crate::StepOptions,
         image: Option<String>,
+        conversation_title: Option<Arc<OnceLock<String>>>,
         sink: &mut impl EventSink,
     ) -> Result<(ProviderReply, u64), AgentError> {
         let started = Instant::now();
-        let options = self.build_options();
+        let mut options = self.build_options();
+        options.conversation_title = conversation_title;
         let result = self
             .complete_or_stream(sink, &options, instructions, context, image)
             .await;

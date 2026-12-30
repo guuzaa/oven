@@ -340,6 +340,11 @@ impl Desktop {
         let settings_dialog = session.in_settings();
         let pending = session.pending().map(|p| p.id);
         let notify = frame.notice != session.frame.notice;
+        let watching_changed =
+            frame.levels.watches.is_empty() != session.frame.levels.watches.is_empty();
+        let watch_completed = frame.levels.last_manual_watch.is_some()
+            && frame.levels.last_manual_watch != session.frame.levels.last_manual_watch
+            && session.frame.levels.session.id == frame.levels.session.id;
         let duration = frame
             .notice
             .as_ref()
@@ -382,8 +387,9 @@ impl Desktop {
             self.refocus = true;
         }
         let pending_changed = pending != session.pending().map(|p| p.id);
-        let status_changed =
-            was_running != session.frame.levels.phase.is_active() || pending_changed;
+        let status_changed = was_running != session.frame.levels.phase.is_active()
+            || pending_changed
+            || watching_changed;
         if status_changed {
             self.sidebar.invalidate();
         }
@@ -414,6 +420,8 @@ impl Desktop {
             if let Some(id) = session.frame.levels.session.id.clone() {
                 self.notify_finished(&session.root.clone(), &id, failed, end, cx);
             }
+        } else if watch_completed {
+            self.notify_watch(i, cx);
         }
         if first_save {
             self.name_new_session(i, cx);

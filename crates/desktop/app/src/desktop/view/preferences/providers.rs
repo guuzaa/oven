@@ -1,5 +1,7 @@
 use super::*;
-use crate::desktop::preferences::provider::{LocalModels, ProviderForm, SetupMode, configured};
+use crate::desktop::preferences::provider::{
+    LocalModels, ProviderForm, SetupMode, billing_key, configured, connection_choices,
+};
 use crate::desktop::preferences::reasoning::ReasoningMode;
 use oven_llm::{EffortSupport, ProviderKind, ProviderName};
 
@@ -8,7 +10,8 @@ pub(in crate::desktop::view) fn provider_choices(
     catalog: &oven_models::Catalog,
     cx: &App,
 ) -> Vec<ProviderName> {
-    let mut choices = catalog.choices(
+    let mut choices = connection_choices(
+        catalog,
         &c.frame.levels.configured_providers,
         &c.provider_filter.read(cx).text,
     );
@@ -18,6 +21,48 @@ pub(in crate::desktop::view) fn provider_choices(
 }
 
 impl Desktop {
+    pub(in crate::desktop::view) fn billing_filters(&self, field: &Entity<Field>, cx: &App) -> Div {
+        let t = self.theme;
+        let mut filters = bar().flex_wrap().gap_1();
+        for (id, key) in [
+            ("all-connections", Key::NoteAll),
+            ("plan-connections", Key::CodingPlan),
+            ("metered-connections", Key::MeteredApi),
+        ] {
+            let text = self.t(key);
+            let value = if key == Key::NoteAll { "" } else { text };
+            let selected = field.read(cx).text.trim().eq_ignore_ascii_case(value);
+            let field = field.clone();
+            filters = filters.child(
+                t.button(id, text, false)
+                    .debug_selector(move || id.into())
+                    .aria_selected(selected)
+                    .bg(rgb(if selected { t.selected } else { t.faint }))
+                    .h(px(28.))
+                    .px_2()
+                    .child(t.menu_check(selected))
+                    .on_click(move |_, w, cx| {
+                        field.update(cx, |f, cx| f.set(value.into(), cx));
+                        field.read(cx).focus.clone().focus(w, cx);
+                    }),
+            );
+        }
+        filters
+    }
+
+    pub(in crate::desktop::view) fn connection_label(
+        &self,
+        catalog: &oven_models::Catalog,
+        provider: &ProviderName,
+        endpoint: Option<&str>,
+    ) -> String {
+        let name = catalog.provider_title(provider);
+        match billing_key(provider, endpoint) {
+            Some(key) => format!("{name} · {}", self.t(key)),
+            None => name,
+        }
+    }
+
     pub(in crate::desktop::view) fn providers(
         &self,
         w: &Window,
@@ -42,12 +87,12 @@ impl Desktop {
             let focused = c.provider_cursor.as_ref() == Some(&provider);
             let custom = provider.slug().is_empty();
             let saved = configured(&c.frame.levels, &provider);
+            let connection = catalog.connection(&provider);
             let label = if custom {
                 self.t(Key::CustomProvider).to_owned()
             } else {
-                catalog.provider_title(&provider)
+                self.connection_label(&catalog, &provider, connection.endpoint)
             };
-            let connection = catalog.connection(&provider);
             let hint = if saved {
                 self.t(Key::Configured)
             } else if custom {
@@ -88,6 +133,7 @@ impl Desktop {
                 b.child(heading(self.t(Key::Providers)))
             })
             .child(t.muted(self.t(Key::ProviderKeyHint)))
+            .child(self.billing_filters(&c.provider_filter, cx))
             .child(t.field(&c.provider_filter, w, cx))
             .child(list)
             .child(
@@ -438,29 +484,24 @@ impl Desktop {
         Some(choices)
     }
 
-    pub(in crate::desktop::view) fn provider_form(
+    fn provider_form_header(
         &self,
-        w: &Window,
         setup: &ProviderForm,
-        cx: &Context<Self>,
+        catalog: &oven_models::Catalog,
+        cx: &App,
     ) -> Div {
         let t = self.theme;
         let preset = setup.preset.as_ref();
-        let catalog = oven_models::snapshot();
-        let custom = setup.custom_protocol();
+        let endpoint = setup.endpoint.read(cx).text.trim();
         let name = preset
-            .map(|p| catalog.provider_title(p))
+            .map(|p| {
+                if setup.mode == SetupMode::AddModel && endpoint.is_empty() {
+                    p.slug().to_owned()
+                } else {
+                    self.connection_label(catalog, p, Some(endpoint))
+                }
+            })
             .unwrap_or_else(|| self.t(Key::CustomProvider).to_owned());
-        let field = |label, input: &Entity<Field>| {
-            ui::labeled_field(
-                t.muted(self.t(label)),
-                t.field(input, w, cx)
-                    .when(setup.invalid.as_ref() == Some(input), |f| {
-                        f.border_color(rgb(t.bad))
-                    }),
-            )
-            .flex_shrink_0()
-        };
         let mut form = column()
             .w_full()
             .max_w(px(536.))
@@ -473,6 +514,40 @@ impl Desktop {
                 SetupMode::AddModel => Key::ReuseConnection,
                 SetupMode::Manage { .. } => Key::SavedDefaults,
             })));
+        if setup.mode != SetupMode::AddModel
+            && let Some(access) = preset.and_then(|p| billing_key(p, Some(endpoint)))
+        {
+            let hint = if access == Key::CodingPlan {
+                Key::PlanKeyHint
+            } else {
+                Key::MeteredKeyHint
+            };
+            form = form.child(t.muted(self.t(hint)));
+        }
+        form
+    }
+
+    pub(in crate::desktop::view) fn provider_form(
+        &self,
+        w: &Window,
+        setup: &ProviderForm,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let preset = setup.preset.as_ref();
+        let catalog = oven_models::snapshot();
+        let custom = setup.custom_protocol();
+        let field = |label, input: &Entity<Field>| {
+            ui::labeled_field(
+                t.muted(self.t(label)),
+                t.field(input, w, cx)
+                    .when(setup.invalid.as_ref() == Some(input), |f| {
+                        f.border_color(rgb(t.bad))
+                    }),
+            )
+            .flex_shrink_0()
+        };
+        let mut form = self.provider_form_header(setup, &catalog, cx);
         let connection = setup.mode != SetupMode::AddModel;
         if custom
             && connection

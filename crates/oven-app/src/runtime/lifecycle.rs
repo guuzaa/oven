@@ -72,7 +72,7 @@ impl Control {
             state.levels.phase = self.lifecycle.phase();
             state.pending_request = self.lifecycle.pending();
             let p = &mut state.levels.permissions;
-            p.set_sandbox_status(crate::sandbox_status());
+            super::permissions::sync_sandbox(p);
             let policy = self.config.permissions.unwrap_or_default();
             p.native_allowed = policy.permits_native();
             p.approval_locked = policy.approval == Some(oven_proto::ApprovalMode::Never);
@@ -310,6 +310,7 @@ impl Control {
     }
 
     pub(super) fn controller_changed(&mut self, connected: bool) {
+        self.shared.watches().clear(&self.shared);
         self.revoke_host();
         self.approvals.controller_epoch += 1;
         self.approvals.disconnected = !connected;

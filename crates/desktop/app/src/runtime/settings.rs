@@ -1,7 +1,7 @@
 //! Edit only the desktop form's keys, leaving provider secrets and comments intact.
 pub mod shortcuts;
 use crate::i18n::Key;
-use oven_app::config::{AppConfig, PermissionConfig, SandboxPolicy, StartupProfile};
+use oven_app::config::{AppConfig, NATIVE_TITLE, PermissionConfig, SandboxPolicy, StartupProfile};
 use oven_app::ptc::{Isolation, Preference};
 use std::{
     io::Write,
@@ -12,18 +12,21 @@ use toml_edit::DocumentMut;
 // The numeric form, MCP editor and desktop preferences use separate worker tasks.
 static CONFIG_EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub const LABELS: [Key; 4] = [
+pub const LABELS: [Key; 5] = [
     Key::Timeout,
     Key::Retries,
     Key::Iterations,
     Key::CompactThreshold,
+    Key::TitleModel,
 ];
+pub const TITLE_FIELD: usize = LABELS.len() - 1;
 const NAMES: [&str; 3] = ["request_timeout_secs", "max_retries", "max_iters"];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Values {
     limits: [u64; NAMES.len()],
     compact_threshold: f64,
+    title_model: String,
     pub permissions: PermissionConfig,
 }
 
@@ -39,11 +42,12 @@ impl Values {
                 c.max_iters as u64,
             ],
             compact_threshold: c.compact_threshold,
+            title_model: c.title_model.unwrap_or_else(|| NATIVE_TITLE.into()),
             permissions: c.permissions.unwrap_or_default(),
         }
     }
 
-    fn percentage(self) -> String {
+    fn percentage(&self) -> String {
         let percent = (self.compact_threshold * 100.).round();
         if self.compact_threshold > 0. && percent == 0. {
             return "1".into();
@@ -51,9 +55,15 @@ impl Values {
         percent.to_string()
     }
 
-    pub fn inputs(self) -> [String; LABELS.len()] {
+    pub fn inputs(&self) -> [String; LABELS.len()] {
         let [timeout, retries, iterations] = self.limits.map(|n| n.to_string());
-        [timeout, retries, iterations, self.percentage()]
+        [
+            timeout,
+            retries,
+            iterations,
+            self.percentage(),
+            self.title_model.clone(),
+        ]
     }
 }
 
@@ -98,7 +108,10 @@ pub fn save_ptc(previous: &Preference, isolation: Isolation) -> Result<Preferenc
 }
 
 pub fn validate(input: [&str; LABELS.len()]) -> Result<Values, Key> {
-    let [timeout, retries, iterations, threshold] = input.map(str::trim);
+    let [timeout, retries, iterations, threshold, title_model] = input.map(str::trim);
+    if !AppConfig::valid_title_model(title_model) {
+        return Err(Key::BadTitleModel);
+    }
     let number = |s: &str| s.parse::<u32>().map(u64::from).map_err(|_| Key::BadNumbers);
     let limits = [number(timeout)?, number(retries)?, number(iterations)?];
     if limits[0] == 0 || limits[2] == 0 {
@@ -116,26 +129,28 @@ pub fn validate(input: [&str; LABELS.len()]) -> Result<Values, Key> {
     Ok(Values {
         limits,
         compact_threshold,
+        title_model: title_model.into(),
         permissions: PermissionConfig::default(),
     })
 }
 pub fn save(old: Values, new: Values) -> Result<Values, Key> {
-    update(&path()?, old, new)
+    update(&path()?, &old, &new)
 }
-fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
+fn update(path: &Path, old: &Values, new: &Values) -> Result<Values, Key> {
     let _guard = CONFIG_EDIT.lock().map_err(|_| Key::ConfigFailed)?;
     let path = &resolve(path)?;
     let source = read(path)?;
     let current = parse(&source)?;
     // A TOML nan must be replaceable even though it compares unequal to itself.
     if current.permissions != old.permissions
+        || current.title_model != old.title_model
         || current.limits != old.limits
         || current.compact_threshold.to_bits() != old.compact_threshold.to_bits()
     {
         return Err(Key::ConfigChanged);
     }
     if new == old && path.exists() {
-        return Ok(old);
+        return Ok(current);
     }
     let mut doc = source.parse::<DocumentMut>().map_err(|_| Key::BadConfig)?;
     let mut set = |key: &str, mut value: toml_edit::Value| {
@@ -152,6 +167,9 @@ fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
     // Preserve a higher-precision TOML threshold when editing another field.
     if old.percentage() != new.percentage() || source.is_empty() {
         set("compact_threshold", new.compact_threshold.into());
+    }
+    if old.title_model != new.title_model {
+        set("title_model", new.title_model.as_str().into());
     }
     if old.permissions != new.permissions {
         write_permissions(&mut doc, old.permissions, new.permissions)?;
@@ -363,9 +381,9 @@ mod tests {
         std::fs::write(&path, source).unwrap();
         let original = parse(source).unwrap();
         assert!(original.permissions.sandbox.is_none());
-        let mut next = original;
+        let mut next = original.clone();
         next.permissions.sandbox = Some(SandboxPolicy::On);
-        let locked = update(&path, original, next).unwrap();
+        let locked = update(&path, &original, &next).unwrap();
         assert_eq!(locked.permissions.profile, Some(StartupProfile::Workspace));
         assert_eq!(locked.permissions.sandbox, Some(SandboxPolicy::On));
         assert!(
@@ -375,7 +393,7 @@ mod tests {
         );
         next.permissions.profile = Some(StartupProfile::ReadOnly);
         next.permissions.sandbox = Some(SandboxPolicy::Off);
-        let saved = update(&path, locked, next).unwrap();
+        let saved = update(&path, &locked, &next).unwrap();
         assert_eq!(saved.permissions.profile, Some(StartupProfile::ReadOnly));
         assert_eq!(saved.permissions.sandbox, Some(SandboxPolicy::Off));
         assert!(
@@ -398,28 +416,28 @@ mod tests {
             let source = format!("{source}{secret}");
             std::fs::write(&path, &source).unwrap();
             let old = parse(&source).unwrap();
-            let mut new = old;
+            let mut new = old.clone();
             new.permissions.profile = Some(StartupProfile::ReadOnly);
             new.permissions.approval = Some(oven_app::ApprovalMode::Never);
             new.permissions.allow_full_access = Some(true);
-            let saved = update(&path, old, new).unwrap();
+            let saved = update(&path, &old, &new).unwrap();
             assert_eq!(saved.permissions, new.permissions);
             let text = read(&path).unwrap();
             assert!(text.contains(secret));
             assert!(!text.contains("allow_host_exception"));
             assert!(!source.contains("# keep profile") || text.contains("# keep profile"));
-            assert_eq!(update(&path, old, old), Err(Key::ConfigChanged));
-            let mut next = saved;
+            assert_eq!(update(&path, &old, &old), Err(Key::ConfigChanged));
+            let mut next = saved.clone();
             next.permissions.allow_full_access = Some(false);
             next.permissions.allow_host_exception = Some(true);
             assert_eq!(
-                update(&path, saved, next).unwrap().permissions,
+                update(&path, &saved, &next).unwrap().permissions,
                 next.permissions
             );
             for value in [Some(false), None] {
-                let before = next;
+                let before = next.clone();
                 next.permissions.allow_host_exception = value;
-                let saved = update(&path, before, next).unwrap();
+                let saved = update(&path, &before, &next).unwrap();
                 assert_eq!(saved.permissions, next.permissions);
                 let text = read(&path).unwrap();
                 assert_eq!(text.contains("allow_host_exception"), value.is_some());
@@ -487,8 +505,37 @@ mod tests {
     }
 
     #[test]
+    fn title_model_edits_only_the_root_setting_and_detects_external_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "title_model = 'native' # keep\n[providers.demo]\napi_key='fixture'\n";
+        std::fs::write(&path, original).unwrap();
+        let initial = parse(original).unwrap();
+        let mut inputs = initial.inputs();
+        for invalid in ["", "unknown", "/id", "demo/", "two words/id", "demo//id"] {
+            inputs[TITLE_FIELD] = invalid.into();
+            assert_eq!(
+                validate(inputs.each_ref().map(String::as_str)),
+                Err(Key::BadTitleModel)
+            );
+        }
+        inputs[TITLE_FIELD] = "demo/title".into();
+        let next = validate(inputs.each_ref().map(String::as_str)).unwrap();
+        let saved = update(&path, &initial, &next).unwrap();
+        assert_eq!(saved.title_model, "demo/title");
+        assert_eq!(
+            read(&path).unwrap(),
+            original.replace("'native'", "\"demo/title\"")
+        );
+        assert_eq!(update(&path, &initial, &initial), Err(Key::ConfigChanged));
+        inputs[TITLE_FIELD] = "off".into();
+        let disabled = validate(inputs.each_ref().map(String::as_str)).unwrap();
+        assert_eq!(update(&path, &saved, &disabled).unwrap().title_model, "off");
+    }
+
+    #[test]
     fn compact_threshold_accepts_whole_percentages_including_zero_and_one_hundred() {
-        let parse_input = |s| validate(["60", "2", "200", s]);
+        let parse_input = |s| validate(["60", "2", "200", s, NATIVE_TITLE]);
         assert_eq!(parse("").unwrap().inputs()[3], "80");
         for input in ["0", "1", "80", "100"] {
             assert_eq!(parse_input(input).unwrap().inputs()[3], input);
@@ -511,7 +558,7 @@ mod tests {
         assert_eq!(inputs[3], "88");
         inputs[0] = "123".into();
         let new = validate(inputs.each_ref().map(String::as_str)).unwrap();
-        let saved = update(&path, old, new).unwrap();
+        let saved = update(&path, &old, &new).unwrap();
         assert_eq!(saved.compact_threshold, 0.875);
         assert!(read(&path).unwrap().contains(original));
     }
@@ -523,8 +570,8 @@ mod tests {
         let original = "compact_threshold = nan\n";
         std::fs::write(&path, original).unwrap();
         let old = parse(original).unwrap();
-        let new = validate(["60", "2", "200", "0"]).unwrap();
-        assert_eq!(update(&path, old, new), Ok(new));
+        let new = validate(["60", "2", "200", "0", NATIVE_TITLE]).unwrap();
+        assert_eq!(update(&path, &old, &new), Ok(new));
         assert_eq!(parse(&read(&path).unwrap()).unwrap().compact_threshold, 0.0);
     }
 
@@ -538,9 +585,9 @@ mod tests {
         let mut inputs = old.inputs();
         inputs[3] = "87".into();
         let new = validate(inputs.each_ref().map(String::as_str)).unwrap();
-        assert_eq!(update(&path, old, new), Ok(new));
+        assert_eq!(update(&path, &old, &new), Ok(new));
         assert_eq!(read(&path).unwrap(), original.replace("0.75", "0.87"));
-        assert_eq!(update(&path, old, old), Err(Key::ConfigChanged));
+        assert_eq!(update(&path, &old, &old), Err(Key::ConfigChanged));
     }
 
     #[test]
@@ -550,15 +597,18 @@ mod tests {
         let original = "max_retries = 2 # keep\n[providers.openai]\nmodel = 'test'\n";
         std::fs::write(&p, original).unwrap();
         let old = parse(original).unwrap();
-        let new = validate(["90", "0", "18", "80"]).unwrap();
-        assert_eq!(update(&p, old, new), Ok(new));
+        let new = validate(["90", "0", "18", "80", NATIVE_TITLE]).unwrap();
+        assert_eq!(update(&p, &old, &new), Ok(new.clone()));
         let saved = read(&p).unwrap();
         assert!(saved.contains("0 # keep"));
         assert!(saved.contains("model = 'test'"));
         assert!(!saved.contains("compact_threshold"));
-        assert_eq!(update(&p, old, new), Err(Key::ConfigChanged));
+        assert_eq!(update(&p, &old, &new), Err(Key::ConfigChanged));
         assert_eq!(read(&p).unwrap(), saved);
-        assert_eq!(validate(["0", "2", "1", "80"]), Err(Key::BadNumbers));
+        assert_eq!(
+            validate(["0", "2", "1", "80", NATIVE_TITLE]),
+            Err(Key::BadNumbers)
+        );
         assert!(parse("").is_ok());
     }
 }

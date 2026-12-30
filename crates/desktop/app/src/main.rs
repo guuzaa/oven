@@ -27,7 +27,16 @@ fn main() -> anyhow::Result<()> {
             workspace,
             Some(launch::Check {
                 start: |_, _, _| {},
-                advance: |desktop, _, _| desktop.workspace_ready(),
+                advance: |desktop, w, cx| {
+                    let ready = desktop.workspace_ready();
+                    // An occluded check window may have no display callbacks
+                    // after the asynchronous workspace load. Render the pending
+                    // focus change once the view borrow has been released.
+                    if ready.is_none() && (!w.is_visible() || !w.is_window_active()) {
+                        w.defer(cx, |w, cx| w.draw(cx).clear(cx));
+                    }
+                    ready
+                },
             }),
         )
     } else {

@@ -295,6 +295,27 @@ fn usage_and_schedule_editor_leave_side_approval_for_explicit_review(cx: &mut Te
 }
 
 #[gpui::test]
+fn a_first_side_chat_quote_keeps_watch_text_in_the_user_message(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    ui.step(|d, _, cx| {
+        let c = d.sessions.get_mut(&child).unwrap();
+        c.composer.draft.update(cx, |f, cx| f.set("/".into(), cx));
+        assert!(c.command_suggestions(d.lang, cx).is_empty());
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set("/watch after 1h".into(), cx));
+        assert!(c.draft_needs_setup(cx));
+        c.frame.levels.provider.has_api_key = true;
+        d.submit_side(child, false, cx);
+    });
+    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+        input: oven_app::Input::Chat(text)
+    }) if text == "> /watch after 1h\n> excerpt\n"));
+    assert!(rx.is_empty());
+}
+
+#[gpui::test]
 fn switching_away_waits_for_the_first_side_chat_message_before_detaching(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (visibility, _rx) = tokio::sync::watch::channel(true);

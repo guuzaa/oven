@@ -297,7 +297,7 @@ fn profile_services(tool: &JsTool) -> Result<Vec<Service>, String> {
             Skill => required.push(Service::Skills),
             Models => required.push(Service::Models),
             Reports => required.push(Service::Reports),
-            Ask | Todos | Spawn | Control | Put | Forget => {
+            Ask | Todos | Spawn | Control | Watch | Put | Forget => {
                 return Err(format!(
                     "{}: unsupported profile operation {}",
                     tool.name,

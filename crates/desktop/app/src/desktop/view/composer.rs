@@ -1,5 +1,6 @@
 mod effort;
 mod permissions;
+mod workflow;
 pub(super) use effort::label as effort_label;
 mod model_menu;
 mod model_picker;
@@ -206,14 +207,7 @@ impl Desktop {
         if !has_popup && !c.composer.expanded && self.session_layout.editor.fraction() == 0. {
             footer = footer.children(self.sandbox_recovery(c, cx));
         }
-        if !c.frame.plugin_status.is_empty() {
-            footer = footer.child(
-                div()
-                    .text_sm()
-                    .truncate()
-                    .child(t.marquee(oven_app::workflow_label(&c.frame.plugin_status))),
-            );
-        }
+        footer = footer.children(self.composer_activity(c, cx));
         if !self.in_settings()
             && pending.is_none()
             && c.composer.draft.read(cx).items.is_empty()
@@ -358,10 +352,13 @@ impl Desktop {
         if !enabled {
             return button.cursor_default();
         }
-        button.on_click(cx.listener(move |s, _, _, cx| {
+        button.on_click(cx.listener(move |s, _, w, cx| {
             let Some(i) = session.filter(|&id| s.active == Some(id)) else {
                 return;
             };
+            if !stop && s.activate_typed_command(i, w, cx) {
+                return;
+            }
             s.session_action(i, cx, |session, cx| {
                 if stop {
                     session.cancel();
@@ -692,6 +689,7 @@ impl Desktop {
                             .map(|row| row.pr(px(ACTION_SIZE))),
                     )
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
+                    .children(self.command_hint(c, cx))
                     .id("attachment-drop")
                     .group("composer")
                     .debug_selector(|| "composer".into())

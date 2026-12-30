@@ -283,7 +283,8 @@ pub(super) fn probe() -> Result<(), String> {
     fs::write(&outside, "control").map_err(message)?;
     fs::write(work.join("secret"), "private").map_err(message)?;
     fs::write(work.join("readonly"), "visible").map_err(message)?;
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(message)?;
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("MXC: cannot bind isolation probe loopback listener: {e}"))?;
     listener.set_nonblocking(true).map_err(message)?;
     let port = listener.local_addr().map_err(message)?.port();
     // Bubblewrap may supply a fresh tmpfs at the host temp path. Its

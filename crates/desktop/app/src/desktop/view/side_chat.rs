@@ -147,12 +147,9 @@ impl Desktop {
                     .into_any_element(),
             );
         };
-        let mut suggestions = if c.composer.mentions.open() {
-            self.suggestion_menu(c, cx)
-                .map(|menu| menu.min_h_0().mx_2().max_h(height * 0.5))
-        } else {
-            None
-        };
+        let mut suggestions = self
+            .suggestion_menu(c, cx)
+            .map(|menu| menu.min_h_0().mx_2().max_h(height * 0.5));
         let composer = self.side_composer(id, c, w, cx);
         let card = card
             .when(!c.show_empty_session(), |b| {
@@ -231,6 +228,7 @@ impl Desktop {
                 )
             })
             .children(self.side_source(c, id, cx))
+            .children(self.command_hint(c, cx))
             .when_some(pending, |b, p| b.child(self.request(c, p, w, cx)))
             .when(pending.is_none_or(|p| p.free), |b| {
                 b.child(
@@ -257,6 +255,7 @@ impl Desktop {
                 |b| b.relative().child(self.latest_button(c, cx)),
             )
             .when(c.access_changed, |b| b.child(self.changed_project()))
+            .children(self.composer_activity(c, cx))
             .when(c.read_only(), |b| {
                 b.child(t.muted(self.t(Key::ReadOnlySession)))
             })

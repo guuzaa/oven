@@ -350,6 +350,9 @@ impl Desktop {
         }
         // Do not strand an old controller behind a new grant or permission
         // prompt. Only cancellation and withdrawal are allowed on this worker.
+        if !session.frame.levels.watches.is_empty() {
+            session.slash("watch", "stop all".into());
+        }
         session.access_changed = true;
         if session.frame.queued_inputs.iter().any(|q| !q.deferred) {
             session.update(session.frame.clone(), cx);

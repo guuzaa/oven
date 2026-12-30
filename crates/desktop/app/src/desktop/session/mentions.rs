@@ -1,4 +1,6 @@
-use crate::desktop::{Desktop, Key, LocalSessionId, Locale, Panel, Session, keyboard};
+use crate::desktop::{
+    Desktop, Key, LocalSessionId, Locale, Panel, Section, Session, Tool, keyboard,
+};
 use gpui::{App, Context, KeyDownEvent, Task, Window};
 use oven_app::FileMentions;
 use std::{
@@ -98,6 +100,46 @@ fn bundled_hint<'a>(lang: Locale, name: &str, fallback: &'a str) -> &'a str {
     })
 }
 
+const DESKTOP_COMMANDS: &[(&str, Key)] = &[
+    ("model", Key::CommandModel),
+    ("mode", Key::CommandMode),
+    ("permissions", Key::CommandPermissions),
+    ("agents", Key::CommandAgents),
+    ("trace", Key::CommandTrace),
+    ("plugins", Key::ManagePlugins),
+];
+
+const WATCH_COMMANDS: &[(&str, Key)] = &[
+    ("watch", Key::CommandWatch),
+    ("watch change", Key::CommandWatchChange),
+    ("watch create", Key::CommandWatchCreate),
+    ("watch remove", Key::CommandWatchRemove),
+    ("watch after", Key::CommandWatchAfter),
+    ("watch list", Key::CommandWatchList),
+    ("watch stop", Key::CommandWatchStop),
+];
+
+fn native_command(name: &str) -> bool {
+    DESKTOP_COMMANDS.iter().any(|(key, _)| *key == name)
+}
+
+fn accept_on_enter(prefix: &str, name: &str) -> bool {
+    if prefix.is_empty() || prefix.ends_with(' ') {
+        return false;
+    }
+    prefix != name
+        || native_command(name)
+        || matches!(
+            name,
+            "loop"
+                | "watch change"
+                | "watch create"
+                | "watch remove"
+                | "watch after"
+                | "watch stop"
+        )
+}
+
 impl Session {
     pub(in crate::desktop) fn command_suggestions(
         &self,
@@ -109,6 +151,11 @@ impl Session {
             return vec![];
         };
         if self.composer.commands_hidden
+            || self.has_initial_quote()
+            || self.read_only()
+            || self.access_changed
+            || !self.showing_draft()
+            || field.composing()
             || !field.items.is_empty()
             || self
                 .frame
@@ -116,7 +163,6 @@ impl Session {
                 .as_ref()
                 .is_some_and(|review| !review.display_only)
             || self.composer.mentions.open()
-            || self.pending().is_some()
             || field.caret() != Some(field.text.len())
         {
             return vec![];
@@ -133,14 +179,108 @@ impl Session {
                     .flat_map(|p| p.commands.iter().chain(&p.subcommands))
                     .map(|(name, hint)| (name.as_str(), hint.as_str())),
             );
-        std::iter::once(("plugins", lang.get(Key::ManagePlugins)))
+        let mut matches = DESKTOP_COMMANDS
+            .iter()
+            .chain(
+                WATCH_COMMANDS
+                    .iter()
+                    .filter(|_| self.frame.levels.watch_available),
+            )
+            .map(|(name, hint)| (*name, lang.get(*hint)))
             .chain(commands)
             .filter(|(name, _)| oven_app::complete::slash_matches(name, prefix))
-            .collect()
+            .collect::<Vec<_>>();
+        // An exact command such as /mode must win over a longer prefix (/model).
+        if let Some(exact) = matches
+            .iter()
+            .position(|(name, _)| name.eq_ignore_ascii_case(prefix))
+        {
+            matches[..=exact].rotate_right(1);
+        }
+        matches
+    }
+
+    pub(in crate::desktop) fn command_argument(&self, cx: &App) -> Option<(usize, Key)> {
+        let field = self.composer.draft.read(cx);
+        if !self.showing_draft()
+            || self.read_only()
+            || self.has_initial_quote()
+            || !field.items.is_empty()
+            || field.composing()
+            || self.access_changed
+        {
+            return None;
+        }
+        let body = field.text.strip_prefix('/')?;
+        let (cmd, args) = body.split_once(' ')?;
+        let (removed, hint) = match cmd {
+            "watch" if self.frame.levels.watch_available => {
+                let (verb, _) = args.split_once(' ')?;
+                let hint = match verb {
+                    "change" | "create" | "remove" => Key::CommandFile,
+                    "after" => Key::CommandWatchAfter,
+                    "stop" => Key::CommandWatchStop,
+                    _ => return None,
+                };
+                (cmd.len() + verb.len() + 3, hint)
+            }
+            "loop"
+                if self
+                    .frame
+                    .bundled_commands
+                    .iter()
+                    .any(|(name, _)| name == cmd) =>
+            {
+                (cmd.len() + 2, Key::CommandGoal)
+            }
+            name if self
+                .frame
+                .plugins
+                .iter()
+                .any(|p| p.commands.iter().any(|(n, _)| n == name)) =>
+            {
+                (cmd.len() + 2, Key::CommandArgument)
+            }
+            _ => return None,
+        };
+        Some((removed, hint))
     }
 }
 
 impl Desktop {
+    /// The send button and the expanded composer's shortcut bypass the list's
+    /// Enter handler. Honor the same exact native commands on those paths.
+    pub(in crate::desktop) fn activate_typed_command(
+        &mut self,
+        id: LocalSessionId,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let c = &self.sessions[&id];
+        let Some(text) = c.composer.draft.read(cx).text.strip_prefix('/') else {
+            return false;
+        };
+        let Some(&(name, _)) = DESKTOP_COMMANDS
+            .iter()
+            .find(|(name, _)| text.eq_ignore_ascii_case(name))
+        else {
+            return false;
+        };
+        self.choose_command(id, name, true, w, cx)
+    }
+
+    pub(in crate::desktop) fn visible_commands<'a>(
+        &self,
+        c: &'a Session,
+        cx: &App,
+    ) -> Vec<(&'a str, &'a str)> {
+        let mut items = c.command_suggestions(self.lang, cx);
+        if self.side_id().is_some() {
+            items.retain(|(name, _)| !native_command(name));
+        }
+        items
+    }
+
     pub(in crate::desktop) fn fill_command(
         &mut self,
         id: LocalSessionId,
@@ -148,23 +288,55 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.choose_command(id, name, true, w, cx);
+    }
+
+    fn choose_command(
+        &mut self,
+        id: LocalSessionId,
+        name: &str,
+        activate: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(c) = self.sessions.get(&id) else {
-            return;
+            return false;
         };
-        if self.active != Some(id)
+        if self.reading_id() != Some(id)
             || c.panel() != Panel::Session
             || c.picker_open()
-            || !c
-                .command_suggestions(self.lang, cx)
-                .iter()
-                .any(|(n, _)| *n == name)
+            || !self.visible_commands(c, cx).iter().any(|(n, _)| *n == name)
         {
-            return;
+            return false;
         }
+        let open = activate && native_command(name);
+        let value = if open {
+            String::new()
+        } else {
+            format!("/{name} ")
+        };
         c.composer.draft.update(cx, |field, cx| {
-            field.replace_bytes(0..field.text.len(), &format!("/{name} "), w, cx);
+            field.replace_bytes(0..field.text.len(), &value, w, cx);
             field.focus.focus(w, cx);
         });
+        if open {
+            let c = self.sessions.get_mut(&id).unwrap();
+            self.refocus = true;
+            match name {
+                "model" => c.open_model_menu(cx),
+                "permissions" => c.open_permissions(),
+                "mode" => c.open_modes(),
+                "agents" => self.select_tool(Some(Tool::Subagents), w, cx),
+                "trace" => self.select_tool(Some(Tool::Trace), w, cx),
+                "plugins" => {
+                    self.show_settings(cx);
+                    self.show_section(Section::Plugins, cx);
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+        true
     }
 
     fn command_key(
@@ -174,8 +346,8 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let c = self.sessions.get_mut(&id).unwrap();
-        let choices = c.command_suggestions(self.lang, cx);
+        let c = &self.sessions[&id];
+        let choices = self.visible_commands(c, cx);
         let n = choices.len();
         if n == 0 {
             return;
@@ -183,19 +355,24 @@ impl Desktop {
         let cursor = c.composer.command_cursor;
         let key = e.keystroke.key.as_str();
         match key {
-            "escape" => c.composer.commands_hidden = true,
+            "escape" => self.sessions.get_mut(&id).unwrap().composer.commands_hidden = true,
             "up" | "down" => {
+                let c = self.sessions.get_mut(&id).unwrap();
                 c.composer.command_cursor = keyboard::next_index(n, cursor, key == "up");
                 if let Some(index) = c.composer.command_cursor {
                     c.composer.suggestion_scroll.scroll_to_item(index);
                 }
             }
-            "tab" | "enter" if key == "tab" || cursor.is_some() => {
+            "tab" | "enter" => {
+                let prefix = &c.composer.draft.read(cx).text[1..];
+                if key == "enter" && cursor.is_none() && !accept_on_enter(prefix, choices[0].0) {
+                    return;
+                }
                 if !e.is_held
                     && let Some((name, _)) = choices.get(cursor.unwrap_or(0))
                 {
                     let name = name.to_string();
-                    self.fill_command(id, &name, w, cx);
+                    self.choose_command(id, &name, key == "enter", w, cx);
                 }
             }
             _ => return,
@@ -358,9 +535,7 @@ impl Desktop {
         }
         let m = &mut c.composer.mentions;
         if !m.open() {
-            if self.active == Some(id) {
-                self.command_key(id, e, w, cx);
-            }
+            self.command_key(id, e, w, cx);
             return;
         }
         let n = m.matches.len();

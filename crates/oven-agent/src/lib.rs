@@ -29,7 +29,7 @@ pub use core::prompt_template::{
 pub use core::selection::{ModeSpec, ModelSelection, ProjectGuard, Selection};
 pub use core::subagent::{
     FollowUp, NOTICE_MARK, NodeHandle, NodeOutcome, NodeReport, RoleSpec, SpawnRequest,
-    SubagentSpawner,
+    SubagentSpawner, WATCH_MARK, notice_body,
 };
 pub use core::tool::Tool;
 pub use core::turn::{

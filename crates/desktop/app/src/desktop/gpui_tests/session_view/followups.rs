@@ -102,6 +102,43 @@ fn waiting_bubbles_share_the_list_and_follow_the_answer_at_both_window_sizes(
 }
 
 #[gpui::test]
+fn scrolling_waiting_messages_uses_the_history_threshold_while_output_grows(
+    cx: &mut TestAppContext,
+) {
+    for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
+        let mut ui = Ui::new(cx);
+        ui.cx.simulate_resize(window);
+        let list = stream(&mut ui);
+        queue(&mut ui, 15, "下一轮");
+        let end = || {
+            list.bounds_for_item(list.item_count() - 1)
+                .unwrap()
+                .bottom()
+        };
+        let tail = end();
+        for (delta, distance, visible) in [
+            (120., 120., false),
+            (1., 121., true),
+            (-72., 49., true),
+            (-1., 48., false),
+            (-48., 0., false),
+        ] {
+            ui.cx.simulate_event(ScrollEvent {
+                position: list.viewport_bounds().center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                ..Default::default()
+            });
+            ui.advance_frame(16);
+            append(&mut ui);
+            assert_eq!(end() - tail, px(distance));
+            assert_eq!(ui.cx.debug_bounds("jump-latest").is_some(), visible);
+            ui.session(|s, _, _| assert_eq!(s.reading.glass.hidden_waiting.get(), 0));
+        }
+        assert!(list.is_following_tail());
+    }
+}
+
+#[gpui::test]
 fn a_single_tall_bubble_yields_to_the_answer_until_the_reader_scrolls(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let list = stream(&mut ui);

@@ -119,7 +119,7 @@ impl Ui {
             .iter()
             .map(|entry| &entry.message)
             .rev()
-            .find(|m| m.role == Role::User && !m.text().starts_with(oven_app::NOTICE_MARK))
+            .find(|m| m.role == Role::User && oven_app::notice_body(&m.text()).is_none())
         {
             let images: Vec<_> = m.image_refs().cloned().collect();
             if !images.is_empty() && image_prompt(&m.text(), &images) == label {

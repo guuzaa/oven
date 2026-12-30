@@ -136,7 +136,7 @@ impl App {
         if let Some(body) = text.trim_start().strip_prefix('/') {
             let (name, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
             let state = self.state.borrow();
-            if matches!(name, "plugins" | "mode" | "permissions")
+            if matches!(name, "plugins" | "mode" | "permissions" | "watch")
                 || (state.levels.permissions.settings.guard_context()
                     && oven_js::command_source(name).is_some())
                 || state.has_bundled_command(name)
@@ -283,6 +283,13 @@ impl App {
             return Vec::new();
         };
         let mut commands = driver.shared.slash.commands();
+        if self.state.borrow().levels.watch_available {
+            commands.push((
+                "watch".into(),
+                "Watch a file or set a timer. /watch change <file>, after 10m, list or stop <id>"
+                    .into(),
+            ));
+        }
         commands.push((
             "permissions".into(),
             "Inspect or restrict permissions, manage approvals and revoke grants".into(),

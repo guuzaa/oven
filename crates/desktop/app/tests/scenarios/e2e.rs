@@ -345,8 +345,9 @@ scenario!(suggestions, &[Chat("Finished", "Confirmed")], |ui| {
     ui.click("expand-composer")?;
     ui.input("/")?;
     ui.expect_popup_after_resize("command-list")?;
+    ui.input("wa")?;
     ui.click("command-0")?;
-    ui.expect_draft("/plugins ")?;
+    ui.expect_draft("/watch ")?;
     ui.press("secondary-a backspace");
 
     ui.input("# 标题")?;

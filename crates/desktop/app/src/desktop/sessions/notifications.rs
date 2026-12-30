@@ -110,6 +110,25 @@ impl Desktop {
         self.show_session_notification(root, id, title, cx);
     }
 
+    pub(super) fn notify_watch(&mut self, i: super::LocalSessionId, cx: &App) {
+        let session = &self.sessions[&i];
+        let Some(id) = session.frame.levels.session.id.as_deref() else {
+            return;
+        };
+        if session.read_only()
+            || session.access_changed
+            || session.pending().is_some()
+            || self.sidebar.removed(id)
+            || self.viewing_session(id, cx)
+            || self.sidebar.unread_root(id).is_some()
+        {
+            return;
+        }
+        if self.sidebar.mark_finished(&session.root, id, false, None) {
+            self.show_session_notification(&session.root, id, Key::WatchFinished, cx);
+        }
+    }
+
     fn show_session_notification(&self, root: &Path, id: &str, title: Key, cx: &App) {
         cx.show_system_notification(SystemNotification {
             tag: id.to_owned().into(),

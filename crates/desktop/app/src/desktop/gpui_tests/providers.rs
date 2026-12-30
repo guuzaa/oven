@@ -339,6 +339,80 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg(debug_assertions)]
+fn plan_and_metered_filters_keep_names_keys_and_endpoints_separate(cx: &mut TestAppContext) {
+    use crate::desktop::preferences::provider::connection_choices;
+    use crate::runtime::preferences::{Appearance, General};
+    use oven_llm::ProviderName;
+    let mut ui = Ui::new(cx);
+    let catalog = oven_models::snapshot();
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Models, cx);
+        d.open_panel(Panel::Providers, cx);
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for viewport in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(viewport);
+            for lang in Locale::ALL {
+                ui.step(|d, _, cx| {
+                    d.lang = lang;
+                    cx.set_global(lang);
+                    cx.notify();
+                });
+                ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+                let modal = ui.cx.debug_bounds("settings-dialog").unwrap();
+                for (id, key, include, exclude) in [
+                    ("plan-connections", Key::CodingPlan, "zhipu-coding", "zhipu"),
+                    (
+                        "metered-connections",
+                        Key::MeteredApi,
+                        "zhipu",
+                        "zhipu-coding",
+                    ),
+                ] {
+                    let bounds = ui.cx.debug_bounds(id).unwrap();
+                    assert!(bounds.is_contained_within(&modal));
+                    ui.cx.simulate_click(bounds.center(), Default::default());
+                    ui.session(|s, w, cx| {
+                        let filter = s.provider_filter.read(cx);
+                        assert!(filter.focus.is_focused(w));
+                        assert_eq!(filter.text, lang.get(key));
+                        let choices = connection_choices(&catalog, &[], &filter.text);
+                        assert!(choices.contains(&ProviderName::from(include)));
+                        assert!(!choices.contains(&ProviderName::from(exclude)));
+                    });
+                }
+            }
+        }
+    }
+    ui.session(|s, _, cx| {
+        s.frame.levels.configured_providers = vec!["zhipu".into()];
+        s.configure(ProviderName::Zhipu, cx);
+        s.setup
+            .key
+            .update(cx, |f, cx| f.set("metered-test".into(), cx));
+        s.configure(ProviderName::from("zhipu-coding"), cx);
+        assert!(s.setup.key.read(cx).text.is_empty());
+        assert_eq!(s.setup.arguments(cx).unwrap_err().0, Key::InvalidCredential);
+        s.setup
+            .key
+            .update(cx, |f, cx| f.set("plan-test".into(), cx));
+        let args = s.setup.arguments(cx).unwrap();
+        assert!(args.contains("name=zhipu-coding"));
+        assert!(args.contains("api_key=plan-test"));
+        assert!(args.contains("base_url=https://open.bigmodel.cn/api/coding/paas/v4"));
+        assert!(!args.contains("metered-test"));
+    });
+}
+
+#[gpui::test]
 fn search_featured_provider_and_submit_defaults(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|desktop, _, cx| desktop.open_panel(Panel::Providers, cx));

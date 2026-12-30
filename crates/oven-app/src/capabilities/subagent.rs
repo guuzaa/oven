@@ -65,6 +65,7 @@ pub(crate) struct SubagentParts {
     pub(crate) roles: Vec<Role>,
     pub(crate) max_concurrent: usize,
     pub(crate) max_iters: usize,
+    pub(crate) long_max_iters: usize,
     pub(crate) events: EventBus,
     pub(crate) wake: mpsc::Sender<()>,
     /// Where a finished subagent tells the turn that is waiting on it.
@@ -83,6 +84,7 @@ pub(crate) struct Subagents {
     router: RouterHandle,
     roles: Vec<Role>,
     max_iters: usize,
+    long_max_iters: usize,
     events: EventBus,
     wake: mpsc::Sender<()>,
     inbox: Arc<Scheduler>,
@@ -100,6 +102,7 @@ impl Subagents {
             router: parts.router,
             roles: parts.roles,
             max_iters: parts.max_iters,
+            long_max_iters: parts.long_max_iters,
             events: parts.events,
             wake: parts.wake,
             inbox: parts.inbox,
@@ -251,6 +254,7 @@ impl Subagents {
             roles: Vec::new(),
             max_concurrent: 1,
             max_iters: 1,
+            long_max_iters: 1,
             events: EventBus::new(),
             wake,
             inbox: Arc::new(Scheduler::default()),
@@ -475,6 +479,7 @@ impl SubagentSpawner for Subagents {
             request: FollowUp {
                 prompt: request.prompt,
                 background: request.background,
+                long_running: request.long_running,
                 ..Default::default()
             },
             from_user: false,
@@ -771,9 +776,14 @@ async fn run_subagent(owner: Arc<Subagents>, mut agent: Box<Agent>, mut turn: Ch
                 text: prompt.clone(),
             }),
         );
+        let budget = if turn.request.long_running {
+            owner.long_max_iters
+        } else {
+            owner.max_iters
+        };
         let ctx = TurnContext::new(turn_id, turn.cancel, agent.selection())
             .with_principal(oven_proto::Principal::Subagent)
-            .with_policy(RunPolicy::default().with_max_iters(owner.max_iters));
+            .with_policy(RunPolicy::default().with_max_iters(budget));
         let permit = tokio::select! {
             biased;
             () = ctx.cancellation.cancelled() => None,
@@ -921,6 +931,7 @@ mod tests {
                 label: "lookup".into(),
                 prompt: "read".into(),
                 background: false,
+                long_running: false,
                 model: ModelId::from("default"),
                 reasoning_effort: None,
                 cancellation: CancellationToken::new(),
@@ -951,6 +962,7 @@ mod tests {
             roles: Vec::new(),
             max_concurrent: 1,
             max_iters: 1,
+            long_max_iters: 1,
             events: EventBus::new(),
             wake,
             inbox: Arc::clone(&inbox),

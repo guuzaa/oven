@@ -219,6 +219,70 @@ fn find_and_reset_config_keeps_other_drafts(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn title_model_search_reveals_the_field_and_keyboard_controls(cx: &mut TestAppContext) {
+    use crate::desktop::preferences::ConfigForm;
+    use crate::runtime::settings::{TITLE_FIELD, Values};
+    let (view, mut window) = desktop(cx);
+    window.simulate_resize(crate::minimum_size());
+    window.simulate_keystrokes("secondary-,");
+    view.update(&mut window, |d, cx| {
+        let form = ConfigForm::new(Values::defaults(), cx);
+        for (field, value) in form.fields.iter().zip(&form.defaults) {
+            field.update(cx, |f, cx| f.set(value.clone(), cx));
+        }
+        d.preferences.config = Some(form);
+        cx.notify();
+    });
+    window.simulate_keystrokes("secondary-f");
+    window.simulate_input("Session title model");
+    window.simulate_keystrokes("enter");
+    window.update(|w, cx| w.simulate_next_frame(cx));
+    let field = window.debug_bounds("title-model-input").unwrap();
+    window.update(|w, cx| {
+        let prefs = &view.read(cx).preferences;
+        let form = prefs.config.as_ref().unwrap();
+        assert!(field.is_contained_within(&prefs.config_focus.scroll.bounds()));
+        assert!(form.fields[TITLE_FIELD].read(cx).focus.is_focused(w));
+        assert_eq!(form.fields[TITLE_FIELD].read(cx).text, "native");
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|w, cx| {
+        assert_eq!(
+            view.read(cx).preferences.config_focus.focused_button(w),
+            Some("title-native")
+        )
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|w, cx| {
+        assert_eq!(
+            view.read(cx).preferences.config_focus.focused_button(w),
+            Some("title-off")
+        )
+    });
+    // GPUI activates buttons on release. simulate_keystrokes only presses keys.
+    let release = |key: &str, w: &mut gpui::Window, cx: &mut gpui::App| {
+        use gpui::{InputEvent, KeyUpEvent, Keystroke};
+        let keystroke = Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+        w.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+    };
+    window.simulate_keystrokes("space");
+    window.update(|w, cx| release("space", w, cx));
+    view.read_with(&window, |d, cx| {
+        let form = d.preferences.config.as_ref().unwrap();
+        assert_eq!(form.fields[TITLE_FIELD].read(cx).text, "off");
+        assert!(form.dirty(cx));
+    });
+    window.simulate_keystrokes("shift-tab enter");
+    window.update(|w, cx| release("enter", w, cx));
+    view.read_with(&window, |d, cx| {
+        let form = d.preferences.config.as_ref().unwrap();
+        assert_eq!(form.fields[TITLE_FIELD].read(cx).text, "native");
+        assert!(!form.dirty(cx));
+    });
+}
+
 #[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
 #[gpui::test]
 fn browser_reset_preserves_other_permissions(cx: &mut TestAppContext) {

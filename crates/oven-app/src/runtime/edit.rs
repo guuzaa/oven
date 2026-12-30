@@ -57,6 +57,9 @@ impl Runtime {
             ));
         }
         let todos = TodoList::from_history(prefix).unwrap_or_default();
+        if let Some(store) = &self.session {
+            store.cancel_title();
+        }
         let mut next = History::new();
         next.set_messages_with_records(records);
         let edit = Edit {

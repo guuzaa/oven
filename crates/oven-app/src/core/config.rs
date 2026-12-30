@@ -23,10 +23,14 @@ use crate::platform::trace::{DEFAULT_KEEP, DEFAULT_MAX_MB};
 pub mod mcp;
 
 pub use mcp::McpServerConfig;
-pub use oven_models::{DEFAULT_CONTEXT_WINDOW, ModelMetadata};
+pub use oven_models::{
+    Billing, CONNECTION_PRESETS, DEFAULT_CONTEXT_WINDOW, ModelMetadata, connection_preset,
+};
 
 /// The vendor the app falls back to when no other one is configured.
 const DEFAULT_PROVIDER: &str = "deepseek";
+pub const NATIVE_TITLE: &str = "native";
+pub const NO_TITLE: &str = "off";
 const DEFAULT_SUBAGENT_CONCURRENT: usize = 4;
 const DEFAULT_SUBAGENT_ITERS: usize = 60;
 const CONFIG_TMP_EXTENSION: &str = "tmp";
@@ -342,13 +346,17 @@ impl ProviderConfig {
         )
     }
 
-    /// Endpoint preset for a known vendor; `oven-llm` owns the one table.
+    /// Explicit setup only. Saved endpoints and keys remain scoped to the connection.
     pub fn suggested_base_url(name: &str) -> Option<&'static str> {
-        ProviderName::from(name).base_url()
+        connection_preset(name)
+            .map(|p| p.endpoint)
+            .or_else(|| ProviderName::from(name).base_url())
     }
 
     pub fn suggested_model(name: &str) -> Option<&'static str> {
-        ProviderName::from(name).default_model()
+        connection_preset(name)
+            .map(|p| p.model)
+            .or_else(|| ProviderName::from(name).default_model())
     }
 
     /// Fill `base_url` and `model` from [`name`](Self::name) presets.
@@ -681,6 +689,8 @@ impl PermissionConfig {
 /// Per-process behavioural knobs that are provider-agnostic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
+    /// User-only. Unset uses inline provider metadata without an additional request.
+    pub title_model: Option<String>,
     pub permissions: Option<PermissionConfig>,
     pub ptc: Option<oven_js::ptc::Settings>,
     /// Active provider, written as the root `active` key. The slug is also the
@@ -719,6 +729,7 @@ pub struct ProviderSelection {
 
 #[derive(Debug, Deserialize)]
 struct RawAppConfig {
+    title_model: Option<String>,
     permissions: Option<PermissionConfig>,
     ptc: Option<oven_js::ptc::Settings>,
     #[serde(default)]
@@ -768,6 +779,9 @@ impl Serialize for AppConfig {
         if let Some(ptc) = &self.ptc {
             map.serialize_entry("ptc", ptc)?;
         }
+        if let Some(model) = &self.title_model {
+            map.serialize_entry("title_model", model)?;
+        }
         map.serialize_entry("request_timeout_secs", &self.request_timeout_secs)?;
         map.serialize_entry("max_retries", &self.max_retries)?;
         map.serialize_entry("base_backoff_ms", &self.base_backoff_ms)?;
@@ -805,12 +819,25 @@ pub struct SubagentConfig {
     pub max_concurrent: usize,
     /// Provider round trips one subagent may take.
     pub max_iters: usize,
+    /// Override for explicitly requested long background turns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long_max_iters: Option<usize>,
     /// Start a turn when a background subagent finishes while the agent is
     /// idle, so its report is answered without waiting for the user.
     pub wake_on_finish: bool,
 }
 
 impl SubagentConfig {
+    pub(crate) fn long_budget(&self) -> usize {
+        // Preserve existing customized budgets unless the user sets both.
+        self.long_max_iters
+            .unwrap_or(if self.max_iters == DEFAULT_SUBAGENT_ITERS {
+                DEFAULT_MAX_ITERS
+            } else {
+                self.max_iters
+            })
+    }
+
     /// Overlay the fields `incoming` sets on this one; the ones it leaves at
     /// their default keep what was stored.
     fn merge_fields(&mut self, incoming: &SubagentConfig) {
@@ -824,6 +851,9 @@ impl SubagentConfig {
         if incoming.max_iters != default.max_iters {
             self.max_iters = incoming.max_iters;
         }
+        if incoming.long_max_iters.is_some() {
+            self.long_max_iters = incoming.long_max_iters;
+        }
         if incoming.wake_on_finish != default.wake_on_finish {
             self.wake_on_finish = incoming.wake_on_finish;
         }
@@ -836,6 +866,7 @@ impl Default for SubagentConfig {
             enabled: true,
             max_concurrent: DEFAULT_SUBAGENT_CONCURRENT,
             max_iters: DEFAULT_SUBAGENT_ITERS,
+            long_max_iters: None,
             wake_on_finish: true,
         }
     }
@@ -858,6 +889,7 @@ impl<'de> Deserialize<'de> for AppConfig {
             None => Vec::new(),
         };
         let mut config = Self {
+            title_model: raw.title_model,
             permissions: raw.permissions,
             ptc: raw.ptc,
             active_provider: ProviderSelection::default(),
@@ -961,6 +993,15 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn valid_title_model(value: &str) -> bool {
+        matches!(value, NATIVE_TITLE | NO_TITLE)
+            || !value.contains(char::is_whitespace)
+                && !value.contains(char::is_control)
+                && value.split_once('/').is_some_and(|(vendor, model)| {
+                    !vendor.is_empty() && !model.is_empty() && !model.starts_with(['/', ':'])
+                })
+    }
+
     pub fn request_timeout(&self) -> Duration {
         Duration::from_secs(self.request_timeout_secs)
     }
@@ -971,6 +1012,9 @@ impl AppConfig {
 
     /// Apply `overlay` on top of `self`. Non-default fields in `overlay` win.
     pub fn merge(&mut self, overlay: AppConfig) {
+        if overlay.title_model.is_some() {
+            self.title_model = overlay.title_model;
+        }
         if let Some(ptc) = overlay.ptc {
             self.ptc = Some(ptc);
         }
@@ -1318,6 +1362,7 @@ impl AppConfig {
     /// `deepseek` entry, which must not be baked into a new file.
     pub fn empty() -> Self {
         Self {
+            title_model: None,
             permissions: None,
             ptc: None,
             active_provider: ProviderSelection::default(),
@@ -1424,6 +1469,27 @@ async fn write_atomic(path: &Path, text: &str) -> Result<(), io::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn title_model_is_user_only_and_survives_unrelated_config_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("config.toml");
+        let project = tmp.path().join(".oven.toml");
+        std::fs::write(&user, "title_model = 'local/team/title'\n").unwrap();
+        std::fs::write(&project, "title_model = 'remote/new-model'\n").unwrap();
+        let config = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
+        assert_eq!(config.title_model.as_deref(), Some("local/team/title"));
+        AppConfig::save_at(&user, &config).await.unwrap();
+        let saved = AppConfig::load_file(&user).await.unwrap().unwrap();
+        assert_eq!(saved.title_model, config.title_model);
+        assert_eq!(
+            AppConfig::load(None, Some(&project))
+                .await
+                .unwrap()
+                .title_model,
+            None
+        );
+    }
 
     #[tokio::test]
     async fn runtime_profile_is_user_only_and_filters_survive_saving() {
@@ -1853,6 +1919,19 @@ supports_vision = true
         base.merge(overlay);
         assert_eq!(base.trace_keep, 5);
         assert_eq!(base.trace_max_mb, 7);
+    }
+
+    #[test]
+    fn long_tasks_preserve_custom_budgets_and_accept_a_separate_limit() {
+        let mut config = SubagentConfig::default();
+        assert_eq!(config.long_budget(), DEFAULT_MAX_ITERS);
+        config.max_iters = 5;
+        assert_eq!(config.long_budget(), 5);
+        config.merge_fields(&toml::from_str("long_max_iters = 20").unwrap());
+        assert_eq!(config.long_budget(), 20);
+        assert_eq!(config.max_iters, 5);
+        let saved = toml::to_string(&config).unwrap();
+        assert_eq!(toml::from_str::<SubagentConfig>(&saved).unwrap(), config);
     }
 
     #[test]

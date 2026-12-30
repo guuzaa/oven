@@ -14,7 +14,8 @@ pub struct Page<'a> {
 fn adjacent(left: &Arc<Block>, right: &Arc<Block>) -> bool {
     match (&left.kind, &right.kind) {
         (BlockKind::User, BlockKind::User) => left.same_message(right),
-        (BlockKind::User, _) | (_, BlockKind::User) => false,
+        (BlockKind::User | BlockKind::Watch(..), _)
+        | (_, BlockKind::User | BlockKind::Watch(..)) => false,
         _ => true,
     }
 }
@@ -57,7 +58,7 @@ impl<'a> Page<'a> {
     }
 
     pub fn is_input(&self) -> bool {
-        self.blocks[0].kind == BlockKind::User
+        matches!(self.blocks[0].kind, BlockKind::User | BlockKind::Watch(..))
     }
 
     pub fn blocks(&self) -> impl DoubleEndedIterator<Item = &'a Block> + use<'a> {
@@ -76,7 +77,7 @@ impl<'a> Page<'a> {
     pub fn answer(blocks: Blocks<'a>, last: usize) -> impl Iterator<Item = (usize, &'a Block)> {
         let start = blocks[..last]
             .iter()
-            .rposition(|b| b.kind == BlockKind::User)
+            .rposition(|b| matches!(b.kind, BlockKind::User | BlockKind::Watch(..)))
             .map_or(0, |i| i + 1);
         (start..=last)
             .filter(move |&i| blocks[i].in_answer(&blocks[last], i == last))

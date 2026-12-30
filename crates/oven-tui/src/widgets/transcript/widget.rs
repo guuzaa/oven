@@ -14,8 +14,8 @@ use super::collapsible::{Collapsible, Section};
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use oven_app::{
     AgentEvent, AnswerTool, AppEvent, AppEventKind, COMPACTION_CANCELLED, CompactionEvent,
-    LocalShell, NOTICE_MARK, ShellEvent, StepStop, StreamEvent, ToolEvent, ToolResult, ToolView,
-    TurnEvent, present_tool,
+    LocalShell, ShellEvent, StepStop, StreamEvent, ToolEvent, ToolResult, ToolView, TurnEvent,
+    present_tool,
 };
 use oven_llm::{ContentBlock, Message, Role};
 use ratatui::Frame;
@@ -326,7 +326,7 @@ impl Transcript {
                     if let Some(sh) = LocalShell::try_parse(text) {
                         self.push_prompt(LineKind::Shell, &sh.command);
                         self.push_shell_output(&sh.output, sh.ok());
-                    } else if text.starts_with(NOTICE_MARK) {
+                    } else if oven_app::notice_body(text).is_some() {
                         self.push_row(LineKind::System, notice_body(text));
                     } else {
                         *turn_started_at = Some(ts);
@@ -2196,7 +2196,7 @@ fn result_body(body: &str) -> &str {
 /// reached the transcript. Only its tally line is drawn: the report it
 /// carries is for the model, and the subagent's own view shows it.
 fn notice_body(text: &str) -> &str {
-    let body = text.strip_prefix(NOTICE_MARK).unwrap_or(text).trim();
+    let body = oven_app::notice_body(text).unwrap_or(text).trim();
     body.lines().next().unwrap_or(body)
 }
 

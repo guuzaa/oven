@@ -3,10 +3,61 @@ use super::{control::Control, lifecycle::Lifecycle};
 use crate::core::error::AppError;
 use oven_agent::{PendingRequest, Selection, UserRequest};
 use oven_proto::{
-    ApprovalDecision, ApprovalMode, ApprovalScope, PermissionProfile, PermissionReceipt, Principal,
-    UserResponse,
+    ApprovalDecision, ApprovalMode, ApprovalScope, PermissionProfile, PermissionReceipt,
+    PermissionState, Principal, SandboxIssue, SandboxStatus, UserResponse,
 };
 use std::collections::{BTreeSet, VecDeque};
+
+fn sandbox_issue(reason: &str) -> Option<SandboxIssue> {
+    if reason.contains("Windows ProcessContainer is unavailable: PSEC is not enabled")
+        || reason.contains("Windows ProcessContainer requires native PSEC denied-path support")
+    {
+        Some(SandboxIssue::WindowsPsec)
+    } else if reason.contains("PowerShell initialization failed (0xC0000142) with UI disabled") {
+        Some(SandboxIssue::PowerShellUi)
+    } else if reason.contains("bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted") {
+        Some(SandboxIssue::LinuxLoopback)
+    } else if reason.starts_with("MXC: cannot bind isolation probe loopback listener:") {
+        Some(SandboxIssue::LoopbackListener)
+    } else if reason.contains("Operation not permitted") || reason.contains("Permission denied") {
+        Some(SandboxIssue::PermissionDenied)
+    } else {
+        None
+    }
+}
+
+pub(super) fn sync_sandbox(p: &mut PermissionState) -> bool {
+    let previous = (p.sandbox_status(), p.sandbox_issue);
+    let status = crate::sandbox_status();
+    p.set_sandbox_status(status);
+    if status == SandboxStatus::Failed
+        && let Some(Err(reason)) = oven_host::mxc_status()
+    {
+        p.sandbox_issue = sandbox_issue(&reason);
+    }
+    previous != (status, p.sandbox_issue)
+}
+
+fn diagnostics(p: &PermissionState) -> String {
+    let mut text = match p.sandbox_issue {
+        Some(SandboxIssue::PowerShellUi) => "PowerShell failed to initialize (0xC0000142) with container UI disabled. To opt in, set OVEN_MXC_WINDOWS_CONTAINER_UI=1 before restarting the Oven server.\n",
+        Some(SandboxIssue::WindowsPsec) => "Windows ProcessContainer lacks the required PSEC isolation features on this system.\n",
+        Some(SandboxIssue::LinuxLoopback) => "The host denied Bubblewrap loopback setup.\n",
+        Some(SandboxIssue::LoopbackListener) => "Oven could not open a local loopback listener to verify network isolation. Check the server's local socket permissions.\n",
+        Some(SandboxIssue::PermissionDenied) => "The host denied the isolation check. Verify system permissions for the Oven server.\n",
+        None => "",
+    }.to_owned();
+    if p.sandbox_status() == SandboxStatus::Unsupported {
+        text.push_str("This system or build does not support MXC isolation.\n");
+    }
+    #[cfg(windows)]
+    text.push_str(if oven_host::container_ui_enabled() {
+        "Windows container UI enabled by the server owner.\n"
+    } else {
+        "Windows container UI disabled.\n"
+    });
+    text
+}
 
 #[derive(Default)]
 pub(super) struct Approvals {
@@ -153,6 +204,9 @@ impl Control {
             next.set_permissions(settings);
         }
         if next.epoch() != self.selection().epoch() {
+            if next.permissions() != self.selection().permissions() {
+                self.shared.watches().cancel_active(&self.shared);
+            }
             self.shared.subagents.set_parent(&next);
             self.approvals.origins.clear();
             if let Lifecycle::Running {
@@ -172,6 +226,7 @@ impl Control {
     }
 
     pub(super) fn reset_grants(&mut self) {
+        self.shared.watches().clear(&self.shared);
         self.revoke_host();
         self.approvals.origins.clear();
         self.publish_lifecycle();
@@ -452,8 +507,58 @@ impl Control {
         } else {
             "disabled by policy or mode"
         };
+        let diagnostic = diagnostics(&self.shared.state.borrow().levels.permissions);
         self.shared.notify(format!(
-            "Permissions {:?} · {:?} · Ask {} · Effective environment {effective}\n{startup}\n{boundary}\n{disabled}Model requests may include file and tool output. Manual shell commands use the host.\nOne-time host commands {host} · Full Access {access} · pending {} · web_fetch grants {:?}",
+            "Permissions {:?} · {:?} · Ask {} · Effective environment {effective}\n{startup}\n{boundary}\n{diagnostic}{disabled}Model requests may include file and tool output. Manual shell commands use the host.\nOne-time host commands {host} · Full Access {access} · pending {} · web_fetch grants {:?}",
             settings.profile,settings.approval,selection.ask(),self.shared.state.borrow().levels.permissions.pending,self.approvals.origins));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SandboxIssue, diagnostics, sandbox_issue};
+    use oven_proto::PermissionState;
+
+    #[test]
+    fn only_known_mxc_causes_reach_user_diagnostics() {
+        for (reason, expected) in [
+            (
+                "PowerShell initialization failed (0xC0000142) with UI disabled",
+                Some(SandboxIssue::PowerShellUi),
+            ),
+            (
+                "Windows ProcessContainer is unavailable: PSEC is not enabled",
+                Some(SandboxIssue::WindowsPsec),
+            ),
+            (
+                "Windows ProcessContainer requires native PSEC denied-path support for this request",
+                Some(SandboxIssue::WindowsPsec),
+            ),
+            (
+                "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted",
+                Some(SandboxIssue::LinuxLoopback),
+            ),
+            (
+                "Operation not permitted",
+                Some(SandboxIssue::PermissionDenied),
+            ),
+            (
+                "cannot bind isolation probe loopback listener: Operation not permitted",
+                Some(SandboxIssue::LoopbackListener),
+            ),
+            ("unexpected error", None),
+        ] {
+            let issue = sandbox_issue(&format!("MXC: {reason} at private-project-path"));
+            assert_eq!(issue, expected);
+            let message = diagnostics(&PermissionState {
+                sandbox_issue: issue,
+                ..Default::default()
+            });
+            assert!(!message.contains("private-project-path"));
+            assert_eq!(
+                message.contains("OVEN_MXC_WINDOWS_CONTAINER_UI=1"),
+                issue == Some(SandboxIssue::PowerShellUi)
+            );
+        }
     }
 }

@@ -155,6 +155,7 @@ impl Control {
                 | Command::Rewind
         ) && !self.shared.project.current()
         {
+            self.shared.watches().clear(&self.shared);
             self.shared.subagents.cancel_all();
             if let Lifecycle::Running { turn_id, .. } = self.lifecycle {
                 self.cancel(turn_id);
@@ -194,7 +195,8 @@ impl Control {
             Command::Schedule { input, delivery } => {
                 // Scheduled chat may be delivered straight into a running turn.
                 // Revoke before enqueueing, including for CurrentTurn delivery.
-                if !matches!(&input, Input::Slash { name, .. } if name == "permissions") {
+                if !matches!(&input, Input::Slash { name, .. } if matches!(name.as_str(), "permissions" | "watch"))
+                {
                     self.revoke_host();
                 }
                 let queued = QueuedInput::new(input);
@@ -267,9 +269,9 @@ impl Control {
         for h in handles.iter().filter_map(std::sync::Weak::upgrade) {
             if h.manifest().id == id {
                 h.disable();
-                self.shared.state.send_if_modified(|state| {
-                    Arc::make_mut(&mut state.plugin_status).remove(id).is_some()
-                });
+                self.shared
+                    .state
+                    .send_if_modified(|state| state.remove_plugin_status(id));
             }
         }
     }
@@ -284,6 +286,22 @@ impl Control {
             return Err(AppError::Runtime(
                 "Native requires an interactive controller.".into(),
             ));
+        }
+        if let Input::Slash { name, args } = &queued.input
+            && name == "watch"
+        {
+            if queued.unattended || self.approvals.disconnected {
+                return Err(AppError::Runtime(
+                    "Watch requires a live controller.".into(),
+                ));
+            }
+            let response = self
+                .shared
+                .watches()
+                .slash(args)
+                .map_err(|error| AppError::Runtime(error.into()))?;
+            self.shared.notify(response);
+            return Ok(());
         }
         if let Input::Slash { name, args } = &queued.input
             && name == "permissions"

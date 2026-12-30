@@ -414,6 +414,7 @@ queue. `SlashRegistry::run_shared` runs a command with no driver at all, and
 | --- | --- |
 | `/plugins` | lists plugins. Use `inspect <id>`, `enable <id> <digest>`, `disable <id>`, `reload` or `close` to manage [approved snapshots](plugins.md) |
 | `/loop <goal>` | starts the [bundled review workflow](runtime.md#bundled-commands) in the default profile |
+| `/watch [change\|create\|remove] <file>`, `/watch after 10m` | starts a [one-shot watch](watch.md) without interrupting a reply. Use `/watch list` or `/watch stop <id>` to manage it |
 | `/model [id] [effort]` | switches (or reports) the model and reasoning effort; writes the overlay to the user config |
 | `/setup name=… api_key=… [model=… base_url=… protocol=…]` | merges a provider overlay and rebuilds routing around it |
 | `/compact` | archives the current context and continues the same session with a summary |

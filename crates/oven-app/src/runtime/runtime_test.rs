@@ -41,10 +41,16 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
 
+#[path = "delegation_test.rs"]
+mod delegation;
 #[path = "environment_test.rs"]
 mod environment;
 #[path = "subagent_queue_test.rs"]
 mod subagent_queue;
+#[path = "title_test.rs"]
+mod titles;
+#[path = "watch_test.rs"]
+mod watch;
 
 fn agent_from(provider: Box<dyn Provider>) -> AppAgents {
     let mut router = Router::new();
@@ -74,6 +80,7 @@ fn agents_from(mut agent: Agent) -> AppAgents {
         roles: Vec::new(),
         max_concurrent: 1,
         max_iters: 1,
+        long_max_iters: 1,
         events: events.clone(),
         wake,
         inbox: Arc::clone(&inbox),
@@ -481,6 +488,7 @@ async fn handle_exposes_slash_commands() {
             "agents",
             "memory",
             "trace",
+            "watch",
             "permissions",
             "mode",
             "plugins",
@@ -9049,11 +9057,20 @@ async fn bundled_loop_respects_the_turn_budget_and_cancellation() {
     app.submit(app.classify("/loop cancel")).await.unwrap();
     wait_state(&app, |s| s.plugin_status.contains_key("loop")).await;
     assert_eq!(app.state().plugin_status["loop"], "Implement 1");
+    assert_eq!(
+        app.state().plugin_progress["loop"],
+        oven_proto::PluginProgress {
+            current: 1,
+            total: 2,
+            detail: None,
+        }
+    );
     app.cancel(app.state().levels.phase.turn_id().unwrap());
     wait_state(&app, |s| {
         s.levels.phase.is_idle() && s.plugin_status.is_empty()
     })
     .await;
+    assert!(app.state().plugin_progress.is_empty());
     drop(release);
     app.shutdown().await;
 }
@@ -9327,7 +9344,9 @@ async fn js_workflow_status_clears_on_finish_cancel_and_disable() {
         r#"// @plugin stage
 // @api 1
 // @capabilities status, before_step
-oven.on("before_step",async function() { (await oven.status("Review 1/3")) })"#,
+oven.on("before_step",async function() {
+  await oven.status({text:"Review 1/3", current:1, total:3, detail:"Confirm results"});
+})"#,
     )
     .unwrap();
     for action in ["finish", "cancel", "disable"] {
@@ -9335,6 +9354,10 @@ oven.on("before_step",async function() { (await oven.status("Review 1/3")) })"#,
         let app = plugin_app(home, home, agent_from(Box::new(provider))).await;
         app.submit(app.classify("work")).await.unwrap();
         wait_state(&app, |s| !s.plugin_status.is_empty()).await;
+        assert_eq!(
+            app.state().plugin_progress["stage"].detail.as_deref(),
+            Some("Confirm results")
+        );
         assert_eq!(
             oven_proto::workflow_label(&app.state().plugin_status),
             "stage · Review 1/3"
@@ -9350,12 +9373,14 @@ oven.on("before_step",async function() { (await oven.status("Review 1/3")) })"#,
         }
         if action != "finish" {
             wait_state(&app, |s| s.plugin_status.is_empty()).await;
+            assert!(app.state().plugin_progress.is_empty());
         }
         drop(release);
         wait_state(&app, |s| {
             s.levels.phase.is_idle() && s.plugin_status.is_empty()
         })
         .await;
+        assert!(app.state().plugin_progress.is_empty());
         app.shutdown().await;
     }
 }

@@ -159,7 +159,7 @@ impl Skill for FileSkill {
     }
 }
 
-fn parse_description(raw: &str) -> Option<String> {
+pub(crate) fn parse_description(raw: &str) -> Option<String> {
     let (front, _) = split_frontmatter(raw)?;
     let meta: serde_yaml::Value = serde_yaml::from_str(front).ok()?;
     let desc = meta.get("description")?.as_str()?.trim().to_string();

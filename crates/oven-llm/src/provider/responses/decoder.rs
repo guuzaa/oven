@@ -453,6 +453,7 @@ mod tests {
         incomplete_reason: Option<&str>,
     ) -> ResponseObject {
         ResponseObject {
+            title: None,
             id: "resp_1".to_string(),
             model: "deepseek-v4-flash".to_string(),
             status: Some(status.to_string()),

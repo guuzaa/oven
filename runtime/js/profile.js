@@ -103,6 +103,7 @@
       "memory_forget",
       "task",
       "task_output",
+      "watch",
       "list_models",
     ]);
     oven.setPrompt({
@@ -126,6 +127,20 @@
       read_only: false,
       instructions:
         "Use the tools available to your role. Nobody can answer questions while you work, so make the reasonable assumption, state it in your answer, and carry on.",
+    });
+    oven.registerAgent({
+      name: "developer",
+      description: "implement an assigned change and verify it in the shared workspace",
+      read_only: false,
+      instructions:
+        "Own the assigned implementation. Check the existing design, limit edits to your scope, and preserve concurrent changes. Test the behavior you change. Report files touched, verification and any outstanding risks. Leave commits and integration to the parent unless requested.",
+    });
+    oven.registerAgent({
+      name: "tester",
+      description: "investigate failures, run checks and add focused regression tests",
+      read_only: false,
+      instructions:
+        "Verify the assigned behavior independently, including failure paths and regressions. Reproduce issues with focused checks. Limit edits to tests and fixtures unless the prompt explicitly requests a fix. Preserve concurrent edits. Report actual commands and results, failures with reproduction steps and any untested cases.",
     });
     oven.checklist({ mode: "plan", after: 5, dismiss_finished: true, show_changes: true });
   }

@@ -2,11 +2,12 @@
 //! while the application is awaiting a callback.
 use super::super::shared::Shared;
 use super::storage::Storage;
+use crate::trust::display_control;
 use async_trait::async_trait;
 use futures::FutureExt;
 use oven_agent::TurnContext;
-use oven_plugin::{Host, Instance, Request, Result, valid_name};
-use oven_proto::{AppEventKind, TurnId};
+use oven_plugin::{Host, Instance, Request, Result, Status, valid_name};
+use oven_proto::{AppEventKind, PluginProgress, TurnId};
 use serde_json::{Value, json};
 use std::{
     path::Path,
@@ -15,6 +16,43 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
+
+const STATUS_BYTES: usize = 160;
+
+fn status_fields(status: Option<Status>) -> Result<(Option<String>, Option<PluginProgress>)> {
+    let (text, progress) = match status {
+        None => return Ok((None, None)),
+        Some(Status::Label(text)) => (text, None),
+        Some(Status::Progress {
+            text,
+            detail,
+            current,
+            total,
+        }) => {
+            if total == 0 || current > total || text.trim().is_empty() {
+                return Err(
+                    "expected a label and 0 <= current <= total with a positive total".into(),
+                );
+            }
+            (
+                text,
+                Some(PluginProgress {
+                    current,
+                    total,
+                    detail,
+                }),
+            )
+        }
+    };
+    let detail = progress.as_ref().and_then(|p| p.detail.as_deref());
+    if std::iter::once(text.as_str())
+        .chain(detail)
+        .any(|line| line.len() > STATUS_BYTES || line.chars().any(display_control))
+    {
+        return Err("expected a single line up to 160 bytes".into());
+    }
+    Ok((Some(text).filter(|s| !s.trim().is_empty()), progress))
+}
 
 #[derive(Debug)]
 pub(in crate::runtime) struct Active {
@@ -169,23 +207,26 @@ impl Host for Invocation<'_> {
                     data,
                 });
             }
-            Request::Status(text) => {
+            Request::Status(status) => {
                 if self.step.is_none() {
                     return Err("status requires a running step".into());
                 }
-                if text
-                    .as_ref()
-                    .is_some_and(|s| s.len() > 160 || s.contains(char::is_control))
-                {
-                    return Err("expected a single line up to 160 bytes".into());
-                }
-                shared.state.send_modify(|state| {
-                    let statuses = Arc::make_mut(&mut state.plugin_status);
-                    if let Some(text) = text.filter(|s| !s.trim().is_empty()) {
-                        statuses.insert(id.clone(), text);
-                    } else {
-                        statuses.remove(id);
+                let (text, progress) = status_fields(status)?;
+                shared.state.send_if_modified(|state| {
+                    if self.owner.disabled_by_user()
+                        || (state.plugin_status.get(id) == text.as_ref()
+                            && state.plugin_progress.get(id) == progress.as_ref())
+                    {
+                        return false;
                     }
+                    state.remove_plugin_status(id);
+                    if let Some(text) = text {
+                        Arc::make_mut(&mut state.plugin_status).insert(id.clone(), text);
+                    }
+                    if let Some(progress) = progress {
+                        Arc::make_mut(&mut state.plugin_progress).insert(id.clone(), progress);
+                    }
+                    true
                 });
             }
             Request::Tool(name, args) | Request::Read(name, args) => {
@@ -282,5 +323,42 @@ impl oven_host::Services for Invocation<'_> {
     }
     async fn session(&self, _: oven_host::Operation, _: &Value) -> Result<Value> {
         Err("session operation unavailable".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_fields;
+    use serde_json::json;
+
+    #[test]
+    fn composer_status_preserves_legacy_labels_and_validates_progress() {
+        let parse = |v| {
+            serde_json::from_value(v)
+                .map_err(|e| e.to_string())
+                .and_then(status_fields)
+        };
+        assert_eq!(
+            parse(json!("running")).unwrap(),
+            (Some("running".into()), None)
+        );
+        assert_eq!(parse(json!(null)).unwrap(), (None, None));
+        let (text, progress) =
+            parse(json!({"text":"Tests", "detail":"workspace", "current":0, "total":4})).unwrap();
+        assert_eq!(text.as_deref(), Some("Tests"));
+        let progress = progress.unwrap();
+        assert_eq!(progress.detail.as_deref(), Some("workspace"));
+        assert_eq!((progress.current, progress.total), (0, 4));
+        for invalid in [
+            json!({"text":"Tests","current":1,"total":0}),
+            json!({"text":"Tests","current":2,"total":1}),
+            json!({"text":" ","current":0,"total":3}),
+            json!({"text":"Tests","current":0,"total":3,"html":"<img>"}),
+            json!({"text":"Tests","current":0,"total":3,"detail":"A\nB"}),
+            json!({"text":"Tests","current":0,"total":3,"detail":"x".repeat(161)}),
+            json!("\u{202e}unsafe"),
+        ] {
+            assert!(parse(invalid).is_err());
+        }
     }
 }

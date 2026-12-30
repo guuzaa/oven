@@ -31,6 +31,7 @@ impl SessionRow {
 fn status_badge(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
     let color = match status {
         Key::Waiting => t.update_dot(),
+        Key::Watching => t.muted,
         Key::Failed => t.bad,
         _ => t.good,
     };
@@ -40,6 +41,9 @@ fn status_badge(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
         .text_color(rgb(color))
         .tooltip(ui::hint(t, label));
     match status {
+        Key::Watching => badge
+            .child(Icon::Clock.draw(15.))
+            .debug_selector(|| "status-watching".into()),
         Key::Waiting => badge
             .child(Icon::Ask.draw(16.))
             .debug_selector(|| "status-waiting".into()),

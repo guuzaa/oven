@@ -107,7 +107,9 @@ async fn setup_shows_the_preselected_provider_and_masks_the_key() {
     screen.type_text("/setup");
     screen.press(Enter);
     screen.shows("▸ keep current");
-    screen.shows("9/9");
+    let count = 9 + oven_app::config::CONNECTION_PRESETS.len();
+    screen.shows(&format!("{count}/{count}"));
+    screen.shows("Pay-as-you-go");
     screen.shows("enter select");
     screen.press(Down);
     screen.shows("▸ openai");

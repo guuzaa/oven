@@ -174,6 +174,7 @@ impl Decoder {
                 index: 0,
                 finish_reason,
                 delta: WireStreamDelta {
+                    title: None,
                     role: None,
                     content: message.content.filter(|s| !s.is_empty()),
                     reasoning_content: message.thinking.filter(|s| !s.is_empty()),
@@ -183,6 +184,7 @@ impl Decoder {
             usage,
         })?;
         Ok(Frame {
+            title: None,
             events,
             terminal: record.done,
         })

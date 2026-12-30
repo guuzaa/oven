@@ -39,6 +39,7 @@ operations! {
     Skill:"skills.read"=>Read, Ask:"ui.ask"=>Read, Todos:"todo.replace"=>Write,
     Spawn:"agent.spawn"=>Delegate, Control:"agent.control"=>Delegate,
     Reports:"agent.reports"=>Read, Models:"models.list"=>Read,
+    Watch:"session.watch"=>Read,
     Browse:"memory.list"=>Read, Recall:"memory.read"=>Read, Find:"memory.search"=>Read,
     Put:"memory.put"=>Write, Forget:"memory.forget"=>Write,
 }

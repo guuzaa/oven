@@ -1,3 +1,4 @@
+use super::preferences::provider::connection_choices;
 use super::{
     Desktop, Field, Key, Locale, Panel, keyboard, preferences::provider::ProviderForm, runtime,
 };
@@ -40,7 +41,7 @@ impl Guide {
         })
         .detach();
         let form = ProviderForm::new(cx);
-        for input in [&form.model, &form.provider] {
+        for input in [&form.model, &form.provider, &form.endpoint] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
         Self {
@@ -56,7 +57,8 @@ impl Guide {
     }
 
     pub fn providers(&self, cx: &App) -> Vec<ProviderName> {
-        let mut choices = oven_models::snapshot().choices(&[], &self.filter.read(cx).text);
+        let mut choices =
+            connection_choices(&oven_models::snapshot(), &[], &self.filter.read(cx).text);
         choices.push(ProviderName::Custom(String::new()));
         choices
     }

@@ -758,6 +758,18 @@ you leave search.
 
 ### Compose a message
 
+Type `/` in the main composer and choose a command with the mouse or arrow
+keys. Enter opens the matching desktop control for `/model`, `/mode`,
+`/permissions`, `/agents`, `/trace` and `/plugins`. Tab completes the text
+so you can add an argument, for example `/plugins inspect review`. Escape
+dismisses the suggestions. Commands with a goal or a file show an argument
+hint. Removing the command with **×** keeps what you typed after it.
+
+Use [`/watch change build.log` or `/watch after 10m`](watch.md) to get a
+one-time notification while continuing the conversation. The rows above the
+composer show active watches and [plugin progress](plugins.md#composer-progress).
+For `/loop`, the meter tracks the current round's implementation and review.
+
 Select draft text to open the formatting toolbar near the selection.
 Open **H** to choose **Heading 1**, **Heading 2**, **Heading 3** or
 **Body text**. The button shows the current heading level. The toolbar
@@ -1041,6 +1053,10 @@ Older sessions without working directory metadata remain available via CLI.
 
 ## Settings
 
+- [Model connections](model-setup.md) explains the separate API and coding plan presets.
+- [Session titles](session-titles.md) covers native generation, choosing a model and disabling generation.
+- [Skill marketplace](skill-market.md) covers reviewing and installing a ModelScope skill for your user account.
+
 Open **Settings** at the bottom of the sidebar or press **⌘,** (**Ctrl+,**
 on Windows and Linux). Settings always shows its category list. The sidebar
 button becomes a back arrow, and **⌘B** (**Ctrl+B** on Windows and Linux)
@@ -1219,7 +1235,10 @@ It waits for the test to observe the partial reply before streaming the
 remainder. The test checks that the composer docks once and stays in place
 as the completed reply moves into history.
 The native `--window-check` entry point only verifies that a packaged app
-opens its workspace and shuts down its workers.
+opens its workspace and shuts down its workers. When the check window is
+hidden or inactive, the check requests a draw while waiting for the editor
+to regain focus. This keeps the same readiness criteria on desktops that
+pause display callbacks for background windows.
 
 Run `cargo test --locked -p oven-desktop benchmark_scenes` to exercise the
 [render benchmark](../crates/desktop/app/benches/render/mod.rs) in a

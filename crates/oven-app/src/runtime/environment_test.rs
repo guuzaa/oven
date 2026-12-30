@@ -2,7 +2,7 @@ use super::*;
 use crate::trust::{Environment, Project};
 use oven_proto::PermissionProfile;
 
-async fn turn(app: &App, text: &str) {
+pub(super) async fn turn(app: &App, text: &str) {
     let mut events = app.subscribe();
     app.submit(app.classify(text)).await.unwrap();
     tokio::time::timeout(settle_timeout(), async {
@@ -27,7 +27,7 @@ fn read(id: &str, path: &str) -> Response {
     tool_response(id, "read_copy", serde_json::json!({"path":path}))
 }
 
-async fn fixture(
+pub(super) async fn fixture(
     root: &Path,
     config: &str,
     replies: Vec<Response>,
@@ -48,17 +48,17 @@ async fn fixture(
 }
 
 fn isolated_workspace(test: &str) -> Option<PathBuf> {
+    isolated_test(&format!("environment::{test}"))
+}
+
+pub(super) fn isolated_test(test: &str) -> Option<PathBuf> {
     // Use the real decision store, isolated from both the invoking user and
     // tests running in parallel. No process-wide environment mutation.
     const CHILD: &str = "OVEN_TEST_ENVIRONMENT_HOME";
     let Some(home) = std::env::var_os(CHILD) else {
         let home = tempfile::tempdir().unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!("runtime::tests::environment::{test}"),
-                "--nocapture",
-            ])
+            .args(["--exact", &format!("runtime::tests::{test}"), "--nocapture"])
             .env(CHILD, home.path())
             .env("HOME", home.path())
             .env("USERPROFILE", home.path())
@@ -97,6 +97,58 @@ async fn native_alias_and_web_declarations_follow_live_policy() {
     verify_policy_changes(&root).await;
     verify_disabled_binding(&root).await;
     verify_native_approval_after_revocation(&root).await;
+    println!("ENVIRONMENT_VERIFIED");
+}
+
+#[tokio::test]
+async fn workspace_default_failed_probe_hides_stale_commands_but_keeps_edits() {
+    const PRIVATE_PATH: &str = "unusable-private-mxc-directory";
+    let Some(root) =
+        isolated_workspace("workspace_default_failed_probe_hides_stale_commands_but_keeps_edits")
+    else {
+        return;
+    };
+    let invalid = root.parent().unwrap().join(PRIVATE_PATH);
+    std::fs::write(&invalid, "").unwrap();
+    tempfile::env::override_temp_dir(&invalid).unwrap();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100_000,
+        vec![
+            tool_response(
+                "stale",
+                "bash",
+                serde_json::json!({"command":write_approved_command()}),
+            ),
+            tool_response(
+                "edit",
+                "file_write",
+                serde_json::json!({"path":"note.txt","content":"kept"}),
+            ),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_app(&AppBuilder::new(&root), Box::new(provider)).await;
+    turn(&app, "write").await;
+    let permissions = app.state().levels.permissions;
+    assert_eq!(
+        permissions.settings,
+        oven_proto::PermissionSettings::default()
+    );
+    assert!(permissions.limited_workspace());
+    assert!(!root.join(APPROVED_FILE).try_exists().unwrap());
+    assert_eq!(std::fs::read(root.join("note.txt")).unwrap(), b"kept");
+    let report = app.prompt("/permissions").await.unwrap();
+    assert!(!report.contains(PRIVATE_PATH));
+    app.shutdown().await;
+    let requests = captured.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for request in requests.iter() {
+        assert!(!declares(request, "bash"));
+        assert!(declares(request, "file_write"));
+        assert!(!format!("{request:?}").contains(PRIVATE_PATH));
+    }
     println!("ENVIRONMENT_VERIFIED");
 }
 

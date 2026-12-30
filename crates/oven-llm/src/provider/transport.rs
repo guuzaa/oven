@@ -12,8 +12,8 @@ use serde::{Serializer, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{
-    ModelInfo, OPENAI_BASE_URL, Provider, ProviderError, ProviderKind, ProviderName, Result,
-    endpoint::Endpoint, vendor::Channels,
+    DEEPSEEK_BASE_URL, ModelInfo, OPENAI_BASE_URL, Provider, ProviderError, ProviderKind,
+    ProviderName, Result, endpoint::Endpoint, vendor::Channels,
 };
 use crate::domain::{
     CallOptions, Message, ModelId, Request, Response, StreamCollectorError, StreamEvent,
@@ -40,11 +40,15 @@ pub(crate) trait Protocol: Send + Sync + 'static {
     fn encode_error(error: serde_json::Error) -> ProviderError;
     fn decode_error(error: serde_json::Error) -> ProviderError;
     fn decode(wire: Self::WireResponse) -> Result<Response>;
+    fn response_title(_wire: &Self::WireResponse) -> Option<&str> {
+        None
+    }
     fn decode_data(decoder: &mut Self::Decoder, data: &str) -> Result<Frame>;
     fn finish(decoder: &mut Self::Decoder) -> Result<Vec<StreamEvent>>;
 }
 
 pub(crate) struct Frame {
+    pub title: Option<String>,
     pub events: Vec<StreamEvent>,
     pub terminal: bool,
 }
@@ -134,6 +138,9 @@ impl<P> HttpProvider<P> {
         if P::KIND == ProviderKind::Completions {
             body = Endpoint::merge_extra_fields(body, &self.endpoint.extra_fields());
         }
+        if options.conversation_title.is_some() && self.supports_conversation_title() {
+            body["title"] = serde_json::json!({"enabled": true});
+        }
         Ok(Endpoint::merge_provider_options(
             body,
             &options.provider_options,
@@ -153,7 +160,7 @@ impl<P> HttpProvider<P> {
         let mut body = Vec::with_capacity(Message::encoding_capacity(
             req.messages.iter().map(AsRef::as_ref),
         ));
-        if self.endpoint.sends_wire_as_is(options) {
+        if options.conversation_title.is_none() && self.endpoint.sends_wire_as_is(options) {
             P::encode(
                 req,
                 options,
@@ -187,10 +194,27 @@ impl<P> HttpProvider<P> {
 
 #[async_trait]
 impl<P: Protocol> Provider for HttpProvider<P> {
+    fn supports_conversation_title(&self) -> bool {
+        let url = self.endpoint.base_url.trim_end_matches('/');
+        self.endpoint.provider_name == ProviderName::DeepSeek
+            && matches!(P::KIND, ProviderKind::Completions | ProviderKind::Responses)
+            && (url == DEEPSEEK_BASE_URL || url.strip_suffix("/v1") == Some(DEEPSEEK_BASE_URL))
+    }
+
     async fn complete(&self, req: &Request, options: &CallOptions) -> Result<Response> {
         let response = self.send(req, options, false).await?;
         let bytes = response.bytes().await?;
-        P::decode(serde_json::from_slice(&bytes).map_err(P::decode_error)?)
+        let wire = serde_json::from_slice(&bytes).map_err(P::decode_error)?;
+        let title = options
+            .conversation_title
+            .as_ref()
+            .filter(|_| self.supports_conversation_title())
+            .and_then(|slot| Some((slot, P::response_title(&wire)?.to_owned())));
+        let response = P::decode(wire)?;
+        if let Some((slot, title)) = title {
+            let _ = slot.set(title);
+        }
+        Ok(response)
     }
 
     async fn stream(
@@ -212,6 +236,10 @@ impl<P: Protocol> Provider for HttpProvider<P> {
                 .map(|e| e.map(|event| event.data))
                 .boxed()
         };
+        let title = options
+            .conversation_title
+            .clone()
+            .filter(|_| self.supports_conversation_title());
         let stream = async_stream::try_stream! {
             let mut decoder = P::Decoder::default();
             while let Some(event) = data.next().await {
@@ -222,6 +250,9 @@ impl<P: Protocol> Provider for HttpProvider<P> {
                 log.received(event.len());
                 let frame = P::decode_data(&mut decoder, &event)
                     .inspect_err(|_| log.failed("event_decode", None))?;
+                if let (Some(slot), Some(value)) = (&title, frame.title) {
+                    let _ = slot.set(value);
+                }
                 for event in frame.events {
                     yield event;
                 }
@@ -280,6 +311,113 @@ fn ndjson(
             yield String::from_utf8(line).map_err(EventStreamError::Utf8)?;
         }
     }.boxed()
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::Protocol;
+    use super::test_support::{sample_request, sent_body};
+    use crate::provider::completions::provider::Completions;
+    use crate::provider::responses::provider::Responses;
+    use crate::{CallOptions, CompletionsProvider, Provider, ProviderName, ResponsesProvider};
+    use serde_json::{Value, json};
+
+    const TITLE: &str = "校验模型设置";
+
+    #[test]
+    fn native_title_is_requested_only_on_an_opted_in_deepseek_call() {
+        let provider = CompletionsProvider::deepseek("test");
+        let responses = ResponsesProvider::deepseek("test");
+        let req = sample_request();
+        let mut options = CallOptions::new("deepseek/deepseek-flash");
+        assert!(sent_body(&provider, &req, &options).get("title").is_none());
+        options.conversation_title = Some(Default::default());
+        let enabled = json!({"enabled":true});
+        for body in [
+            sent_body(&provider, &req, &options),
+            sent_body(&responses, &req, &options),
+        ] {
+            assert_eq!(body["title"], enabled);
+        }
+        let bytes = provider
+            .build_body_bytes(&req, &options, None, true)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["title"],
+            enabled
+        );
+        assert!(
+            serde_json::to_value(&options)
+                .unwrap()
+                .get("conversation_title")
+                .is_none()
+        );
+        for proxy in [
+            CompletionsProvider::with_base_url(
+                "https://api.deepseek.com.example/v1",
+                ProviderName::DeepSeek,
+                "test",
+            ),
+            CompletionsProvider::with_base_url(
+                "https://api.deepseek.com",
+                ProviderName::OpenAI,
+                "test",
+            ),
+        ] {
+            assert!(!proxy.supports_conversation_title());
+            assert!(sent_body(&proxy, &req, &options).get("title").is_none());
+        }
+    }
+
+    #[test]
+    fn chat_title_is_metadata_for_streaming_and_non_streaming_replies() {
+        let wire = serde_json::from_value(json!({
+            "id":"id", "model":"deepseek-flash",
+            "choices":[{"index":0,"message":{"role":"assistant","content":"ok","title":TITLE}}]
+        }))
+        .unwrap();
+        assert_eq!(Completions::<false>::response_title(&wire), Some(TITLE));
+        assert_eq!(Completions::<false>::decode(wire).unwrap().text(), "ok");
+        for (value, expected) in [
+            (json!(TITLE), Some(TITLE)),
+            (json!(false), None),
+            (Value::Null, None),
+        ] {
+            let chunk = json!({
+                "id":"id","model":"deepseek-flash",
+                "choices":[{"index":0,"delta":{"content":"ok","title":value},"finish_reason":"stop"}]
+            });
+            let frame =
+                Completions::<false>::decode_data(&mut Default::default(), &chunk.to_string())
+                    .unwrap();
+            assert_eq!(frame.title.as_deref(), expected);
+            assert_eq!(
+                frame
+                    .events
+                    .iter()
+                    .filter_map(|e| e.text_delta())
+                    .collect::<String>(),
+                "ok"
+            );
+        }
+    }
+
+    #[test]
+    fn responses_title_is_read_only_from_the_final_event_or_complete_response() {
+        let response =
+            json!({"id":"id","model":"deepseek-flash","status":"completed","title":TITLE});
+        let wire = serde_json::from_value(response.clone()).unwrap();
+        assert_eq!(Responses::response_title(&wire), Some(TITLE));
+        let mut decoder = Default::default();
+        for (kind, expected) in [
+            ("response.created", None),
+            ("response.completed", Some(TITLE)),
+        ] {
+            let event = json!({"type":kind,"response":response});
+            let frame = Responses::decode_data(&mut decoder, &event.to_string()).unwrap();
+            assert_eq!(frame.title.as_deref(), expected);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -78,6 +78,7 @@ impl Setting {
             Key::DefaultMode => Some(Key::DefaultModeHint),
             Key::FontSize => Some(Key::SessionOnly),
             Key::CompactThreshold => Some(Key::CompactThresholdHint),
+            Key::TitleModel => Some(Key::TitleModelHint),
             Key::Iterations => Some(Key::IterationsHint),
             _ => match self {
                 Self::Browser(i) => Some(BROWSER_OPTIONS[i].1),
@@ -200,7 +201,7 @@ impl Section {
                 Key::Website,
             ],
             Self::Mcp => &[Key::McpAdd, Key::EditMcp],
-            Self::Skills => &[Key::AddSkill],
+            Self::Skills => &[Key::AddSkill, Key::SkillMarket, Key::MarketSearch],
             Self::Memory => &[Key::NoteInstruction, Key::NoteReference],
             Self::Plugins => &[Key::EnablePlugin, Key::DisablePlugin],
         }

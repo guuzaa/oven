@@ -50,7 +50,7 @@ oven.on("before_step", async (ctx) => {
   const phase = s.review ? "Review" : "Implement";
   if (phase !== s.phase) {
     s.phase = phase;
-    await oven.status(phase + " " + s.round);
+    await oven.status({ text: phase + " " + s.round, current: s.review ? 2 : 1, total: 2 });
     await oven.emit("phase", { phase, round: s.round });
   }
   const prefix = "Change cycle " + s.round + ". ";

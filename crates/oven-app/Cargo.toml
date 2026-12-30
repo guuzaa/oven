@@ -9,6 +9,7 @@ rust-version = { workspace = true }
 workspace = true
 
 [features]
+skill-market = ["dep:zip"]
 clipboard-bitmaps = ["image/bmp", "image/tiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
@@ -26,6 +27,7 @@ unicase.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sha2 = "0.10"
 tempfile = "3"
+zip = { workspace = true, optional = true }
 oven-llm = { workspace = true }
 oven-agent = { workspace = true }
 oven-host = { workspace = true }

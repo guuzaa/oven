@@ -1,9 +1,11 @@
 //! Application catalog. Lookups read an immutable snapshot and never perform I/O.
+mod billing;
 mod cache;
 mod directory;
 mod metadata;
 mod models_dev;
 
+pub use billing::{Billing, CONNECTION_PRESETS, ConnectionPreset, billing, connection_preset};
 pub use directory::{Connection, ProviderPreset};
 
 pub use cache::{load_cache, refresh};

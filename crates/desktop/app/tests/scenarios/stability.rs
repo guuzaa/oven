@@ -244,9 +244,12 @@ fn slash_commands_scroll_and_complete(cx: &mut TestAppContext) {
             assert!(popup.size.height <= window.height * 0.4);
             assert!(bounds(&mut ui.cx, "command-0").is_contained_within(&popup));
             ui.cx.simulate_keystrokes("up");
-            ui.session(|c, _, _| {
-                assert_eq!(c.composer.command_cursor, Some(12));
-                assert_eq!(c.composer.suggestion_scroll.bottom_item(), 12);
+            ui.session(|c, _, cx| {
+                let choices = c.command_suggestions(Locale::ALL[0], cx);
+                let last = choices.len() - 1;
+                assert_eq!(choices[last].0, "example-command-12");
+                assert_eq!(c.composer.command_cursor, Some(last));
+                assert_eq!(c.composer.suggestion_scroll.bottom_item(), last);
             });
             ui.cx.simulate_input("ex");
             ui.session(|c, _, _| {

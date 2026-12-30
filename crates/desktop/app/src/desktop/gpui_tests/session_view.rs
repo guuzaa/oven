@@ -1065,10 +1065,12 @@ fn plugin_command_shows_send_before_provider_setup(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("choose-provider").is_some());
     ui.cx.simulate_keystrokes("backspace");
     assert!(ui.cx.debug_bounds("choose-provider").is_none());
+    // Plain /plugins opens settings. Explicit subcommands still go to the owner.
+    ui.cx.simulate_input(" inspect forge");
     let send = ui.cx.debug_bounds("send").unwrap();
     ui.cx.simulate_click(send.center(), Default::default());
     assert!(
-        matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "/plugins")
+        matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "/plugins inspect forge")
     );
     ui.step(|_, _, _| {});
     assert!(ui.cx.debug_bounds("choose-provider").is_some());
