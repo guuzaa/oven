@@ -5,8 +5,12 @@ fn serve(listener: TcpListener) {
         let mut stream = stream.unwrap();
         let mut reader = BufReader::new(&stream);
         let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
+        // A cancelled model lookup can close TCP before sending a request.
+        if reader.read_line(&mut line).unwrap() == 0 {
+            continue;
+        }
         let get = line.starts_with("GET ");
+        assert!(get || line.starts_with("POST /v1/chat/completions "));
         let reject = line.starts_with("GET /reject/");
         let mut len = 0;
         loop {
@@ -93,6 +97,8 @@ async fn first_turn() -> (PathBuf, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = listener.local_addr().unwrap();
     std::thread::spawn(move || serve(listener));
+    // Exercise cancellation deterministically before the first real request.
+    drop(std::net::TcpStream::connect(url).unwrap());
     let root = std::env::current_dir().unwrap().join("示例 项目");
     std::fs::create_dir(&root).unwrap();
     let (quit, rx) = watch::channel(false);
