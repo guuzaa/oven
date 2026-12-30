@@ -81,8 +81,7 @@ class Terminal:
 def rss(*terms):
     ids = {t.p.pid for t in terms}
     # Include the detached server via its PID file, then include descendants.
-    pid = pathlib.Path(home, '.oven/run/pid')
-    if pid.exists():
+    for pid in pathlib.Path(home, '.oven').glob('*/pid'):
         ids.add(int(pid.read_text()))
     rows = [list(map(int, row.split())) for row in subprocess.check_output(
         ['ps', '-axo', 'pid=,ppid=,rss='], text=True).splitlines()]
@@ -99,14 +98,15 @@ if args.handoff:
         for options in [['--help'], ['--version'], ['-Q', '/permissions']]:
             subprocess.run([exe, *options], cwd=home, env=env, timeout=10,
                            stdout=subprocess.DEVNULL, check=True)
-            assert not pathlib.Path(home, '.oven/run/server.lock').exists()
+            assert not any(pathlib.Path(home, '.oven').glob('*/server.lock'))
         sessions = pathlib.Path(home, '.oven/sessions')
         sessions.mkdir(exist_ok=True)
         (sessions / 'alpha.jsonl').touch()
-        run = pathlib.Path(home, '.oven/run')
-        run.mkdir(mode=0o700, exist_ok=True)
-        with socket.socket(socket.AF_UNIX) as stale:
-            stale.bind(str(run / 'sessions'))
+        for channel in ('run', 'dev'):
+            run = pathlib.Path(home, '.oven', channel)
+            run.mkdir(mode=0o700, exist_ok=True)
+            with socket.socket(socket.AF_UNIX) as stale:
+                stale.bind(str(run / 'sessions'))
         a = Terminal(home, 'alpha')
         b = Terminal(home, 'alpha')
         try:
@@ -151,7 +151,7 @@ for i in range(args.n+1):
         c.close()
         t = clock()
         a.close()
-        while pathlib.Path(home, '.oven/run/pid').exists():
+        while any(pathlib.Path(home, '.oven').glob('*/pid')):
             if clock()-t > 5:
                 raise RuntimeError('idle service remained')
             time.sleep(.001)

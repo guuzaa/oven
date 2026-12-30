@@ -126,6 +126,7 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("desktop-layout.toml");
             std::fs::write(&path, "language = 'zh-CN'\nappearance = 'dark'\nfont_family = 'Arial'\ntheme = 'unknown'\nmode = 'ask'\nfont_size = 17 # size\nextra = true\n").unwrap();
+            assert_eq!(preferences::startup_language(), Locale::Zh);
             let (lang, general, initial) = preferences::load();
             assert_eq!(lang, Locale::Zh);
             assert_eq!(general.appearance, Appearance::Dark);
@@ -176,6 +177,10 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             );
             assert!(!dir.join("config.toml").exists());
             preferences::save_language(None).await.unwrap();
+            assert_eq!(
+                preferences::startup_language(),
+                preferences::default_language()
+            );
             assert_eq!(preferences::load().0, preferences::default_language());
             assert!(!std::fs::read_to_string(&path).unwrap().contains("language"));
             std::fs::write(
@@ -199,6 +204,40 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             std::fs::write(&path, "[broken").unwrap();
             assert!(preferences::save_language(lang).await.is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "[broken");
+        },
+    );
+}
+
+#[test]
+fn missed_runs_follow_the_builds_scheduler_and_its_own_timestamp() {
+    isolated(
+        "runtime::tests::missed_runs_follow_the_builds_scheduler_and_its_own_timestamp",
+        async {
+            use oven_client::{schedule::Outcome, wire};
+            let home = dirs::config_home().unwrap();
+            wire::directory().unwrap();
+            for (dir, name) in [(&home, "release"), (&home.join("dev"), "development")] {
+                oven_store::state(dir, |tx| {
+                    tx.execute("INSERT INTO schedules(id,position,task) VALUES('task',0,'{}')", [])?;
+                    tx.execute("INSERT INTO schedule_runs(schedule,started,session,outcome) VALUES('task',10,?1,?2)",
+                        (name, serde_json::to_string(&Outcome::Completed)?))?;
+                    Ok(())
+                }).unwrap();
+            }
+            let (dev, release, name) = if wire::DEVELOPMENT {
+                (1, 20, "development")
+            } else {
+                (20, 1, "release")
+            };
+            std::fs::write(
+                home.join("desktop-layout.toml"),
+                format!("last_dev_window_save = {dev}\nlast_window_save = {release}\n"),
+            )
+            .unwrap();
+            assert_eq!(
+                preferences::missed_schedules().await.unwrap(),
+                [(name.to_owned(), false)]
+            );
         },
     );
 }

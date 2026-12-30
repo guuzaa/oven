@@ -25,7 +25,7 @@ for directory in args.directories:
             if i:
                 times.append(round(elapsed, 2))
             deadline = time.monotonic() + 5
-            while Path(home, '.oven/run/pid').exists():
+            while any(Path(home, '.oven', channel, 'pid').exists() for channel in ('run', 'dev')):
                 if time.monotonic() > deadline:
                     raise RuntimeError('server still running')
                 time.sleep(.01)

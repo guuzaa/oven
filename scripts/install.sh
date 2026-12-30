@@ -299,7 +299,9 @@ if [ -z "$TARGET" ]; then
 fi
 
 tar -xzf "$TMP_DIR/$ASSET" -C "$TMP_DIR"
-mkdir -p "$BIN_DIR"
+# Project choices require an owner-only writable ~/.oven. Keep existing
+# permissions and the caller's umask for everything outside this step.
+(umask 077; mkdir -p "$BIN_DIR")
 # Stage next to the binary and rename, so an interrupted install cannot leave a
 # truncated executable behind.
 TMP_BIN="$BIN_DIR/.$BIN_NAME.$$"

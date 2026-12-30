@@ -208,6 +208,7 @@ impl Members {
         };
         let ready = Update::Ready {
             supports_browser: true,
+            capabilities: None,
             live: live.into_iter().filter(|e| !is_request(e)).collect(),
             state: Box::new(snapshot(app, self.controller().is_some())),
             seq: stream.seq,

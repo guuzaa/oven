@@ -3,11 +3,12 @@
 use super::{
     Server,
     schedule::{self, Scheduler},
-    transport::Listener,
+    transport::{Listener, publish},
     wire,
 };
 use anyhow::Result;
 use oven_host::environment::Environment;
+use oven_proto::local::management::ServerActivity;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -17,6 +18,7 @@ use tokio::{
 
 pub(super) enum Control {
     Desktop(Environment, oneshot::Sender<()>),
+    Status(oneshot::Sender<ServerActivity>),
     Stop(oneshot::Sender<Result<(), String>>),
     Schedule(schedule::Message),
     SessionClosed,
@@ -30,9 +32,12 @@ enum Mode {
 
 pub async fn serve() -> Result<()> {
     let _guard = wire::lock("server.lock")?;
+    let schedules = wire::schedule_home()?.join("schedules.json");
+    let pid = wire::checked_entry("pid")?;
     let listener = Listener::bind("sessions")?;
-    let dir = wire::directory()?;
-    std::fs::write(dir.join("pid"), std::process::id().to_string())?;
+    let sessions = wire::PublishedEntry::capture("sessions")?;
+    publish(&pid, &std::process::id().to_string())?;
+    let pid = wire::PublishedEntry::capture("pid")?;
     let _ = std::io::Write::write_all(&mut std::io::stdout(), b"1\n");
     let (loaded, catalog_ready) = watch::channel(false);
     tokio::task::spawn_blocking(move || {
@@ -41,7 +46,7 @@ pub async fn serve() -> Result<()> {
         }
         loaded.send_replace(true);
     });
-    let scheduler = Scheduler::load(dir.with_file_name("schedules.json")).await;
+    let scheduler = Scheduler::load(schedules).await;
     let (control, messages) = tokio::sync::mpsc::channel(64);
     let server = Arc::new(Server {
         control,
@@ -51,9 +56,24 @@ pub async fn serve() -> Result<()> {
         directory: Default::default(),
     });
     let result = run(listener, server, messages, scheduler).await;
-    let _ = std::fs::remove_file(dir.join("sessions"));
-    let _ = std::fs::remove_file(dir.join("pid"));
+    sessions.remove_if_unchanged();
+    pid.remove_if_unchanged();
     result
+}
+
+async fn activity(
+    server: &Server,
+    scheduler: &Scheduler,
+    clients: &mut JoinSet<Result<()>>,
+) -> ServerActivity {
+    // Completed connections can still be waiting in the join set. The
+    // requesting task is waiting on its reply and cannot have finished.
+    while clients.try_join_next().is_some() {}
+    ServerActivity {
+        clients: clients.len() - 1,
+        sessions: server.sessions.lock().await.len(),
+        running_schedules: scheduler.running_count(),
+    }
 }
 
 async fn run(
@@ -87,8 +107,11 @@ async fn run(
                     mode = Mode::Background;
                     let _ = ready.send(());
                 }
+                Control::Status(reply) => {
+                    let _ = reply.send(activity(&server, &scheduler, &mut clients).await);
+                }
                 Control::Stop(reply) => {
-                    if clients.len() == 1 && !scheduler.running() && server.sessions.lock().await.is_empty() {
+                    if activity(&server, &scheduler, &mut clients).await.idle() {
                         let _ = reply.send(Ok(()));
                         // Only the stop request remains. Flush its acknowledgement before exit.
                         let _ = clients.join_next().await;

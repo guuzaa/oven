@@ -10,7 +10,13 @@ const MAXIMIZED: &str = "window_maximized";
 const DISPLAY: &str = "window_display";
 const WORKSPACE: &str = "last_project";
 const SESSION: &str = "last_session";
-const LAST_WINDOW_SAVE: &str = "last_window_save";
+const RELEASE_SAVE: &str = "last_window_save";
+const DEV_SAVE: &str = "last_dev_window_save";
+const LAST_WINDOW_SAVE: &str = if oven_client::wire::DEVELOPMENT {
+    DEV_SAVE
+} else {
+    RELEASE_SAVE
+};
 
 pub fn default_language() -> Locale {
     system()
@@ -139,9 +145,7 @@ pub async fn missed_schedules() -> anyhow::Result<Vec<(String, bool)>> {
         else {
             return Ok(Vec::new());
         };
-        let Some(home) = oven_app::dirs::config_home() else {
-            return Ok(Vec::new());
-        };
+        let home = oven_client::wire::schedule_home()?;
         Ok(oven_store::desktop::scheduled_results(&home, since)?
             .into_iter()
             .filter_map(
@@ -269,7 +273,7 @@ impl Onboarding {
                 && table.keys().all(|key| {
                     matches!(
                         key.as_str(),
-                        WIDTH | HEIGHT | MAXIMIZED | DISPLAY | LAST_WINDOW_SAVE
+                        WIDTH | HEIGHT | MAXIMIZED | DISPLAY | RELEASE_SAVE | DEV_SAVE
                     )
                 }) =>
             {
@@ -308,21 +312,35 @@ pub fn load() -> (Locale, General, Layout) {
     load_desktop().0
 }
 
-pub fn load_desktop() -> ((Locale, General, Layout), Onboarding, WindowState) {
-    let table = state_path(LAYOUT)
+fn read_layout() -> toml::Table {
+    state_path(LAYOUT)
         .ok()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| text.parse::<toml::Table>().ok())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn language(table: &toml::Table) -> Locale {
+    table
+        .get("language")
+        .and_then(toml::Value::as_str)
+        .and_then(Locale::parse)
+        .unwrap_or_else(default_language)
+}
+
+// A failed registration must not open the project database or start onboarding.
+pub fn startup_language() -> Locale {
+    language(&read_layout())
+}
+
+pub fn load_desktop() -> ((Locale, General, Layout), Onboarding, WindowState) {
+    let table = read_layout();
     let returning = state_path("desktop-projects.json").is_ok_and(|path| path.exists())
         || oven_app::dirs::config_home().is_some_and(|home| {
             oven_store::desktop::projects(&home, None).is_ok_and(|roots| !roots.is_empty())
         });
     let onboarding = Onboarding::from_layout(&table, returning);
-    let language = table
-        .get("language")
-        .and_then(toml::Value::as_str)
-        .and_then(Locale::parse);
+    let language = language(&table);
     let mut general: General = table.clone().try_into().unwrap_or_default();
     if let Some(id) = table.get("theme").and_then(toml::Value::as_str) {
         general.preset = oven_ui::Preset::ALL
@@ -338,7 +356,6 @@ pub fn load_desktop() -> ((Locale, General, Layout), Onboarding, WindowState) {
     general.font_size = general
         .font_size
         .clamp(*General::SIZES.start(), *General::SIZES.end());
-    let language = language.unwrap_or_else(default_language);
     layout.sidebar_width = layout.sidebar_width.filter(|w| w.is_finite() && *w > 0.);
     if !layout.workbench_width.is_finite() || layout.workbench_width <= 0. {
         layout.workbench_width = Layout::default().workbench_width;

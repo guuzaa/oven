@@ -1,6 +1,7 @@
 //! Exercise both terminal frontends through native PTYs, including ConPTY.
 #[path = "support/terminal.rs"]
 mod terminal;
+use oven_client::wire::RUNTIME_DIR;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -13,6 +14,29 @@ fn open(home: &Path) -> Terminal {
     command.env("OVEN_API_KEY", "fixture");
     command.env("OVEN_BASE_URL", "http://127.0.0.1:1");
     Terminal::spawn(command)
+}
+
+fn status(home: &Path) -> serde_json::Value {
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_oven"))
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env_remove("OVEN_SESSION")
+        .current_dir(home)
+        .args(["server-status", "--json"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+fn server_status_does_not_create_a_runtime_or_assume_idle() {
+    let home = tempdir::TempDir::new("oven-no-service").unwrap();
+    let report = status(home.path());
+    assert_eq!(report["running"], false);
+    assert_eq!(report["expected_protocol"], oven_client::SESSION_PROTOCOL);
+    assert!(report["protocol"].is_null() && report["idle"].is_null());
+    assert!(!home.path().join(".oven").join(RUNTIME_DIR).exists());
 }
 
 fn wait_for(terminal: &mut Terminal, text: &str, type_probe: bool) {
@@ -43,6 +67,13 @@ fn losing_the_controller_promotes_the_waiting_terminal() {
     let mut first = open(home.path());
     first.choose_sandbox().unwrap();
     wait_for(&mut first, "firstdraft", true);
+    let report = status(home.path());
+    assert_eq!(report["running"], true);
+    assert_eq!(report["idle"], false);
+    assert_eq!(report["protocol"], oven_client::SESSION_PROTOCOL);
+    assert_eq!(report["management"], oven_client::MANAGEMENT_PROTOCOL);
+    assert_eq!(report["sessions"], 1);
+    assert_eq!(report["clients"], 1);
     let mut second = open(home.path());
     wait_for(&mut second, "Read-only", false);
     drop(first);
@@ -61,7 +92,11 @@ fn cancelling_a_first_open_does_not_start_the_session_server() {
     command.args(["tui", "--continue"]);
     let mut first = Terminal::spawn(command);
     wait_for(&mut first, "Choose project environment", false);
-    let run = home.path().join(".oven/run/server.lock");
+    let run = home
+        .path()
+        .join(".oven")
+        .join(RUNTIME_DIR)
+        .join("server.lock");
     assert!(!run.exists());
     first.write(b"3\r").unwrap();
     wait_for(&mut first, "Type trust", false);
@@ -115,7 +150,14 @@ fn settings_can_change_and_revoke_a_choice_without_opening_a_session() {
     wait_for(&mut retry, "Choose project environment", false);
     retry.write(b"\r").unwrap();
     assert!(exited_successfully(retry));
-    assert!(!home.path().join(".oven/run/server.lock").exists());
+    assert!(
+        !home
+            .path()
+            .join(".oven")
+            .join(RUNTIME_DIR)
+            .join("server.lock")
+            .exists()
+    );
 }
 
 #[cfg(unix)]
@@ -136,7 +178,7 @@ fn insecure_user_storage_only_offers_temporary_read_only() {
         0o775
     );
     assert!(!oven.join("project-trust-v1").exists());
-    assert!(!oven.join("run/server.lock").exists());
+    assert!(!oven.join(RUNTIME_DIR).join("server.lock").exists());
     let mut retry = open(home.path());
     wait_for(&mut retry, "Open Read Only this time", false);
     retry.write(b"y\r").unwrap();

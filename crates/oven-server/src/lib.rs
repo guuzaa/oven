@@ -3,6 +3,7 @@
 mod directory;
 mod instance;
 mod lifecycle;
+mod management;
 mod runtime;
 mod schedule;
 mod session;
@@ -15,7 +16,7 @@ use lifecycle::Control;
 pub use lifecycle::serve;
 use oven_app::{App, AppBuilder};
 use oven_client::wire::{self, read, send};
-use oven_proto::local::{Action, Open, SessionAccess, Update, VERSION};
+use oven_proto::local::{Action, Capabilities, Open, SessionAccess, Update, VERSION};
 use oven_proto::{Code, Report};
 use session::Request;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
@@ -151,7 +152,7 @@ impl Server {
     ) -> Result<()> {
         send(&mut io, &VERSION).await?;
         let open = timeout(Duration::from_secs(5), read::<_, Open>(&mut io)).await??;
-        let (root, id, access, paged, desktop, structured_errors) = match open {
+        let (root, id, access, paged, desktop, structured_errors, offered) = match open {
             Open::Schedules(op) => {
                 let (reply, response) = oneshot::channel();
                 self.schedule(schedule::Message::Manage(op, reply)).await?;
@@ -168,10 +169,9 @@ impl Server {
                 return Ok(());
             }
             Open::Stop => {
-                let (reply, response) = oneshot::channel();
-                self.control.send(Control::Stop(reply)).await?;
-                return send(&mut io, &response.await?).await;
+                return send(&mut io, &self.stop_if_idle().await?).await;
             }
+            Open::Manage { version } => return self.manage(&mut io, version).await,
             Open::Directory => {
                 let (mut entries, mut changes) = self.directory.subscribe();
                 loop {
@@ -189,7 +189,16 @@ impl Server {
                 paged,
                 desktop,
                 structured_errors,
-            } => (root, id, access, paged, desktop, structured_errors),
+                capabilities,
+            } => (
+                root,
+                id,
+                access,
+                paged,
+                desktop,
+                structured_errors,
+                capabilities,
+            ),
         };
         ensure!(root.is_absolute() && root.is_dir(), "invalid workspace");
         let (output, mut updates) = mpsc::channel(512);
@@ -205,10 +214,17 @@ impl Server {
                 return send(&mut io, &update).await;
             }
         };
+        let agreed = offered.map(|caps| caps.intersection(Capabilities { browser: desktop }));
+        let browser = agreed.is_none_or(|caps| caps.browser);
         let (mut reader, mut writer) = tokio::io::split(io);
         let (viewport, mut requests) = watch::channel(0);
         let incoming = async {
             while let Ok(action) = wire::read_action(&mut reader).await {
+                if !browser
+                    && matches!(action, Action::DesktopBrowser(_) | Action::BrowserReply(..))
+                {
+                    continue;
+                }
                 if let Action::HistoryPage(index) = action {
                     viewport.send_replace(index);
                     continue;
@@ -231,6 +247,10 @@ impl Server {
                     msg = updates.recv() => {
                         let Some(msg) = msg else { break };
                         let mut update = Arc::unwrap_or_clone(msg);
+                        if let Update::Ready { supports_browser, capabilities, .. } = &mut update {
+                            *supports_browser = browser;
+                            *capabilities = agreed;
+                        }
                         if !structured_errors && let Update::Rejected(error) = &update {
                             update = Update::Reply(Err(error.to_string()));
                         }

@@ -140,7 +140,7 @@ api_key="fixture"
         if len(samples) != required:
             raise RuntimeError((len(samples), list(times), output[-500:]))
         if options.grace:
-            run = Path(home, '.oven/run')
+            run, = (p.parent for p in Path(home, '.oven').glob('*/server.lock'))
             with socket.socket(socket.AF_UNIX) as directory:
                 directory.settimeout(5)
                 directory.connect(str(run / 'sessions'))

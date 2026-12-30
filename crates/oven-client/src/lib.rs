@@ -1,105 +1,30 @@
 //! Connect an interactive frontend to the local session owner.
 mod desktop;
+mod management;
+mod mismatch;
+mod startup;
 mod stop;
 #[cfg(windows)]
 pub mod upgrade;
 pub use desktop::{DesktopConnection, DesktopRegistration};
+pub use management::{ServerActivity, ServerStatus, server_status};
+pub use mismatch::ProtocolMismatch;
+pub use oven_proto::local::{
+    VERSION as SESSION_PROTOCOL, management::VERSION as MANAGEMENT_PROTOCOL,
+};
 pub use stop::stop_server;
 pub mod wire;
 use anyhow::{Result, bail, ensure};
 use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
-use oven_proto::local::{Action, Open, ProjectEnvironment, SessionAccess, Update, VERSION};
+use oven_proto::local::{Action, Capabilities, Open, ProjectEnvironment, SessionAccess, Update};
 use oven_proto::{Code, Report};
-use std::{path::Path, process::Stdio, time::Duration};
+use startup::dial;
+use std::{path::Path, time::Duration};
 use tokio::{
-    sync::{Mutex, mpsc},
+    sync::mpsc,
     time::{sleep, timeout},
 };
 use wire::{Stream, read, send};
-
-// A desktop directory subscription and the initial project can race to launch.
-static LAUNCH: Mutex<()> = Mutex::const_new(());
-
-async fn start() -> Result<()> {
-    let mut child = tokio::process::Command::new(std::env::current_exe()?);
-    child
-        .arg(wire::SERVER_ARG)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .current_dir(wire::directory()?)
-        .env_clear();
-    for key in [
-        "PATH",
-        "SHELL",
-        "LANG",
-        "HOME",
-        "USERPROFILE",
-        "USER",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "SYSTEMROOT",
-        "WINDIR",
-        "LOCALAPPDATA",
-        "APPDATA",
-        "COMSPEC",
-    ] {
-        if let Some(v) = std::env::var_os(key) {
-            child.env(key, v);
-        }
-    }
-    #[cfg(windows)]
-    {
-        child.creation_flags(0x08000000 | 0x00000200);
-    }
-    let mut process = child.spawn()?;
-    let mut ready = process.stdout.take().expect("piped stdout");
-    tokio::spawn(async move {
-        let _ = process.wait().await;
-    });
-    // Avoid exponential backoff on the normal cold path. The endpoint,
-    // not this notification, is authoritative if another starter won.
-    use tokio::io::AsyncReadExt;
-    let _ = timeout(Duration::from_secs(4), ready.read_u8()).await;
-    Ok(())
-}
-
-async fn launch_or_wait() -> Result<Stream> {
-    let _local = LAUNCH.lock().await;
-    let mut launching = None;
-    let mut delay = 1;
-    for _ in 0..100 {
-        if launching.is_none()
-            && let Ok(guard) = wire::lock("launch.lock")
-        {
-            if let Ok(socket) = wire::connect().await {
-                return Ok(socket);
-            }
-            start().await?;
-            launching = Some(guard);
-        }
-        if let Ok(socket) = wire::connect().await {
-            return Ok(socket);
-        }
-        sleep(Duration::from_millis(delay)).await;
-        delay = (delay * 2).min(50);
-    }
-    bail!("could not start the local Oven server")
-}
-
-async fn dial() -> Result<Stream> {
-    let mut socket = match wire::connect().await {
-        Ok(socket) => socket,
-        Err(_) => launch_or_wait().await?,
-    };
-    let version: u32 = timeout(Duration::from_secs(3), read(&mut socket)).await??;
-    ensure!(
-        version == VERSION,
-        "Detected incompatible Oven server protocol v{version} (expected v{VERSION}). Finish active turns, quit all Oven clients, then reopen with matching CLI and Desktop versions."
-    );
-    Ok(socket)
-}
 
 pub async fn open(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {
     connect_session(
@@ -236,14 +161,18 @@ async fn open_once(
 ) -> Result<App> {
     let root = root.canonicalize()?;
     let mut socket = dial().await?;
+    let offer = Capabilities {
+        browser: browser.is_some(),
+    };
     send(
         &mut socket,
         &Open::Session {
+            capabilities: Some(offer),
             structured_errors: true,
             root: root.clone(),
             id: id.map(str::to_owned),
             paged: viewport.is_some(),
-            desktop: browser.is_some() || viewport.is_some(),
+            desktop: offer.browser || viewport.is_some(),
             access,
         },
     )
@@ -259,7 +188,8 @@ async fn open_once(
         _ => {}
     }
     let Update::Ready {
-        mut supports_browser,
+        supports_browser,
+        capabilities,
         live,
         state,
         notice,
@@ -271,6 +201,10 @@ async fn open_once(
     };
     let (app, mut bridge) = App::connected(root.clone(), *state, notice, slash);
     tokio::spawn(async move {
+        let negotiate = |caps: Option<Capabilities>, browser| {
+            offer.intersection(caps.unwrap_or(Capabilities { browser }))
+        };
+        let mut agreed = negotiate(capabilities, supports_browser);
         let mut next = (socket, seq, live);
         let mut resumed = false;
         while let Err(error) = pump(
@@ -279,7 +213,7 @@ async fn open_once(
             next.1,
             next.2,
             resumed,
-            browser.clone().filter(|_| supports_browser),
+            browser.clone().filter(|_| agreed.browser),
             viewport.clone(),
         )
         .await
@@ -297,17 +231,12 @@ async fn open_once(
                         state,
                         seq,
                         supports_browser: supported,
+                        capabilities,
                         ..
                     },
                 ))) = timeout(
                     Duration::from_secs(3),
-                    resume(
-                        &root,
-                        &bridge,
-                        access,
-                        viewport.is_some(),
-                        browser.is_some() || viewport.is_some(),
-                    ),
+                    resume(&root, &bridge, access, viewport.is_some(), offer),
                 )
                 .await
             {
@@ -316,7 +245,7 @@ async fn open_once(
                     reason: HistoryChangeReason::External,
                 });
                 next = (socket, seq, live);
-                supports_browser = supported;
+                agreed = negotiate(capabilities, supported);
                 resumed = true;
                 continue;
             }
@@ -337,24 +266,21 @@ async fn resume(
     bridge: &Bridge,
     access: SessionAccess,
     paged: bool,
-    desktop: bool,
+    offer: Capabilities,
 ) -> Result<(Stream, Update)> {
     let Some(id) = bridge.state.borrow().levels.session.id.clone() else {
         bail!("no active session")
     };
-    let mut socket = wire::connect().await?;
-    ensure!(
-        read::<_, u32>(&mut socket).await? == VERSION,
-        "server changed"
-    );
+    let mut socket = startup::existing().await?;
     send(
         &mut socket,
         &Open::Session {
+            capabilities: Some(offer),
             structured_errors: true,
             root: root.to_owned(),
             id: Some(id),
             paged,
-            desktop,
+            desktop: offer.browser || paged,
             access,
         },
     )
@@ -504,7 +430,7 @@ pub use oven_proto::local::{Summary, TurnEnd};
 pub use oven_proto::schedule;
 
 pub async fn schedules(operation: schedule::Operation) -> Result<Vec<schedule::Schedule>> {
-    let mut socket = dial().await?;
+    let mut socket = startup::current().await?;
     send(&mut socket, &Open::Schedules(operation)).await?;
     timeout(
         Duration::from_secs(10),
@@ -516,7 +442,7 @@ pub async fn schedules(operation: schedule::Operation) -> Result<Vec<schedule::S
 
 /// Directory subscribers never join a session or hold its controller role.
 pub async fn directory(tx: mpsc::Sender<Vec<Summary>>) -> Result<()> {
-    let mut socket = dial().await?;
+    let mut socket = startup::current().await?;
     send(&mut socket, &Open::Directory).await?;
     loop {
         tokio::select! {
@@ -536,11 +462,7 @@ pub async fn latest(root: &Path) -> Option<String> {
         .flatten()
 }
 async fn active_session(root: &Path) -> Option<String> {
-    let mut socket = wire::connect().await.ok()?;
-    let version: u32 = read(&mut socket).await.ok()?;
-    if version != VERSION {
-        return None;
-    }
+    let mut socket = startup::existing().await.ok()?;
     send(&mut socket, &Open::Directory).await.ok()?;
     let Update::Directory(entries) = read(&mut socket).await.ok()? else {
         return None;

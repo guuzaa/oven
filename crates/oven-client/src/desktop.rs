@@ -1,5 +1,5 @@
 //! A process connection is independent of the directory and session streams.
-use super::{Stream, dial, read, retry_handshake, send};
+use super::{Stream, dial, read, retry_handshake, send, startup};
 use anyhow::{Context, Result};
 use oven_proto::local::Open;
 use std::time::Duration;
@@ -31,7 +31,9 @@ impl DesktopConnection {
 
 impl DesktopRegistration {
     async fn reconnect() -> Result<Self> {
-        DesktopConnection::connect().await?.register().await
+        DesktopConnection(retry_handshake(startup::current).await?)
+            .register()
+            .await
     }
 
     /// Restore background mode if a new server replaces a crashed one.

@@ -51,7 +51,7 @@ separate installation or startup command is required. One-shot queries
 The local server receives new image attachments alongside commands.
 Both clients read saved images from the shared session store.
 
-Desktop uses one window per user profile. You can run as many TUIs as you
+Desktop uses one window per user profile and build channel. You can run as many TUIs as you
 need. [Scheduled tasks](desktop.md#background-operation-and-scheduled-tasks)
 and work submitted in Desktop continue after the last viewer leaves.
 When the last client leaves an idle session, Oven releases it. For work
@@ -86,6 +86,28 @@ the error. With no terminal available the TUI exits with status 2.
 Warnings from config loading and session resolution go to stderr and never abort
 startup. On interactive exit the resolved session id is printed as
 ` oven -s {id}` so it can be copied back into a shell.
+
+### Service status
+
+Run `oven server-status` to inspect the local service without starting
+it. Use `oven server-status --json` for scripts. The result includes
+`runtime` (release or development), `running`, `expected_protocol` and
+the server's `protocol`. If the service cannot report activity,
+`management`, `clients`, `sessions`, `running_schedules` and `idle` are
+`null`. Treat unknown activity as unknown, even when no window is open.
+
+Use a CLI from the [same build channel](storage.md) as Desktop.
+Release builds use `~/.oven/run`. Debug builds now use `~/.oven/dev`.
+An older debug service may still own the release endpoint. To retire
+it, finish active work, quit all clients and use its original CLI or
+the current release CLI to run `oven stop-server`.
+
+The service checks again for active clients, sessions and scheduled work
+before stopping. On initial launch Oven can replace a 0.4.3 or 0.4.4
+service that confirms an idle shutdown. Earlier builds without that
+acknowledgement need a manual exit. Reopen the new client to resume
+scheduling. The [management protocol](session-wire.md#service-management-v1)
+is independent of the session version.
 
 ### Diagnosing interrupted model streams
 

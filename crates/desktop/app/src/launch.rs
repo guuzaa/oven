@@ -1,3 +1,6 @@
+#[path = "launch/recovery.rs"]
+mod recovery;
+
 use crate::desktop::Desktop;
 use crate::{runtime, ui};
 use gpui::{prelude::*, *};
@@ -10,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
 
 pub(crate) const APP_ID: &str = "io.github.guuzaa.oven";
 
@@ -62,20 +66,100 @@ pub(crate) fn run(
     prepare_path()?;
     let rt = Runtime::new()?;
     let is_check = check.is_some();
-    let (launches, requests) = tokio::sync::mpsc::channel(32);
-    if !is_check
-        && !rt.block_on(oven_server::desktop_instance(
+    let (launches, requests) = mpsc::channel(32);
+    let conflict = if is_check {
+        None
+    } else {
+        match rt.block_on(oven_server::desktop_instance(
             workspace.clone(),
             launches.clone(),
-        ))?
-    {
-        return Ok(());
-    }
-    // Overlap disk reads with platform and window initialization.
+        )) {
+            Ok(true) => None,
+            Ok(false) => return Ok(()),
+            Err(error) => Some(recovery::interactive_error(error)?),
+        }
+    };
     let workers = Arc::new(Workers::new(rt));
-    let launch = workers.clone();
+    let checked = Rc::new(Cell::new(false));
+    let window_error = Rc::new(Cell::new(None));
+    let owner = workers.clone();
+    let passed = checked.clone();
+    let failure = window_error.clone();
+    let start =
+        move |workspace| prepare(owner, workspace, requests, check, started, passed, failure);
+    if let Some(issue) = conflict {
+        let lang = workers
+            .rt
+            .spawn_blocking(runtime::preferences::startup_language);
+        let rt = workers.rt.handle().clone();
+        let failure = window_error.clone();
+        run_application(launches.clone(), move |cx| {
+            cx.spawn(async move |cx| {
+                let retry = async || {
+                    rt.spawn(oven_server::desktop_instance(
+                        workspace.clone(),
+                        launches.clone(),
+                    ))
+                    .await?
+                };
+                let lang = lang
+                    .await
+                    .unwrap_or_else(|_| runtime::preferences::default_language());
+                match recovery::show(issue, lang, retry, cx).await {
+                    Ok(true) => cx.update(start(workspace)),
+                    Ok(false) => cx.update(|cx| cx.quit()),
+                    Err(error) => {
+                        eprintln!("{issue}\nFailed to open the recovery window: {error:#}");
+                        failure.set(Some(error));
+                        cx.update(|cx| cx.quit());
+                    }
+                }
+            })
+            .detach();
+        });
+    } else {
+        run_application(launches, start(workspace));
+    }
+    workers.shutdown();
+    if let Some(error) = window_error.take() {
+        return Err(error);
+    }
+    if is_check {
+        anyhow::ensure!(checked.get(), "desktop window check failed");
+    }
+    Ok(())
+}
+
+fn run_application(
+    launches: mpsc::Sender<Option<PathBuf>>,
+    start: impl FnOnce(&mut App) + 'static,
+) {
+    let app = gpui_platform::application()
+        .with_assets(ui::Icons)
+        .with_quit_mode(QuitMode::Explicit);
+    app.on_reopen(move |_| {
+        let _ = launches.try_send(None);
+    });
+    app.run(move |cx| {
+        cx.set_app_identity(APP_ID, "Oven");
+        start(cx);
+    });
+}
+
+// Begin disk reads before initializing the platform, but only after registration.
+fn prepare(
+    owner: Arc<Workers>,
+    workspace: Option<PathBuf>,
+    requests: mpsc::Receiver<Option<PathBuf>>,
+    check: Option<Check>,
+    started: Instant,
+    passed: Rc<Cell<bool>>,
+    failure: Rc<Cell<Option<anyhow::Error>>>,
+) -> impl FnOnce(&mut App) {
+    let is_check = check.is_some();
+    let launch = owner.clone();
     let (updated, catalog_ready) = tokio::sync::oneshot::channel();
-    let preferences = workers.rt.spawn_blocking(move || {
+    let preferences = owner.rt.spawn_blocking(move || {
         let (settings, onboarding, state) = runtime::preferences::load_desktop();
         let startup = launch.startup(
             workspace,
@@ -109,24 +193,12 @@ pub(crate) fn run(
     // Start driver discovery alongside AppKit initialization, without picking
     // a device or changing GPUI's preference for low-power GPUs.
     #[cfg(target_os = "macos")]
-    workers
+    owner
         .rt
         .spawn_blocking(|| drop(objc2_metal::MTLCopyAllDevices()));
-    let checked = Rc::new(Cell::new(false));
-    let passed = checked.clone();
-    let quit_status = checked.clone();
-    let owner = workers.clone();
-    let window_error = Rc::new(Cell::new(None));
-    let failure = window_error.clone();
+    let quit_status = passed.clone();
     let platform_start = started.elapsed();
-    let application = gpui_platform::application()
-        .with_assets(ui::Icons)
-        .with_quit_mode(QuitMode::Explicit);
-    application.on_reopen(move |_| {
-        let _ = launches.try_send(None);
-    });
-    application.run(move |cx| {
-        cx.set_app_identity(APP_ID, "Oven");
+    move |cx| {
         let app_ready = started.elapsed();
         let (
             (lang, general, layout),
@@ -205,15 +277,7 @@ pub(crate) fn run(
         })
         .detach();
         cx.activate(true);
-    });
-    workers.shutdown();
-    if let Some(error) = window_error.take() {
-        return Err(error);
     }
-    if is_check {
-        anyhow::ensure!(checked.get(), "desktop window check failed");
-    }
-    Ok(())
 }
 
 pub(crate) fn minimum_size() -> Size<Pixels> {

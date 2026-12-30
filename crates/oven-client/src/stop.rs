@@ -1,7 +1,10 @@
-use crate::wire::{connect, read, send};
+use crate::{
+    management,
+    wire::{connect, read, send},
+};
 use anyhow::{Result, bail};
 use oven_proto::local::{Open, VERSION};
-use std::time::Duration;
+use std::{io, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     time::timeout,
@@ -19,13 +22,17 @@ pub(super) enum Peer {
     VerifiedInstall,
 }
 
+pub(super) async fn greeting(socket: &mut (impl AsyncRead + Unpin)) -> Result<u32> {
+    timeout(Duration::from_secs(3), read(socket)).await?
+}
+
 // Stop must use the verified connection. A second connection counts as another
 // client and the server would refuse to exit.
 pub(super) async fn request(
     mut socket: impl AsyncRead + AsyncWrite + Unpin,
     peer: Peer,
 ) -> Result<Reply> {
-    let version = timeout(Duration::from_secs(3), read::<_, u32>(&mut socket)).await??;
+    let version = greeting(&mut socket).await?;
     match (version, peer) {
         (VERSION, _) => {}
         // 0.4.4 has the same Stop exchange and busy checks. Only Windows
@@ -34,6 +41,10 @@ pub(super) async fn request(
         (4, Peer::VerifiedInstall) => {}
         _ => return Ok(Reply::Incompatible),
     }
+    exchange(socket).await
+}
+
+async fn exchange(mut socket: impl AsyncRead + AsyncWrite + Unpin) -> Result<Reply> {
     send(&mut socket, &Open::Stop).await?;
     let reply = timeout(
         Duration::from_secs(5),
@@ -46,8 +57,45 @@ pub(super) async fn request(
     })
 }
 
+/// Dial has already read the greeting. These releases use the same atomic
+/// idle check. Older v2 implementations close without acknowledging Stop.
+async fn handoff(socket: impl AsyncRead + AsyncWrite + Unpin, version: u32) -> Result<Reply> {
+    if !matches!(version, 2..=4) {
+        return Ok(Reply::Incompatible);
+    }
+    match exchange(socket).await {
+        Err(error)
+            if version == 2
+                && error.downcast_ref::<io::Error>().is_some_and(|e| {
+                    matches!(
+                        e.kind(),
+                        io::ErrorKind::UnexpectedEof
+                            | io::ErrorKind::BrokenPipe
+                            | io::ErrorKind::ConnectionReset
+                    )
+                }) =>
+        {
+            Ok(Reply::Incompatible)
+        }
+        other => other,
+    }
+}
+
+pub(super) async fn stop_if_idle(
+    socket: impl AsyncRead + AsyncWrite + Unpin,
+    version: u32,
+) -> Result<Reply> {
+    if version < 5 {
+        handoff(socket, version).await
+    } else {
+        management::stop(socket, version).await
+    }
+}
+
 pub async fn stop_server() -> Result<()> {
-    match request(connect().await?, Peer::Current).await? {
+    let mut socket = connect().await?;
+    let version = greeting(&mut socket).await?;
+    match stop_if_idle(socket, version).await? {
         Reply::Stopped => Ok(()),
         Reply::Incompatible => bail!("incompatible Oven server"),
         Reply::Busy(reason) => bail!(reason),
@@ -56,8 +104,37 @@ pub async fn stop_server() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Open, Peer, Reply, VERSION, read, request, send};
+    use super::{Open, Peer, Reply, VERSION, handoff, read, request, send};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+
+    #[tokio::test]
+    async fn legacy_handoff_requires_a_known_version_and_an_acknowledgement() {
+        for version in [0, 1, VERSION, VERSION + 1] {
+            let (client, mut server) = duplex(128);
+            assert!(matches!(
+                handoff(client, version).await.unwrap(),
+                Reply::Incompatible
+            ));
+            assert_eq!(server.read(&mut [0]).await.unwrap(), 0);
+        }
+        for version in 2..=4 {
+            for ack in [None, Some(Ok(())), Some(Err("active client"))] {
+                let (client, mut server) = duplex(128);
+                let (result, ()) = tokio::join!(handoff(client, version), async move {
+                    assert!(matches!(read(&mut server).await.unwrap(), Open::Stop));
+                    if let Some(reply) = ack {
+                        send(&mut server, &reply).await.unwrap();
+                    }
+                });
+                match ack {
+                    None if version == 2 => assert!(matches!(result, Ok(Reply::Incompatible))),
+                    None => assert!(result.is_err()),
+                    Some(Ok(())) => assert!(matches!(result, Ok(Reply::Stopped))),
+                    Some(Err(_)) => assert!(matches!(result, Ok(Reply::Busy(_)))),
+                }
+            }
+        }
+    }
 
     #[tokio::test]
     async fn incompatible_server_never_receives_a_stop() {

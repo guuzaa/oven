@@ -10,29 +10,66 @@ const HEADER: usize = size_of::<u32>();
 const LIMIT: usize = 64 * 1024 * 1024;
 pub const SERVER_ARG: &str = "--oven-session-server";
 
+/// The selection is baked into both the frontend and its re-executed server.
+pub const DEVELOPMENT: bool = cfg!(any(debug_assertions, feature = "dev-runtime"));
+// Keep the same path length on platforms with short Unix socket paths.
+pub const RUNTIME_DIR: &str = if DEVELOPMENT { "dev" } else { "run" };
+
+mod endpoint;
+#[cfg(windows)]
+pub use endpoint::PIPE_PREFIX;
+pub use endpoint::{PublishedEntry, checked_entry, connect_endpoint, lock};
+
+fn home() -> Result<PathBuf> {
+    oven_app::dirs::config_home().ok_or_else(|| anyhow::anyhow!("missing Oven home"))
+}
+
+/// Each scheduler owns its recovery database as well as its server lock.
+pub fn schedule_home() -> Result<PathBuf> {
+    if !DEVELOPMENT {
+        return home();
+    }
+    let dir = directory()?;
+    endpoint::check_schedules(&dir)?;
+    Ok(dir)
+}
+
 pub fn directory() -> Result<PathBuf> {
-    let dir = oven_app::dirs::config_home()
-        .ok_or_else(|| anyhow::anyhow!("missing Oven home"))?
-        .join("run");
-    #[cfg(windows)]
-    std::fs::create_dir_all(&dir)?;
+    runtime_directory(true)
+}
+
+fn runtime_directory(create: bool) -> Result<PathBuf> {
+    let dir = home()?.join(RUNTIME_DIR);
+    let meta = match dir.symlink_metadata() {
+        Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.recursive(true).create(&dir)?;
+            dir.symlink_metadata()?
+        }
+        result => result?,
+    };
+    ensure!(meta.is_dir(), "Invalid Oven runtime directory");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-        let meta = match dir.symlink_metadata() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&dir)?;
-                dir.symlink_metadata()?
-            }
-            result => result?,
-        };
+        use std::os::unix::fs::MetadataExt;
         // SAFETY: geteuid has no preconditions.
         ensure!(
-            meta.is_dir() && meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() },
+            meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() },
             "Oven run directory must be private"
+        );
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        ensure!(
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "Oven runtime directory cannot be a reparse point"
         );
     }
     Ok(dir)
@@ -80,30 +117,6 @@ pub async fn connect() -> Result<Stream> {
     connect_endpoint("sessions").await
 }
 
-pub async fn connect_endpoint(name: &str) -> Result<Stream> {
-    let path = directory()?.join(name);
-    #[cfg(unix)]
-    {
-        Ok(Stream::connect(path).await?)
-    }
-    #[cfg(windows)]
-    {
-        Ok(tokio::net::windows::named_pipe::ClientOptions::new()
-            .open(std::fs::read_to_string(path)?)?)
-    }
-}
-
-pub fn lock(name: &str) -> Result<std::fs::File> {
-    let file = std::fs::File::options()
-        .create(true)
-        .write(true)
-        .read(true)
-        .truncate(false)
-        .open(directory()?.join(name))?;
-    file.try_lock().map_err(io::Error::from)?;
-    Ok(file)
-}
-
 mod window;
 pub use window::HistoryWindow;
 mod history;
@@ -120,7 +133,8 @@ mod tests {
     use oven_llm::{ContentBlock, Message, Usage};
     use oven_proto::{
         AgentEvent, AgentEventEnvelope, AgentId, AppEventKind, AppState, HistoryEntry,
-        ProviderView, SessionState, StreamEvent, TurnId, local::Update,
+        ProviderView, SessionState, StreamEvent, TurnId,
+        local::{Capabilities, Update},
     };
     use serde_json::{from_value, json, to_value};
     use std::{hint::black_box, sync::Arc, time::Instant};
@@ -171,6 +185,7 @@ mod tests {
         let mut sender = HistorySync::default();
         let mut reader = HistorySync::default();
         let mut ready = Update::Ready {
+            capabilities: None,
             supports_browser: false,
             state: full.clone(),
             live: vec![],
@@ -381,6 +396,7 @@ mod tests {
     async fn snapshot_then_draft_then_delta_stay_in_sync() {
         let image = images::from_rgba(1, 1, vec![10, 40, 20, 255]).unwrap();
         let ready = Update::Ready {
+            capabilities: Some(Capabilities { browser: true }),
             supports_browser: true,
             state: state([Message::user_text("question")]),
             live: vec![AppEventKind::ImagesRejected {
@@ -460,6 +476,7 @@ mod tests {
             let state = state([Message::user_text("x".repeat(size))]);
             if ready {
                 Update::Ready {
+                    capabilities: None,
                     supports_browser: true,
                     state,
                     live: vec![],
@@ -511,6 +528,7 @@ mod tests {
     #[ignore = "see docs/session-wire.md for the release benchmark"]
     async fn measure_update_round_trip() {
         let snapshot = Update::Ready {
+            capabilities: None,
             supports_browser: false,
             state: state((0..1000).map(|i| match i % 4 {
                 0 => Message::user_text(format!("请检查第 {i} 项的执行结果。")),
