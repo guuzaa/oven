@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.4.5] - 2026-12-30
+
+### Breaking changes
+- **Finish active tasks, quit other clients and upgrade Desktop and the CLI together.** Sessions now require protocol v5 to enforce the project's execution environment. Saved chats need no conversion.
+- The first time you open a directory in Desktop or the interactive terminal, choose **Native**, **Sandbox** or **Read Only**. Native runs commands as your user and needs a second confirmation. One-shot queries, scheduled tasks and subagents never inherit Native. See the [upgrade guide](https://github.com/guuzaa/oven/blob/v0.4.5/docs/permissions-preview.md).
+
+### Desktop
+- Follow a subagent in the right workbench while reading or replying to the main chat. The sidebar keeps the main conversation and its side chats together.
+- Switch chats without interrupting a running turn or losing an unsent draft. Desktop rechecks project access before reusing a session and preserves draft text and attachments when access changes.
+- Preview a model's reasoning options before applying them. The usage view opens on the last seven days.
+- Preview formatted text in the outline, keep long answers open and return to the same reading position as older messages load.
+
+### Runtime and TUI
+- Manage a directory with `oven environment show`, `oven environment set` and `oven environment forget`. Agent and PTC modes respect that choice. [Windows PTC](https://github.com/guuzaa/oven/blob/v0.4.5/docs/ptc-mode.md#ptc-isolation) is off by default. Compatibility mode requires separate, account-wide consent to run generated JavaScript without OS isolation.
+- `oven server-status` reports the local service and protocol. Startup can replace an idle 0.4.3 or 0.4.4 service after it confirms shutdown. Desktop explains how to retry when the service is busy or incompatible.
+- Debug builds use `~/.oven/dev` and keep their schedules separate. Installed builds keep `~/.oven/run`. Settings, directory choices and saved conversations remain shared.
+
+### Fixed
+- Windows Setup checks which installation owns the service before requesting an idle shutdown. On Windows you can also quit Desktop and stop the background service together.
+- File paths in plain text stay inert. Only explicit Markdown links open files. Long notifications keep their actions attached to the right chat.
+- Subagents accept the default model setting. Failed tool calls remain visible in activity details, and unsupported saved modes no longer block startup.
+
 ## [0.4.4] - 2026-12-29
 
 ### Breaking changes
