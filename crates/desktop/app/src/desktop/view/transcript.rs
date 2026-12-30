@@ -25,6 +25,7 @@ mod selection;
 mod stream;
 mod syntax;
 mod user;
+mod waiting;
 pub use files::FileList;
 use gpui::{prelude::*, *};
 use std::{
@@ -238,7 +239,6 @@ impl Reading {
     pub fn end_turn(&mut self, start: usize) {
         self.revision += 1;
         self.media.clear_from(start);
-        self.user_slices.retain(|&i, _| i < start);
         self.file_lists.retain(|&i, _| i < start);
         self.expanded.retain(|&i| i < start);
         self.table_scroll.get_mut().retain(|&(i, _), _| i < start);
@@ -315,6 +315,7 @@ impl Session {
             });
         let message = match &row.kind {
             BlockKind::User | BlockKind::Reply | BlockKind::Skipped => {
+                let controls = hover.controls(actions.child(copy));
                 let message = if row.kind == BlockKind::Skipped {
                     bar()
                         .justify_end()
@@ -322,14 +323,7 @@ impl Session {
                         .py_2()
                         .child(t.muted(lang.get(Key::Skipped)))
                 } else {
-                    self.user_message(
-                        (index, position),
-                        row,
-                        slice,
-                        view,
-                        style,
-                        hover.controls(actions.child(copy)),
-                    )
+                    self.user_message((index, position), row, slice, view, style, controls)
                 };
                 message.when_some(message_time(index, row, t, lang), |b, time| {
                     let time = div().line_height(px(16.)).child(time.flex_shrink_0());
@@ -555,16 +549,8 @@ impl Reading {
             .w_full()
             .flex_1()
             .gap(px(10.));
-        if first && row.kind != BlockKind::Assistant {
-            let header = bar()
-                .gap_2()
-                .when(matches!(row.kind, BlockKind::Question(_)), |b| {
-                    b.child(t.muted(lang.get(Key::Question)))
-                })
-                .when(row.kind == BlockKind::Stopped, |b| {
-                    b.child(t.muted(lang.get(Key::Stopped)))
-                });
-            message = message.child(header);
+        if first && matches!(row.kind, BlockKind::Question(_)) {
+            message = message.child(bar().child(t.muted(lang.get(Key::Question))));
         }
         let mut blocks = markdown(&slice.source(&row.body), t);
         if row.running
@@ -578,6 +564,15 @@ impl Reading {
             text.streaming = true;
         }
         message = message.children(self.answer_blocks(index, slice, blocks, style, view));
+        if last && row.kind == BlockKind::Stopped {
+            message = message.child(
+                bar()
+                    .debug_selector(move || format!("reply-stopped-{index}"))
+                    .gap_1()
+                    .child(Icon::Stop.draw(11.).text_color(rgb(t.muted)))
+                    .child(t.muted(lang.get(Key::Stopped))),
+            );
+        }
         if let BlockKind::Question(options) = &row.kind {
             for option in options {
                 message = message.child(

@@ -58,6 +58,7 @@ never grows past what the app already answers.
 pub enum Command {
     Submit { input: Input },
     Schedule { input: Input, delivery: Delivery },
+    DeliverNow { id: InputId, turn_id: TurnId },
     Withdraw { id: InputId },
     Rewind,
     Cancel { turn_id: TurnId },
@@ -84,6 +85,10 @@ classification and sends the result.
 may join the current turn at the next tool result. The scheduler retains
 unconsumed inputs in arrival order for subsequent turns. Deferred prompts
 appear through `UserAppended` or `InputStarted`. Each ID can be claimed once.
+`DeliverNow { id, turn_id }` changes an eligible queued chat to
+`CurrentTurn` in place. Clients offer it only when the server advertises
+`delivery: "next_turn"` on that row. An expired turn or a claimed input
+returns `Refused`. The original ID remains valid for withdrawal until delivery.
 `Withdraw { id }` returns `Withdrawn(Input)` while that input is still waiting
 and `Refused` once claimed. Plugin commands carry their registration generation in the runtime queue. A disable action claims its cancellation immediately. Cleanup remains scheduled and cannot be withdrawn.
 

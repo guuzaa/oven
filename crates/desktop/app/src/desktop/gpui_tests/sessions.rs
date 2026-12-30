@@ -900,6 +900,7 @@ fn switching_workspaces_keeps_pending_and_running_turns_attached(cx: &mut TestAp
             id: InputId::next(),
             label: "next".into(),
             deferred: true,
+            delivery: None,
         }]);
         d.apply_frame(a, frame.clone(), cx);
         assert!(!d.sessions[&a].detached());

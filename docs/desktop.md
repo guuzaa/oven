@@ -90,9 +90,16 @@ Expand the folder to see individual sessions. Unread sessions are visible even b
 the first page. Select a background notification to open the session that
 needs input or has finished.
 
-Queued follow-ups show their position and the total number waiting in that
-session. Use the × beside a pending message to withdraw it before delivery.
-Read-only sessions can view the queue.
+During a reply, send another message as usual. It appears below the reply
+with a moving clock until its turn starts. Text and images wait in send order.
+Use **×** beside a waiting message to return it to the composer for editing.
+Read-only sessions can see waiting messages.
+
+To add a waiting text message to the current reply, click the up arrow
+beside its clock. **Send now** includes the message with the next tool
+results. You can still withdraw it until then. If the reply ends first,
+the message keeps its place in line. Images and commands wait for their
+own turn.
 
 Hover for half a second over a clipped session title, tab or file name to
 scroll through it in place. The text pauses at the end and repeats while
@@ -887,9 +894,12 @@ images. If the first model request fails, Oven restores the original session.
 If a later request fails after tools have run, the session keeps those
 completed steps. Editing or branching does not undo changes to workspace files.
 
-A message you send fades into place once when it appears in the conversation.
-Queued messages wait until delivery. With reduced motion enabled, messages
-appear immediately.
+A message fades in once when you send it. With reduced motion enabled it
+appears immediately. The conversation briefly shows your newest message,
+then follows the end of the reply as it grows. Waiting messages use up to
+30% of the visible conversation when the reply fills the rest. If some
+messages extend below the composer, click the message count to see them.
+Scrolling manually pauses this automatic return to the reply.
 
 Scroll up to read earlier messages. Once you scroll a few lines away from
 the bottom, **Jump to latest** appears above the composer. It disappears
@@ -959,7 +969,10 @@ dismiss a menu or panel with Esc before cancelling the turn. Repeated presses
 send only one cancellation for that turn.
 
 If you stop a streaming reply, the partial text stays visible in the open
-session. Use **Edit and resend** below the latest stopped reply to review
+session with a **Stopped** label. Oven returns messages it successfully
+withdraws to the composer in order, separated by blank lines. Attachments
+and any new draft stay in place. Messages already delivered remain in the
+conversation. Use **Edit and resend** below the latest stopped reply to review
 the original editable prompt. Confirm to resend it or press Esc to return
 to your draft. Stopping a reply does not undo tools that already ran.
 

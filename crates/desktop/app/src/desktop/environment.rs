@@ -226,7 +226,7 @@ impl Desktop {
     fn open_inspected(&mut self, request: OpenRequest, result: Inspection, cx: &mut Context<Self>) {
         if !matches!(result, Inspection::Current(_))
             && let Some(id) = request.reuse
-            && self.retain_busy_controller(&request)
+            && self.retain_busy_controller(&request, cx)
         {
             self.present_existing(id, request, cx);
             return;

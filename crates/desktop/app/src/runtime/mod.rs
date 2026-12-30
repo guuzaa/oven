@@ -359,7 +359,38 @@ async fn flush_requests(
 
 async fn apply_command(app: &App, projection: &mut Projection, command: Command) {
     let command = classify_command(app, command);
-    projection.applied(app.apply(command).await);
+    let result = match command {
+        Command::Schedule { .. } => return projection.scheduled(app.apply(command).await),
+        Command::Withdraw { id } => withdraw(app, projection, id).await,
+        Command::Cancel { .. } | Command::CancelCompaction { .. } => {
+            // Cancelling first would let the scheduler start the next prompt.
+            // Keep these receipts together with the one desktop stop command.
+            let mut failure = None;
+            for id in projection.withdrawable(&app.state()) {
+                if let Err(error) = withdraw(app, projection, id).await {
+                    failure.get_or_insert(error);
+                }
+            }
+            let result = app.apply(command).await;
+            failure.map_or(result, Err)
+        }
+        _ => app.apply(command).await,
+    };
+    projection.applied(result);
+}
+
+async fn withdraw(
+    app: &App,
+    projection: &mut Projection,
+    id: InputId,
+) -> Result<CommandResult, AppError> {
+    match app.apply(Command::Withdraw { id }).await? {
+        CommandResult::Withdrawn(input) => {
+            projection.withdrawn(id, input);
+            Ok(CommandResult::Applied)
+        }
+        other => Ok(other),
+    }
 }
 
 fn classify_command(app: &App, command: Command) -> Command {

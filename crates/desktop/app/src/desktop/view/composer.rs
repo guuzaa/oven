@@ -183,7 +183,7 @@ impl Desktop {
         };
         let mut footer = column().pb_3().pt(px(gap)).gap_2().flex_shrink_0();
         if c.access_changed {
-            return footer.child(self.changed_project(self.active.unwrap(), c, cx));
+            return footer.child(self.changed_project());
         }
         if c.read_only() {
             footer = footer.child(
@@ -223,61 +223,67 @@ impl Desktop {
         }
         if !c.composer.expanded
             && self.session_layout.editor.fraction() == 0.
-            && !c.list.is_following_tail()
+            && (!c.list.is_following_tail() || c.reading.glass.hidden_waiting.get() > 0)
             && c.reading.glass.show_latest.get()
             && pending.is_none()
             && !has_popup
         {
-            let label = self.t(Key::Latest);
-            let glass = c.reading.glass.clone();
-            // Reserve the mask before the transcript cache key is computed.
-            glass.latest.set(Some(Bounds::default()));
-            let surface = div()
-                .relative()
-                .rounded_full()
-                .shadow_md()
-                .on_children_prepainted(move |children, _, _| {
-                    glass.latest.set(children.first().copied());
-                });
-            let button = t
-                .control("latest")
-                .aria_label(label)
-                .debug_selector(|| "jump-latest".into())
-                .rounded_full()
-                .gap_2()
-                .px_3()
-                .occlude()
-                .border_1()
-                .border_color(rgb(t.line))
-                .bg(self.control_tint())
-                .child(Icon::Down.draw(15.))
-                .child(label);
-            footer =
-                footer.relative().child(
-                    bar()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom(relative(1.))
-                        .mb_2()
-                        .justify_center()
-                        .child(surface.child(self.bind_action(button, cx, |c, _| {
-                            c.list.set_follow_mode(FollowMode::Tail)
-                        }))),
-                );
-        }
-        if pending.is_none() && c.frame.queued_inputs.iter().any(|q| q.deferred) {
-            footer = footer.child(self.queued_messages(self.active.unwrap(), c, cx));
+            footer = footer.relative().child(self.latest_button(c, cx));
         }
         footer
     }
 
-    pub(super) fn changed_project(
-        &self,
-        id: LocalSessionId,
-        c: &Session,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn latest_button(&self, c: &Session, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let id = c.transcript.read(cx).session;
+        let glass = c.reading.glass.clone();
+        let label = match glass.hidden_waiting.get() {
+            0 => self.t(Key::Latest).to_owned(),
+            1 => self.t(Key::OneMoreMessage).to_owned(),
+            n => self.t(Key::MoreMessages).replace("{count}", &n.to_string()),
+        };
+        // Reserve the mask before the transcript cache key is computed.
+        glass.latest.set(Some(Bounds::default()));
+        let surface = div()
+            .relative()
+            .rounded_full()
+            .shadow_md()
+            .on_children_prepainted(move |children, _, _| {
+                glass.latest.set(children.first().copied());
+            });
+        let button = t
+            .control("latest")
+            .aria_label(label.clone())
+            .debug_selector(|| "jump-latest".into())
+            .rounded_full()
+            .gap_2()
+            .px_3()
+            .occlude()
+            .border_1()
+            .border_color(rgb(t.line))
+            .bg(self.control_tint())
+            .child(Icon::Down.draw(15.))
+            .child(label);
+        bar()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(relative(1.))
+            .mb_2()
+            .justify_center()
+            .child(
+                surface.child(button.on_click(cx.listener(move |s, _, _, cx| {
+                    if s.reading_id() == Some(id) {
+                        let c = &s.sessions[&id];
+                        c.follow_latest();
+                        c.pause_reply_follow();
+                        cx.notify();
+                    }
+                }))),
+            )
+    }
+
+    pub(super) fn changed_project(&self) -> Div {
         column()
             .debug_selector(|| "project-access-changed".into())
             .flex_shrink_0()
@@ -287,78 +293,6 @@ impl Desktop {
                     .text_color(rgb(self.theme.bad))
                     .whitespace_normal(),
             )
-            .when(!c.frame.queued_inputs.is_empty(), |b| {
-                b.child(self.queued_messages(id, c, cx))
-            })
-    }
-
-    fn queued_messages(
-        &self,
-        id: LocalSessionId,
-        c: &Session,
-        cx: &Context<Self>,
-    ) -> ui::ScrollArea {
-        let t = self.theme;
-        let mut queue = column()
-            .id(("queue", c.composer.draft.entity_id()))
-            .max_h(px(104.))
-            .scrollable();
-        let deferred = c
-            .frame
-            .queued_inputs
-            .iter()
-            .filter(|q| q.deferred || c.access_changed);
-        let total = deferred.clone().count();
-        for (i, input) in deferred.enumerate() {
-            let input_id = input.id;
-            let row = bar().flex_shrink_0().gap_2().child(t.muted(format!(
-                "{} {}/{total}",
-                self.t(Key::Queued),
-                i + 1
-            )));
-            queue = queue.child(
-                row.child(
-                    div()
-                        .id(("queued-label", i))
-                        .debug_selector(move || format!("queued-label-{i}"))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(t.marquee(input.label.clone())),
-                )
-                .when(!c.read_only(), |row| {
-                    row.child(
-                        t.icon_button(("unqueue", i), self.t(Key::Unqueue), Icon::Close.draw(15.))
-                            .debug_selector(move || format!("unqueue-{i}"))
-                            .px_2()
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.withdraw_queued(id, input_id, cx);
-                            })),
-                    )
-                }),
-            );
-        }
-        queue
-    }
-
-    fn withdraw_queued(
-        &mut self,
-        id: LocalSessionId,
-        input_id: oven_app::InputId,
-        cx: &mut Context<Self>,
-    ) {
-        if self.reading_id() == Some(id)
-            && let Some(session) = self.sessions.get_mut(&id)
-            && !session.read_only()
-            && session
-                .frame
-                .queued_inputs
-                .iter()
-                .any(|q| (q.deferred || session.access_changed) && q.id == input_id)
-        {
-            session.command(oven_app::Command::Withdraw { id: input_id });
-            cx.notify();
-        }
     }
 
     fn send_draft(session: &mut Session, cx: &mut App) {

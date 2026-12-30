@@ -104,6 +104,7 @@ fn open_grants_rechecks_queued_child_and_controller_changes(cx: &mut TestAppCont
             id: InputId::next(),
             label: "pending".into(),
             deferred: true,
+            delivery: None,
         }]);
         s.update(frame, cx);
     });

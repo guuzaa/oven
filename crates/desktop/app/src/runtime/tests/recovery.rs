@@ -170,6 +170,7 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                     id: input.id,
                     label: "first".into(),
                     deferred: false,
+                    delivery: None,
                 }]);
                 projection.applied(Ok(CommandResult::Submitted(input)));
                 let check = |frame: Frame, waiting| {

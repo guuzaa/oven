@@ -1,6 +1,8 @@
 use super::*;
 
 #[cfg(debug_assertions)]
+mod followups;
+#[cfg(debug_assertions)]
 mod sending;
 
 #[gpui::test]
@@ -737,7 +739,7 @@ fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAp
         #[cfg(not(debug_assertions))]
         ui.step(|d, w, cx| d.key(&key("enter"), w, cx));
         assert!(matches!(rx.try_recv(), Ok(Command::Schedule {
-            input: Input::Chat(sent), delivery: Delivery::CurrentTurn
+            input: Input::Chat(sent), delivery: Delivery::NextTurn
         }) if sent == text));
     }
     let id = InputId::next();
@@ -749,14 +751,17 @@ fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAp
             id,
             label: "待发送的消息".repeat(100),
             deferred: true,
+            delivery: Some(Delivery::NextTurn),
         }]);
         session.update(frame, cx);
     });
     #[cfg(debug_assertions)]
     {
         let remove = ui.cx.debug_bounds("unqueue-0").unwrap();
-        let label = ui.cx.debug_bounds("queued-label-0").unwrap();
-        assert!(label.size.width > px(0.) && label.right() + px(4.) <= remove.left());
+        let label = ui.cx.debug_bounds("waiting-message-0").unwrap();
+        let clock = ui.cx.debug_bounds("waiting-clock-0").unwrap();
+        assert!(clock.right() <= remove.left() && remove.is_contained_within(&label));
+        assert!(label.bottom() <= ui.cx.debug_bounds("composer").unwrap().top());
         ui.cx.simulate_click(remove.center(), Default::default());
         assert!(matches!(rx.try_recv(), Ok(Command::Withdraw { id: removed }) if removed == id));
         ui.session(|session, _, cx| {
@@ -764,8 +769,9 @@ fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAp
             frame.levels.session.read_only = true;
             session.update(frame, cx);
         });
-        assert!(ui.cx.debug_bounds("queued-label-0").is_some());
+        assert!(ui.cx.debug_bounds("waiting-clock-0").is_some());
         assert!(ui.cx.debug_bounds("unqueue-0").is_none());
+        assert!(ui.cx.debug_bounds("deliver-now-0").is_none());
     }
     ui.session(|session, _, cx| {
         session

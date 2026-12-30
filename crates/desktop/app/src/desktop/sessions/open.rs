@@ -332,7 +332,11 @@ impl Desktop {
         self.wait_for_open(i, request, rx, done, cx);
     }
 
-    pub(in crate::desktop) fn retain_busy_controller(&mut self, request: &OpenRequest) -> bool {
+    pub(in crate::desktop) fn retain_busy_controller(
+        &mut self,
+        request: &OpenRequest,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if (!request.restore && request.id.is_none() && request.at.is_none())
             || !self.can_open(request)
         {
@@ -347,6 +351,9 @@ impl Desktop {
         // Do not strand an old controller behind a new grant or permission
         // prompt. Only cancellation and withdrawal are allowed on this worker.
         session.access_changed = true;
+        if session.frame.queued_inputs.iter().any(|q| !q.deferred) {
+            session.update(session.frame.clone(), cx);
+        }
         session.switch_panel(Panel::Session);
         session.close_pickers();
         #[cfg(any(target_os = "macos", windows))]

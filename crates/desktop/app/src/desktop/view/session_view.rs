@@ -1,5 +1,7 @@
 mod archive;
+mod follow;
 use super::*;
+pub(in crate::desktop) use follow::ReplyFollow;
 use unicode_segmentation::UnicodeSegmentation;
 
 const WAITING_TITLE: &str = "let's get cooked";
@@ -18,6 +20,7 @@ impl Session {
     }
 
     pub(in crate::desktop) fn scroll_transcript_by(&self, distance: Pixels) {
+        self.pause_reply_follow();
         ui::scroll_list_by(&self.list, distance);
     }
 }
@@ -50,7 +53,8 @@ impl Snapshot {
             reading: c.reading.revision,
             can_branch: desktop.active == Some(session) && desktop.can_branch(c),
             latest: c.reading.glass.latest.get().is_some(),
-            offset: (!c.list.is_following_tail()).then(|| c.list.logical_scroll_top()),
+            offset: (!c.list.is_following_tail() && !c.reply_follow.active(&c.list))
+                .then(|| c.list.logical_scroll_top()),
         }
     }
 }
@@ -136,7 +140,11 @@ impl Render for Transcript {
         let reader = cx.weak_entity();
         let state = c.list.clone();
         let glass = c.reading.glass.clone();
-        let messages = list(state.clone(), move |index, w, cx| {
+        let first_waiting = c.activity.response_len();
+        let reply = c.reply_follow.clone();
+        let scroll = reply.clone();
+        let waiting = !c.frame.outbox.waiting.is_empty();
+        let render_item = move |index: usize, w: &mut Window, cx: &mut App| {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
             };
@@ -165,7 +173,7 @@ impl Render for Transcript {
                 archive::load_visible(&view, style, cx);
             }
             item
-        });
+        };
         // Flex layout gives us the space above the composer. Paint to the panel edge,
         // reserving the covered height as scroll padding so the last message clears it.
         canvas(
@@ -180,25 +188,49 @@ impl Render for Transcript {
                     top.offset_in_item = px(0.);
                     state.scroll_to(top);
                 }
-                let mut messages = messages.pb(overlap).size_full().into_any_element();
+                let following = waiting && first_waiting > 0 && reply.active(&state);
+                if following {
+                    let header = if side { px(0.) } else { px(ui::HEADER) };
+                    let top = follow::anchor(&state, first_waiting, bounds.size, header, |i| {
+                        let space =
+                            gpui::size(bounds.size.width.into(), AvailableSpace::MinContent);
+                        render_item(i, w, cx).layout_as_root(space, w, cx).height
+                    });
+                    state.scroll_to(top);
+                }
+                let mut messages = list(state.clone(), render_item)
+                    .pb(overlap)
+                    .size_full()
+                    .into_any_element();
                 messages.prepaint_as_root(bounds.origin, size.into(), w, cx);
-                let mut track = bounds;
-                if !side {
-                    // Measure against the visible edge above the composer. The list
-                    // extends behind it and may have unmeasured rows far from the end.
-                    let threshold = if glass.show_latest.get() {
-                        HIDE_LATEST_DISTANCE
-                    } else {
-                        SHOW_LATEST_DISTANCE
-                    };
-                    let show = !state.is_following_tail()
+                if following {
+                    reply.remember(&state);
+                }
+                // Measure against the visible edge above the composer. The list
+                // extends behind it and may have unmeasured rows far from the end.
+                let threshold = if glass.show_latest.get() {
+                    HIDE_LATEST_DISTANCE
+                } else {
+                    SHOW_LATEST_DISTANCE
+                };
+                let hidden = if following {
+                    follow::hidden_count(&state, first_waiting, bounds.bottom())
+                } else {
+                    0
+                };
+                let show = hidden > 0
+                    || !side
+                        && !state.is_following_tail()
                         && state.item_count() > 0
                         && state
                             .bounds_for_item(state.item_count() - 1)
                             .is_none_or(|last| last.bottom() - bounds.bottom() > px(threshold));
-                    if glass.show_latest.replace(show) != show {
-                        w.on_next_frame(move |_, cx| cx.notify(parent));
-                    }
+                let count_changed = glass.hidden_waiting.replace(hidden) != hidden;
+                if glass.show_latest.replace(show) != show || count_changed {
+                    w.on_next_frame(move |_, cx| cx.notify(parent));
+                }
+                let mut track = bounds;
+                if !side {
                     track.origin.y += px(ui::HEADER);
                     track.size.height -= px(ui::HEADER);
                     // The transcript column is centered, but its scrollbar belongs to the panel.
@@ -213,6 +245,9 @@ impl Render for Transcript {
             move |_, (mut messages, state, scrollbar), w, cx| {
                 messages.paint(w, cx);
                 scrollbar.paint_list(state, w, cx, move |cx| {
+                    if waiting {
+                        scroll.pause();
+                    }
                     let _ = reader.update(cx, |s, cx| s.hide_popup(cx));
                     cx.notify(parent);
                 });

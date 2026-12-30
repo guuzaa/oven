@@ -1257,6 +1257,7 @@ async fn queued_text_waits_for_the_esc_confirm() {
         id,
         label: TEST_ANSWER.into(),
         deferred: true,
+        delivery: None,
     }]);
     ui.state_rx = watch::channel(state).1;
     ui.handle_key(esc());

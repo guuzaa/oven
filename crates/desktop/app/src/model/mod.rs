@@ -2,6 +2,8 @@
 pub mod diff;
 mod history;
 mod live;
+mod outbox;
+pub(crate) use outbox::{Outbox, ReturnedDraft, WaitingMessage};
 pub mod outcome;
 mod page;
 pub use page::Page;
@@ -26,6 +28,7 @@ pub struct Frame {
     pub levels: AppLevels,
     pub history: Arc<History>,
     pub queued_inputs: Arc<Vec<oven_app::QueuedInputView>>,
+    pub(crate) outbox: Outbox,
     pub pending: Option<Prompt>,
     pub live: Vec<Arc<Block>>,
     pub trace: timeline::Live,

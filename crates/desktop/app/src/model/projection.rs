@@ -1,5 +1,6 @@
 use super::{
-    Block, BlockKind, Frame, History, Prompt, ResponseMetrics, history::HistoryCache, live,
+    Block, BlockKind, Frame, History, Outbox, Prompt, ResponseMetrics, ReturnedDraft,
+    history::HistoryCache, live,
 };
 use crate::i18n::{
     Key,
@@ -10,7 +11,7 @@ use oven_app::{
     TurnEvent,
 };
 use oven_client::TurnEnd;
-use std::{collections::HashMap, num::NonZeroU64, sync::Arc, time::Instant};
+use std::{collections::BTreeSet, num::NonZeroU64, sync::Arc, time::Instant};
 
 fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Block>)]) -> Arc<History> {
     let mut history = base.clone();
@@ -58,9 +59,8 @@ pub struct Projection {
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Block>)>,
     submitted: Option<(InputId, Arc<Block>)>,
-    // A scheduled prompt can start a turn or join an existing tool step.
-    // Only a failed first request rolls back the prompt in the agent.
-    scheduled: HashMap<InputId, u64>,
+    // Events and command replies can arrive before the queue snapshot catches up.
+    retired: BTreeSet<InputId>,
     first_request: Option<u64>,
     plugin_notice: Option<Arc<String>>,
 }
@@ -89,6 +89,7 @@ impl Projection {
             plugin_review: initial.plugin_review,
             history: base,
             queued_inputs: initial.queued_inputs,
+            outbox: Outbox::default(),
             levels: initial.levels,
             pending,
             recovering: false,
@@ -113,7 +114,7 @@ impl Projection {
             history,
             interrupted: vec![],
             submitted: None,
-            scheduled: Default::default(),
+            retired: Default::default(),
             first_request: None,
             plugin_notice: initial.plugin_notice,
         }
@@ -126,8 +127,9 @@ impl Projection {
     pub fn snapshot(&self) -> Frame {
         let mut frame = self.frame.clone();
         if frame.awaiting_turn
-            && let Some((_, row)) = &self.submitted
+            && let Some((id, row)) = &self.submitted
         {
+            frame.outbox.echo = Some(*id);
             Arc::make_mut(&mut frame.history).blocks.push(row.clone());
         }
         frame
@@ -154,7 +156,8 @@ impl Projection {
                 // The watch channel can skip the idle frame between two turns.
                 self.frame.live.clear();
                 self.turn = Default::default();
-                self.first_request = self.scheduled.remove(&queued.id);
+                self.retired.insert(queued.id);
+                self.first_request = self.frame.outbox.started(queued.id);
                 self.start_input(queued.clone());
             }
             AppEventKind::ImagesRejected { report, .. } => {
@@ -176,7 +179,10 @@ impl Projection {
                 AgentEvent::Turn(TurnEvent::UserAppended { id, text }) => {
                     let mut row = Block::new(BlockKind::User, text);
                     row.local_command = id
-                        .and_then(|id| self.scheduled.remove(&id))
+                        .and_then(|id| {
+                            self.retired.insert(id);
+                            self.frame.outbox.started(id)
+                        })
                         .and_then(NonZeroU64::new);
                     live::finish_stream(&mut self.frame.live, None);
                     self.frame.live.push(row.at(a.at));
@@ -279,6 +285,37 @@ impl Projection {
         self.submitted = Some((queued.id, row.at(now)));
     }
 
+    pub(crate) fn withdrawable(&self, state: &AppState) -> BTreeSet<InputId> {
+        let mut ids = self.frame.outbox.withdrawable(&state.queued_inputs);
+        ids.retain(|id| !self.retired.contains(id));
+        ids
+    }
+
+    pub(crate) fn withdrawn(&mut self, id: InputId, input: Input) {
+        self.retired.insert(id);
+        let command = if self
+            .submitted
+            .take_if(|(pending, _)| *pending == id)
+            .is_some()
+        {
+            self.first_request.take()
+        } else {
+            self.frame.outbox.started(id)
+        };
+        let draft = command.map_or(ReturnedDraft::Inherited(input), ReturnedDraft::Local);
+        self.frame
+            .outbox
+            .return_draft(self.frame.commands_processed + 1, draft);
+    }
+
+    pub(crate) fn scheduled(&mut self, result: Result<CommandResult, AppError>) {
+        if matches!(result, Err(_) | Ok(CommandResult::Refused)) {
+            let n = self.frame.commands_processed + 1;
+            self.frame.outbox.return_draft(n, ReturnedDraft::Local(n));
+        }
+        self.applied(result);
+    }
+
     pub fn applied(&mut self, result: Result<CommandResult, AppError>) {
         self.frame.commands_processed += 1;
         if !self.frame.failed_submissions.is_empty()
@@ -292,7 +329,8 @@ impl Projection {
             Err(error) => Some(Arc::new(describe(Key::RequestFailed, error))),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
             Ok(CommandResult::Accepted(id)) => {
-                self.scheduled.insert(id, self.frame.commands_processed);
+                Arc::make_mut(&mut self.frame.outbox.scheduled)
+                    .insert(id, self.frame.commands_processed);
                 None
             }
             Ok(CommandResult::Submitted(queued))
@@ -301,7 +339,6 @@ impl Projection {
                     Input::Edit { .. } | Input::Chat(_) | Input::Images { .. }
                 ) =>
             {
-                self.scheduled.clear();
                 self.first_request = Some(self.frame.commands_processed);
                 self.start_input(queued);
                 None
@@ -325,11 +362,24 @@ impl Projection {
         frame.plugins = current.plugins.clone();
         frame.bundled_commands = current.bundled_commands.clone();
         frame.plugin_review = current.plugin_review.clone();
-        frame.queued_inputs = current.queued_inputs.clone();
+        self.retired
+            .retain(|id| current.queued_inputs.iter().any(|q| q.id == *id));
+        if self.retired.is_empty() {
+            frame.queued_inputs = current.queued_inputs.clone();
+        } else {
+            frame.queued_inputs = Arc::new(
+                current
+                    .queued_inputs
+                    .iter()
+                    .filter(|q| !self.retired.contains(&q.id))
+                    .cloned()
+                    .collect(),
+            );
+        }
         let queued = self
             .submitted
             .as_ref()
-            .is_some_and(|(id, _)| current.queued_inputs.iter().any(|input| input.id == *id));
+            .is_some_and(|(id, _)| frame.queued_inputs.iter().any(|input| input.id == *id));
         let compacted = frame.levels.session.archive != current.levels.session.archive;
         let idle = current.levels.phase.is_idle();
         // During preflight the pending draft is still echoed by snapshot().
@@ -342,6 +392,12 @@ impl Projection {
             && !queued
             && self.submitted.is_some();
         if idle {
+            if self.submitted.is_none()
+                && frame.queued_inputs.is_empty()
+                && !frame.outbox.scheduled.is_empty()
+            {
+                frame.outbox.scheduled = Default::default();
+            }
             if let Some(end) = self.turn.end {
                 frame.end = Some(end);
             }

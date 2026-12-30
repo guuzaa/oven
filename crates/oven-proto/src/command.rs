@@ -36,6 +36,12 @@ pub enum Command {
         input: Input,
         delivery: Delivery,
     },
+    /// Append a queued chat after this turn's next tool results, keeping
+    /// its original queue position if the turn finishes first.
+    DeliverNow {
+        id: InputId,
+        turn_id: TurnId,
+    },
     /// Take a parked chat back out of the turn it was parked with. It runs
     /// again only if the frontend submits it.
     Withdraw {
@@ -124,6 +130,12 @@ mod tests {
 
     #[test]
     fn a_scheduled_chat_survives_the_wire() {
+        let command = Command::DeliverNow {
+            id: InputId::next(),
+            turn_id: TurnId::next(),
+        };
+        let json = serde_json::to_string(&command).unwrap();
+        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
         let result = CommandResult::Accepted(InputId::next());
         let json = serde_json::to_string(&result).unwrap();
         assert_eq!(

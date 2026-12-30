@@ -1,10 +1,12 @@
 use super::{AppPhase, Command, TestAppContext, TurnId, Ui, fixture, px};
-use crate::model::Projection;
-use crate::ui::input::inline::Item;
+use crate::model::{BlockKind, Projection};
+use crate::ui::input::inline::{Item, OBJECT};
+use gpui::EntityInputHandler;
 use oven_app::{
-    AgentEvent, AgentEventEnvelope, AppEventKind, AppState, CommandResult, Input, InputId,
-    QueuedInput, TurnEvent,
+    AgentEvent, AgentEventEnvelope, AppEventKind, AppState, CommandResult, Delivery, Input,
+    InputId, QueuedInput, QueuedInputView, StreamEvent, TurnEvent,
 };
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 fn submit(ui: &mut Ui, running: bool) -> (Projection, AppState, QueuedInput) {
@@ -105,13 +107,18 @@ fn appended(state: &AppState, id: InputId) -> AppEventKind {
 }
 
 #[gpui::test]
-fn queued_bubbles_wait_for_the_local_input_id(cx: &mut TestAppContext) {
+fn queued_bubbles_appear_immediately_and_only_the_matching_id_settles(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (mut projection, state, input) = submit(&mut ui, true);
+    assert!(ui.cx.debug_bounds("user-bubble-0").is_some());
+    assert!(ui.cx.debug_bounds("sending-bubble-0").is_some());
+    assert!(ui.cx.debug_bounds("waiting-clock-0").is_some());
+    assert!(ui.cx.debug_bounds("unqueue-0").is_none());
+    ui.advance_frame(150);
     projection.applied(Ok(CommandResult::Accepted(input.id)));
     projection.reconcile(&state);
     ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
-    assert!(ui.cx.debug_bounds("user-bubble-0").is_none());
+    assert!(ui.cx.debug_bounds("unqueue-0").is_some());
     let remote = QueuedInput::new(Input::Chat("repeat".into()));
     for id in [remote.id, input.id] {
         projection.event(&appended(&state, id));
@@ -119,16 +126,20 @@ fn queued_bubbles_wait_for_the_local_input_id(cx: &mut TestAppContext) {
         ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
         assert!(ui.cx.debug_bounds("user-bubble-0").is_some());
         assert!(ui.cx.debug_bounds("sending-bubble-0").is_none());
+        assert_eq!(
+            ui.cx.debug_bounds("waiting-clock-0").is_some(),
+            id == remote.id
+        );
+        ui.session(|s, _, _| {
+            assert_eq!(s.frame.live.len() + s.frame.outbox.waiting.len(), 2);
+            assert_eq!(s.list.item_count(), s.activity.len());
+        });
     }
-    assert!(ui.cx.debug_bounds("sending-bubble-1").is_some());
-    ui.advance_frame(150);
     assert!(ui.cx.debug_bounds("sending-bubble-1").is_none());
 }
 
 #[gpui::test]
-fn same_length_replacement_plays_batched_echoes_now_and_never_on_a_later_append(
-    cx: &mut TestAppContext,
-) {
+fn same_length_replacement_does_not_replay_queued_bubbles(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (mut projection, state, first) = submit(&mut ui, true);
     let second = ui.session(|session, _, cx| {
@@ -151,6 +162,8 @@ fn same_length_replacement_plays_batched_echoes_now_and_never_on_a_later_append(
         ["sending-bubble-0", "sending-bubble-1", "sending-bubble-2"]
             .map(|name| ui.cx.debug_bounds(name).is_some())
     };
+    assert_eq!(playing(&mut ui), [true, true, false]);
+    ui.advance_frame(150);
     for _ in 0..3 {
         projection.event(&appended(&state, InputId::next()));
     }
@@ -170,14 +183,11 @@ fn same_length_replacement_plays_batched_echoes_now_and_never_on_a_later_append(
     projection.event(&appended(&state, InputId::next()));
     projection.reconcile(&state);
     ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
-    assert_eq!(
-        (immediate, playing(&mut ui)),
-        ([true, false, true], [false; 3])
-    );
+    assert_eq!((immediate, playing(&mut ui)), ([false; 3], [false; 3]));
 }
 
 #[gpui::test]
-fn deferred_image_starts_only_when_dequeued_and_never_replays(cx: &mut TestAppContext) {
+fn deferred_image_keeps_its_thumbnail_and_never_replays(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let mut state = fixture::state();
     state.levels.provider.has_api_key = true;
@@ -207,18 +217,321 @@ fn deferred_image_starts_only_when_dequeued_and_never_replays(cx: &mut TestAppCo
     projection.reconcile(&state);
     ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
     ui.advance_frame(500);
-    assert!(ui.cx.debug_bounds("user-bubble-0").is_none());
+    assert!(ui.cx.debug_bounds("waiting-clock-0").is_some());
+    let image = ui.cx.debug_bounds("history-image-0-0").unwrap();
     projection.event(&AppEventKind::InputStarted(queued));
     projection.reconcile(&state);
     ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
-    assert!(ui.cx.debug_bounds("sending-bubble-0").is_some());
-    let image = ui.cx.debug_bounds("history-image-0-0").unwrap();
+    assert!(ui.cx.debug_bounds("waiting-clock-0").is_none());
     ui.advance_frame(150);
     assert!(ui.cx.debug_bounds("sending-bubble-0").is_none());
     assert_eq!(
         image.size,
         ui.cx.debug_bounds("history-image-0-0").unwrap().size
     );
+}
+
+#[gpui::test]
+fn deliver_now_targets_one_id_and_waits_for_the_tool_boundary(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (mut projection, mut state, queued) = submit(&mut ui, true);
+    let turn_id = state.levels.phase.turn_id().unwrap();
+    let id = queued.id;
+    let (tx, mut commands) = mpsc::unbounded_channel();
+    ui.session(|s, _, _| s.tx = tx);
+    assert!(ui.cx.debug_bounds("deliver-now-0").is_none());
+    projection.applied(Ok(CommandResult::Accepted(id)));
+    state.queued_inputs = Arc::new(vec![QueuedInputView {
+        id,
+        label: "repeat".into(),
+        deferred: true,
+        delivery: Some(Delivery::NextTurn),
+    }]);
+    projection.reconcile(&state);
+    ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
+    let send = ui.cx.debug_bounds("deliver-now-0").unwrap();
+    let clock = ui.cx.debug_bounds("waiting-clock-0").unwrap();
+    let cancel = ui.cx.debug_bounds("unqueue-0").unwrap();
+    assert!(clock.right() <= send.left() && send.right() <= cancel.left());
+    ui.cx.simulate_click(send.center(), Default::default());
+    assert_eq!(
+        commands.try_recv().unwrap(),
+        Command::DeliverNow { id, turn_id }
+    );
+    assert!(commands.try_recv().is_err());
+    Arc::make_mut(&mut state.queued_inputs)[0].delivery = Some(Delivery::CurrentTurn);
+    projection.applied(Ok(CommandResult::Applied));
+    projection.reconcile(&state);
+    ui.session(|s, _, cx| {
+        s.update(projection.snapshot(), cx);
+        s.deliver_now(id, turn_id);
+        assert!(commands.try_recv().is_err());
+        assert!(s.frame.live.is_empty());
+    });
+    assert!(ui.cx.debug_bounds("deliver-now-0").is_none());
+    assert!(ui.cx.debug_bounds("waiting-clock-0").is_some());
+    assert!(ui.cx.debug_bounds("unqueue-0").is_some());
+    projection.event(&appended(&state, id));
+    projection.reconcile(&state);
+    ui.session(|s, _, cx| {
+        s.update(projection.snapshot(), cx);
+        assert!(s.frame.outbox.waiting.is_empty());
+        assert_eq!(s.frame.live.len(), 1);
+        assert_eq!(s.frame.live[0].body, "repeat");
+    });
+    assert!(ui.cx.debug_bounds("waiting-clock-0").is_none());
+}
+
+#[gpui::test]
+fn an_echo_paused_by_a_handoff_is_visible_once_and_can_be_recalled(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (mut projection, mut state, queued) = submit(&mut ui, false);
+    let id = queued.id;
+    state.queued_inputs = Arc::new(vec![QueuedInputView {
+        id,
+        label: "repeat".into(),
+        deferred: true,
+        delivery: None,
+    }]);
+    projection.applied(Ok(CommandResult::Submitted(queued.clone())));
+    projection.reconcile(&state);
+    let (tx, mut commands) = mpsc::unbounded_channel();
+    ui.session(|s, _, cx| {
+        s.tx = tx;
+        s.update(projection.snapshot(), cx);
+        assert!(s.frame.history.blocks.is_empty());
+        assert_eq!(s.frame.outbox.waiting.len(), 1);
+    });
+    assert!(ui.cx.debug_bounds("deliver-now-0").is_none());
+    let button = ui.cx.debug_bounds("unqueue-0").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+    assert_eq!(commands.try_recv().unwrap(), Command::Withdraw { id });
+    projection.withdrawn(id, queued.input);
+    projection.applied(Ok(CommandResult::Applied));
+    projection.reconcile(&state);
+    ui.session(|s, _, cx| {
+        s.update(projection.snapshot(), cx);
+        assert!(s.idle() && s.frame.outbox.waiting.is_empty());
+        assert_eq!(s.composer.draft.read(cx).text, "repeat");
+        assert_eq!(s.list.item_count(), 0);
+    });
+}
+
+#[gpui::test]
+fn a_rejected_followup_returns_to_the_draft_during_the_current_reply(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (mut projection, state, _) = submit(&mut ui, true);
+    projection.scheduled(Ok(CommandResult::Refused));
+    projection.reconcile(&state);
+    ui.session(|s, _, cx| {
+        s.update(projection.snapshot(), cx);
+        assert!(s.frame.levels.phase.is_active());
+        assert_eq!(s.composer.draft.read(cx).text, "repeat");
+        assert!(s.frame.outbox.waiting.is_empty());
+        assert!(s.error().is_some());
+    });
+}
+
+#[gpui::test]
+fn withdrawal_waits_for_the_receipt_and_never_repeats_an_already_started_prompt(
+    cx: &mut TestAppContext,
+) {
+    for accepted in [true, false] {
+        let mut ui = Ui::new(cx);
+        let (mut projection, mut state, queued) = submit(&mut ui, true);
+        let (tx, mut commands) = mpsc::unbounded_channel();
+        state.queued_inputs = Arc::new(vec![QueuedInputView {
+            id: queued.id,
+            label: "repeat".into(),
+            deferred: true,
+            delivery: None,
+        }]);
+        projection.applied(Ok(CommandResult::Accepted(queued.id)));
+        projection.reconcile(&state);
+        ui.session(|s, _, cx| {
+            s.tx = tx;
+            s.update(projection.snapshot(), cx);
+            s.composer
+                .draft
+                .update(cx, |f, cx| f.set("typing".into(), cx));
+        });
+        let button = ui.cx.debug_bounds("unqueue-0").unwrap();
+        ui.cx.simulate_click(button.center(), Default::default());
+        assert_eq!(
+            commands.try_recv().unwrap(),
+            Command::Withdraw { id: queued.id }
+        );
+        ui.session(|s, _, cx| assert_eq!(s.composer.draft.read(cx).text, "typing"));
+        if accepted {
+            projection.withdrawn(queued.id, queued.input);
+            projection.applied(Ok(CommandResult::Applied));
+        } else {
+            projection.event(&AppEventKind::InputStarted(queued));
+            projection.applied(Ok(CommandResult::Refused));
+        }
+        // A shared session can still have the old queue in its state snapshot.
+        for _ in 0..2 {
+            projection.reconcile(&state);
+            ui.session(|s, _, cx| {
+                s.update(projection.snapshot(), cx);
+                assert!(s.frame.outbox.waiting.is_empty());
+                let field = s.composer.draft.read(cx);
+                assert_eq!(field.selection(), field.text.len()..field.text.len());
+                assert_eq!(
+                    field.text,
+                    if accepted {
+                        "repeat\n\ntyping"
+                    } else {
+                        "typing"
+                    }
+                );
+            });
+            assert!(ui.cx.debug_bounds("unqueue-0").is_none());
+            assert_eq!(ui.cx.debug_bounds("user-bubble-0").is_some(), !accepted);
+        }
+    }
+}
+
+#[gpui::test]
+fn inherited_message_recovers_its_image_after_ime_composition(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| d.observe_composer(d.active.unwrap(), cx));
+    let mut state = fixture::state();
+    state.levels.provider.has_api_key = true;
+    let id = InputId::next();
+    state.queued_inputs = Arc::new(vec![QueuedInputView {
+        id,
+        label: "[1 image(s)]".into(),
+        deferred: true,
+        delivery: None,
+    }]);
+    let mut projection = Projection::new(state.clone(), None);
+    let (tx, mut commands) = mpsc::unbounded_channel();
+    ui.session(|s, _, cx| {
+        s.tx = tx;
+        s.update(projection.snapshot(), cx);
+    });
+    let button = ui.cx.debug_bounds("unqueue-0").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+    assert_eq!(commands.try_recv().unwrap(), Command::Withdraw { id });
+    let image =
+        oven_app::images::from_bytes(include_bytes!("../../../../tests/scenarios/button.png"))
+            .unwrap();
+    projection.withdrawn(
+        id,
+        Input::Images {
+            text: "看[Image 1]右侧".into(),
+            images: vec![image.clone()],
+        },
+    );
+    projection.applied(Ok(CommandResult::Applied));
+    projection.reconcile(&state);
+    ui.session(|s, w, cx| {
+        s.composer.draft.update(cx, |f, cx| {
+            f.replace_and_mark_text_in_range(None, "ni", None, w, cx);
+        });
+        s.update(projection.snapshot(), cx);
+        assert!(s.frame.outbox.waiting.is_empty());
+        assert_eq!(s.composer.draft.read(cx).text, "ni");
+    });
+    ui.session(|s, w, cx| {
+        s.composer.draft.update(cx, |f, cx| {
+            f.replace_text_in_range(None, "你", w, cx);
+        });
+    });
+    ui.session(|s, _, cx| {
+        let f = s.composer.draft.read(cx);
+        assert_eq!(f.text, format!("看{OBJECT}右侧\n\n你"));
+        assert_eq!(f.items[0].at, "看".len());
+        assert_eq!(f.items[0].item, Item::Image(image));
+        assert_eq!(f.selection(), f.text.len()..f.text.len());
+    });
+}
+
+#[gpui::test]
+fn stop_keeps_the_partial_answer_and_recovers_only_unsent_fragments_in_order(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = Ui::new(cx);
+    let (mut projection, mut state, taken) = submit(&mut ui, true);
+    let (tx, mut commands) = mpsc::unbounded_channel();
+    let turn_id = state.levels.phase.turn_id().unwrap();
+    let agent_id = state.levels.agent_id;
+    let event = |event| {
+        AppEventKind::Agent(AgentEventEnvelope {
+            agent_id,
+            turn_id,
+            elapsed_ms: 0,
+            at: 1,
+            event,
+        })
+    };
+    projection.applied(Ok(CommandResult::Accepted(taken.id)));
+    projection.event(&appended(&state, taken.id));
+    let partial = "保留这部分回答\n\n```rust\nlet a =";
+    projection.event(&event(AgentEvent::Stream(StreamEvent::TextDelta {
+        text: partial.into(),
+    })));
+    projection.reconcile(&state);
+    let image =
+        oven_app::images::from_bytes(include_bytes!("../../../../tests/scenarios/button.png"))
+            .unwrap();
+    let quote = Item::Quote("引用".into());
+    let drafts = [
+        ("repeat", quote.clone()),
+        ("对照截图", Item::Image(image.clone())),
+    ];
+    let queued = ui.session(|s, _, cx| {
+        s.tx = tx;
+        s.update(projection.snapshot(), cx);
+        drafts.map(|(text, item)| {
+            s.composer.draft.update(cx, |f, cx| {
+                f.set(text.into(), cx);
+                f.insert_item(item, cx);
+            });
+            s.send(cx);
+            let Command::Schedule { input, .. } = commands.try_recv().unwrap() else {
+                panic!()
+            };
+            QueuedInput::new(input)
+        })
+    });
+    assert!(ui.cx.debug_bounds("waiting-clock-1").is_some());
+    let stop = ui.cx.debug_bounds("cancel").unwrap();
+    ui.cx.simulate_click(stop.center(), Default::default());
+    assert_eq!(commands.try_recv().unwrap(), Command::Cancel { turn_id });
+    for input in &queued {
+        projection.applied(Ok(CommandResult::Accepted(input.id)));
+    }
+    for input in queued {
+        projection.withdrawn(input.id, input.input);
+    }
+    projection.applied(Ok(CommandResult::Applied));
+    projection.event(&event(AgentEvent::Turn(TurnEvent::Cancelled {
+        duration_ms: 100,
+    })));
+    state.levels.phase = AppPhase::Idle;
+    projection.reconcile(&state);
+    for _ in 0..2 {
+        ui.session(|s, _, cx| {
+            s.update(projection.snapshot(), cx);
+            let field = s.composer.draft.read(cx);
+            assert_eq!(field.text, format!("repeat{OBJECT}\n\n对照截图{OBJECT}"));
+            assert_eq!(field.items[0].item, quote);
+            assert_eq!(field.items[1].item, Item::Image(image.clone()));
+            assert_eq!(field.items[1].end(), field.text.len());
+            assert!(s.frame.live.is_empty() && s.frame.outbox.waiting.is_empty());
+            let reply = s.frame.history.blocks.last().unwrap();
+            assert_eq!(reply.kind, BlockKind::Stopped);
+            assert_eq!(reply.body, partial);
+            assert!(!reply.running);
+            assert!(s.idle() && !s.can_restore(cx));
+        });
+    }
+    assert!(ui.cx.debug_bounds("reply-stopped-0").is_some());
+    assert!(ui.cx.debug_bounds("waiting-clock-0").is_none());
+    assert!(ui.cx.debug_bounds("send").is_some());
+    assert!(commands.try_recv().is_err());
 }
 
 #[gpui::test]

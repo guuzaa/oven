@@ -874,6 +874,21 @@ impl Reading {
             self.revision += 1;
         }
     }
+    pub(super) fn retain_waiting_selection(
+        &mut self,
+        old: &crate::model::Frame,
+        new: &crate::model::Frame,
+    ) {
+        if let Some(selection) = &mut self.selection
+            && old.waiting_at(selection.origin.0).is_some()
+        {
+            if let Some(index) = old.moved_waiting_message(selection.origin.0, new) {
+                selection.origin.0 = index;
+            } else {
+                self.clear_selection();
+            }
+        }
+    }
     pub fn selected(&self, index: usize) -> Option<&str> {
         let sel = self.selection.as_ref()?;
         (sel.origin.0 == index && !sel.range().is_empty()).then(|| &sel.text[sel.range()])

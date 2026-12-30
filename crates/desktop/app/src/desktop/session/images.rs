@@ -116,7 +116,9 @@ impl Desktop {
                 let session = &self.sessions[id];
                 match kind {
                     Thumbnail::History => {
-                        !session.frame.history.blocks.is_empty() || !session.frame.live.is_empty()
+                        !session.frame.history.blocks.is_empty()
+                            || !session.frame.live.is_empty()
+                            || !session.frame.outbox.waiting.is_empty()
                     }
                     Thumbnail::Draft => session
                         .composer

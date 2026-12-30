@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use super::snapshot::Publisher;
 use async_trait::async_trait;
 use oven_agent::{PendingInbox, PendingInput};
-use oven_proto::{Input, InputId, QueuedInput, QueuedInputView};
+use oven_proto::{Delivery, Input, InputId, QueuedInput, QueuedInputView};
 use tokio::sync::watch;
 
 #[derive(Debug)]
@@ -60,7 +60,7 @@ impl Scheduler {
                     queued,
                     deferred,
                     paused,
-                    ..
+                    parked,
                 } = entry
                 else {
                     return None;
@@ -75,6 +75,12 @@ impl Scheduler {
                 Some(QueuedInputView {
                     id: queued.id,
                     label,
+                    delivery: (*deferred && !paused && matches!(queued.input, Input::Chat(_)))
+                        .then_some(if *parked {
+                            Delivery::CurrentTurn
+                        } else {
+                            Delivery::NextTurn
+                        }),
                     // Both clients offer withdrawal on deferred rows. A direct
                     // submission can become one when Native control changes.
                     deferred: *deferred
@@ -99,6 +105,7 @@ impl Scheduler {
             }
             items.chats = 0;
             self.waiting.send_replace(false);
+            self.publish(&items);
         }
     }
 
@@ -112,12 +119,40 @@ impl Scheduler {
             paused: false,
         });
         if parked {
-            items.chats += 1;
-            if items.chats == 1 {
-                self.waiting.send_replace(true);
-            }
+            self.park_chat(&mut items);
         }
         self.publish(&items);
+    }
+
+    fn park_chat(&self, items: &mut Queue) {
+        items.chats += 1;
+        if items.chats == 1 {
+            self.waiting.send_replace(true);
+        }
+    }
+
+    pub(super) fn deliver_now(&self, id: InputId) -> bool {
+        let mut items = self.items();
+        for entry in &mut items.entries {
+            let Entry::Input {
+                queued,
+                deferred: true,
+                parked,
+                paused: false,
+            } = entry
+            else {
+                continue;
+            };
+            if queued.id != id || !matches!(queued.input, Input::Chat(_)) {
+                continue;
+            }
+            if !std::mem::replace(parked, true) {
+                self.park_chat(&mut items);
+                self.publish(&items);
+            }
+            return true;
+        }
+        false
     }
 
     /// Keep stale submissions visible and withdrawable without executing
@@ -368,6 +403,60 @@ mod tests {
             ]
         );
         assert!(inbox.withdraw(second).is_none());
+    }
+
+    #[test]
+    fn deliver_now_only_moves_the_selected_chat_and_never_reorders_fallbacks() {
+        let inbox = Scheduler::default();
+        let chat = || QueuedInput::new(Input::Chat(CHAT.into()));
+        let first = chat();
+        let second = chat();
+        let third = chat();
+        for q in [&first, &second, &third] {
+            inbox.schedule(q.clone(), false, true);
+        }
+        assert!(inbox.deliver_now(second.id));
+        assert!(*inbox.waiting.borrow());
+        assert_eq!(
+            inbox.take(),
+            [PendingInput::User {
+                id: second.id,
+                text: CHAT.into()
+            }]
+        );
+        assert!(!inbox.deliver_now(second.id));
+        assert!(inbox.deliver_now(third.id));
+        inbox.finish(false);
+        assert!(inbox.take().is_empty());
+        assert_eq!(inbox.pop(), Some((first, true)));
+        assert_eq!(inbox.pop(), Some((third, true)));
+        assert!(!*inbox.waiting.borrow());
+    }
+
+    #[test]
+    fn deliver_now_leaves_direct_paused_and_non_chat_inputs_alone() {
+        let inbox = Scheduler::default();
+        let paused = QueuedInput::new(Input::Chat(CHAT.into()));
+        inbox.schedule(paused.clone(), false, true);
+        inbox.pause();
+        assert!(!inbox.deliver_now(paused.id));
+        for (input, deferred) in [
+            (Input::Chat(CHAT.into()), false),
+            (
+                Input::Images {
+                    text: CHAT.into(),
+                    images: vec![],
+                },
+                true,
+            ),
+            (Input::Shell(CHAT.into()), true),
+        ] {
+            let queued = QueuedInput::new(input);
+            inbox.schedule(queued.clone(), false, deferred);
+            assert!(!inbox.deliver_now(queued.id));
+            assert_eq!(inbox.withdraw(queued.id), Some(queued.input));
+        }
+        assert!(inbox.take().is_empty());
     }
 
     #[test]

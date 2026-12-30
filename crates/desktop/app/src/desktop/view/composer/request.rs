@@ -92,7 +92,9 @@ impl Desktop {
                         .scrollable_with(&c.prompt.question)
                         .max_h(question_height)
                         .child(c.transcript_row(
-                            c.frame.history.blocks.len() + c.frame.live.len(),
+                            c.frame.history.blocks.len()
+                                + c.frame.live.len()
+                                + c.frame.outbox.waiting.len(),
                             &row,
                             (c.list.item_count(), activity::RenderSlice::whole(&row)),
                             cx.weak_entity(),

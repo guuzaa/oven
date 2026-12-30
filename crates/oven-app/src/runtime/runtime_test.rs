@@ -13,7 +13,7 @@ use crate::{App, AppBuilder, NOTICE_MARK, NodeStatus};
 use crate::{LocalShell, runtime::*};
 use oven_mem::NOT_FOUND;
 use oven_proto::{AppEvent, AppEventKind, AppId, CompactionEvent, ShellEvent};
-use oven_proto::{AppPhase, AppState, Command, CommandResult, HistoryChangeReason};
+use oven_proto::{AppPhase, AppState, Command, CommandResult, Delivery, HistoryChangeReason};
 use std::borrow::Borrow;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -2733,6 +2733,15 @@ impl Provider for SteerCapture {
 
 #[tokio::test]
 async fn a_steered_chat_is_appended_when_tool_results_are_uploaded() {
+    check_tool_delivery(Delivery::CurrentTurn).await;
+}
+
+#[tokio::test]
+async fn deliver_now_inserts_the_original_chat_after_tool_results_once() {
+    check_tool_delivery(Delivery::NextTurn).await;
+}
+
+async fn check_tool_delivery(delivery: Delivery) {
     const FOLLOW_UP: &str = "also check the tests";
 
     let tmp = tempdir::TempDir::new("app-runtime-steer").unwrap();
@@ -2778,19 +2787,35 @@ async fn a_steered_chat_is_appended_when_tool_results_are_uploaded() {
     .await
     .expect("the first request never started");
 
-    assert!(
-        matches!(
-            handle
-                .apply(Command::Schedule {
-                    input: handle.classify(FOLLOW_UP),
-                    delivery: oven_proto::Delivery::CurrentTurn
-                })
-                .await
-                .unwrap(),
-            CommandResult::Accepted(_)
-        ),
-        "a chat parks while the turn runs"
-    );
+    let turn_id = wait_turn_id(&mut sub).await;
+    let CommandResult::Accepted(id) = handle
+        .apply(Command::Schedule {
+            input: handle.classify(FOLLOW_UP),
+            delivery,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("a chat parks while the turn runs")
+    };
+    if delivery == Delivery::NextTurn {
+        let promote = |turn_id| handle.apply(Command::DeliverNow { id, turn_id });
+        assert_eq!(
+            promote(TurnId::next()).await.unwrap(),
+            CommandResult::Refused
+        );
+        assert_eq!(
+            handle.state().queued_inputs[0].delivery,
+            Some(Delivery::NextTurn)
+        );
+        for _ in 0..2 {
+            assert_eq!(promote(turn_id).await.unwrap(), CommandResult::Applied);
+        }
+    }
+    let queued = handle.state().queued_inputs;
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].id, id);
+    assert_eq!(queued[0].delivery, Some(Delivery::CurrentTurn));
     drop(release_tx);
 
     let mut completed = 0usize;
@@ -2806,6 +2831,10 @@ async fn a_steered_chat_is_appended_when_tool_results_are_uploaded() {
         }
     }
     assert_eq!(completed, 1, "the follow-up stays inside the running turn");
+    assert_eq!(
+        handle.apply(Command::Withdraw { id }).await.unwrap(),
+        CommandResult::Refused
+    );
 
     let reqs = seen.lock().unwrap().clone();
     assert_eq!(reqs.len(), 2);

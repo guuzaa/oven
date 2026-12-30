@@ -8,6 +8,7 @@ pub(super) mod links;
 mod mentions;
 pub(super) mod panels;
 mod patch;
+mod queue;
 pub(super) mod trace;
 
 use super::preferences::{
@@ -16,7 +17,7 @@ use super::preferences::{
 };
 use super::{
     Desktop, Dock, Field, FileList, LocalSessionId, NOTICE_DURATION, Reading, Tool, runtime,
-    view::session_view::Transcript,
+    view::session_view::{ReplyFollow, Transcript},
 };
 use crate::ui::input::inline::Fragment;
 use crate::{
@@ -124,6 +125,7 @@ pub(super) struct Composer {
     pub(super) last: String,
     sent: VecDeque<Submission>,
     submission: Option<u64>,
+    recalled: Fragment,
 }
 pub(super) struct Session {
     pub(super) backup: Option<super::drafts::Backup>,
@@ -158,6 +160,7 @@ pub(super) struct Session {
     feedback: Feedback,
     commands_sent: u64,
     pub(super) list: ListState,
+    pub(super) reply_follow: ReplyFollow,
     pub(super) transcript: Entity<Transcript>,
     pub(super) activity: Activity,
     pub(super) archive: archive::ArchiveView,
@@ -195,7 +198,7 @@ impl Session {
         id: LocalSessionId,
         root: PathBuf,
         modified: Option<std::time::SystemTime>,
-        frame: Frame,
+        mut frame: Frame,
         (tx, done): (
             mpsc::UnboundedSender<Command>,
             tokio::sync::oneshot::Receiver<()>,
@@ -203,12 +206,18 @@ impl Session {
         memory: Option<Arc<oven_mem::MemoryStore>>,
         cx: &mut gpui::Context<Desktop>,
     ) -> Self {
+        frame.prepare_waiting(None, false);
         let activity = Activity::new(&frame, cx.global());
         let list = ListState::new(activity.len(), ListAlignment::Top, px(300.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
-            let _ = weak.update(cx, |_, cx| cx.notify());
+            let _ = weak.update(cx, |app, cx| {
+                if let Some(session) = app.sessions.get(&id) {
+                    session.pause_reply_follow();
+                }
+                cx.notify();
+            });
         });
         let provider_filter = Field::new(Key::FilterProviders, false, cx);
         cx.observe(&provider_filter, |s, field, cx| {
@@ -256,6 +265,7 @@ impl Session {
             files: FileList::new(&frame.history.files),
             workspace_changes: None,
             manifests: Default::default(),
+            reply_follow: ReplyFollow::new(&frame, &list),
             frame,
             list,
             transcript: Transcript::new(id, cx),
@@ -298,6 +308,7 @@ impl Session {
                 last: String::new(),
                 submission: None,
                 sent: Default::default(),
+                recalled: Default::default(),
             },
         }
     }
@@ -555,7 +566,9 @@ impl Session {
         }
     }
 
-    pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
+    pub(super) fn update(&mut self, mut frame: Frame, cx: &mut App) {
+        frame.prepare_waiting(Some(&self.frame), self.access_changed);
+        self.apply_returns(&frame, cx);
         self.refresh_permission_menu(&frame);
         if frame.levels.session.read_only && (self.model_menu || self.effort_cursor.is_some()) {
             self.close_pickers();
@@ -679,8 +692,10 @@ impl Session {
         self.frame = frame;
     }
     fn refresh_transcript(&mut self, frame: &Frame, cx: &mut App) {
+        let following = self.reply_follow.active(&self.list);
         if let Some((first, live_from)) = self.activity.update_list(frame, &self.list, &self.frame)
         {
+            self.follow_output(frame, following, live_from < frame.live.len());
             self.record_arrivals(frame, live_from, cx);
             self.reading.retain_block_state(&self.frame, frame);
             self.transcript
@@ -787,7 +802,7 @@ impl Session {
         {
             self.feedback.replying = Some(request_id);
             self.composer.expanded = false;
-            self.list.set_follow_mode(FollowMode::Tail);
+            self.follow_latest();
         }
     }
     pub(super) fn cancel(&mut self) {
@@ -1119,16 +1134,14 @@ impl Session {
             Input::Chat(text) | Input::Images { text, .. } => text.clone(),
             _ => unreachable!(),
         };
-        // Match the TUI: the runtime can deliver a follow-up after a tool
-        // step, or start the next turn if the current reply finishes first.
-        let command = if self.frame.levels.phase.is_active()
+        let followup = self.frame.levels.phase.is_active()
             || self.frame.awaiting_turn
             || self.composer.submission.is_some()
-            || !self.frame.queued_inputs.is_empty()
-        {
+            || !self.frame.queued_inputs.is_empty();
+        let command = if followup {
             Command::Schedule {
                 input,
-                delivery: Delivery::CurrentTurn,
+                delivery: Delivery::NextTurn,
             }
         } else {
             Command::Submit { input }
@@ -1137,6 +1150,9 @@ impl Session {
             return;
         }
         self.track_submission(text, attachments, citations);
+        if followup {
+            self.show_followup(cx);
+        }
         self.composer
             .draft
             .update(cx, |s, cx| s.set(String::new(), cx));
@@ -1164,7 +1180,7 @@ impl Session {
             arrival: Cell::new(Arrival::Pending),
         });
         self.composer.submission = Some(self.commands_sent);
-        self.list.set_follow_mode(FollowMode::Tail);
+        self.follow_latest();
     }
 }
 

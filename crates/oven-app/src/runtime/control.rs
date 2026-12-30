@@ -148,6 +148,7 @@ impl Control {
             Command::SubmitHeadless { .. }
                 | Command::Submit { .. }
                 | Command::Schedule { .. }
+                | Command::DeliverNow { .. }
                 | Command::Respond { .. }
                 | Command::FollowUpSubagent { .. }
                 | Command::SetMode { .. }
@@ -200,6 +201,17 @@ impl Control {
                 let id = queued.id;
                 self.dispatch(queued, delivery, true)?;
                 return Ok(CommandResult::Accepted(id));
+            }
+            Command::DeliverNow { id, turn_id } => {
+                if self.approvals.disconnected
+                    || !matches!(self.lifecycle, Lifecycle::Running { turn_id: active, .. } if active == turn_id)
+                {
+                    return Ok(CommandResult::Refused);
+                }
+                self.revoke_host();
+                if !self.shared.inbox().deliver_now(id) {
+                    return Ok(CommandResult::Refused);
+                }
             }
             Command::Withdraw { id } => {
                 return Ok(self

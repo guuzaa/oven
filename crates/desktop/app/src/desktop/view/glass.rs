@@ -11,6 +11,7 @@ const CONTROL_BLUR: (f32, usize) = (4., 16);
 pub(in crate::desktop) struct Glass {
     pub header: Cell<Option<Bounds<Pixels>>>,
     pub show_latest: Cell<bool>,
+    pub hidden_waiting: Cell<usize>,
     pub latest: Cell<Option<Bounds<Pixels>>>,
 }
 

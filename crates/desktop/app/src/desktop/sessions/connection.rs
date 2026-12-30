@@ -179,6 +179,9 @@ impl Desktop {
     pub(in crate::desktop) fn observe_composer(&self, i: LocalSessionId, cx: &mut Context<Self>) {
         self.observe_attachments(i, &self.sessions[&i].composer.draft, cx);
         cx.observe(&self.sessions[&i].composer.draft, move |s, _, cx| {
+            if let Some(session) = s.sessions.get_mut(&i) {
+                session.restore_recalled(cx);
+            }
             s.backup_draft(i, cx);
             s.refresh_mentions(i, cx);
             cx.notify();

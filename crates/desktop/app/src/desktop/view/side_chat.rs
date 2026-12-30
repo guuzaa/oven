@@ -153,6 +153,7 @@ impl Desktop {
         } else {
             None
         };
+        let composer = self.side_composer(id, c, w, cx);
         let card = card
             .when(!c.show_empty_session(), |b| {
                 b.h(height).child(
@@ -166,7 +167,7 @@ impl Desktop {
             .when(above || !c.show_empty_session(), |b| {
                 b.children(suggestions.take())
             })
-            .child(self.side_composer(id, c, w, cx))
+            .child(composer)
             .children(suggestions);
         Some(card.into_any_element())
     }
@@ -179,6 +180,7 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
+        c.reading.glass.latest.set(None);
         let input = c.composer_field();
         let pending = c.pending();
         let stop =
@@ -248,9 +250,13 @@ impl Desktop {
             .flex_shrink_0()
             .p_2()
             .gap_1()
-            .when(c.access_changed, |b| {
-                b.child(self.changed_project(id, c, cx))
-            })
+            .when(
+                pending.is_none()
+                    && !c.composer.mentions.open()
+                    && c.reading.glass.hidden_waiting.get() > 0,
+                |b| b.relative().child(self.latest_button(c, cx)),
+            )
+            .when(c.access_changed, |b| b.child(self.changed_project()))
             .when(c.read_only(), |b| {
                 b.child(t.muted(self.t(Key::ReadOnlySession)))
             })

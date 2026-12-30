@@ -335,6 +335,7 @@ async fn escape_describes_the_action_and_only_confirms_the_same_queue_entry() {
             id: InputId::next(),
             label: "draft".into(),
             deferred: true,
+            delivery: None,
         }]);
         screen.ui.state_rx = watch::channel(state).1;
         screen.draw();

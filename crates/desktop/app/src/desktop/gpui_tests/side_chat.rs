@@ -2,6 +2,7 @@ use super::{
     questions::{ask_question, request_approval},
     *,
 };
+use oven_app::{InputId, QueuedInputView};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 fn add_child(
@@ -60,6 +61,45 @@ fn long_popup_reply(ui: &mut Ui, child: LocalSessionId) -> gpui::ListState {
         });
         c.list.clone()
     })
+}
+
+#[gpui::test]
+fn popup_count_reveals_its_own_waiting_messages(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, _rx) = show_popup(&mut ui, false);
+    let list = ui.step(|d, _, cx| {
+        let c = d.sessions.get_mut(&child).unwrap();
+        let mut frame = c.frame.clone();
+        frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        frame.live = vec![Arc::new(Block::new(
+            BlockKind::Assistant,
+            "Answer\n\n".repeat(40),
+        ))];
+        frame.queued_inputs = Arc::new(
+            (0..8)
+                .map(|i| QueuedInputView {
+                    id: InputId::next(),
+                    label: format!("follow-up {i}"),
+                    deferred: true,
+                    delivery: Some(oven_app::Delivery::NextTurn),
+                })
+                .collect(),
+        );
+        c.update(frame, cx);
+        c.list.clone()
+    });
+    ui.advance_frame(16);
+    assert!(!list.is_following_tail());
+    let jump = ui.cx.debug_bounds("jump-latest").unwrap();
+    assert!(jump.is_contained_within(&ui.cx.debug_bounds("side-popup").unwrap()));
+    ui.cx.simulate_click(jump.center(), Default::default());
+    ui.advance_frame(16);
+    assert!(list.is_following_tail());
+    let last = ui.cx.debug_bounds("waiting-message-7").unwrap();
+    assert!(last.bottom() <= ui.cx.debug_bounds("side-composer").unwrap().top());
+    assert!(ui.cx.debug_bounds("jump-latest").is_none());
 }
 
 #[gpui::test]

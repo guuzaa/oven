@@ -181,12 +181,15 @@ impl Field {
             match batch {
                 Ok(batch) if !range.is_empty() => self.insert_fragment(range, batch, cx),
                 Ok(batch) => self.insert_batch(at, batch, cx),
-                Err(e) => cx.emit(InvalidInsert(e)),
+                Err(e) => {
+                    cx.emit(InvalidInsert(e));
+                    cx.notify();
+                }
             }
         }
     }
 
-    fn insert_batch(&mut self, at: usize, batch: Fragment, cx: &mut Context<Self>) {
+    pub(crate) fn insert_batch(&mut self, at: usize, batch: Fragment, cx: &mut Context<Self>) {
         let len = batch.text.len();
         let (a, c) = (self.anchor, self.cursor);
         self.insert_fragment(at..at, batch, cx);

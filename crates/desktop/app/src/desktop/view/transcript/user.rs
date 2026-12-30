@@ -196,7 +196,18 @@ impl Reading {
                 .zip(Activity::block(new, index))
                 .is_some_and(|(before, after)| std::ptr::eq(before, after))
         };
-        self.user_slices.retain(|&index, _| unchanged(index));
+        let mut moved = Vec::new();
+        self.user_slices.retain(|&index, &mut page| {
+            if unchanged(index) {
+                return true;
+            }
+            if let Some(next) = old.moved_waiting_message(index, new) {
+                moved.push((next, page));
+            }
+            false
+        });
+        self.user_slices.extend(moved);
+        self.retain_waiting_selection(old, new);
         self.file_lists.retain(|&index, _| unchanged(index));
     }
 
@@ -353,6 +364,11 @@ impl Session {
             .py_3()
             .gap_1()
             .child(actions)
+            .when_some(self.frame.waiting_at(index), |b, message| {
+                let number = position - self.activity.response_len();
+                b.debug_selector(move || format!("waiting-message-{number}"))
+                    .child(self.waiting_status(number, message, view.clone(), style))
+            })
             .child(
                 column()
                     .flex_shrink(1.)
@@ -417,6 +433,10 @@ fn user_controls(
                     return;
                 };
                 session.reading.clear_selection();
+                if session.frame.waiting_at(index).is_some() {
+                    session.pause_reply_follow();
+                    session.list.pause_following_tail();
+                }
                 if let Some(next) = next {
                     session.reading.user_slices.insert(index, next);
                 } else {

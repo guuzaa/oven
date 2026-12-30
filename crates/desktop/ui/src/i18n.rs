@@ -598,7 +598,12 @@ catalog! {
     EditHint:"重新发送将替换此消息并移除后续消息。已修改的文件不会回退","Resending replaces this message and removes later messages. File changes remain.","再送信するとメッセージが置き換わり、以降のメッセージが削除されます。ファイルの変更は残ります。","다시 보내면 이 메시지가 교체되고 이후 메시지가 삭제됩니다. 파일 변경 사항은 유지됩니다.";
     SessionActions:"会话操作","Session actions","セッション操作","세션 메뉴";
     Queued:"待发送","Queued","送信待ち","전송 대기";
-    Unqueue:"取消排队","Remove from queue","送信待ちから削除","대기열에서 제거";
+    Unqueue:"撤回到输入框","Return to draft","入力欄に戻す","입력창으로 되돌리기";
+    WaitingToSend:"等待发送","Waiting to send","送信待ち","전송 대기 중";
+    SendNow:"立即发送，随下次工具结果回传","Send now with the next tool results","次のツール結果とともに今すぐ送信","다음 도구 결과와 함께 지금 보내기";
+    SendingWithTools:"等待下一次工具结果回传","Waiting for the next tool results","次のツール結果を待っています","다음 도구 결과를 기다리는 중";
+    MoreMessages:"还有 {count} 条消息","{count} more messages","ほか {count} 件のメッセージ","메시지 {count}개 더 보기";
+    OneMoreMessage:"还有 1 条消息","1 more message","ほか 1 件のメッセージ","메시지 1개 더 보기";
     RemoveAttachment:"移除附件","Remove attachment","添付ファイルを削除","첨부 파일 제거";
     NoModels:"暂无可用模型。请添加服务商或输入模型 ID","No models available. Add a provider or enter a model ID.","利用できるモデルがありません。プロバイダーを追加するか、モデル ID を入力してください。","사용할 수 있는 모델이 없습니다. 제공업체를 추가하거나 모델 ID를 입력하세요.";
     NoModelMatch:"未找到匹配的模型。可输入完整的模型 ID 切换模型","No matches. Enter the full model ID to switch.","該当するモデルがありません。モデル ID をすべて入力して切り替えられます。","일치하는 모델이 없습니다. 모델 ID 전체를 입력하면 전환할 수 있습니다.";

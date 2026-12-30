@@ -46,6 +46,7 @@ pub(in crate::desktop) struct Activity {
     pub revision: u64,
     items: Vec<Item>,
     live: Vec<Item>,
+    waiting: usize,
     // Indexed by source block so all slices of a message share the same parent.
     children: Vec<Option<Branch>>,
     live_children: Vec<Option<Branch>>,
@@ -110,6 +111,7 @@ impl Activity {
         let mut activity = Self {
             expand_steps: general.expand_steps,
             all_replies: general.all_replies,
+            waiting: frame.outbox.waiting.len(),
             ..Default::default()
         };
         activity.rebuild(&frame.history.blocks);
@@ -298,7 +300,7 @@ impl Activity {
         Self::splice_changed(list, 0, &old, &self.items);
     }
 
-    fn splice_changed(list: &ListState, base: usize, old: &[Item], new: &[Item]) {
+    fn splice_changed<T: PartialEq>(list: &ListState, base: usize, old: &[T], new: &[T]) {
         let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
         let suffix = old[prefix..]
             .iter()
@@ -313,6 +315,10 @@ impl Activity {
     }
 
     pub fn len(&self) -> usize {
+        self.response_len() + self.waiting
+    }
+
+    pub fn response_len(&self) -> usize {
         self.items.len() + self.live.len()
     }
 
@@ -322,10 +328,14 @@ impl Activity {
     }
 
     pub fn item(&self, position: usize) -> Item {
-        self.items
-            .get(position)
-            .copied()
-            .unwrap_or_else(|| self.live[position - self.items.len()])
+        if position < self.items.len() {
+            self.items[position]
+        } else if position < self.response_len() {
+            self.live[position - self.items.len()]
+        } else {
+            let raw = self.children.len() + self.live_children.len();
+            Item::Block(raw + (position - self.response_len()))
+        }
     }
 
     pub fn reveal_slice(
@@ -508,6 +518,7 @@ impl Activity {
             .get(index)
             .or_else(|| f.live.get(index - f.history.blocks.len()))
             .map(Arc::as_ref)
+            .or_else(|| f.waiting_at(index).map(|m| m.block.as_ref()))
     }
     // GPUI truncates long lines but preserves explicit line breaks.
     pub fn tool_label(summary: &str, lang: Locale) -> String {
@@ -563,6 +574,29 @@ impl Activity {
         list: &ListState,
         previous: &Frame,
     ) -> Option<(usize, usize)> {
+        let changed = self.update_response(f, list, previous);
+        let waiting = &f.outbox.waiting;
+        if (self.waiting > 0 || !waiting.is_empty())
+            && (!Arc::ptr_eq(waiting, &previous.outbox.waiting)
+                || previous.levels.phase != f.levels.phase
+                || previous.levels.session.read_only != f.levels.session.read_only)
+        {
+            let start = self.response_len();
+            Self::splice_changed(list, start, &previous.outbox.waiting, waiting);
+            self.waiting = waiting.len();
+            self.revision += 1;
+            return changed.or(Some((start, f.live.len())));
+        }
+        changed
+    }
+
+    fn update_response(
+        &mut self,
+        f: &Frame,
+        list: &ListState,
+        previous: &Frame,
+    ) -> Option<(usize, usize)> {
+        let old_len = self.response_len();
         let old = &previous.history;
         let next = &f.history;
         let relink = task_links_changed(f, previous);
@@ -580,7 +614,7 @@ impl Activity {
                         .is_some_and(|tail| Arc::ptr_eq(tail, &next.blocks[old.blocks.len() - 1])));
         let anchor = if paging && !list.is_following_tail() {
             let top = list.logical_scroll_top();
-            (top.item_ix < self.len()).then(|| (self.item(top.item_ix), top))
+            (top.item_ix < old_len).then(|| (self.item(top.item_ix), top))
         } else {
             None
         };
@@ -636,8 +670,8 @@ impl Activity {
                 .count();
             (prefix, 0)
         };
-        let len = self.len();
-        let old = list.item_count();
+        let len = self.response_len();
+        let old = old_len;
         if len != old {
             list.splice(old.min(len)..old, len.saturating_sub(old));
         }

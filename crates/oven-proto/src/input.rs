@@ -27,6 +27,9 @@ pub struct QueuedInputView {
     pub id: InputId,
     pub label: String,
     pub deferred: bool,
+    /// Only runtimes supporting DeliverNow advertise the timing of eligible chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Delivery>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +113,14 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_queue_rows_do_not_offer_deliver_now() {
+        let legacy = r#"{"id":1,"label":"hello","deferred":true}"#;
+        let row: QueuedInputView = serde_json::from_str(legacy).unwrap();
+        assert_eq!(row.delivery, None);
+        assert_eq!(serde_json::to_string(&row).unwrap(), legacy);
+    }
 
     #[test]
     fn a_rewind_is_not_a_prompt() {

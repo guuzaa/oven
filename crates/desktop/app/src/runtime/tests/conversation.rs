@@ -400,6 +400,14 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
                 .is_some_and(|r| r.kind == BlockKind::Assistant && r.body.contains("已收到"))
         {
             assert!(f.live.last().unwrap().running);
+            for text in ["先写测试", "再改代码"] {
+                conn.send
+                    .send(Command::Schedule {
+                        input: Input::Chat(text.into()),
+                        delivery: Delivery::NextTurn,
+                    })
+                    .unwrap();
+            }
             conn.send
                 .send(Command::Cancel {
                     turn_id: f.levels.phase.turn_id().unwrap(),
@@ -408,6 +416,13 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
             stopped = true;
         }
         if stopped && f.levels.phase.is_idle() {
+            assert!(f.queued_inputs.is_empty());
+            assert_eq!(f.commands_processed, 4);
+            assert_eq!(
+                f.outbox.take_returns(f.commands_processed),
+                vec![ReturnedDraft::Local(2), ReturnedDraft::Local(3)]
+            );
+            assert!(f.outbox.take_returns(f.commands_processed).is_empty());
             assert!(
                 f.history
                     .blocks
