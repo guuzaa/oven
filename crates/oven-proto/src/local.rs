@@ -29,6 +29,22 @@ pub struct SessionAccess {
     pub environment: Option<ProjectEnvironment>,
 }
 
+/// Optional transport features, never permission or isolation decisions.
+/// Missing flags are off. A missing envelope denotes a legacy v5 peer.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Capabilities {
+    #[serde(default)]
+    pub browser: bool,
+}
+
+impl Capabilities {
+    pub fn intersection(self, other: Self) -> Self {
+        Self {
+            browser: self.browser && other.browser,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub enum Open {
     /// Environment followed by a ready acknowledgement. Stays open until Desktop exits.
@@ -51,6 +67,8 @@ pub enum Open {
         desktop: bool,
         #[serde(default)]
         structured_errors: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capabilities: Option<Capabilities>,
     },
 }
 
@@ -113,9 +131,11 @@ pub enum Update {
     Directory(Vec<Summary>),
     NeedEnvironment,
     Ready {
-        /// A missing field disables browser actions for this connection.
+        /// Legacy v5 advertisement, used only when capabilities are absent.
         #[serde(default)]
         supports_browser: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capabilities: Option<Capabilities>,
         live: Vec<AppEventKind>,
         state: Box<AppState>,
         notice: Option<String>,
@@ -149,9 +169,33 @@ pub enum Update {
 
 #[cfg(test)]
 mod tests {
-    use super::{Open, Update};
+    use super::{Capabilities, Open, ProjectEnvironment, Update};
     use crate::{AgentError, AppEventKind, Code, Report, codec};
     use serde_json::json;
+
+    #[test]
+    fn optional_features_cannot_override_session_access() {
+        for (caps, browser) in [
+            (json!({"future":true, "environment":"native"}), false),
+            (json!({"browser":true, "amnesia":false}), true),
+        ] {
+            let request = json!({"Session":{
+                "root":"/tmp", "id":null, "amnesia":true,
+                "environment":"read-only", "capabilities":caps
+            }});
+            let Open::Session {
+                capabilities,
+                access,
+                ..
+            } = serde_json::from_value(request).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(capabilities, Some(Capabilities { browser }));
+            assert!(access.amnesia);
+            assert_eq!(access.environment, Some(ProjectEnvironment::ReadOnly));
+        }
+    }
 
     #[test]
     fn version_two_clients_can_omit_error_codes_and_capabilities() {
@@ -160,6 +204,7 @@ mod tests {
             serde_json::from_value::<Open>(old).unwrap(),
             Open::Session {
                 structured_errors: false,
+                capabilities: None,
                 ..
             }
         ));

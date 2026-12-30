@@ -277,6 +277,7 @@ async fn run() {
     assert!(session::delete(&dir, "old-0").await.is_err());
     let id = a.session_id().unwrap();
     legacy_read_only_client(&root, &id).await;
+    browser_capabilities(&root, &id).await;
     let mut events = a.subscribe();
     observer_handoff(&root, &id, &a).await;
     a.submit(Input::Chat("ask".into())).await.unwrap();
@@ -380,29 +381,67 @@ async fn run() {
     temporary_project_access(&root).await;
 }
 
-// Exercise a v2 peer that sends neither the capability nor any new frame type.
-async fn legacy_read_only_client(root: &std::path::Path, id: &str) {
+async fn session_hello(
+    request: serde_json::Value,
+) -> (oven_client::wire::Stream, oven_proto::local::Update) {
     use oven_client::wire::{connect, read, send};
-    use oven_proto::local::{Action, VERSION};
+    use oven_proto::local::VERSION;
     use tokio::io::AsyncReadExt;
-    // Match oven_client::open's workspace path, including the Windows verbatim prefix.
-    let root = root.canonicalize().unwrap();
     let mut socket = connect().await.unwrap();
     assert_eq!(read::<_, u32>(&mut socket).await.unwrap(), VERSION);
-    send(
-        &mut socket,
-        &json!({"Session":{"root":root,"id":id,"amnesia":false}}),
-    )
-    .await
-    .unwrap();
+    send(&mut socket, &request).await.unwrap();
     // The existing session's Ready is a binary history snapshot.
     let len = socket.read_u32().await.unwrap();
     assert!(len <= 64 * 1024 * 1024);
     let mut bytes = vec![0; len as usize];
     socket.read_exact(&mut bytes).await.unwrap();
+    (socket, oven_proto::codec::decode_update(&bytes).unwrap())
+}
+
+async fn browser_capabilities(root: &std::path::Path, id: &str) {
+    use oven_proto::local::{Capabilities, Update};
+    let root = root.canonicalize().unwrap();
+    for (desktop, offer, expected) in [
+        (true, json!({"browser":true,"future":true}), true),
+        (false, json!({"browser":true}), false),
+        (true, json!({"future":true}), false),
+    ] {
+        let (mut socket, ready) = session_hello(json!({"Session":{
+            "root":root, "id":id, "amnesia":false, "desktop":desktop, "capabilities":offer
+        }}))
+        .await;
+        let Update::Ready {
+            supports_browser,
+            capabilities,
+            state,
+            ..
+        } = ready
+        else {
+            panic!()
+        };
+        assert_eq!(capabilities, Some(Capabilities { browser: expected }));
+        assert_eq!(supports_browser, expected);
+        assert!(state.levels.session.read_only);
+        oven_client::wire::send(&mut socket, &oven_proto::local::Action::Detach)
+            .await
+            .unwrap();
+    }
+}
+
+// A v5 peer may still use the original v2 session fields.
+async fn legacy_read_only_client(root: &std::path::Path, id: &str) {
+    use oven_client::wire::{read, send};
+    use oven_proto::local::{Action, Update};
+    let root = root.canonicalize().unwrap();
+    let (mut socket, ready) =
+        session_hello(json!({"Session":{"root":root,"id":id,"amnesia":false}})).await;
     assert!(matches!(
-        oven_proto::codec::decode_update(&bytes).unwrap(),
-        oven_proto::local::Update::Ready { .. }
+        ready,
+        Update::Ready {
+            supports_browser: true,
+            capabilities: None,
+            ..
+        }
     ));
     send(
         &mut socket,
@@ -443,15 +482,61 @@ async fn check_restored_session(root: &std::path::Path, dir: &std::path::Path, i
     );
 }
 
+#[cfg(unix)]
+async fn browser_advertisements(
+    listener: &tokio::net::UnixListener,
+    root: &std::path::Path,
+    id: &str,
+    state: &oven_app::AppState,
+) {
+    use oven_client::{
+        DesktopBrowser, open_desktop,
+        wire::{read, send},
+    };
+    use oven_proto::local::{Action, Open, VERSION};
+    for (field, value) in [
+        ("supports_browser", json!(true)),
+        ("capabilities", json!({"browser":true, "future":true})),
+    ] {
+        let peer = async {
+            let (mut io, _) = listener.accept().await.unwrap();
+            send(&mut io, &VERSION).await.unwrap();
+            assert!(matches!(
+                read::<_, Open>(&mut io).await.unwrap(),
+                Open::Session { .. }
+            ));
+            let mut ready = json!({"Ready":{
+                "live":[], "state":state, "notice":null, "slash":[], "seq":0
+            }});
+            ready["Ready"][field] = value;
+            send(&mut io, &ready).await.unwrap();
+            assert!(matches!(
+                read(&mut io).await.unwrap(),
+                Action::DesktopBrowser(true)
+            ));
+            assert!(matches!(read(&mut io).await.unwrap(), Action::Detach));
+        };
+        let client = async {
+            let (_toggle, enabled) = tokio::sync::watch::channel(true);
+            let (requests, _rx) = mpsc::channel(1);
+            let browser = DesktopBrowser { requests, enabled };
+            let app = open_desktop(root, Some(id), browser).await.unwrap();
+            app.shutdown().await;
+        };
+        tokio::join!(peer, client);
+    }
+}
+
 // Drop the connection after reading a command, before acknowledging it.
 // The next request on the resumed stream must be a detach, never a retry.
 #[cfg(unix)]
 async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::AppState) {
     use oven_client::wire::{directory, read, send};
-    use oven_proto::local::{Action, Open, VERSION};
+    use oven_proto::local::{Action, Capabilities, Open, VERSION};
     let socket = directory().unwrap().join("sessions");
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
     legacy_management(&listener).await;
+    browser_advertisements(&listener, root, id, &snapshot).await;
     let server = tokio::spawn(async move {
         let (mut incompatible, _) = listener.accept().await.unwrap();
         send(&mut incompatible, &(VERSION + 1)).await.unwrap();
@@ -461,14 +546,21 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
             send(&mut io, &VERSION).await.unwrap();
             assert!(matches!(
                 read::<_, Open>(&mut io).await.unwrap(),
-                Open::Session { .. }
+                Open::Session {
+                    capabilities: Some(Capabilities { browser: true }),
+                    ..
+                }
             ));
             snapshot.levels.session.read_only = seq == 12;
-            // The host sends no browser capability. Desktop must not
-            // send a browser action on either connection.
-            let ready = json!({"Ready": {
+            let mut ready = json!({"Ready": {
                 "live": [], "state": snapshot, "notice": null, "slash": [], "seq": seq
             }});
+            // No legacy flag on the first connection, no browser in the
+            // negotiated set on resume. Neither may receive browser frames.
+            if seq == 12 {
+                ready["Ready"]["supports_browser"] = json!(true);
+                ready["Ready"]["capabilities"] = json!({"future":true});
+            }
             send(&mut io, &ready).await.unwrap();
             if seq == 10 {
                 assert!(matches!(

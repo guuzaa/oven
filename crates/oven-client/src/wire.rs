@@ -148,7 +148,8 @@ mod tests {
     use oven_llm::{ContentBlock, Message, Usage};
     use oven_proto::{
         AgentEvent, AgentEventEnvelope, AgentId, AppEventKind, AppState, HistoryEntry,
-        ProviderView, SessionState, StreamEvent, TurnId, local::Update,
+        ProviderView, SessionState, StreamEvent, TurnId,
+        local::{Capabilities, Update},
     };
     use serde_json::{from_value, json, to_value};
     use std::{hint::black_box, sync::Arc, time::Instant};
@@ -199,6 +200,7 @@ mod tests {
         let mut sender = HistorySync::default();
         let mut reader = HistorySync::default();
         let mut ready = Update::Ready {
+            capabilities: None,
             supports_browser: false,
             state: full.clone(),
             live: vec![],
@@ -409,6 +411,7 @@ mod tests {
     async fn snapshot_then_draft_then_delta_stay_in_sync() {
         let image = images::from_rgba(1, 1, vec![10, 40, 20, 255]).unwrap();
         let ready = Update::Ready {
+            capabilities: Some(Capabilities { browser: true }),
             supports_browser: true,
             state: state([Message::user_text("question")]),
             live: vec![AppEventKind::ImagesRejected {
@@ -488,6 +491,7 @@ mod tests {
             let state = state([Message::user_text("x".repeat(size))]);
             if ready {
                 Update::Ready {
+                    capabilities: None,
                     supports_browser: true,
                     state,
                     live: vec![],
@@ -539,6 +543,7 @@ mod tests {
     #[ignore = "see docs/session-wire.md for the release benchmark"]
     async fn measure_update_round_trip() {
         let snapshot = Update::Ready {
+            capabilities: None,
             supports_browser: false,
             state: state((0..1000).map(|i| match i % 4 {
                 0 => Message::user_text(format!("请检查第 {i} 项的执行结果。")),

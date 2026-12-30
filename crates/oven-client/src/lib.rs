@@ -16,7 +16,9 @@ pub use stop::stop_server;
 pub mod wire;
 use anyhow::{Result, bail, ensure};
 use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
-use oven_proto::local::{Action, Open, ProjectEnvironment, SessionAccess, Update, VERSION};
+use oven_proto::local::{
+    Action, Capabilities, Open, ProjectEnvironment, SessionAccess, Update, VERSION,
+};
 use oven_proto::{Code, Report};
 use startup::dial;
 use std::{path::Path, time::Duration};
@@ -161,14 +163,18 @@ async fn open_once(
 ) -> Result<App> {
     let root = root.canonicalize()?;
     let mut socket = dial().await?;
+    let offer = Capabilities {
+        browser: browser.is_some(),
+    };
     send(
         &mut socket,
         &Open::Session {
+            capabilities: Some(offer),
             structured_errors: true,
             root: root.clone(),
             id: id.map(str::to_owned),
             paged: viewport.is_some(),
-            desktop: browser.is_some() || viewport.is_some(),
+            desktop: offer.browser || viewport.is_some(),
             access,
         },
     )
@@ -184,7 +190,8 @@ async fn open_once(
         _ => {}
     }
     let Update::Ready {
-        mut supports_browser,
+        supports_browser,
+        capabilities,
         live,
         state,
         notice,
@@ -196,6 +203,10 @@ async fn open_once(
     };
     let (app, mut bridge) = App::connected(root.clone(), *state, notice, slash);
     tokio::spawn(async move {
+        let negotiate = |caps: Option<Capabilities>, browser| {
+            offer.intersection(caps.unwrap_or(Capabilities { browser }))
+        };
+        let mut agreed = negotiate(capabilities, supports_browser);
         let mut next = (socket, seq, live);
         let mut resumed = false;
         while let Err(error) = pump(
@@ -204,7 +215,7 @@ async fn open_once(
             next.1,
             next.2,
             resumed,
-            browser.clone().filter(|_| supports_browser),
+            browser.clone().filter(|_| agreed.browser),
             viewport.clone(),
         )
         .await
@@ -222,17 +233,12 @@ async fn open_once(
                         state,
                         seq,
                         supports_browser: supported,
+                        capabilities,
                         ..
                     },
                 ))) = timeout(
                     Duration::from_secs(3),
-                    resume(
-                        &root,
-                        &bridge,
-                        access,
-                        viewport.is_some(),
-                        browser.is_some() || viewport.is_some(),
-                    ),
+                    resume(&root, &bridge, access, viewport.is_some(), offer),
                 )
                 .await
             {
@@ -241,7 +247,7 @@ async fn open_once(
                     reason: HistoryChangeReason::External,
                 });
                 next = (socket, seq, live);
-                supports_browser = supported;
+                agreed = negotiate(capabilities, supported);
                 resumed = true;
                 continue;
             }
@@ -262,7 +268,7 @@ async fn resume(
     bridge: &Bridge,
     access: SessionAccess,
     paged: bool,
-    desktop: bool,
+    offer: Capabilities,
 ) -> Result<(Stream, Update)> {
     let Some(id) = bridge.state.borrow().levels.session.id.clone() else {
         bail!("no active session")
@@ -275,11 +281,12 @@ async fn resume(
     send(
         &mut socket,
         &Open::Session {
+            capabilities: Some(offer),
             structured_errors: true,
             root: root.to_owned(),
             id: Some(id),
             paged,
-            desktop,
+            desktop: offer.browser || paged,
             access,
         },
     )
