@@ -203,6 +203,9 @@ impl Desktop {
         {
             return footer;
         }
+        if !has_popup && !c.composer.expanded && self.session_layout.editor.fraction() == 0. {
+            footer = footer.children(self.sandbox_recovery(c, cx));
+        }
         if !c.frame.plugin_status.is_empty() {
             footer = footer.child(
                 div()

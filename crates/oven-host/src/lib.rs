@@ -21,7 +21,7 @@ mod walk;
 mod workspace;
 #[cfg(windows)]
 pub use oven_sandbox::container_ui_enabled;
-pub use oven_sandbox::{probe as probe_mxc, status as mxc_status};
+pub use oven_sandbox::{probe as probe_mxc, status as mxc_status, unsupported as mxc_unsupported};
 
 pub use command::{CommandError, CommandOutput, run_shell_command};
 pub use decode::decode_command_output;

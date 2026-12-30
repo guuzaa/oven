@@ -72,13 +72,14 @@ impl Control {
             state.levels.phase = self.lifecycle.phase();
             state.pending_request = self.lifecycle.pending();
             let p = &mut state.levels.permissions;
-            let backend = oven_host::mxc_status();
-            p.sandbox_probed = backend.is_some();
-            p.sandbox_available = matches!(backend, Some(Ok(())));
+            p.set_sandbox_status(crate::sandbox_status());
             let policy = self.config.permissions.unwrap_or_default();
+            p.native_allowed = policy.permits_native();
             p.approval_locked = policy.approval == Some(oven_proto::ApprovalMode::Never);
-            p.host_exception_allowed = policy.allow_host_exception == Some(true);
-            p.full_access_allowed = self.approvals.full_root.is_some();
+            p.limited_review_allowed = policy.permits_limited_review();
+            let limited = p.settings.limited();
+            p.host_exception_allowed = !limited && policy.allow_host_exception == Some(true);
+            p.full_access_allowed = !limited && self.approvals.full_root.is_some();
             p.full_access_challenge = self
                 .approvals
                 .challenge
@@ -241,7 +242,12 @@ impl Control {
         if *turn_id != id || cancel.is_cancelled() || request.closed() {
             return false;
         }
-        require_host_review(&mut request);
+        // Limited was explicitly chosen to review each command. Show the
+        // complete HostOnce card immediately. Workspace exceptions retain
+        // their separate, two-stage opt-in.
+        if self.selection().permissions().profile != oven_proto::PermissionProfile::Limited {
+            require_host_review(&mut request);
+        }
         if let Some(answer) = self.approvals.automatic(&request, &self.selection()) {
             return self.approvals.deliver(request, answer).unwrap_or(false);
         }

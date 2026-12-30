@@ -48,6 +48,7 @@ pub(crate) struct Program {
     seen: Mutex<Option<(TurnId, HashSet<String>)>>,
     functions: Vec<(&'static str, Operation)>,
     description: String,
+    without_commands: usize,
     schema: Arc<Value>,
 }
 impl Program {
@@ -147,9 +148,6 @@ impl Program {
         };
         let shell = mounted("bash");
         let create = mounted("file_write");
-        if shell.is_some() {
-            description.push_str("\nawait bash(command,{timeout_secs:60}) -> {exitCode,stdout,stderr,truncated}. Nonzero exits are returned. Await commands separately.");
-        }
         if create.is_some() {
             description.push_str(
                 "\nawait createFile(path,content) creates a new UTF-8 file, never overwrites.",
@@ -160,11 +158,15 @@ impl Program {
                 description.push_str("\nFor a uniform literal change in a specified scope, FIRST return await replaceInFiles({glob,old,new}). No prior calls. Discovers, reads, checks one unique match per file, commits and verifies up to 100 files. Failed preflight writes nothing. scopeComplete confirms full verification.");
             }
             description.push_str("\neditFile(path,old,new) or editFiles([{path,old,new}]) -> {requested,verified,failed}. One commit per program, 1-100 distinct files, one unique literal each.");
-            if shell.is_some() {
-                description.push_str(" Append a test command string as the last argument to either edit helper to run it after full verification -> {verified,test}.");
-            }
             Apply::new(workspace.clone())
         });
+        let without_commands = description.len();
+        if shell.is_some() {
+            description.push_str("\nawait bash(command,{timeout_secs:60}) -> {exitCode,stdout,stderr,truncated}. Nonzero exits are returned. Await commands separately.");
+            if apply.is_some() {
+                description.push_str("\nAppend a test command string as the last argument to either edit helper to run it after full verification -> {verified,test}.");
+            }
+        }
         Some(Self {
             workspace,
             apply,
@@ -173,6 +175,7 @@ impl Program {
             seen: Mutex::new(None),
             functions,
             description,
+            without_commands,
             schema,
         })
     }
@@ -363,6 +366,13 @@ impl Tool for Program {
     }
     fn description(&self) -> &str {
         &self.description
+    }
+    fn description_in(&self, settings: oven_proto::PermissionSettings, ask: bool) -> &str {
+        if settings.commands_available(crate::sandbox_status(), ask) {
+            &self.description
+        } else {
+            &self.description[..self.without_commands]
+        }
     }
     fn schema(&self) -> Arc<Value> {
         self.schema.clone()

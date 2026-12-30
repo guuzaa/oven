@@ -610,7 +610,8 @@ pub struct PermissionConfig {
     /// "off" still requires an interactive, locally trusted directory.
     pub sandbox: Option<SandboxPolicy>,
     pub approval: Option<oven_proto::ApprovalMode>,
-    /// A ceiling only. Even when enabled, host prompts start disarmed.
+    /// Sandbox exceptions require true and an explicit session opt-in.
+    /// A saved Limited project can request review unless explicitly disabled.
     pub allow_host_exception: Option<bool>,
     /// Independent user opt-in, never a persisted grant.
     pub allow_full_access: Option<bool>,
@@ -640,6 +641,16 @@ pub enum SandboxPolicy {
 }
 
 impl PermissionConfig {
+    pub(crate) fn permits_native(self) -> bool {
+        self.sandbox != Some(SandboxPolicy::On) && self.profile != Some(StartupProfile::ReadOnly)
+    }
+
+    pub(crate) fn permits_limited_review(self) -> bool {
+        self.permits_native()
+            && self.approval != Some(oven_proto::ApprovalMode::Never)
+            && self.allow_host_exception != Some(false)
+    }
+
     fn restrict(&mut self, project: Self, path: &Path) -> Result<(), ConfigError> {
         use StartupProfile::*;
         use oven_proto::ApprovalMode::*;

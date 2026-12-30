@@ -55,6 +55,10 @@ pub trait Tool: Send + Sync {
     }
     fn name(&self) -> &str;
     fn description(&self) -> &str;
+    /// Multi-operation tools can omit functions unavailable in this session.
+    fn description_in(&self, _settings: oven_proto::PermissionSettings, _ask: bool) -> &str {
+        self.description()
+    }
     /// The tool's JSON Schema. Shared, so a caller that keeps it does not
     /// copy the schema tree, and a tool that never changes it can hand out
     /// the same one every time.

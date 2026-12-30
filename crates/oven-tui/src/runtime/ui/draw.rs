@@ -29,7 +29,7 @@ impl Ui {
             && self.transcript.is_empty()
             && !self.state.working()
             && area.height >= 4
-            && let Some(text) = snapshot.levels.permissions.settings.startup_notice()
+            && let Some(text) = snapshot.levels.permissions.startup_notice()
         {
             let hint = ratatui::widgets::Paragraph::new(text)
                 .style(theme::dim())

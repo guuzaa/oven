@@ -2,7 +2,7 @@ use std::{io, path::Path, process::ExitCode};
 
 use clap::ValueEnum;
 use oven_app::{
-    AppError,
+    AppError, SandboxStatus,
     trust::{self, Environment, Project},
 };
 use oven_host::GuardedRoot;
@@ -24,23 +24,38 @@ fn name(value: Option<Environment>) -> &'static str {
     match value {
         Some(Environment::Native) => "Native",
         Some(Environment::Sandbox) => "Sandbox",
+        Some(Environment::Limited) => "Limited",
         Some(Environment::ReadOnly) => "Read Only",
         None => "none",
     }
 }
 
-fn choose(prompt: &mut dyn Prompter) -> Result<Option<Environment>, AppError> {
+fn choose(
+    prompt: &mut dyn Prompter,
+    sandbox: SandboxStatus,
+) -> Result<Option<Environment>, AppError> {
     if !prompt.interactive() {
         return Err(AppError::Runtime(TTY.into()));
     }
-    prompt.say("1  Sandbox    Run commands in isolation with restricted files and network.");
+    let limited = if sandbox.unavailable() {
+        prompt.say(if sandbox == SandboxStatus::Unsupported {
+            "This system does not support the command sandbox. Only choose Native for a trusted project."
+        } else {
+            "The command sandbox check failed. You can still edit workspace files."
+        });
+        prompt.say("1  Limited    Edit project files. Review each host command before it can run.");
+        Environment::Limited
+    } else {
+        prompt.say("1  Sandbox    Run commands in isolation with restricted files and network.");
+        Environment::Sandbox
+    };
     prompt.say("2  Read Only  Prevent model writes, commands and network tools.");
     prompt.say("3  Native     Trust project integrations and run commands as your OS user.");
     prompt.say("Native commands can access your files, credentials, network and Oven settings.");
     prompt.say("There is no OS isolation from other processes running as the same user.");
     loop {
         match prompt.text(CHOOSE, None)?.as_deref() {
-            Some("1") => return Ok(Some(Environment::Sandbox)),
+            Some("1") => return Ok(Some(limited)),
             Some("2") => return Ok(Some(Environment::ReadOnly)),
             Some("3") => {
                 let accepted = prompt.text(CONFIRM, None)?.as_deref() == Some("trust");
@@ -80,14 +95,14 @@ impl Opening {
     }
 }
 
-pub(crate) fn enter(root: &Path) -> Result<Option<Opening>, AppError> {
+pub(crate) async fn enter(root: &Path) -> Result<Option<Opening>, AppError> {
     let mut prompt = Stdin::new();
     let project = match Project::open(root) {
         Ok(project) => project,
         Err(error) => return temporary(root, failed(error), &mut prompt),
     };
     if project.decision().map_err(failed)?.is_none() {
-        match change(&project, &mut prompt) {
+        match change(&project, &mut prompt).await {
             Ok(true) => {}
             Ok(false) => return Ok(None),
             Err(error) => return temporary(root, error, &mut prompt),
@@ -112,9 +127,17 @@ fn temporary(
         .then_some(Opening::Temporary(guard)))
 }
 
-fn change(project: &Project, prompt: &mut dyn Prompter) -> Result<bool, AppError> {
+async fn change(project: &Project, prompt: &mut dyn Prompter) -> Result<bool, AppError> {
     prompt.say(&format!("Project directory: {}", project.display_path()));
-    let Some(value) = choose(prompt)? else {
+    // Known unsupported platforms return immediately. Reuse a live owner's
+    // probe if available, without stalling the prompt on a slow check.
+    let status = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        oven_client::sandbox_status(),
+    )
+    .await
+    .unwrap_or_default();
+    let Some(value) = choose(prompt, status)? else {
         prompt.say("Cancelled. No project choice saved.");
         return Ok(false);
     };
@@ -127,8 +150,9 @@ fn change(project: &Project, prompt: &mut dyn Prompter) -> Result<bool, AppError
     Ok(true)
 }
 
-pub(crate) fn run(root: &Path, action: Action) -> ExitCode {
-    match manage(root, action, &mut Stdin::new()) {
+#[tokio::main(flavor = "current_thread")]
+pub(crate) async fn run(root: &Path, action: Action) -> ExitCode {
+    match manage(root, action, &mut Stdin::new()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -137,7 +161,7 @@ pub(crate) fn run(root: &Path, action: Action) -> ExitCode {
     }
 }
 
-fn manage(root: &Path, action: Action, prompt: &mut dyn Prompter) -> Result<(), AppError> {
+async fn manage(root: &Path, action: Action, prompt: &mut dyn Prompter) -> Result<(), AppError> {
     if !matches!(action, Action::Show) && !prompt.interactive() {
         return Err(AppError::Runtime(TTY.into()));
     }
@@ -145,7 +169,7 @@ fn manage(root: &Path, action: Action, prompt: &mut dyn Prompter) -> Result<(), 
     let current = project.decision().map_err(failed)?;
     prompt.say(&format!("Saved choice: {}", name(current)));
     if matches!(action, Action::Set) {
-        if change(&project, prompt)? {
+        if change(&project, prompt).await? {
             prompt.say("Reopen the project to start a session with this choice.");
         }
     } else {
@@ -166,17 +190,23 @@ fn manage(root: &Path, action: Action, prompt: &mut dyn Prompter) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-    use super::{Environment, choose};
+    use super::{Environment, SandboxStatus, choose};
     use crate::commands::prompt::scripted::Scripted;
 
     #[test]
     fn native_requires_an_explicit_second_answer() {
         for values in [vec![""], vec!["3", ""], vec!["3", "y"], vec!["3", "yes"]] {
-            assert_eq!(choose(&mut Scripted::new().texts(values)).unwrap(), None);
+            assert_eq!(
+                choose(&mut Scripted::new().texts(values), SandboxStatus::Ready).unwrap(),
+                None
+            );
         }
-        assert!(choose(&mut Scripted::silent()).is_err());
+        assert!(choose(&mut Scripted::silent(), SandboxStatus::Ready).is_err());
         let mut prompt = Scripted::new().texts(["3", "trust"]);
-        assert_eq!(choose(&mut prompt).unwrap(), Some(Environment::Native));
+        assert_eq!(
+            choose(&mut prompt, SandboxStatus::Ready).unwrap(),
+            Some(Environment::Native)
+        );
         let notice = prompt.said.join(" ");
         for word in [
             "integrations",
@@ -193,8 +223,29 @@ mod tests {
     fn invalid_input_never_selects_an_environment() {
         for (key, value) in [("1", Environment::Sandbox), ("2", Environment::ReadOnly)] {
             let mut prompt = Scripted::new().texts(["yes", "4", key]);
-            assert_eq!(choose(&mut prompt).unwrap(), Some(value));
+            assert_eq!(
+                choose(&mut prompt, SandboxStatus::Ready).unwrap(),
+                Some(value)
+            );
             assert!(prompt.texts.is_empty());
+        }
+    }
+
+    #[test]
+    fn unavailable_sandbox_never_turns_a_safe_choice_into_native() {
+        for status in [SandboxStatus::Unsupported, SandboxStatus::Failed] {
+            for (answers, value) in [
+                (vec!["1"], Some(Environment::Limited)),
+                (vec!["2"], Some(Environment::ReadOnly)),
+                (vec!["3", "yes"], None),
+                (vec!["3", "trust"], Some(Environment::Native)),
+            ] {
+                let mut prompt = Scripted::new().texts(answers);
+                assert_eq!(choose(&mut prompt, status).unwrap(), value);
+                let text = prompt.said.join(" ");
+                assert!(text.contains("Limited"));
+                assert!(!text.contains("1  Sandbox"));
+            }
         }
     }
 }

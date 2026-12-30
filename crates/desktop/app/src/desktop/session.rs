@@ -349,11 +349,19 @@ impl Session {
         self.feedback.dismissed_notice = self.frame.notice.as_ref().map(|(_, time)| *time);
     }
 
+    pub(super) fn saved_sandbox(&self) -> bool {
+        matches!(&self.access, runtime::Access::Saved(grant)
+            if grant.original() == Some(oven_app::trust::Environment::Sandbox))
+    }
+
     pub(super) fn needs_sandbox_help(&self) -> bool {
         self.sandbox_unavailable()
             && !self.feedback.dismissed_sandbox_help
             && !self.frame.levels.permissions.settings.allow_host_exception
             && !self.frame.levels.ask_restricted
+            && !self.frame.levels.planning
+            && !self.access_changed
+            && !self.reconnecting
             && !self.read_only()
             && !self.detached()
             && self.pending().is_none()

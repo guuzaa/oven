@@ -460,4 +460,15 @@ fn permission_defaults_are_editable_separately_from_session_grants(cx: &mut Test
         assert_eq!(p.allow_host_exception, Some(true));
         assert_eq!(p.allow_full_access, Some(true));
     });
+    for (id, expected) in [
+        ("default-host-off", Some(false)),
+        ("default-host-limited", None),
+    ] {
+        let pos = window.debug_bounds(id).unwrap().center();
+        window.simulate_click(pos, Default::default());
+        view.read_with(&window, |d, _| {
+            let form = d.preferences.config.as_ref().unwrap();
+            assert_eq!(form.permissions.allow_host_exception, expected);
+        });
+    }
 }

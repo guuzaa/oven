@@ -170,9 +170,12 @@ impl Desktop {
         }
         let Some(at) = sel.popup else { return };
         if let Some((child, _)) = c.reading.side_drafts.iter().find(|(_, q)| matches(q))
-            && let Some(anchor) = self.sessions.get(child).and_then(|s| s.chat.origin.clone())
+            && let Some(child) = self.sessions.get(child)
+            && let Some(anchor) = child.chat.origin.clone()
         {
-            self.open_side_chat(None, anchor, at, cx);
+            // A reply can already be saved while the parent's link markers
+            // are still updating. Recheck access for that same live session.
+            self.open_side_chat(child.frame.levels.session.id.clone(), anchor, at, cx);
             return;
         }
         if let Some(anchor) = c

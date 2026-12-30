@@ -3,7 +3,7 @@ const GENERAL_ROLE: &str = "general";
 const EXPLORE_GUIDANCE: &str = "You may only read: search, read files, walk directories. You cannot \
 write, edit or run anything, so report what should change instead of changing it. Name the files \
 and line numbers you found.";
-const GENERAL_GUIDANCE: &str = "You have the full tool set. Nobody can answer questions while you \
+const GENERAL_GUIDANCE: &str = "Use the tools available to your role. Nobody can answer questions while you \
 work, so make the reasonable assumption, state it in your answer, and carry on.";
 
 use std::collections::VecDeque;

@@ -159,6 +159,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
     "std",
 ] }
 windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+windows-version = "0.1.7"
 
 [profile.release]
 opt-level = 2

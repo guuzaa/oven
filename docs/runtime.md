@@ -6,10 +6,13 @@ Only the user config accepts a `runtime.js` script. Oven rejects such scripts in
 
 User scripts and project integrations load in interactive **Native** sessions.
 Select Native only for a directory you trust. Commands can use your files,
-credentials and network. **Sandbox** (Workspace) and **Read Only** retain the
+credentials and network. **Sandbox** (Workspace), **Limited** and **Read Only** retain the
 bundled tools subject to the configured filters. Run `/permissions` to see the
-effective environment and startup constraints. Reopen the project after changing
-the saved choice. One-shot queries, subagents and scheduled work stay restricted.
+effective environment and startup constraints. Limited permits ordinary workspace
+file edits and disables network tools. The interactive controller must approve
+each command before it runs outside the sandbox. The command can access host
+files, credentials and network. Ask, Plan, one-shot queries, subagents and
+scheduled work cannot request these commands.
 
 The default modes are Agent and [PTC](ptc-mode.md) on supported platforms.
 Use `/mode ptc` for the single-tool workflow. The host reserves `ptc`, `run_code` and
@@ -25,6 +28,9 @@ Use `/mode agent` for direct tools, checklist writes, delegation and plugins.
 Ask hides edit and creation helpers and prevents delegation. Each model command
 requires approval of the actual command. In Native it runs as your user.
 In Sandbox it still requires a working offline sandbox, with no host fallback.
+When isolation is unavailable, Sandbox hides shell access from the agent and
+PTC. A separate manual host review is available outside Ask and Plan if
+`allow_host_exception = true` and the controller enables `/permissions host-once`.
 Approved commands may modify files. Read Only, `approval = "never"` in Ask,
 and the absence of an interactive reviewer in Ask prevent command execution.
 

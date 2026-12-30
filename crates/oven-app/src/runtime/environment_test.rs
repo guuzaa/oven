@@ -47,17 +47,16 @@ async fn fixture(
     (app, requests)
 }
 
-#[tokio::test]
-async fn native_alias_and_web_declarations_follow_live_policy() {
+fn isolated_workspace(test: &str) -> Option<PathBuf> {
     // Use the real decision store, isolated from both the invoking user and
     // tests running in parallel. No process-wide environment mutation.
-    const CHILD: &str = "OVEN_TEST_NATIVE_ALIAS_HOME";
+    const CHILD: &str = "OVEN_TEST_ENVIRONMENT_HOME";
     let Some(home) = std::env::var_os(CHILD) else {
         let home = tempfile::tempdir().unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "runtime::tests::environment::native_alias_and_web_declarations_follow_live_policy",
+                &format!("runtime::tests::environment::{test}"),
                 "--nocapture",
             ])
             .env(CHILD, home.path())
@@ -68,16 +67,25 @@ async fn native_alias_and_web_declarations_follow_live_policy() {
             .unwrap();
         assert!(
             output.status.success()
-                && String::from_utf8_lossy(&output.stdout).contains("NATIVE_ALIAS_VERIFIED"),
+                && String::from_utf8_lossy(&output.stdout).contains("ENVIRONMENT_VERIFIED"),
             "{output:?}"
         );
-        return;
+        return None;
     };
     let home = PathBuf::from(home);
     assert_eq!(std::env::home_dir().as_deref(), Some(home.as_path()));
     assert!(!home.join(".oven").exists());
     let root = home.join("project");
     std::fs::create_dir(&root).unwrap();
+    Some(root)
+}
+
+#[tokio::test]
+async fn native_alias_and_web_declarations_follow_live_policy() {
+    let Some(root) = isolated_workspace("native_alias_and_web_declarations_follow_live_policy")
+    else {
+        return;
+    };
     std::fs::write(root.join("AGENTS.md"), "PROJECT_GUIDANCE").unwrap();
     std::fs::write(root.join("first"), "NATIVE_READ_OK").unwrap();
     std::fs::write(root.join("second"), "ASK_READ_OK").unwrap();
@@ -89,7 +97,123 @@ async fn native_alias_and_web_declarations_follow_live_policy() {
     verify_policy_changes(&root).await;
     verify_disabled_binding(&root).await;
     verify_native_approval_after_revocation(&root).await;
-    println!("NATIVE_ALIAS_VERIFIED");
+    println!("ENVIRONMENT_VERIFIED");
+}
+
+#[tokio::test]
+async fn limited_reviews_each_command_without_trusting_the_directory() {
+    use oven_proto::ApprovalScope;
+    let Some(root) =
+        isolated_workspace("limited_reviews_each_command_without_trusting_the_directory")
+    else {
+        return;
+    };
+    let project = Project::open(&root).unwrap();
+    project.remember(Environment::Limited).unwrap();
+    let builder = AppBuilder::interactive(&root, Environment::Limited);
+    let command = write_approved_command();
+    let run = |id: &str| {
+        tool_response(
+            id,
+            "bash",
+            serde_json::json!({"command":command, "timeout_secs":10}),
+        )
+    };
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100_000,
+        vec![
+            run("first"),
+            run("second"),
+            run("declined-retry"),
+            text_response("done"),
+            run("headless"),
+            text_response("skipped"),
+            run("stale"),
+            text_response("changed"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    assert_eq!(
+        app.state().levels.permissions.settings.profile,
+        PermissionProfile::Limited
+    );
+    let output = root.join(APPROVED_FILE);
+    let pending = || {
+        let Some((
+            _,
+            AgentEvent::Tool(ToolEvent::ApprovalRequested {
+                request_id,
+                view,
+                spec: Some(spec),
+                ..
+            }),
+        )) = app.state().pending_request
+        else {
+            panic!("expected host approval")
+        };
+        assert_eq!(spec.scope, ApprovalScope::HostOnce);
+        assert_eq!(spec.principal, oven_proto::Principal::Agent);
+        assert_eq!(view.summary, format!("run {command}"));
+        let detail = view.detail.unwrap();
+        assert!(
+            detail.contains("cwd") && detail.contains("10000") && detail.contains("project"),
+            "{detail}"
+        );
+        (request_id, spec.operation_id)
+    };
+    let yes = UserResponse::Approval(ApprovalDecision::ConfirmHostOnce);
+    app.submit(app.classify("request commands")).await.unwrap();
+    wait_state(&app, |s| s.pending_request.is_some()).await;
+    let (first, op) = pending();
+    assert!(!output.exists());
+    assert!(
+        !app.respond(first, UserResponse::Approval(ApprovalDecision::Approved))
+            .await
+    );
+    assert!(!output.exists());
+    assert!(app.respond(first, yes.clone()).await);
+    wait_state(&app, |s| s.pending_request.is_some()).await;
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), APPROVED_CONTENT);
+    let (second, next_op) = pending();
+    assert_ne!(op, next_op);
+    assert_ne!(first, second);
+    assert!(!app.respond(first, yes.clone()).await);
+    std::fs::write(&output, "unchanged").unwrap();
+    assert!(
+        app.respond(second, UserResponse::Approval(ApprovalDecision::Rejected))
+            .await
+    );
+    wait_state(&app, |s| s.levels.phase.is_idle()).await;
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "unchanged");
+    assert_eq!(project.decision().unwrap(), Some(Environment::Limited));
+    assert_eq!(app.prompt("headless").await.unwrap(), "skipped");
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "unchanged");
+    {
+        let requests = captured.lock().unwrap();
+        assert!(declares(&requests[0], "bash"));
+        assert!(
+            requests[0]
+                .system
+                .as_deref()
+                .unwrap()
+                .contains("approves that exact command")
+        );
+        assert!(!declares(&requests[0], "web_fetch"));
+        assert!(!declares(&requests[4], "bash"));
+    }
+    app.submit(app.classify("request after handoff"))
+        .await
+        .unwrap();
+    wait_state(&app, |s| s.pending_request.is_some()).await;
+    let (stale, _) = pending();
+    project.remember(Environment::ReadOnly).unwrap();
+    assert!(!app.respond(stale, yes).await);
+    wait_state(&app, |s| s.levels.phase.is_idle()).await;
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "unchanged");
+    app.shutdown().await;
+    println!("ENVIRONMENT_VERIFIED");
 }
 
 fn declares(req: &Request, name: &str) -> bool {

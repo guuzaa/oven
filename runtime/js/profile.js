@@ -122,10 +122,10 @@
     });
     oven.registerAgent({
       name: "general",
-      description: "every tool, including writes and shell commands",
+      description: "general tasks, including edits and commands when permitted",
       read_only: false,
       instructions:
-        "You have the full tool set. Nobody can answer questions while you work, so make the reasonable assumption, state it in your answer, and carry on.",
+        "Use the tools available to your role. Nobody can answer questions while you work, so make the reasonable assumption, state it in your answer, and carry on.",
     });
     oven.checklist({ mode: "plan", after: 5, dismiss_finished: true, show_changes: true });
   }

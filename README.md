@@ -103,12 +103,21 @@ interactive terminal. Oven remembers your choice for that directory only.
 | --- | --- |
 | **Native** | For projects you trust. Commands run as you with access to host files, credentials and the network. Project integrations can run. |
 | **Sandbox** (Workspace) | Can overwrite ordinary workspace files. Commands run in an offline copy. If isolation fails, file tools remain available. |
+| **Limited** | Can read and edit ordinary project files. Each command requires your approval to run on the host with your files, credentials and network. Network tools are disabled. |
 | **Read Only** | Can read ordinary workspace files. Model commands, writes and tool network requests are blocked. |
 
+On Windows 10 and other systems without command isolation, choose **Limited**,
+**Read Only**, or **Native** for a trusted folder. Native always requires
+confirmation. If a saved Sandbox project loses command isolation, Desktop
+offers to switch to Limited or review Native access. Changing the environment
+reconnects the idle conversation and preserves its draft. No command is replayed.
+Use `oven environment set` to change the choice from a terminal.
+
 File contents and tool output may reach the configured model in every environment.
-One-shot queries, scheduled runs and subagents cannot inherit Native access.
-They use Sandbox or stricter limits. A saved Read Only choice applies to these
-runs too. If the directory decision cannot be verified, Oven requires Read Only.
+One-shot queries, scheduled runs and subagents cannot inherit Native access
+or approve host commands. Limited gives them file access only. A saved Read
+Only choice also applies to these runs. If the directory decision cannot be
+verified, Oven requires Read Only.
 
 Finish active work, quit old clients and upgrade the CLI and Desktop together.
 The new client can replace an idle 0.4.3 or 0.4.4 service on startup.
@@ -135,9 +144,15 @@ and `approval = "on_request"` settings remain valid.
 [permissions]
 # sandbox = "on"
 approval = "on-request" # or "never" to reject operations that need approval
-allow_host_exception = false
+# allow_host_exception = false # block command requests in both Limited and Sandbox
 allow_full_access = false
 ```
+
+By default, only Limited projects can request one-time host execution.
+Older configurations may explicitly set `allow_host_exception = false`.
+Remove that line to restore the default or select **Limited only** in
+Desktop's default permissions. Setting it to `true` also allows manual
+requests in Sandbox when isolation is unavailable.
 
 Run `oven model` to list models or `oven model add` to configure a provider.
 Add `--api-key-env` to read the key from `OVEN_API_KEY` without saving it.
@@ -166,10 +181,10 @@ See [provider settings](docs/oven-app.md#providers-and-config) and
 ## Extension compatibility
 
 Native can load MCP definitions, approved plugins, runtime scripts, browser
-tools, skills, memory, project instructions and Git context. Sandbox and
+tools, skills, memory, project instructions and Git context. Sandbox, Limited and
 Read Only leave these integrations inactive, including bundled JavaScript
 commands such as `/loop` and `/usage`. Temporary Full Access does not start
-them. Reopen a project after changing its environment.
+them. Reopen a project after changing its environment in another client.
 
 ## Token usage
 

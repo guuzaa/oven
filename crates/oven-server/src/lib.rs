@@ -112,7 +112,17 @@ impl Server {
                     oven_app::PermissionProfile::Native =>
                         access.environment == Some(oven_app::trust::Environment::Native),
                     oven_app::PermissionProfile::ReadOnly => true,
-                    _ => access.environment != Some(oven_app::trust::Environment::ReadOnly),
+                    oven_app::PermissionProfile::Limited =>
+                        access.environment == Some(oven_app::trust::Environment::Limited),
+                    oven_app::PermissionProfile::FilesOnly =>
+                        access.environment != Some(oven_app::trust::Environment::ReadOnly),
+                    _ => !matches!(
+                        access.environment,
+                        Some(
+                            oven_app::trust::Environment::ReadOnly
+                                | oven_app::trust::Environment::Limited
+                        )
+                    ),
                 },
                 "The open session uses a different project environment. Reopen it after closing the active clients."
             );
@@ -153,6 +163,10 @@ impl Server {
         send(&mut io, &VERSION).await?;
         let open = timeout(Duration::from_secs(5), read::<_, Open>(&mut io)).await??;
         let (root, id, access, paged, desktop, structured_errors, offered) = match open {
+            Open::SandboxStatus => {
+                let _ = oven_host::probe_mxc().await;
+                return send(&mut io, &oven_app::sandbox_status()).await;
+            }
             Open::Schedules(op) => {
                 let (reply, response) = oneshot::channel();
                 self.schedule(schedule::Message::Manage(op, reply)).await?;

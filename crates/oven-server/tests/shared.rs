@@ -351,6 +351,28 @@ async fn replaced_endpoints(dir: &std::path::Path) {
     fs::remove_file(pid).unwrap();
 }
 
+async fn project_review(root: &std::path::Path, app: &oven_app::App) {
+    // A project review must report the same isolation result as the open
+    // session, without taking over its controller or changing its access.
+    let sandbox = oven_client::sandbox_status().await;
+    assert_ne!(sandbox, oven_app::SandboxStatus::Unchecked);
+    app.watch_state()
+        .wait_for(|s| s.levels.permissions.sandbox_status() == sandbox)
+        .await
+        .unwrap();
+    assert!(
+        oven_client::open_interactive(
+            root,
+            app.session_id().as_deref(),
+            false,
+            oven_app::trust::Environment::Limited
+        )
+        .await
+        .is_err()
+    );
+    assert!(!app.is_read_only());
+}
+
 async fn run() {
     let root = std::env::current_dir().unwrap();
     isolated_endpoints(&root).await;
@@ -379,6 +401,8 @@ async fn run() {
         oven_app::PermissionProfile::Workspace
     );
     assert!(pid.is_file());
+    let mut events = a.subscribe();
+    project_review(&root, &a).await;
     let other = if wire::DEVELOPMENT { "run" } else { "dev" };
     assert!(!root.join(".oven").join(other).join("server.lock").exists());
     // The first snapshot already includes the server's cached model limits.
@@ -392,7 +416,6 @@ async fn run() {
     let id = a.session_id().unwrap();
     legacy_read_only_client(&root, &id).await;
     browser_capabilities(&root, &id).await;
-    let mut events = a.subscribe();
     observer_handoff(&root, &id, &a).await;
     a.submit(Input::Chat("ask".into())).await.unwrap();
     let request = loop {

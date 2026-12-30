@@ -200,6 +200,15 @@ impl Control {
             ));
         }
         let request_full = matches!(args, "full-access" | "full-access-ui");
+        if settings.limited()
+            && (request_full
+                || args.starts_with("confirm-full ")
+                || matches!(args, "workspace" | "host-once"))
+        {
+            return Err(AppError::Runtime(
+                "The project limits command access. Change the project environment to use another policy.".into(),
+            ));
+        }
         if request_full || args.starts_with("confirm-full ") {
             let Some((path, guard)) = self.approvals.full_root.as_ref() else {
                 return Err(AppError::Runtime("Full Access disabled. Requires allow_full_access=true in user configuration and a valid workspace.".into()));
@@ -326,7 +335,27 @@ impl Control {
         let policy = self.config.permissions.unwrap_or_default();
         let selection = self.selection();
         let settings = selection.permissions();
+        let sandbox = crate::sandbox_status();
         let boundary = match settings.profile {
+            PermissionProfile::Limited | PermissionProfile::FilesOnly if selection.ask() => {
+                "Files Only. Ask disables file writes. No agent commands or web requests."
+            }
+            PermissionProfile::Limited
+                if !selection.planning() && settings.approval == ApprovalMode::OnRequest =>
+            {
+                "Limited. Edit ordinary workspace files. Each command requires separate approval to run on your host with access to files, credentials and network. Network tools are disabled."
+            }
+            PermissionProfile::FilesOnly if !policy.permits_limited_review() => {
+                "Files Only. Command review disabled by startup policy. Check sandbox, approval and allow_host_exception above. No web requests."
+            }
+            PermissionProfile::FilesOnly | PermissionProfile::Limited => {
+                "Files Only. Ordinary workspace files can be edited. No agent commands or web requests."
+            }
+            PermissionProfile::Workspace
+                if sandbox == crate::SandboxStatus::Unsupported && selection.ask() =>
+            {
+                "This system does not support the command sandbox. Ask allows file reads only."
+            }
             PermissionProfile::Workspace if selection.ask() => {
                 "Ask is active. Each command needs approval and a working offline sandbox. Host fallback and file writes are disabled."
             }
@@ -336,15 +365,18 @@ impl Control {
             PermissionProfile::Native => {
                 "Native commands run as you. Project integrations can access files, credentials and network. Change the project environment and reopen to restrict access."
             }
-            PermissionProfile::Workspace => match oven_host::mxc_status() {
-                None => {
+            PermissionProfile::Workspace => match sandbox {
+                crate::SandboxStatus::Unchecked => {
                     "Ordinary workspace files can be overwritten. Command sandbox not checked yet. Public web requests need approval."
                 }
-                Some(Err(_)) => {
+                crate::SandboxStatus::Failed => {
                     "MXC isolation check failed. File tools can still edit ordinary workspace files. Repair MXC and restart the Oven server to check again. Public web requests need approval."
                 }
-                Some(Ok(())) => {
+                crate::SandboxStatus::Ready => {
                     "Ordinary workspace files can be overwritten. Commands have no network access. Public web requests need approval."
+                }
+                crate::SandboxStatus::Unsupported => {
+                    "This system does not support the command sandbox. File tools can still edit workspace files. Use oven environment set to change the project environment."
                 }
             },
             PermissionProfile::ReadOnly => {
@@ -360,6 +392,20 @@ impl Control {
         let effective = match settings.profile {
             PermissionProfile::Native => "Native",
             PermissionProfile::ReadOnly => "Read Only",
+            PermissionProfile::Limited
+                if settings.approval == ApprovalMode::Never
+                    || selection.planning()
+                    || selection.ask() =>
+            {
+                "Files Only"
+            }
+            PermissionProfile::Limited => "Limited",
+            PermissionProfile::FilesOnly => "Files Only",
+            PermissionProfile::Workspace
+                if sandbox.unavailable() && !settings.allow_host_exception =>
+            {
+                "Workspace (no commands)"
+            }
             PermissionProfile::Workspace => "Sandbox",
             PermissionProfile::FullAccess => "Full Access",
             PermissionProfile::Legacy => "Legacy",
@@ -372,6 +418,14 @@ impl Control {
         };
         let host = if settings.profile == PermissionProfile::FullAccess {
             "not applicable (Full Access)"
+        } else if settings.profile == PermissionProfile::Limited
+            && settings.approval == ApprovalMode::OnRequest
+            && !selection.planning()
+            && !selection.ask()
+        {
+            "review each command in the current interactive turn"
+        } else if settings.limited() {
+            "disabled by policy or mode"
         } else if settings.allow_host_exception {
             "armed, separate approval for each command"
         } else if policy.allow_host_exception != Some(true) {

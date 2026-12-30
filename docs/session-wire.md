@@ -16,6 +16,11 @@ environment and join a session with broader access. The directory, commands
 and environment handshake still use JSON. The update type selects the
 frame format. Saved JSONL files need no migration.
 
+`Open::SandboxStatus` asks the owner for its isolation check without sending
+a directory or attaching to a session. A missing reply from an older v5
+service leaves the status unknown. The `limited` environment requires support
+on both ends. Never retry a rejected environment as a less restrictive one.
+
 Optional features use the existing handshake. A client offers
 `capabilities` in `Open::Session` and the server returns the intersection
 in `Ready`. Missing flags are off and unknown flags are ignored. An empty

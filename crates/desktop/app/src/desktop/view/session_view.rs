@@ -308,9 +308,13 @@ impl Desktop {
             )
             .when_some(
                 match session.frame.levels.permissions.settings.profile {
-                    oven_app::PermissionProfile::Workspace => Some(format!(
+                    oven_app::PermissionProfile::Workspace
+                    | oven_app::PermissionProfile::Limited
+                    | oven_app::PermissionProfile::FilesOnly => Some(format!(
                         "{} {}",
-                        self.t(Key::PermissionWorkspaceHint),
+                        self.t(crate::desktop::permissions::workspace_hint(
+                            &session.frame.levels
+                        )),
                         self.t(Key::PermissionPrivacy)
                     )),
                     oven_app::PermissionProfile::ReadOnly => Some(format!(

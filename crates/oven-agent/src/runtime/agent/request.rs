@@ -158,7 +158,28 @@ impl Agent {
             );
         }
         let mut builder = Request::builder().set_messages(messages);
-        if let Some(system) = self.system_prompt(mode) {
+        let mut system = self.system_prompt(mode);
+        let permissions = self.selection.permissions();
+        if permissions.profile != oven_proto::PermissionProfile::ReadOnly
+            && !permissions.commands_available(crate::sandbox_status(), self.selection.ask())
+        {
+            prompt_template::append_section(
+                system.get_or_insert_default(),
+                "command_availability",
+                format_args!(
+                    "Shell commands are unavailable in this session. Use the available workspace file tools within the current mode. Do not attempt shell commands, retry them, or work around the restriction. State which tests you could not run."
+                ),
+            );
+        } else if permissions.profile == oven_proto::PermissionProfile::Limited {
+            prompt_template::append_section(
+                system.get_or_insert_default(),
+                "command_review",
+                format_args!(
+                    "Use workspace file tools for reading and editing. Each shell command runs outside isolation only after the user approves that exact command. Request only necessary commands. Never retry a declined command or work around a refusal."
+                ),
+            );
+        }
+        if let Some(system) = system {
             builder = builder.system(system);
         }
         (builder.build(), visible)
@@ -354,6 +375,17 @@ impl Agent {
         context: &crate::StepOptions,
         image: Option<String>,
     ) -> Result<ProviderReply, AgentError> {
+        // A fast first prompt may arrive while the owner's check is running.
+        // Resolve it before constructing the first set of tool declarations.
+        if self.selection.permissions().profile == oven_proto::PermissionProfile::Workspace
+            && crate::sandbox_status() == oven_proto::SandboxStatus::Unchecked
+            && self
+                .tools
+                .iter()
+                .any(|tool| matches!(tool.name(), "bash" | oven_proto::PTC_TOOL))
+        {
+            let _ = oven_host::probe_mxc().await;
+        }
         let mut req = self.step_request(instructions, context);
         let has_screenshot = image.is_some();
         if let Some(data) = image {

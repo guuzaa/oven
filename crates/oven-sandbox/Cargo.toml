@@ -23,9 +23,12 @@ rustix = { workspace = true, features = ["process"] }
 mxc-sdk = { git = "https://github.com/guuzaa/mxc.git", rev = "6540b279cefef7b31913af04fc7d768d58f02d5a", version = "=1.3.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-dunce.workspace = true
+windows-version.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(all(windows, target_env = "msvc", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 base64.workspace = true
+dunce.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "time"] }

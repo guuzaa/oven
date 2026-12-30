@@ -108,13 +108,16 @@ max_iters = 60
 wake_on_finish = true
 
 # Native commands run as you and can access files, credentials and network.
-# Unattended sessions stay in Sandbox or Read Only. File contents may reach
+# Unattended sessions cannot approve host commands. File contents may reach
 # the model in every environment. "never" denies operations needing approval.
 [permissions]
 # sandbox = "on" # lock to Sandbox. "off" still requires a trusted Native project.
 # profile = "read_only" # block writes, commands and external tools
 approval = "on-request" # or "never". Legacy "on_request" is accepted.
-allow_host_exception = false # optional, reviewed per command if MXC is unavailable
+# Limited projects ask before each host command. Sandbox exceptions are off by
+# default. Set false to block both kinds of requests, true to allow requesting
+# /permissions host-once in Sandbox. Neither setting approves any command.
+# allow_host_exception = false
 allow_full_access = false # optional, requires /permissions full-access and confirmation
 
 # User-only [ptc] isolation defaults to "auto", independent of MXC and Native.

@@ -33,6 +33,20 @@ to close. A regular client joining a session started with `--amnesia` keeps
 memory disabled for that runtime, including after handoff.
 Desktop opens a new session and rejects these session options.
 
+### Project environment
+
+Use `oven environment show`, `set` or `forget` to inspect, change or remove
+the saved choice for the current directory. Set and forget require an
+interactive terminal. Reopen the project after a change.
+
+On Windows 10 or when the running service reports that it cannot isolate
+commands, option 1 is **Limited**. It allows ordinary project file edits.
+Review the command and working directory, then select **Run on host once**
+to approve one invocation. The command and its children can use your files,
+credentials and network. Press Esc to reject. If requests are disabled,
+`/permissions` shows the user and project restrictions. One-shot queries
+cannot approve commands.
+
 ### Sharing an interactive session
 
 Run `oven -s ID` in the same workspace to join a running session. `oven -c`

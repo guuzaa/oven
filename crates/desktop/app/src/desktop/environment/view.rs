@@ -1,4 +1,4 @@
-use super::{Choice, Desktop, Environment, Key, Review, Source, Target};
+use super::{Choice, Desktop, Environment, Key, Review, SandboxStatus, Source, Target};
 use crate::ui::{self, bar, column};
 use gpui::{Context, Div, FontWeight, Role, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
@@ -9,6 +9,7 @@ impl Choice {
             Self::Cancel => ("project-cancel", Key::PermissionCancel),
             Self::ReadOnly => ("project-read-only", Key::PermissionRead),
             Self::Sandbox => ("project-sandbox", Key::ProjectSandbox),
+            Self::Limited => ("project-limited", Key::ProjectLimited),
             Self::Native => ("project-native", Key::ProjectNative),
             Self::ConfirmNative => ("project-confirm-native", Key::TrustDirectory),
             Self::Forget => ("project-forget", Key::ForgetEnvironment),
@@ -37,7 +38,12 @@ impl Desktop {
             Source::Verified(project) => (
                 project.display_path(),
                 Key::ProjectEnvironment,
-                Key::ProjectHint,
+                match review.sandbox {
+                    SandboxStatus::Unsupported => Key::ProjectUnsupported,
+                    SandboxStatus::Failed => Key::ProjectProbeFailed,
+                    SandboxStatus::Unchecked => Key::PermissionProbePending,
+                    SandboxStatus::Ready => Key::ProjectHint,
+                },
             ),
         };
         let text = |key| {
@@ -74,6 +80,7 @@ impl Desktop {
                 Choice::ReadOnly => (Environment::ReadOnly, Key::ProjectReadHint),
                 Choice::Native => (Environment::Native, Key::ProjectNativeHint),
                 Choice::Sandbox => (Environment::Sandbox, Key::ProjectSandboxHint),
+                Choice::Limited => (Environment::Limited, Key::ProjectLimitedHint),
                 _ => {
                     actions = actions.child(
                         t.button(id, label, false)
@@ -106,7 +113,7 @@ impl Desktop {
                     .cursor_pointer()
                     .child(
                         div()
-                            .w(px(96.))
+                            .w(px(104.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(label),
                     )
@@ -144,7 +151,7 @@ impl Desktop {
                 )
                 .child(body)
                 .when(matches!(review.target, Target::Settings(..)), |panel| {
-                    panel.child(text(Key::ProjectReopen))
+                    panel.child(text(Key::ProjectApply))
                 })
                 .child(actions),
         )

@@ -1,6 +1,6 @@
 # Oven 接入 MXC 的权限与审批设计
 
-**状态**　基于 Oven `bcea8776` 和 [MXC 1.3.0 跨平台实验](https://github.com/guuzaa/oven/blob/ef80e253/prototypes/mxc-ci/README.md) 的目标设计。阶段 E 已切换到 Workspace 默认启动，实际能力、手动提权条件和旧配置处理见[权限与升级指南](permissions-preview.md)。Windows 和 Linux 的[阶段 E 验收结果](permissions-preview.md#阶段-e-跨平台验收)分别列出真实隔离、安全拒绝和 Desktop 回归。未通过后端探测时关闭进程执行，保留受控文件工具。
+**状态**　基于 Oven `bcea8776` 和 [MXC 1.3.0 跨平台实验](https://github.com/guuzaa/oven/blob/ef80e253/prototypes/mxc-ci/README.md) 的目标设计。阶段 E 已切换到 Workspace 默认启动，实际能力、手动提权条件和旧配置处理见[权限与升级指南](permissions-preview.md)。Windows 和 Linux 的[阶段 E 验收结果](permissions-preview.md#阶段-e-跨平台验收)分别列出真实隔离、安全拒绝和 Desktop 回归。未通过后端探测时保留受控文件工具，不自动转至本机执行。用户可为当前目录选择[受限编辑并逐条审核命令](permissions-preview.md#在受限编辑中审核命令)。
 
 ## 1. 用户打开 Oven 后会发生什么
 

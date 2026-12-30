@@ -18,6 +18,7 @@ pub const VERSION: u32 = 5;
 pub enum ProjectEnvironment {
     Native,
     Sandbox,
+    Limited,
     ReadOnly,
 }
 
@@ -47,6 +48,8 @@ impl Capabilities {
 
 #[derive(Serialize, Deserialize)]
 pub enum Open {
+    /// Probe the local owner's command sandbox without opening a project.
+    SandboxStatus,
     /// Environment followed by a ready acknowledgement. Stays open until Desktop exits.
     Desktop,
     Stop,

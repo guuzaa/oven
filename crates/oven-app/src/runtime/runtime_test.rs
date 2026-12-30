@@ -10640,6 +10640,69 @@ async fn permissions_web_fetch_can_be_declined_before_dns() {
 }
 
 #[tokio::test]
+async fn files_only_offers_file_tools_and_rejects_stale_command_calls() {
+    use crate::trust::Environment;
+    use oven_proto::PermissionProfile;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let builder = AppBuilder::interactive(root, Environment::Limited)
+        .with_config(
+            toml::from_str("[permissions]\nallow_full_access=true\nallow_host_exception=true")
+                .unwrap(),
+        )
+        .await;
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response(
+                "stale",
+                "bash",
+                serde_json::json!({"command":write_approved_command()}),
+            ),
+            tool_response(
+                "file",
+                "file_write",
+                serde_json::json!({"path":"note.txt","content":"kept"}),
+            ),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    let p = app.state().levels.permissions;
+    assert_eq!(p.settings.profile, PermissionProfile::FilesOnly);
+    assert!(!p.host_exception_allowed && !p.full_access_allowed);
+    for arg in ["host-once", "workspace", "full-access"] {
+        assert!(app.prompt(&format!("/permissions {arg}")).await.is_err());
+        assert_eq!(app.state().levels.permissions.settings, p.settings);
+    }
+    assert_eq!(app.prompt("write").await.unwrap(), "done");
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).unwrap(),
+        "kept"
+    );
+    assert!(!root.join(APPROVED_FILE).exists());
+    app.shutdown().await;
+    let requests = captured.lock().unwrap();
+    assert!(!requests.is_empty());
+    for req in requests.iter() {
+        assert!(
+            req.system
+                .as_deref()
+                .unwrap()
+                .contains("Shell commands are unavailable")
+        );
+        assert!(req.tools.iter().any(|tool| tool.name == "file_write"));
+        assert!(
+            !req.tools
+                .iter()
+                .any(|tool| matches!(tool.name.as_str(), "bash" | "web_fetch"))
+        );
+    }
+}
+
+#[tokio::test]
 async fn workspace_default_command_is_isolated_or_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -10652,10 +10715,15 @@ async fn workspace_default_command_is_isolated_or_refused() {
     } else {
         "printf started > result; test -f ordinary && test ! -e .env && printf isolated > result"
     };
-    let provider = MockProvider::new(vec![
-        tool_response("first-run", "bash", serde_json::json!({"command":script})),
-        text_response("done"),
-    ]);
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("first-run", "bash", serde_json::json!({"command":script})),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
     let app = spawn_app(&AppBuilder::new(root), Box::new(provider)).await;
     assert_eq!(
         app.state().levels.permissions.settings,
@@ -10669,6 +10737,19 @@ async fn workspace_default_command_is_isolated_or_refused() {
         assert_eq!(ready.to_string(), expected);
     }
     assert_eq!(permissions.sandbox_available, ready);
+    {
+        let requests = captured.lock().unwrap();
+        let first = &requests[0];
+        assert_eq!(first.tools.iter().any(|tool| tool.name == "bash"), ready);
+        assert_eq!(
+            first
+                .system
+                .as_deref()
+                .unwrap()
+                .contains("Shell commands are unavailable"),
+            !ready
+        );
+    }
     assert_eq!(
         permissions.settings.profile,
         oven_proto::PermissionProfile::Workspace

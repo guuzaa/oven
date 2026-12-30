@@ -30,6 +30,25 @@ choose it for trusted projects. Project integrations and commands can use your
 OS account’s files, credentials and network. A command running as your user
 can also change Oven settings. Existing policy restrictions still apply.
 
+On Windows 10 and other systems without a command sandbox, choose **Limited**
+to edit ordinary project files and review each agent command. Check the full
+command, working directory, interpreter and timeout. Approving it allows that
+one invocation to run as you, outside the sandbox, with access to files,
+credentials and the network. You can decline and keep editing. Network tools
+stay off. Ask, Plan and unattended tasks cannot request host execution.
+
+In a saved Sandbox project, an idle conversation offers **Limited · Review
+each command** and, when policy permits, **Trust project and run natively**.
+Changing the environment never retries a command. Finish running tasks and
+approvals first. Oven keeps Limited if the sandbox later becomes available.
+Choose Sandbox again in project settings to restore isolated commands.
+
+If you see **Files Only**, check **Settings → User configuration → Default
+permissions** and project restrictions. **Limited only** allows per-command
+review in Limited. **Off** prevents these requests and **Include Sandbox
+exceptions** also permits the manual two-step Sandbox review. These defaults
+apply to new sessions.
+
 Oven keeps your choice in your user profile for this exact directory. A
 replacement directory or a link pointing at a new target needs its own choice.
 Press Esc to cancel before opening the session. When the record cannot be read
@@ -39,8 +58,10 @@ Open **Project environment** in the mode and permissions menu or select
 **Settings → User configuration → Project environment → Review or change**.
 The settings page shows the current session's access, and the directory
 review marks the saved choice. Change it or select **Forget choice** to
-revoke that folder's authorization. Reopen the project to apply a new choice.
-After you forget it, Oven asks again on the next open.
+revoke that folder's authorization. Choosing a different environment reconnects
+the current idle conversation and retains history, draft text, attachments
+and unsaved configuration edits. Reopen other conversations to pick up the
+new choice. After you forget it, Oven asks again on the next open.
 
 The **Native** badge identifies a trusted directory. **Full Access** is a
 separate temporary session grant. Choosing **Workspace** from the current

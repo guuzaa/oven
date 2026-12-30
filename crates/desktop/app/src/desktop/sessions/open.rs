@@ -10,6 +10,7 @@ pub(in crate::desktop) struct OpenRequest {
     pub(in crate::desktop) root: PathBuf,
     pub(super) inherited: Option<runtime::Access>,
     pub(super) restore: bool,
+    pub(in crate::desktop) keep_settings: bool,
     pub(in crate::desktop) reuse: Option<LocalSessionId>,
     pub(super) id: Option<String>,
     pub(super) modified: Option<SystemTime>,
@@ -141,19 +142,20 @@ impl Desktop {
     }
 
     pub(super) fn open_live(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
-        let Some(session) = self.sessions.get(&i) else {
-            return;
-        };
-        self.start_open(
-            OpenRequest {
-                root: session.root.clone(),
-                id: session.saved_id().map(str::to_owned),
-                restore: true,
-                reuse: Some(i),
-                ..Default::default()
-            },
-            cx,
-        );
+        if let Some(request) = self.live_request(i) {
+            self.start_open(request, cx);
+        }
+    }
+
+    pub(in crate::desktop) fn live_request(&self, i: LocalSessionId) -> Option<OpenRequest> {
+        let session = self.sessions.get(&i)?;
+        Some(OpenRequest {
+            root: session.root.clone(),
+            id: session.saved_id().map(str::to_owned),
+            restore: true,
+            reuse: Some(i),
+            ..Default::default()
+        })
     }
 
     fn reusable(&self, request: &OpenRequest) -> Option<LocalSessionId> {
@@ -362,6 +364,10 @@ impl Desktop {
             // The parent may have loaded the link while the child's read timed out.
             self.sessions.get_mut(&i).unwrap().chat.origin = request.origin;
             self.show_side(i, at, cx);
+        } else if request.keep_settings && self.active == Some(i) && self.preferences.open {
+            // Replacing the connection from Settings must not close the form
+            // and discard unrelated edits to the user's configuration.
+            self.set_active(Some(i), cx);
         } else {
             if request.id.is_none() && !request.restore {
                 self.sessions

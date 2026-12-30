@@ -331,7 +331,10 @@ impl Agent {
             .map(|t| {
                 let tool = Declaration {
                     name: t.name().into(),
-                    description: Some(t.description().into()),
+                    description: Some(
+                        t.description_in(self.selection.permissions(), self.selection.ask())
+                            .into(),
+                    ),
                     input_schema: t.schema(),
                 };
                 let bytes = self

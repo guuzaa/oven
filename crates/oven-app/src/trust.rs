@@ -137,6 +137,7 @@ impl Location {
 pub struct Grant {
     location: Arc<Location>,
     revision: u128,
+    original: Option<Environment>,
 }
 
 impl fmt::Debug for Grant {
@@ -152,6 +153,20 @@ impl Grant {
 
     pub fn decision(&self) -> io::Result<Option<Environment>> {
         self.location.decision(self.revision)
+    }
+
+    /// Presentation only. Authorization always goes through decision().
+    pub fn original(&self) -> Option<Environment> {
+        self.original
+    }
+
+    /// Review the exact directory and revision that opened the session.
+    pub fn review(&self) -> io::Result<Project> {
+        self.decision()?;
+        Ok(Project {
+            location: self.location.clone(),
+            revision: Cell::new(self.revision),
+        })
     }
 }
 
@@ -190,8 +205,8 @@ impl Project {
     }
 
     pub fn grant(&self) -> io::Result<Grant> {
-        self.decision()?;
         Ok(Grant {
+            original: self.decision()?,
             location: self.location.clone(),
             revision: self.revision.get(),
         })
@@ -266,6 +281,7 @@ mod tests {
         for environment in [
             Environment::ReadOnly,
             Environment::Sandbox,
+            Environment::Limited,
             Environment::Native,
         ] {
             project.remember(environment).unwrap();

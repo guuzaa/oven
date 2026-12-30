@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::permissions::{Action, Menu, Page, mode_label, profile_key};
+use crate::desktop::permissions::{Action, Menu, Page, effective_key, mode_label};
 use oven_app::{ApprovalMode, PermissionProfile};
 
 impl Desktop {
@@ -14,7 +14,7 @@ impl Desktop {
         let open = c.permission_menu.is_some() || c.mode_cursor.is_some();
         let mode = mode_label(&c.frame.levels);
         let p = &c.frame.levels.permissions;
-        let name = self.t(profile_key(p.settings.profile));
+        let name = self.t(effective_key(p));
         let policy = self.t(if p.settings.approval == ApprovalMode::Never {
             Key::PermissionNever
         } else {

@@ -24,6 +24,9 @@ fn main() {
             .unwrap()
             .block_on(async {
                 session().await;
+                tokio::time::timeout(std::time::Duration::from_secs(20), limited())
+                    .await
+                    .expect("limited command review did not settle");
                 if oven_js::ptc::SUPPORTED {
                     if oven_host::probe_mxc().await.is_ok() {
                         batch().await;
@@ -345,6 +348,110 @@ protocol="ollama"
     if cfg!(windows) {
         println!("PTC_PROCESS_APP_VERIFIED");
     }
+}
+
+async fn limited() {
+    use oven_app::{
+        ApprovalDecision, ApprovalScope, UserResponse,
+        trust::{Environment, Project},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.txt"), "before").unwrap();
+    Project::open(root)
+        .unwrap()
+        .remember(Environment::Limited)
+        .unwrap();
+    let server = MockServer::start().await;
+    let index = AtomicUsize::new(0);
+    Mock::given(path("/api/chat"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = request.body_json().unwrap();
+            let message = match index.fetch_add(1, Ordering::Relaxed) {
+                0 => call(
+                    "run_code",
+                    json!({"code":r#"
+                    await editFile("a.txt","before","after","echo ok > approved.txt");
+                    return await bash("echo no > denied.txt");
+                "#}),
+                ),
+                1 => json!({"content":"done"}),
+                2 => {
+                    assert!(declares(&body, "run_code"));
+                    let description = body["tools"][0]["function"]["description"]
+                        .as_str()
+                        .unwrap();
+                    assert!(
+                        !description.contains("await bash")
+                            && !description.contains("test command")
+                    );
+                    call("run_code", json!({"code":"return typeof bash;"}))
+                }
+                3 => {
+                    assert!(last_tool(&body).contains("undefined"));
+                    json!({"content":"files only"})
+                }
+                _ => panic!("extra call"),
+            };
+            ResponseTemplate::new(200).set_body_json(
+                json!({"model":"local","message":message,"done":true,"done_reason":"stop"}),
+            )
+        })
+        .mount(&server)
+        .await;
+    let cfg = toml::from_str(&format!(
+        "active='ollama'\n[providers.ollama]\nmodel='local'\nbase_url='{}/api'\nprotocol='ollama'",
+        server.uri()
+    ))
+    .unwrap();
+    let app = AppBuilder::interactive(root, Environment::Limited)
+        .with_config(cfg)
+        .await
+        .open()
+        .await
+        .unwrap();
+    app.set_mode(AgentMode::Ptc).await.unwrap();
+    app.submit(app.classify("edit and test")).await.unwrap();
+    let mut states = app.watch_state();
+    for (command, answer) in [
+        ("echo ok > approved.txt", ApprovalDecision::ConfirmHostOnce),
+        ("echo no > denied.txt", ApprovalDecision::Rejected),
+    ] {
+        let pending = states
+            .wait_for(|s| s.pending_request.is_some())
+            .await
+            .unwrap()
+            .pending_request
+            .clone();
+        let Some((
+            _,
+            AgentEvent::Tool(ToolEvent::ApprovalRequested {
+                request_id,
+                spec: Some(spec),
+                view,
+                ..
+            }),
+        )) = pending
+        else {
+            panic!("expected a command review")
+        };
+        assert_eq!(spec.scope, ApprovalScope::HostOnce);
+        assert_eq!(view.summary, format!("run {command}"));
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "after");
+        assert_eq!(
+            root.join("approved.txt").exists(),
+            answer == ApprovalDecision::Rejected
+        );
+        assert!(!root.join("denied.txt").exists());
+        assert!(
+            app.respond(request_id, UserResponse::Approval(answer))
+                .await
+        );
+    }
+    states.wait_for(|s| s.levels.phase.is_idle()).await.unwrap();
+    assert!(!root.join("denied.txt").exists());
+    assert_eq!(app.prompt("unattended").await.unwrap(), "files only");
+    app.shutdown().await;
 }
 
 async fn batch() {

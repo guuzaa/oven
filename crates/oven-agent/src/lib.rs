@@ -41,3 +41,16 @@ pub use oven_llm::RouterHandle;
 pub use runtime::agent::{Agent, DiscoveryMode, REPLY_CUT_OFF, REPLY_EMPTY, router_handle};
 pub use runtime::compact::{CompactStats, NOTHING_TO_COMPACT};
 pub use tokio_util::sync::CancellationToken;
+
+/// The isolation result belongs to the process that will execute commands.
+pub fn sandbox_status() -> oven_proto::SandboxStatus {
+    use oven_proto::SandboxStatus::*;
+    if oven_host::mxc_unsupported().is_some() {
+        return Unsupported;
+    }
+    match oven_host::mxc_status() {
+        None => Unchecked,
+        Some(Ok(())) => Ready,
+        Some(Err(_)) => Failed,
+    }
+}

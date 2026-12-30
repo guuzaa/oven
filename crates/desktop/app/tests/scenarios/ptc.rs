@@ -63,6 +63,8 @@ fn keyboard_reaches_each_setting_and_reviews_compatibility_in_the_smallest_windo
                 "default-on-request",
                 "default-never",
                 "default-sandbox",
+                "default-host-off",
+                "default-host-limited",
                 "default-host-once",
                 "default-full-access",
                 "ptc-auto",
@@ -182,7 +184,9 @@ fn windows_compatibility_has_separate_confirmation_and_revocation(cx: &mut TestA
         run.app.simulate_resize(size(px(1100.), px(1700.)));
         let (lang, modes, isolation) = run.step("open user settings", |d, _, cx| {
             let s = d.active_session()?;
-            if !s.idle() {
+            // The synthetic controller handoffs below need the initial
+            // permission snapshot to have finished updating.
+            if !s.idle() || !s.frame.levels.permissions.sandbox_probed {
                 return None;
             }
             let state = (d.lang, s.frame.modes.clone(), s.frame.levels.ptc_isolation);

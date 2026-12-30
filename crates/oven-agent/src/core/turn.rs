@@ -217,6 +217,8 @@ impl TurnContext {
             updates.has_changed().map_err(|_| AgentError::cancelled())?;
             self.selection.clone_from(&updates.borrow());
         }
+        self.selection
+            .restrict_review(self.has_user() && self.principal == oven_proto::Principal::Agent);
         if !self.selection.project().current() {
             return Err("Project access changed. Reopen the project before continuing.".into());
         }
@@ -488,9 +490,21 @@ impl TurnContext {
     }
 
     pub fn ptc_allows(&self, name: &str) -> bool {
-        if self.ask_restricted()
-            && name == "bash"
-            && (!self.has_user() || self.permissions().approval == oven_proto::ApprovalMode::Never)
+        if name == "bash"
+            && self.permissions().profile == oven_proto::PermissionProfile::Limited
+            && (!self.has_user()
+                || self.principal != oven_proto::Principal::Agent
+                || self.planning())
+        {
+            return false;
+        }
+        if name == "bash"
+            && (!self
+                .permissions()
+                .commands_available(crate::sandbox_status(), self.ask_restricted())
+                || self.ask_restricted()
+                    && (!self.has_user()
+                        || self.permissions().approval == oven_proto::ApprovalMode::Never))
         {
             return false;
         }
@@ -647,12 +661,44 @@ mod ptc_tests {
     use std::time::Duration;
 
     #[test]
+    fn limited_ptc_requires_a_live_reviewer_and_preserves_the_project_ceiling() {
+        use oven_proto::{PermissionProfile, PermissionSettings, Principal};
+        let mut selection = Selection::new(AgentMode::Ptc, ModelId::new("mock"), None);
+        selection.set_permissions(PermissionSettings {
+            profile: PermissionProfile::Limited,
+            ..Default::default()
+        });
+        let mut child = selection.clone();
+        child.restrict_child(&selection, false);
+        assert_eq!(child.permissions().profile, PermissionProfile::FilesOnly);
+        let ctx = TurnContext::new(TurnId::next(), CancellationToken::new(), selection);
+        assert!(!ctx.ptc_allows("bash"));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let live = ctx.with_requests(Arc::new(tx));
+        assert!(live.ptc_allows("bash"));
+        for role in [Principal::Automation, Principal::Subagent] {
+            let mut ctx = live.clone().with_principal(role);
+            ctx.refresh().unwrap();
+            assert!(!ctx.ptc_allows("bash"));
+            assert!(ctx.ptc_allows("file_edit"));
+        }
+        for ask in [false, true] {
+            let mut ctx = live.clone();
+            ctx.selection.set_ask(ask);
+            ctx.selection.set_planning(!ask).unwrap();
+            ctx.refresh().unwrap();
+            assert!(!ctx.ptc_allows("bash"));
+        }
+    }
+
+    #[test]
     fn ask_exposes_ptc_commands_only_when_the_user_can_approve() {
         use oven_proto::{ApprovalMode, PermissionProfile, PermissionSettings};
         for profile in [
             PermissionProfile::Workspace,
             PermissionProfile::Native,
             PermissionProfile::ReadOnly,
+            PermissionProfile::FilesOnly,
         ] {
             for approval in [ApprovalMode::OnRequest, ApprovalMode::Never] {
                 let mut selection = Selection::new(AgentMode::Ptc, ModelId::new("mock"), None);
@@ -668,7 +714,10 @@ mod ptc_tests {
                 let live = cx.with_requests(Arc::new(tx));
                 assert_eq!(
                     live.ptc_allows("bash"),
-                    profile != PermissionProfile::ReadOnly && approval == ApprovalMode::OnRequest
+                    (profile == PermissionProfile::Native
+                        || (profile == PermissionProfile::Workspace
+                            && !crate::sandbox_status().unavailable()))
+                        && approval == ApprovalMode::OnRequest
                 );
                 assert!(!live.ptc_allows("file_write"));
                 assert!(!live.ptc_allows("file_edit"));

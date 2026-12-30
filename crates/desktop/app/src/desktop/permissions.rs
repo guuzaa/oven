@@ -74,9 +74,47 @@ impl Row {
 pub(super) fn profile_key(profile: Profile) -> Key {
     match profile {
         Profile::ReadOnly => Key::PermissionRead,
+        Profile::FilesOnly => Key::ProjectFilesOnly,
+        Profile::Limited => Key::ProjectLimited,
         Profile::Workspace => Key::PermissionWorkspace,
         Profile::Native => Key::ProjectNative,
         Profile::FullAccess | Profile::Legacy => Key::PermissionFull,
+    }
+}
+
+pub(super) fn effective_key(p: &PermissionState) -> Key {
+    if p.limited_workspace()
+        || (p.settings.profile == Profile::Limited && p.settings.approval == ApprovalMode::Never)
+    {
+        Key::ProjectFilesOnly
+    } else {
+        profile_key(p.settings.profile)
+    }
+}
+
+pub(super) fn workspace_hint(levels: &oven_app::AppLevels) -> Key {
+    let p = &levels.permissions;
+    if p.settings.limited() {
+        if levels.ask_restricted {
+            Key::ProjectReadHint
+        } else if !p.limited_review_allowed {
+            Key::ProjectReviewBlocked
+        } else if levels.planning
+            || p.settings.approval == ApprovalMode::Never
+            || p.settings.profile == Profile::FilesOnly
+        {
+            Key::ProjectFilesHint
+        } else {
+            Key::ProjectLimitedHint
+        }
+    } else if p.settings.allow_host_exception && p.sandbox_status().unavailable() {
+        Key::PermissionHostHint
+    } else if p.sandbox_unsupported {
+        Key::PermissionUnsupported
+    } else if p.sandbox_status().unavailable() {
+        Key::PermissionUnavailable
+    } else {
+        Key::PermissionWorkspaceHint
     }
 }
 
@@ -170,7 +208,7 @@ impl Menu {
             Action::Open(Page::Info),
         );
         if c.sandbox_unavailable() {
-            info = info.hint(t(Key::PermissionUnavailable));
+            info = info.hint(t(workspace_hint(&c.frame.levels)));
         }
         vec![
             Row::new("permission-modes", t(Key::MenuMode), Action::Modes),
@@ -205,7 +243,7 @@ impl Menu {
         }
         Some(match row.action {
             Action::Modes => mode_label(&frame.levels),
-            Action::Open(Page::Access) => lang.get(profile_key(p.settings.profile)).into(),
+            Action::Open(Page::Access) => lang.get(effective_key(p)).into(),
             Action::Open(Page::Approval) => lang.get(approval_key(p)).into(),
             Action::Open(Page::Grants) => grant_count(p).to_string(),
             _ => return None,
@@ -240,7 +278,16 @@ impl Menu {
             .checked(profile == Profile::ReadOnly),
             Row::new(
                 "permission-workspace",
-                t(Key::PermissionWorkspace),
+                t(
+                    if matches!(
+                        profile,
+                        Profile::FilesOnly | Profile::Limited | Profile::Workspace
+                    ) {
+                        effective_key(p)
+                    } else {
+                        Key::PermissionWorkspace
+                    },
+                ),
                 if full || profile == Profile::Native {
                     submit("workspace")
                 } else {
@@ -252,9 +299,12 @@ impl Menu {
             } else if profile == Profile::Native {
                 Key::PermissionSessionSandbox
             } else {
-                Key::PermissionWorkspaceHint
+                workspace_hint(l)
             }))
-            .checked(profile == Profile::Workspace),
+            .checked(matches!(
+                profile,
+                Profile::Workspace | Profile::Limited | Profile::FilesOnly
+            )),
             if profile == Profile::Native {
                 Row::new("permission-native", t(Key::ProjectNative), Action::Disabled)
                     .hint(t(native_hint(l)))
@@ -286,9 +336,11 @@ impl Menu {
         let profile = p.settings.profile;
         let access = match profile {
             Profile::ReadOnly => Key::PermissionReadHint,
+            Profile::Limited | Profile::FilesOnly => workspace_hint(levels),
             Profile::Native => native_hint(levels),
             Profile::FullAccess | Profile::Legacy => Key::PermissionFullHint,
             Profile::Workspace if levels.ask_restricted => Key::AskHelp,
+            Profile::Workspace if p.sandbox_unsupported => Key::PermissionUnsupported,
             Profile::Workspace if !p.sandbox_probed => Key::PermissionProbePending,
             Profile::Workspace if !p.sandbox_available => Key::PermissionRepair,
             Profile::Workspace => Key::PermissionProbeReady,
@@ -317,12 +369,11 @@ impl Menu {
             }
         }
         rows.extend([
-            Row::new(
-                "permission-current",
-                t(profile_key(profile)),
-                Action::Disabled,
-            )
-            .hint(&format!("{}\n{}", c.root.display(), t(access))),
+            Row::new("permission-current", t(effective_key(p)), Action::Disabled).hint(&format!(
+                "{}\n{}",
+                c.root.display(),
+                t(access)
+            )),
             Row::new(
                 "permission-policy",
                 t(approval_key(p)),
@@ -494,7 +545,7 @@ fn host_row(c: &Session, lang: Locale) -> Option<Row> {
 impl Session {
     pub(super) fn sandbox_unavailable(&self) -> bool {
         let p = &self.frame.levels.permissions;
-        p.settings.profile == Profile::Workspace && p.sandbox_probed && !p.sandbox_available
+        p.settings.profile == Profile::Workspace && p.sandbox_status().unavailable()
     }
 
     pub(super) fn open_permissions(&mut self) {

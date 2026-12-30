@@ -132,6 +132,8 @@ impl Selection {
         }
         if read_only || self.permissions.profile == P::ReadOnly || parent.ask() {
             p.profile = P::ReadOnly;
+        } else if p.profile == P::Limited || self.permissions.profile == P::FilesOnly {
+            p.profile = P::FilesOnly;
         } else if !p.restricted() {
             p.profile = P::Workspace;
         }
@@ -207,6 +209,16 @@ impl Selection {
         self.permissions = settings;
         self.epoch += 1;
     }
+    /// Project the live policy onto this step without changing the epoch
+    /// used to validate replies against the controller's policy.
+    pub(crate) fn restrict_review(&mut self, interactive_agent: bool) {
+        use oven_proto::PermissionProfile::{FilesOnly, Limited};
+        if self.permissions.profile == Limited
+            && (!interactive_agent || self.ask() || self.planning())
+        {
+            self.permissions.profile = FilesOnly;
+        }
+    }
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -220,8 +232,11 @@ impl Selection {
                 ReadOnly,
                 ToolPermission::Write | ToolPermission::Execute | ToolPermission::External,
             )
-            | (Workspace | FullAccess, ToolPermission::External) => return ToolAccess::Hidden,
-            (Workspace, ToolPermission::Execute) => return ToolAccess::RequiresApproval,
+            | (FilesOnly, ToolPermission::Execute)
+            | (Workspace | FilesOnly | Limited | FullAccess, ToolPermission::External) => {
+                return ToolAccess::Hidden;
+            }
+            (Workspace | Limited, ToolPermission::Execute) => return ToolAccess::RequiresApproval,
             _ => {}
         }
         if self.ask() {

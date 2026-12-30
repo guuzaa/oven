@@ -36,14 +36,25 @@ fn session_width(app: &mut VisualTestContext) -> gpui::Pixels {
     right - left
 }
 
+// These tests inject local history. Wait for the initial server snapshot
+// update so a late sandbox result cannot replace that fixture mid-drag.
+#[cfg(debug_assertions)]
+fn layout_conversation(d: &mut Desktop, cx: &mut Context<Desktop>) -> Option<()> {
+    let session = d.sessions.get_mut(&d.active?)?;
+    if !session.frame.levels.permissions.sandbox_probed {
+        return None;
+    }
+    stability::conversation(session, "Review", cx);
+    Some(())
+}
+
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn double_click_restores_each_panel_default_across_restart(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::restart, |run| {
         run.step("Open workspace", |d, _, cx| {
             cx.set_reduce_motion(true);
-            stability::conversation(d.sessions.get_mut(&d.active?)?, "Review", cx);
-            Some(())
+            layout_conversation(d, cx)
         })?;
         let app = &mut run.app;
         app.simulate_resize(gpui::size(px(1800.), px(900.)));
@@ -85,8 +96,7 @@ fn panel_layout_survives_restart_and_window_resize(cx: &mut TestAppContext) {
             assert_eq!(d.sidebar.open, !restarted());
             assert_eq!(dock.open, restarted());
             assert!(!dock.maximized && dock.tabs.is_empty());
-            stability::conversation(d.sessions.get_mut(&d.active?)?, "Review", cx);
-            Some(())
+            layout_conversation(d, cx)
         })?;
         run.app.simulate_resize(gpui::size(px(1800.), px(900.)));
         if !restarted() {

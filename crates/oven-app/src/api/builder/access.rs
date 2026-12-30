@@ -74,9 +74,22 @@ impl Access {
         let ceiling = self.ceiling();
         if ceiling == Environment::ReadOnly {
             settings.profile = PermissionProfile::ReadOnly;
+        } else if ceiling == Environment::Limited && settings.profile != PermissionProfile::ReadOnly
+        {
+            // Selecting Limited consents only to being asked. Neither a stale
+            // client, a background run nor a project file can opt in.
+            let policy = config.permissions.unwrap_or_default();
+            let review = self.saved == Ok(Some(Environment::Limited))
+                && self.requested == Some(Environment::Limited)
+                && policy.permits_limited_review();
+            settings.profile = if review {
+                PermissionProfile::Limited
+            } else {
+                PermissionProfile::FilesOnly
+            };
         } else if ceiling == Environment::Native
             && settings.profile != PermissionProfile::ReadOnly
-            && config.permissions.and_then(|p| p.sandbox) != Some(SandboxPolicy::On)
+            && config.permissions.unwrap_or_default().permits_native()
         {
             settings.profile = PermissionProfile::Native;
         }
@@ -88,6 +101,7 @@ fn name(env: Environment) -> &'static str {
     match env {
         Environment::Native => "Native",
         Environment::Sandbox => "Sandbox",
+        Environment::Limited => "Limited",
         Environment::ReadOnly => "Read Only",
     }
 }
@@ -113,6 +127,13 @@ fn policy(config: Option<PermissionConfig>) -> String {
             ApprovalMode::Never => "approval=never",
         });
     }
+    if let Some(allowed) = config.allow_host_exception {
+        entries.push(if allowed {
+            "allow_host_exception=true"
+        } else {
+            "allow_host_exception=false"
+        });
+    }
     if entries.is_empty() {
         "no environment or approval override".to_owned()
     } else {
@@ -121,9 +142,10 @@ fn policy(config: Option<PermissionConfig>) -> String {
 }
 
 fn ceiling(saved: Option<Environment>, requested: Option<Environment>) -> Environment {
-    use Environment::{Native, ReadOnly, Sandbox};
+    use Environment::{Limited, Native, ReadOnly, Sandbox};
     match (saved, requested) {
         (Some(ReadOnly), _) | (_, Some(ReadOnly)) => ReadOnly,
+        (Some(Limited), _) | (_, Some(Limited)) => Limited,
         (Some(Native), Some(Native)) => Native,
         _ => Sandbox,
     }
@@ -188,6 +210,37 @@ mod tests {
         assert_eq!(ceiling(None, Some(Native)), Sandbox);
         assert_eq!(ceiling(Some(Sandbox), Some(Native)), Sandbox);
         assert_eq!(ceiling(Some(Native), Some(Native)), Native);
+    }
+
+    #[test]
+    fn limited_survives_noninteractive_runs_and_cannot_override_read_only() {
+        use Environment::Limited;
+        for other in [None, Some(Sandbox), Some(Native), Some(Limited)] {
+            assert_eq!(ceiling(Some(Limited), other), Limited);
+            assert_eq!(ceiling(other, Some(Limited)), Limited);
+        }
+        assert_eq!(ceiling(Some(Limited), Some(ReadOnly)), ReadOnly);
+        assert_eq!(ceiling(Some(ReadOnly), Some(Limited)), ReadOnly);
+        let mut access = Access {
+            guard: ProjectGuard::default(),
+            saved: Ok(Some(Limited)),
+            requested: None,
+            inputs: None,
+        };
+        let cfg = toml::from_str("[permissions]\nsandbox='off'").unwrap();
+        assert_eq!(access.settings(&cfg).profile, PermissionProfile::FilesOnly);
+        access.requested = Some(Limited);
+        assert_eq!(access.settings(&cfg).profile, PermissionProfile::Limited);
+        for policy in [
+            "sandbox='on'",
+            "allow_host_exception=false",
+            "approval='never'",
+        ] {
+            let cfg = toml::from_str(&format!("[permissions]\n{policy}")).unwrap();
+            assert_eq!(access.settings(&cfg).profile, PermissionProfile::FilesOnly);
+        }
+        let cfg = toml::from_str("[permissions]\nprofile='read_only'").unwrap();
+        assert_eq!(access.settings(&cfg).profile, PermissionProfile::ReadOnly);
     }
 
     #[test]

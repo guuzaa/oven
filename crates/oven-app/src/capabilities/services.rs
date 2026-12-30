@@ -136,6 +136,18 @@ impl Services for Invocation<'_> {
                 ResolvedAction::Read
             }
             Write | Todos => ResolvedAction::Write,
+            Run if settings.profile == PermissionProfile::Limited => {
+                if name != "bash"
+                    || principal != Principal::Agent
+                    || !cx.has_user()
+                    || cx.ask_restricted()
+                    || cx.planning()
+                    || !self.tool.resources.workspace.unchanged_root()
+                {
+                    return Err("host command review unavailable".into());
+                }
+                ResolvedAction::Process
+            }
             Run if settings.profile == PermissionProfile::Workspace => {
                 let epoch = cx.ptc_epoch();
                 let probe = oven_host::probe_mxc().await;
@@ -213,6 +225,12 @@ impl Services for Invocation<'_> {
                 cx.check_operation(name, permission)?;
                 if epoch != cx.ptc_epoch() {
                     return Err("permission expired".into());
+                }
+                if op == Run && settings.profile == PermissionProfile::Limited {
+                    if !self.tool.resources.workspace.unchanged_root() {
+                        return Err("workspace changed, host access refused".into());
+                    }
+                    execution = oven_host::Execution::Direct;
                 }
             }
         }

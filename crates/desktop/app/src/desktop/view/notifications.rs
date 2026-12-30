@@ -141,7 +141,7 @@ impl Desktop {
                 } else {
                     self.notice_toast(c, text, cx)
                 }
-            } else if c.needs_sandbox_help() {
+            } else if c.needs_sandbox_help() && !c.saved_sandbox() {
                 self.permission_tip(c, None, cx)?
             } else {
                 return None;
@@ -184,7 +184,8 @@ impl Desktop {
                 "permission-receipt-details",
             ),
             None => (
-                self.t(Key::PermissionUnavailable).to_owned(),
+                self.t(permissions::workspace_hint(&c.frame.levels))
+                    .to_owned(),
                 "sandbox-details",
             ),
         };
@@ -233,23 +234,30 @@ impl Desktop {
                         .flex_shrink_0(),
                     )
                 })
-                .when(c.pending().is_none(), |bar| {
-                    bar.child(
-                        self.action(
-                            details,
-                            self.t(Key::PermissionInfo),
-                            false,
-                            cx,
-                            move |c, _| {
-                                if current(c) {
-                                    c.open_permission_details()
-                                }
-                            },
+                .when(
+                    c.pending().is_none()
+                        && (receipt.is_some()
+                            || !c.saved_sandbox()
+                            || p.host_exception_allowed
+                            || !p.sandbox_unsupported),
+                    |bar| {
+                        bar.child(
+                            self.action(
+                                details,
+                                self.t(Key::PermissionInfo),
+                                false,
+                                cx,
+                                move |c, _| {
+                                    if current(c) {
+                                        c.open_permission_details()
+                                    }
+                                },
+                            )
+                            .debug_selector(move || details.into())
+                            .flex_shrink_0(),
                         )
-                        .debug_selector(move || details.into())
-                        .flex_shrink_0(),
-                    )
-                })
+                    },
+                )
                 .child(
                     self.bind_action(
                         t.icon_button(
@@ -270,6 +278,61 @@ impl Desktop {
                             }
                         },
                     ),
+                ),
+        )
+    }
+
+    pub(super) fn sandbox_recovery(&self, c: &Session, cx: &Context<Self>) -> Option<Div> {
+        let id = self.active?;
+        let p = &c.frame.levels.permissions;
+        let epoch = p.controller_epoch;
+        if !self.can_recover_project(id, epoch) || self.guide.is_some() || c.notice().is_some() {
+            return None;
+        }
+        let t = self.theme;
+        let message = self.permission_tip(c, None, cx)?;
+        use oven_app::trust::Environment;
+        let select = |selector: &'static str, label, environment| {
+            t.button(selector, self.t(label), false)
+                .debug_selector(move || selector.into())
+                .on_click(
+                    cx.listener(move |s, _, _, cx| s.recover_project(id, epoch, environment, cx)),
+                )
+        };
+        Some(
+            column()
+                .debug_selector(|| "sandbox-recovery".into())
+                .bg(rgb(t.page))
+                .py_1()
+                .text_size(px(ui::LABEL))
+                .rounded(px(ui::PANEL_RADIUS))
+                .border_1()
+                .border_color(rgb(t.line))
+                .occlude()
+                .child(message)
+                .child(
+                    bar()
+                        .px_3()
+                        .pb_1()
+                        .gap_1()
+                        .flex_wrap()
+                        .justify_end()
+                        .when(p.native_allowed, |row| {
+                            row.child(select(
+                                "sandbox-native",
+                                Key::ProjectUseNative,
+                                Environment::Native,
+                            ))
+                        })
+                        .child(select(
+                            "sandbox-limited",
+                            if p.limited_review_allowed {
+                                Key::ProjectReviewCommands
+                            } else {
+                                Key::ProjectFilesOnly
+                            },
+                            Environment::Limited,
+                        )),
                 ),
         )
     }

@@ -143,6 +143,23 @@ impl Runtime {
     }
 
     async fn run(mut self, ready: tokio::sync::watch::Sender<bool>) {
+        // Share the owner's single probe with project review and the first
+        // model request. Never hold up opening the conversation for it.
+        let state = self.shared.state.clone();
+        if self.agent.selection().permissions().profile == oven_proto::PermissionProfile::Workspace
+            && !state.borrow().levels.permissions.sandbox_probed
+        {
+            tokio::spawn(async move {
+                let _ = oven_host::probe_mxc().await;
+                let status = crate::sandbox_status();
+                state.send_if_modified(|s| {
+                    let p = &mut s.levels.permissions;
+                    let changed = p.sandbox_status() != status;
+                    p.set_sandbox_status(status);
+                    changed
+                });
+            });
+        }
         self.load_plugins().await;
         self.check_session_plugins().await;
         ready.send_replace(true);

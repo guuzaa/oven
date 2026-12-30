@@ -133,7 +133,7 @@ impl Cli {
     }
 
     async fn interactive(&self) -> ExitCode {
-        let project = match environment::enter(&self.dir) {
+        let project = match environment::enter(&self.dir).await {
             Ok(Some(project)) => project,
             Ok(None) => return ExitCode::SUCCESS,
             Err(error) => {

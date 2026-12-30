@@ -380,7 +380,7 @@ impl Sidebar {
     }
     // After detach the last frame is frozen. Only local operations and
     // the directory can tell us whether the session is still busy.
-    pub(super) fn idle(&self, session: &Session) -> bool {
+    pub(in crate::desktop) fn idle(&self, session: &Session) -> bool {
         if !session.detached() {
             return session.idle()
                 && !session.frame.has_active_subagents()
@@ -426,6 +426,23 @@ impl Sidebar {
             .any(|entry| entry.active || entry.waiting)
             || live.iter().any(|(&id, session)| {
                 !self.idle(session) || self.status(&Target::Live(id), live).is_some()
+            })
+    }
+
+    pub(in crate::desktop) fn project_busy(
+        &self,
+        root: &Path,
+        live: &BTreeMap<LocalSessionId, Session>,
+    ) -> bool {
+        self.remote
+            .iter()
+            .any(|s| s.root == root && (s.active || s.waiting))
+            || live.values().any(|s| {
+                s.root == root
+                    && (!self.idle(s)
+                        || s.submission().is_some()
+                        || s.pending().is_some()
+                        || !s.frame.queued_inputs.is_empty())
             })
     }
 

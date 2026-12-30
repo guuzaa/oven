@@ -10,7 +10,7 @@ enum OptionChange {
     Approval(ApprovalMode),
     Sandbox(bool),
     Full(bool),
-    Host(bool),
+    Host(Option<bool>),
 }
 
 impl Desktop {
@@ -33,7 +33,7 @@ impl Desktop {
                 });
             }
             OptionChange::Full(value) => form.permissions.allow_full_access = Some(value),
-            OptionChange::Host(value) => form.permissions.allow_host_exception = Some(value),
+            OptionChange::Host(value) => form.permissions.allow_host_exception = value,
         }
         if prefs.status == Some(Key::ConfigSaved) {
             prefs.status = None;
@@ -44,9 +44,7 @@ impl Desktop {
     pub(super) fn project_environment_settings(&self, cx: &Context<Self>) -> Option<Div> {
         let id = self.active?;
         let session = self.active_session()?;
-        let current = crate::desktop::permissions::profile_key(
-            session.frame.levels.permissions.settings.profile,
-        );
+        let current = crate::desktop::permissions::effective_key(&session.frame.levels.permissions);
         let mut row = bar().px(px(ROW_INSET)).py_3().gap_2().child(
             column()
                 .flex_1()
@@ -133,7 +131,8 @@ impl Desktop {
             .on_click(cx.listener(move |s, _, _, cx| s.edit_permission_defaults(change, cx)))
         };
         let full = policy.allow_full_access == Some(true);
-        let host = policy.allow_host_exception == Some(true);
+        let host =
+            |id, label, value| option(id, label, policy.allow_host_exception == value, Host(value));
         let sandbox = policy.sandbox == Some(SandboxPolicy::On);
         column()
             .mt_4()
@@ -184,28 +183,50 @@ impl Desktop {
             } else {
                 Key::PermissionFollowHint
             }))
-            .child(self.settings_card([
-                toggle(
-                    "default-sandbox",
-                    Key::PermissionSandbox,
-                    Key::PermissionSandboxHint,
-                    sandbox,
-                    Sandbox(!sandbox),
-                ),
-                toggle(
-                    "default-host-once",
-                    Key::PermissionHost,
-                    Key::PermissionHostHint,
-                    host,
-                    Host(!host),
-                ),
-                toggle(
-                    "default-full-access",
-                    Key::PermissionFullOpt,
-                    Key::PermissionFullOptHint,
-                    full,
-                    Full(!full),
-                ),
-            ]))
+            .child(
+                self.settings_card([
+                    toggle(
+                        "default-sandbox",
+                        Key::PermissionSandbox,
+                        Key::PermissionSandboxHint,
+                        sandbox,
+                        Sandbox(!sandbox),
+                    ),
+                    column()
+                        .id("default-host-requests")
+                        .px(px(ROW_INSET))
+                        .py_3()
+                        .gap_2()
+                        .child(self.t(Key::PermissionHost))
+                        .child(
+                            bar().child(
+                                t.segmented()
+                                    .child(host(
+                                        "default-host-off",
+                                        Key::PermissionHostDeny,
+                                        Some(false),
+                                    ))
+                                    .child(host(
+                                        "default-host-limited",
+                                        Key::PermissionHostLimited,
+                                        None,
+                                    ))
+                                    .child(host(
+                                        "default-host-once",
+                                        Key::PermissionHostBoth,
+                                        Some(true),
+                                    )),
+                            ),
+                        )
+                        .child(self.settings_hint(Key::PermissionHostDefaults)),
+                    toggle(
+                        "default-full-access",
+                        Key::PermissionFullOpt,
+                        Key::PermissionFullOptHint,
+                        full,
+                        Full(!full),
+                    ),
+                ]),
+            )
     }
 }

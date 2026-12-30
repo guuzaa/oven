@@ -40,7 +40,9 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     run.step("Workspace omits saved memory", |desktop, _, cx| {
         let active = desktop.active?;
         let session = desktop.sessions.get_mut(&active)?;
-        if session.notes.busy {
+        // Wait for the initial permissions update before substituting the
+        // legacy permission profile used only by this editor fixture.
+        if session.notes.busy || !session.frame.levels.permissions.sandbox_probed {
             return None;
         }
 

@@ -65,7 +65,7 @@ fn losing_the_controller_promotes_the_waiting_terminal() {
     std::fs::create_dir_all(&sessions).unwrap();
     std::fs::write(sessions.join("handoff.jsonl"), "").unwrap();
     let mut first = open(home.path());
-    first.choose_sandbox().unwrap();
+    first.choose_restricted().unwrap();
     wait_for(&mut first, "firstdraft", true);
     let report = status(home.path());
     assert_eq!(report["running"], true);

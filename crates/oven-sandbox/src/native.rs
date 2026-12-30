@@ -8,6 +8,8 @@ use std::{fs, io::Read, net::TcpListener, path::Path, thread, time::Instant};
 mod stage;
 use stage::Stage;
 
+pub(super) const COMPILED: bool = true;
+
 fn message(e: impl std::fmt::Display) -> String {
     format!("MXC: {e}")
 }

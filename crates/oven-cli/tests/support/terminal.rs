@@ -69,9 +69,10 @@ impl Terminal {
         Ok(())
     }
 
-    pub fn choose_sandbox(&mut self) -> anyhow::Result<()> {
+    pub fn choose_restricted(&mut self) -> anyhow::Result<()> {
         self.wait("project environment", None, |screen| {
-            screen.contains("Choose project environment") && screen.contains("1  Sandbox")
+            screen.contains("Choose project environment")
+                && (screen.contains("1  Sandbox") || screen.contains("1  Limited"))
         })?;
         self.write(b"1\r")
     }

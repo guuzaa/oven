@@ -26,6 +26,26 @@ use tokio::{
 };
 use wire::{Stream, read, send};
 
+/// Ask an existing command owner without starting a service or sending a path. A v5
+/// peer predating this operation may close the socket. That is not a failed
+/// isolation check.
+pub async fn sandbox_status() -> oven_proto::SandboxStatus {
+    use oven_proto::SandboxStatus;
+    if oven_host::mxc_unsupported().is_some() {
+        return SandboxStatus::Unsupported;
+    }
+    let check = async {
+        let mut io = startup::existing().await?;
+        send(&mut io, &Open::SandboxStatus).await?;
+        read::<_, SandboxStatus>(&mut io).await
+    };
+    timeout(Duration::from_secs(25), check)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
 pub async fn open(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {
     connect_session(
         root,

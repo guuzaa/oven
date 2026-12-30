@@ -169,10 +169,13 @@ impl JsTool {
             return false;
         }
         self.operations.iter().all(|op| match op {
+            Run => settings.commands_available(crate::sandbox_status(), ask),
             // HTTP GET and memory reads both use the generic Read capability.
             // Their host checks are stricter than that of an ordinary file.
             Get => match settings.profile {
-                PermissionProfile::ReadOnly => false,
+                PermissionProfile::ReadOnly
+                | PermissionProfile::FilesOnly
+                | PermissionProfile::Limited => false,
                 PermissionProfile::Workspace => !ask && settings.approval != ApprovalMode::Never,
                 PermissionProfile::Native | PermissionProfile::FullAccess => !ask,
                 PermissionProfile::Legacy => true,

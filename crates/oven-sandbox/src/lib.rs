@@ -18,8 +18,44 @@ static PROBE: OnceCell<Result<(), String>> = OnceCell::const_new();
 static SLOTS: std::sync::LazyLock<Arc<Semaphore>> =
     std::sync::LazyLock::new(|| Arc::new(Semaphore::new(4)));
 
+// MXC's ProcessContainer backend has a different support matrix from the
+// optional Windows Sandbox app. Unknown builds still get the real probe.
+// See mxc/docs/backends/process-container/os-version-support.md at our pin.
+#[cfg(any(windows, test))]
+fn windows_too_old(build: u32, revision: u32) -> bool {
+    let minimum = match build {
+        1..26100 => return true,
+        26100 | 26200 => 9278,
+        26300 => 9550,
+        28000 => 2804,
+        _ => return false,
+    };
+    revision != 0 && revision < minimum
+}
+
+/// A negative platform check is conclusive. A positive one never authorizes
+/// execution. Only a successful isolation probe can do that.
+pub fn unsupported() -> Option<&'static str> {
+    static REASON: std::sync::LazyLock<Option<&'static str>> = std::sync::LazyLock::new(|| {
+        if !native::COMPILED {
+            return Some("MXC is not supported by this build of Oven");
+        }
+        #[cfg(windows)]
+        if windows_too_old(
+            windows_version::OsVersion::current().build,
+            windows_version::revision(),
+        ) {
+            return Some("This Windows version does not support MXC process isolation");
+        }
+        None
+    });
+    *REASON
+}
+
 pub fn status() -> Option<Result<(), String>> {
-    PROBE.get().cloned()
+    unsupported()
+        .map(|reason| Err(reason.to_owned()))
+        .or_else(|| PROBE.get().cloned())
 }
 
 /// A process-wide opt-in, fixed before the first probe. Never retry a
@@ -34,6 +70,9 @@ pub fn container_ui_enabled() -> bool {
 }
 
 pub async fn probe() -> Result<(), String> {
+    if let Some(reason) = unsupported() {
+        return Err(reason.to_owned());
+    }
     PROBE
         .get_or_init(|| async {
             tokio::task::spawn_blocking(native::probe)
@@ -99,10 +138,30 @@ mod native;
 )))]
 mod native {
     use super::*;
+    pub(super) const COMPILED: bool = false;
     pub fn probe() -> Result<(), String> {
         Err("MXC unavailable on this target. Supported builds require macOS, Linux GNU or Windows MSVC on x86_64 or ARM64".into())
     }
     pub fn run(_: Root, _: String, _: Duration, _: CancellationToken) -> Result<Output, String> {
         Err("MXC unavailable on this target. Supported builds require macOS, Linux GNU or Windows MSVC on x86_64 or ARM64".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_container_checks_known_windows_builds_before_probing() {
+        for build in [19041, 19045, 22000, 22631] {
+            assert!(windows_too_old(build, 99999));
+        }
+        for (build, minimum) in [(26100, 9278), (26200, 9278), (26300, 9550), (28000, 2804)] {
+            assert!(windows_too_old(build, minimum - 1));
+            assert!(!windows_too_old(build, minimum));
+            assert!(!windows_too_old(build, 0));
+        }
+        assert!(!windows_too_old(0, 0));
+        assert!(!windows_too_old(30000, 1));
     }
 }

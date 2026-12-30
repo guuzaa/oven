@@ -211,17 +211,18 @@ fn write_permissions(
             .into(),
         );
     }
-    if new.allow_host_exception != old.allow_host_exception {
-        set(
-            "allow_host_exception",
-            new.allow_host_exception.unwrap_or(false).into(),
-        );
-    }
     if new.allow_full_access != old.allow_full_access {
         set(
             "allow_full_access",
             new.allow_full_access.unwrap_or(false).into(),
         );
+    }
+    if new.allow_host_exception != old.allow_host_exception {
+        if let Some(value) = new.allow_host_exception {
+            set("allow_host_exception", value.into());
+        } else {
+            table.remove("allow_host_exception");
+        }
     }
     Ok(())
 }
@@ -415,6 +416,15 @@ mod tests {
                 update(&path, saved, next).unwrap().permissions,
                 next.permissions
             );
+            for value in [Some(false), None] {
+                let before = next;
+                next.permissions.allow_host_exception = value;
+                let saved = update(&path, before, next).unwrap();
+                assert_eq!(saved.permissions, next.permissions);
+                let text = read(&path).unwrap();
+                assert_eq!(text.contains("allow_host_exception"), value.is_some());
+                assert!(text.contains(secret));
+            }
         }
     }
     #[test]

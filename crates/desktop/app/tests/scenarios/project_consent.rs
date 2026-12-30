@@ -10,9 +10,16 @@ use oven_app::{
 use std::{env, fs};
 
 async fn fresh_project(test: &str) -> Result<()> {
+    project_with_policy(test, "").await
+}
+
+async fn project_with_policy(test: &str, policy: &str) -> Result<()> {
     let home = common::test_home(".settings-test")?;
     let root = home.path().join("工作区 review");
     fs::create_dir(&root)?;
+    if !policy.is_empty() {
+        fs::write(root.join(".oven.toml"), policy)?;
+    }
     let mut command = common::window(test, home.path(), &root)?;
     common::launch(&mut command, home.path(), false).await
 }
@@ -26,6 +33,226 @@ fn review(run: &mut Scenario) -> Result<()> {
     run.app.update(|w, cx| w.simulate_next_frame(cx));
     assert!(run.app.debug_bounds("project-path").is_some());
     Ok(())
+}
+
+#[gpui::test]
+fn unsupported_system_offers_limited_without_granting_native(cx: &mut TestAppContext) {
+    isolated_untrusted(cx, module_path!(), fresh_project, |run| {
+        let root = env::current_dir()?.canonicalize()?;
+        review(run)?;
+        run.app.simulate_keystrokes("tab");
+        run.wait("sandbox unavailable during review", |d, _, _| {
+            d.project_review
+                .as_mut()?
+                .update_sandbox(oven_app::SandboxStatus::Unsupported);
+            Some(())
+        })?;
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(run.app.debug_bounds("project-sandbox").is_none());
+        for id in ["project-native", "project-read-only", "project-limited"] {
+            assert!(run.app.debug_bounds(id).is_some(), "{id}");
+        }
+        run.app.simulate_keystrokes("enter");
+        assert_eq!(decision(&root)?, None);
+        run.wait("focus reset to cancel", |d, _, cx| {
+            assert!(d.project_review.is_none());
+            d.switch_workspace(root.clone(), cx);
+            Some(())
+        })?;
+        review(run)?;
+        run.wait("select limited editing", |d, _, _| {
+            d.project_review
+                .as_mut()?
+                .update_sandbox(oven_app::SandboxStatus::Unsupported);
+            Some(())
+        })?;
+        run.click_setting("project-limited");
+        run.step("persisted without a command grant", |d, _, _| {
+            let s = d.active_session()?;
+            assert_eq!(
+                s.frame.levels.permissions.settings.profile,
+                PermissionProfile::Limited
+            );
+            assert!(!s.needs_sandbox_help());
+            Some(())
+        })?;
+        assert_eq!(decision(&root)?, Some(Environment::Limited));
+        Ok(())
+    });
+}
+
+#[gpui::test]
+fn saved_sandbox_can_switch_to_per_command_review_without_granting_native(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    isolated(cx, module_path!(), common::project, |run| {
+        let root = env::current_dir()?.canonicalize()?;
+        let id = run.step("saved sandbox without command support", |d, _, _| {
+            let id = d.active?;
+            let s = d.active_session_mut()?;
+            let p = &mut s.frame.levels.permissions;
+            if !p.sandbox_probed {
+                return None;
+            }
+            assert!(p.limited_review_allowed);
+            p.set_sandbox_status(oven_app::SandboxStatus::Unsupported);
+            p.settings.approval = oven_app::ApprovalMode::Never;
+            Some(id)
+        })?;
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(run.app.debug_bounds("sandbox-recovery").is_none());
+        for viewport in [crate::minimum_size(), size(px(1080.), px(760.))] {
+            run.app.simulate_resize(viewport);
+            for appearance in [Appearance::Light, Appearance::Dark] {
+                for lang in crate::desktop::Locale::ALL {
+                    run.step("show command review choice", |d, _, cx| {
+                        d.lang = lang;
+                        cx.set_global(lang);
+                        cx.set_global(General {
+                            appearance,
+                            ..General::default()
+                        });
+                        let p = &mut d.active_session_mut()?.frame.levels.permissions;
+                        p.settings.approval = oven_app::ApprovalMode::OnRequest;
+                        Some(())
+                    })?;
+                    run.app.update(|w, cx| w.simulate_next_frame(cx));
+                    let panel = run.app.debug_bounds("sandbox-recovery").unwrap();
+                    let composer = run.app.debug_bounds("composer").unwrap();
+                    assert!(panel.top() >= px(0.) && panel.bottom() <= composer.top());
+                    for name in ["permission-tip", "sandbox-native", "sandbox-limited"] {
+                        let button = run.app.debug_bounds(name).expect(name);
+                        assert!(
+                            button.is_contained_within(&panel),
+                            "{lang:?} {name} {button:?} {panel:?}"
+                        );
+                    }
+                }
+            }
+        }
+        run.click_setting("sandbox-limited");
+        run.step("controller can review specific commands", |d, _, _| {
+            let s = d.active_session()?;
+            assert_eq!(d.active, Some(id));
+            assert_eq!(
+                s.frame.levels.permissions.settings.profile,
+                PermissionProfile::Limited
+            );
+            assert!(s.pending().is_none());
+            assert!(!s.needs_sandbox_help());
+            Some(())
+        })?;
+        assert_eq!(decision(&root)?, Some(Environment::Limited));
+        Ok(())
+    });
+}
+
+#[gpui::test]
+fn sandbox_recovery_confirms_and_reconnects_the_same_conversation(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, |run| {
+        let root = env::current_dir()?.canonicalize()?;
+        run.step("open saved conversation", |d, _, cx| {
+            d.select_session(Target::Saved(root.clone(), "upgrade-fixture".into()), cx);
+            Some(())
+        })?;
+        let (id, field, history, tx) = run.step("restore saved sandbox project", |d, _, cx| {
+            let id = d.active?;
+            let s = d.sessions.get_mut(&id)?;
+            if !s.idle() || !s.frame.levels.permissions.sandbox_probed {
+                return None;
+            }
+            s.frame
+                .levels
+                .permissions
+                .set_sandbox_status(oven_app::SandboxStatus::Unsupported);
+            assert!(s.frame.levels.permissions.native_allowed);
+            s.composer.draft.update(cx, |f, cx| {
+                f.set("我的草稿".into(), cx);
+                let image = oven_app::images::from_bytes(include_bytes!("button.png")).unwrap();
+                f.insert_item(Item::Image(image), cx);
+            });
+            Some((
+                id,
+                s.composer.draft.clone(),
+                s.frame.history.blocks.len(),
+                s.tx.downgrade(),
+            ))
+        })?;
+        run.click_setting("sandbox-native");
+        assert_eq!(decision(&root)?, Some(Environment::Sandbox));
+        run.app.simulate_keystrokes("escape");
+        assert_eq!(decision(&root)?, Some(Environment::Sandbox));
+        run.click_setting("sandbox-native");
+        run.click_setting("project-confirm-native");
+        run.step("same history and draft after trusting", |d, _, cx| {
+            assert_eq!(d.active, Some(id));
+            let s = d.active_session()?;
+            assert_eq!(
+                s.frame.levels.permissions.settings.profile,
+                PermissionProfile::Native
+            );
+            assert!(tx.upgrade().is_none());
+            assert_eq!(s.saved_id(), Some("upgrade-fixture"));
+            assert_eq!(s.frame.history.blocks.len(), history);
+            assert_eq!(s.composer.draft, field);
+            assert_eq!(field.read(cx).text, "我的草稿\u{fffc}");
+            assert_eq!(field.read(cx).images().count(), 1);
+            assert!(!s.needs_sandbox_help());
+            Some(())
+        })?;
+        assert_eq!(decision(&root)?, Some(Environment::Native));
+        Ok(())
+    });
+}
+
+#[gpui::test]
+fn sandbox_recovery_respects_busy_and_policy_then_remembers_limited(cx: &mut TestAppContext) {
+    async fn restricted(test: &str) -> Result<()> {
+        project_with_policy(
+            test,
+            "[permissions]\nsandbox='on'\nallow_host_exception=false\n",
+        )
+        .await
+    }
+    isolated(cx, module_path!(), restricted, |run| {
+        let root = env::current_dir()?.canonicalize()?;
+        let id = run.step("failed probe with native disabled", |d, _, _| {
+            let id = d.active?;
+            let s = d.sessions.get_mut(&id)?;
+            if !s.idle() || !s.frame.levels.permissions.sandbox_probed {
+                return None;
+            }
+            s.frame
+                .levels
+                .permissions
+                .set_sandbox_status(oven_app::SandboxStatus::Failed);
+            assert!(!s.frame.levels.permissions.native_allowed);
+            assert!(!s.frame.levels.permissions.limited_review_allowed);
+            s.frame.levels.phase = AppPhase::Running {
+                turn_id: TurnId::next(),
+            };
+            Some(id)
+        })?;
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(run.app.debug_bounds("sandbox-limited").is_none());
+        run.step("task settled", |d, _, _| {
+            d.sessions.get_mut(&id)?.frame.levels.phase = AppPhase::Idle;
+            Some(())
+        })?;
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(run.app.debug_bounds("sandbox-native").is_none());
+        run.click_setting("sandbox-limited");
+        run.step("remember the file-only choice", |d, _, _| {
+            let s = &d.sessions[&id];
+            assert_eq!(
+                s.frame.levels.permissions.settings.profile,
+                PermissionProfile::FilesOnly
+            );
+            assert!(!s.needs_sandbox_help());
+            Some(())
+        })?;
+        assert_eq!(decision(&root)?, Some(Environment::Limited));
+        Ok(())
+    });
 }
 
 #[gpui::test]
@@ -274,9 +501,34 @@ fn switching_projects_and_forgetting_a_choice_keep_the_active_draft(cx: &mut Tes
             d.show_section(Section::Config, cx);
             Some(())
         })?;
-        run.step("settings loaded", |d, _, _| {
-            (!d.preferences.busy && d.preferences.config.is_some()).then_some(())
+        run.step("edit unrelated configuration", |d, _, cx| {
+            if d.preferences.busy {
+                return None;
+            }
+            let form = d.preferences.config.as_ref()?;
+            form.fields[0].update(cx, |f, cx| f.set("42".into(), cx));
+            Some(())
         })?;
+        run.click_setting("edit-project-environment");
+        review(run)?;
+        run.click_setting("project-read-only");
+        run.step(
+            "reconnect without losing configuration or message drafts",
+            |d, _, cx| {
+                assert!(d.in_settings());
+                let form = d.preferences.config.as_ref()?;
+                assert_eq!(form.fields[0].read(cx).text, "42");
+                assert!(form.dirty(cx));
+                let s = &d.sessions[&id];
+                assert_eq!(
+                    s.frame.levels.permissions.settings.profile,
+                    PermissionProfile::ReadOnly
+                );
+                assert_eq!(s.composer.draft.read(cx).text, "留给 A");
+                Some(())
+            },
+        )?;
+        assert_eq!(decision(&root)?, Some(Environment::ReadOnly));
         run.click_setting("edit-project-environment");
         review(run)?;
         run.click_setting("project-forget");
