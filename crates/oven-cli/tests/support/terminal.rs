@@ -1,4 +1,5 @@
 //! Exercise both terminal frontends through native PTYs, including ConPTY.
+use oven_client::wire::RUNTIME_DIR;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize};
 use std::{
     io::{Read, Write},
@@ -149,7 +150,7 @@ impl Drop for Terminal {
 
 pub fn wait_for_shutdown(home: &Path) {
     let until = Instant::now() + Duration::from_secs(5);
-    while home.join(".oven/run/pid").exists() {
+    while home.join(".oven").join(RUNTIME_DIR).join("pid").exists() {
         assert!(Instant::now() < until, "idle server still present");
         std::thread::sleep(Duration::from_millis(10));
     }

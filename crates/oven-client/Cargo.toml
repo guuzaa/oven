@@ -7,6 +7,10 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Exercise optimized developer builds without sharing an installed server.
+dev-runtime = []
+
 [dependencies]
 oven-app.workspace = true
 oven-llm.workspace = true

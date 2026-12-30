@@ -10,7 +10,13 @@ const MAXIMIZED: &str = "window_maximized";
 const DISPLAY: &str = "window_display";
 const WORKSPACE: &str = "last_project";
 const SESSION: &str = "last_session";
-const LAST_WINDOW_SAVE: &str = "last_window_save";
+const RELEASE_SAVE: &str = "last_window_save";
+const DEV_SAVE: &str = "last_dev_window_save";
+const LAST_WINDOW_SAVE: &str = if oven_client::wire::DEVELOPMENT {
+    DEV_SAVE
+} else {
+    RELEASE_SAVE
+};
 
 pub fn default_language() -> Locale {
     system()
@@ -139,9 +145,7 @@ pub async fn missed_schedules() -> anyhow::Result<Vec<(String, bool)>> {
         else {
             return Ok(Vec::new());
         };
-        let Some(home) = oven_app::dirs::config_home() else {
-            return Ok(Vec::new());
-        };
+        let home = oven_client::wire::schedule_home()?;
         Ok(oven_store::desktop::scheduled_results(&home, since)?
             .into_iter()
             .filter_map(
@@ -269,7 +273,7 @@ impl Onboarding {
                 && table.keys().all(|key| {
                     matches!(
                         key.as_str(),
-                        WIDTH | HEIGHT | MAXIMIZED | DISPLAY | LAST_WINDOW_SAVE
+                        WIDTH | HEIGHT | MAXIMIZED | DISPLAY | RELEASE_SAVE | DEV_SAVE
                     )
                 }) =>
             {

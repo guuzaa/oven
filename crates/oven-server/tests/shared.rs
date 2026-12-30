@@ -1,6 +1,7 @@
 //! Re-exec the real server with an isolated home, just like either frontend.
 use oven_app::session::{self, Session};
 use oven_app::{AgentEvent, AnswerResponse, Command, Input, ToolEvent, UserResponse};
+use oven_client::wire;
 use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -254,7 +255,8 @@ async fn run() {
         .await
         .unwrap();
     assert_eq!(summaries.len(), 256);
-    assert!(!root.join(".oven/run/pid").exists());
+    let pid = root.join(".oven").join(wire::RUNTIME_DIR).join("pid");
+    assert!(!pid.exists());
     let a = oven_client::open(&root, Some("old-0"), false)
         .await
         .unwrap();
@@ -262,6 +264,9 @@ async fn run() {
         a.state().levels.permissions.settings.profile,
         oven_app::PermissionProfile::Workspace
     );
+    assert!(pid.is_file());
+    let other = if wire::DEVELOPMENT { "run" } else { "dev" };
+    assert!(!root.join(".oven").join(other).join("server.lock").exists());
     // The first snapshot already includes the server's cached model limits.
     assert_eq!(a.state().levels.context_window, Some(128000));
     assert_eq!(a.state().history.len(), 2);
@@ -347,7 +352,7 @@ async fn run() {
     assert!(error.to_string().contains("--amnesia"), "{error}");
     c.shutdown().await;
     fixture.join().unwrap();
-    while std::path::Path::new(".oven/run/pid").exists() {
+    while pid.exists() {
         tokio::time::sleep(Duration::from_millis(5)).await
     }
     check_stream_log(&root);
@@ -363,13 +368,13 @@ async fn run() {
     assert_eq!(x.state().history.len(), y.state().history.len());
     x.shutdown().await;
     y.shutdown().await;
-    while std::path::Path::new(".oven/run/pid").exists() {
+    while pid.exists() {
         tokio::time::sleep(Duration::from_millis(5)).await
     }
     #[cfg(unix)]
     lost_receipt(&root, &id, x.state()).await;
     check_restored_session(&root, &dir, &id).await;
-    background_schedule(&root).await;
+    check_schedule_isolation(&root).await;
     saved_read_only_applies_to_clients_and_schedules(&root).await;
     reopen_changed_project(&root).await;
     temporary_project_access(&root).await;
@@ -861,7 +866,7 @@ async fn desktop_browser(root: &std::path::Path) {
 }
 
 async fn desktop_lifetime(root: &std::path::Path) {
-    let pid = root.join(".oven/run/pid");
+    let pid = root.join(".oven").join(wire::RUNTIME_DIR).join("pid");
     let settle = Duration::from_millis(150);
 
     // Hold the election open past the on-demand idle timeout. A failed
@@ -930,6 +935,43 @@ fn scheduled_provider(
     fixture
 }
 
+async fn check_schedule_isolation(root: &std::path::Path) {
+    // A second service must never mark a running job in the first one as interrupted.
+    let other_home = if wire::DEVELOPMENT {
+        root.join(".oven")
+    } else {
+        root.join(".oven/dev")
+    };
+    let running = serde_json::to_string(&oven_client::schedule::Outcome::Running).unwrap();
+    oven_store::state(&other_home, |tx| {
+        tx.execute(
+            "INSERT INTO schedules(id,position,task) VALUES('other',0,?1)",
+            [serde_json::to_string(&oven_client::schedule::Task {
+                name: "Other service".into(),
+                root: root.to_owned(),
+                prompt: "other".into(),
+                timing: oven_client::schedule::Timing::Once(1),
+            })?],
+        )?;
+        tx.execute(
+            "INSERT INTO schedule_runs(schedule,started,outcome) VALUES('other',1,?1)",
+            [&running],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    background_schedule(root).await;
+    let outcome: String = oven_store::state(&other_home, |tx| {
+        Ok(tx.query_row(
+            "SELECT outcome FROM schedule_runs WHERE schedule='other'",
+            [],
+            |row| row.get(0),
+        )?)
+    })
+    .unwrap();
+    assert_eq!(outcome, running);
+}
+
 async fn background_schedule(root: &std::path::Path) {
     use oven_client::{
         schedule::{Operation, Outcome, Task, Timing},
@@ -937,7 +979,18 @@ async fn background_schedule(root: &std::path::Path) {
     };
     let (provider, mut gates) = scheduled_provider(root);
     desktop_lifetime(root).await;
-    let pid = root.join(".oven/run/pid");
+    let home = root.join(".oven");
+    let expected = if wire::DEVELOPMENT {
+        home.join("dev")
+    } else {
+        home
+    };
+    let schedule_home = wire::schedule_home().unwrap();
+    assert_eq!(
+        std::fs::canonicalize(&schedule_home).unwrap(),
+        std::fs::canonicalize(expected).unwrap()
+    );
+    let pid = root.join(".oven").join(wire::RUNTIME_DIR).join("pid");
     let original = std::fs::read(&pid).unwrap();
     let task = Task {
         name: "Report".into(),
@@ -950,7 +1003,7 @@ async fn background_schedule(root: &std::path::Path) {
     // No client connected when the timer fires.
     let session = loop {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let status = oven_store::state(&root.join(".oven"), |tx| {
+        let status = oven_store::state(&schedule_home, |tx| {
             use oven_store::OptionalExtension;
             let sql = "SELECT outcome,next,session FROM schedules s
                        JOIN schedule_runs r ON r.schedule=s.id

@@ -204,6 +204,40 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
 }
 
 #[test]
+fn missed_runs_follow_the_builds_scheduler_and_its_own_timestamp() {
+    isolated(
+        "runtime::tests::missed_runs_follow_the_builds_scheduler_and_its_own_timestamp",
+        async {
+            use oven_client::{schedule::Outcome, wire};
+            let home = dirs::config_home().unwrap();
+            wire::directory().unwrap();
+            for (dir, name) in [(&home, "release"), (&home.join("dev"), "development")] {
+                oven_store::state(dir, |tx| {
+                    tx.execute("INSERT INTO schedules(id,position,task) VALUES('task',0,'{}')", [])?;
+                    tx.execute("INSERT INTO schedule_runs(schedule,started,session,outcome) VALUES('task',10,?1,?2)",
+                        (name, serde_json::to_string(&Outcome::Completed)?))?;
+                    Ok(())
+                }).unwrap();
+            }
+            let (dev, release, name) = if wire::DEVELOPMENT {
+                (1, 20, "development")
+            } else {
+                (20, 1, "release")
+            };
+            std::fs::write(
+                home.join("desktop-layout.toml"),
+                format!("last_dev_window_save = {dev}\nlast_window_save = {release}\n"),
+            )
+            .unwrap();
+            assert_eq!(
+                preferences::missed_schedules().await.unwrap(),
+                [(name.to_owned(), false)]
+            );
+        },
+    );
+}
+
+#[test]
 fn window_restore_respects_disabled_and_invalid_settings() {
     isolated(
         "runtime::tests::window_restore_respects_disabled_and_invalid_settings",

@@ -8,11 +8,25 @@ and Desktop use the same schema. No database daemon or setup command is needed.
 | Location under `~/.oven` | Contents |
 | --- | --- |
 | `state.db` | Recent sessions by project, Desktop projects, pins and [chat links](chat-links.md), memory statistics, session plugin versions, schedules, run history and plugin values |
+| `dev/state.db` | Development schedules and their run history |
 | `index.db` | Rebuildable session previews, trace run summaries and usage events |
 | `sessions/` | Authoritative conversation JSONL, attachments, turn changes and writer locks |
 | `traces/` | Authoritative session traces and temporary runs |
 | `memory/`, `skills/`, `plugins/` | Editable notes and extensions |
 | `plugin-grants/`, `plugin-descriptions/` | Local authorization and review data |
+
+Installed builds use `~/.oven/run` for the session endpoint, Desktop forwarding,
+PID and locks. Debug builds use `~/.oven/dev`. Each service recovers and runs
+only its own schedules. The Desktop also tracks missed runs separately. Keep
+`dev/state.db` when backing up development tasks. Both builds use the existing
+settings, project choices and session files, including the per-session writer
+lock. Close a conversation in one build before editing it in the other.
+
+For optimized development builds use
+`cargo build --release -p oven-cli -p oven-desktop --features oven-client/dev-runtime`.
+Build the CLI and Desktop together so they use the same service. A normal
+`--release` build uses the installed channel. No existing schedule is copied
+between channels.
 
 Keep each session's `.assets` directory with its JSONL file. The optional
 `turn_changes` record stores counts for the preceding message. Files under

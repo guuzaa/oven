@@ -41,7 +41,7 @@ pub async fn serve() -> Result<()> {
         }
         loaded.send_replace(true);
     });
-    let scheduler = Scheduler::load(dir.with_file_name("schedules.json")).await;
+    let scheduler = Scheduler::load(wire::schedule_home()?.join("schedules.json")).await;
     let (control, messages) = tokio::sync::mpsc::channel(64);
     let server = Arc::new(Server {
         control,

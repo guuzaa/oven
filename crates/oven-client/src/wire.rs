@@ -10,29 +10,56 @@ const HEADER: usize = size_of::<u32>();
 const LIMIT: usize = 64 * 1024 * 1024;
 pub const SERVER_ARG: &str = "--oven-session-server";
 
+/// The selection is baked into both the frontend and its re-executed server.
+pub const DEVELOPMENT: bool = cfg!(any(debug_assertions, feature = "dev-runtime"));
+// Keep the same path length on platforms with short Unix socket paths.
+pub const RUNTIME_DIR: &str = if DEVELOPMENT { "dev" } else { "run" };
+
+fn home() -> Result<PathBuf> {
+    oven_app::dirs::config_home().ok_or_else(|| anyhow::anyhow!("missing Oven home"))
+}
+
+/// Each scheduler owns its recovery database as well as its server lock.
+pub fn schedule_home() -> Result<PathBuf> {
+    if DEVELOPMENT { directory() } else { home() }
+}
+
 pub fn directory() -> Result<PathBuf> {
-    let dir = oven_app::dirs::config_home()
-        .ok_or_else(|| anyhow::anyhow!("missing Oven home"))?
-        .join("run");
-    #[cfg(windows)]
-    std::fs::create_dir_all(&dir)?;
+    runtime_directory(true)
+}
+
+fn runtime_directory(create: bool) -> Result<PathBuf> {
+    let dir = home()?.join(RUNTIME_DIR);
+    let meta = match dir.symlink_metadata() {
+        Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.recursive(true).create(&dir)?;
+            dir.symlink_metadata()?
+        }
+        result => result?,
+    };
+    ensure!(meta.is_dir(), "Invalid Oven runtime directory");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-        let meta = match dir.symlink_metadata() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&dir)?;
-                dir.symlink_metadata()?
-            }
-            result => result?,
-        };
+        use std::os::unix::fs::MetadataExt;
         // SAFETY: geteuid has no preconditions.
         ensure!(
-            meta.is_dir() && meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() },
+            meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() },
             "Oven run directory must be private"
+        );
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        ensure!(
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "Oven runtime directory cannot be a reparse point"
         );
     }
     Ok(dir)
@@ -81,7 +108,8 @@ pub async fn connect() -> Result<Stream> {
 }
 
 pub async fn connect_endpoint(name: &str) -> Result<Stream> {
-    let path = directory()?.join(name);
+    // Status and stop requests must leave a fresh profile untouched.
+    let path = runtime_directory(false)?.join(name);
     #[cfg(unix)]
     {
         Ok(Stream::connect(path).await?)
