@@ -3,6 +3,7 @@
 mod directory;
 mod instance;
 mod lifecycle;
+mod management;
 mod runtime;
 mod schedule;
 mod session;
@@ -168,10 +169,9 @@ impl Server {
                 return Ok(());
             }
             Open::Stop => {
-                let (reply, response) = oneshot::channel();
-                self.control.send(Control::Stop(reply)).await?;
-                return send(&mut io, &response.await?).await;
+                return send(&mut io, &self.stop_if_idle().await?).await;
             }
+            Open::Manage { version } => return self.manage(&mut io, version).await,
             Open::Directory => {
                 let (mut entries, mut changes) = self.directory.subscribe();
                 loop {

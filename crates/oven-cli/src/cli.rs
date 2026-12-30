@@ -1,3 +1,5 @@
+mod server;
+
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -37,7 +39,13 @@ enum Command {
         #[arg(value_enum, default_value = "show")]
         action: environment::Action,
     },
-    /// Stop the background server after all clients and tasks have exited
+    /// Inspect this build's local server without starting it
+    ServerStatus {
+        /// Print one JSON object. Missing activity counts are unknown.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop this build's background server only if it is idle
     StopServer,
     #[cfg(windows)]
     #[command(hide = true)]
@@ -181,7 +189,11 @@ impl Cli {
             return ExitCode::from(2);
         }
 
-        if !matches!(self.command, Some(Command::Manage(_))) && !self.dir.is_dir() {
+        if !matches!(
+            self.command,
+            Some(Command::Manage(_) | Command::ServerStatus { .. } | Command::StopServer)
+        ) && !self.dir.is_dir()
+        {
             eprintln!("error: not a workspace directory: {:?}", self.dir);
             return ExitCode::from(2);
         }
@@ -189,7 +201,8 @@ impl Cli {
         match self.command.take() {
             Some(Command::Environment { action }) => return environment::run(&self.dir, action),
             Some(Command::Manage(command)) => return self.terminal(Some(command)),
-            Some(Command::StopServer) => return stop_server(),
+            Some(Command::ServerStatus { json }) => return server::status(json),
+            Some(Command::StopServer) => return server::stop(),
             #[cfg(windows)]
             Some(Command::PrepareInstall { directory }) => return prepare_install(directory),
             Some(Command::Desktop) => {
@@ -241,17 +254,6 @@ impl Cli {
         };
         log::shutdown();
         code
-    }
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn stop_server() -> ExitCode {
-    match oven_client::stop_server().await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("Cannot stop Oven server: {e}");
-            ExitCode::FAILURE
-        }
     }
 }
 

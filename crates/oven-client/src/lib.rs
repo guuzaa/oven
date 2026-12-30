@@ -1,105 +1,30 @@
 //! Connect an interactive frontend to the local session owner.
 mod desktop;
+mod management;
+mod mismatch;
+mod startup;
 mod stop;
 #[cfg(windows)]
 pub mod upgrade;
 pub use desktop::{DesktopConnection, DesktopRegistration};
+pub use management::{ServerActivity, ServerStatus, server_status};
+pub use mismatch::ProtocolMismatch;
+pub use oven_proto::local::{
+    VERSION as SESSION_PROTOCOL, management::VERSION as MANAGEMENT_PROTOCOL,
+};
 pub use stop::stop_server;
 pub mod wire;
 use anyhow::{Result, bail, ensure};
 use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
 use oven_proto::local::{Action, Open, ProjectEnvironment, SessionAccess, Update, VERSION};
 use oven_proto::{Code, Report};
-use std::{path::Path, process::Stdio, time::Duration};
+use startup::dial;
+use std::{path::Path, time::Duration};
 use tokio::{
-    sync::{Mutex, mpsc},
+    sync::mpsc,
     time::{sleep, timeout},
 };
 use wire::{Stream, read, send};
-
-// A desktop directory subscription and the initial project can race to launch.
-static LAUNCH: Mutex<()> = Mutex::const_new(());
-
-async fn start() -> Result<()> {
-    let mut child = tokio::process::Command::new(std::env::current_exe()?);
-    child
-        .arg(wire::SERVER_ARG)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .current_dir(wire::directory()?)
-        .env_clear();
-    for key in [
-        "PATH",
-        "SHELL",
-        "LANG",
-        "HOME",
-        "USERPROFILE",
-        "USER",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "SYSTEMROOT",
-        "WINDIR",
-        "LOCALAPPDATA",
-        "APPDATA",
-        "COMSPEC",
-    ] {
-        if let Some(v) = std::env::var_os(key) {
-            child.env(key, v);
-        }
-    }
-    #[cfg(windows)]
-    {
-        child.creation_flags(0x08000000 | 0x00000200);
-    }
-    let mut process = child.spawn()?;
-    let mut ready = process.stdout.take().expect("piped stdout");
-    tokio::spawn(async move {
-        let _ = process.wait().await;
-    });
-    // Avoid exponential backoff on the normal cold path. The endpoint,
-    // not this notification, is authoritative if another starter won.
-    use tokio::io::AsyncReadExt;
-    let _ = timeout(Duration::from_secs(4), ready.read_u8()).await;
-    Ok(())
-}
-
-async fn launch_or_wait() -> Result<Stream> {
-    let _local = LAUNCH.lock().await;
-    let mut launching = None;
-    let mut delay = 1;
-    for _ in 0..100 {
-        if launching.is_none()
-            && let Ok(guard) = wire::lock("launch.lock")
-        {
-            if let Ok(socket) = wire::connect().await {
-                return Ok(socket);
-            }
-            start().await?;
-            launching = Some(guard);
-        }
-        if let Ok(socket) = wire::connect().await {
-            return Ok(socket);
-        }
-        sleep(Duration::from_millis(delay)).await;
-        delay = (delay * 2).min(50);
-    }
-    bail!("could not start the local Oven server")
-}
-
-async fn dial() -> Result<Stream> {
-    let mut socket = match wire::connect().await {
-        Ok(socket) => socket,
-        Err(_) => launch_or_wait().await?,
-    };
-    let version: u32 = timeout(Duration::from_secs(3), read(&mut socket)).await??;
-    ensure!(
-        version == VERSION,
-        "Detected incompatible Oven server protocol v{version} (expected v{VERSION}). Finish active turns, quit all Oven clients, then reopen with matching CLI and Desktop versions."
-    );
-    Ok(socket)
-}
 
 pub async fn open(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {
     connect_session(
@@ -504,7 +429,7 @@ pub use oven_proto::local::{Summary, TurnEnd};
 pub use oven_proto::schedule;
 
 pub async fn schedules(operation: schedule::Operation) -> Result<Vec<schedule::Schedule>> {
-    let mut socket = dial().await?;
+    let mut socket = startup::current().await?;
     send(&mut socket, &Open::Schedules(operation)).await?;
     timeout(
         Duration::from_secs(10),
@@ -516,7 +441,7 @@ pub async fn schedules(operation: schedule::Operation) -> Result<Vec<schedule::S
 
 /// Directory subscribers never join a session or hold its controller role.
 pub async fn directory(tx: mpsc::Sender<Vec<Summary>>) -> Result<()> {
-    let mut socket = dial().await?;
+    let mut socket = startup::current().await?;
     send(&mut socket, &Open::Directory).await?;
     loop {
         tokio::select! {

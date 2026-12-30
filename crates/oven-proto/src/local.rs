@@ -1,5 +1,7 @@
 //! Local, ordered session protocol. A connection is bound to one session
 //! or a server operation. Requests are answered in order.
+pub mod management;
+
 use crate::{
     AgentEvent, AgentEventEnvelope, AppEventKind, AppState, Command, CommandResult, TurnEvent,
     TurnId,
@@ -32,6 +34,10 @@ pub enum Open {
     /// Environment followed by a ready acknowledgement. Stays open until Desktop exits.
     Desktop,
     Stop,
+    /// A read-only status reply followed by at most one conditional stop.
+    Manage {
+        version: u32,
+    },
     Schedules(crate::schedule::Operation),
     Directory,
     Session {

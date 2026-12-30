@@ -80,8 +80,8 @@ impl Scheduler {
         }
     }
 
-    pub fn running(&self) -> bool {
-        self.tasks.iter().any(Schedule::running)
+    pub fn running_count(&self) -> usize {
+        self.tasks.iter().filter(|task| task.running()).count()
     }
 
     pub fn set_environment(&mut self, environment: Environment) {
@@ -89,7 +89,7 @@ impl Scheduler {
     }
 
     pub fn has_work(&self) -> bool {
-        self.retry.is_some() || self.running() || self.tasks.iter().any(|s| s.next.is_some())
+        self.retry.is_some() || self.tasks.iter().any(|s| s.running() || s.next.is_some())
     }
 
     pub fn wait(&self) -> Duration {

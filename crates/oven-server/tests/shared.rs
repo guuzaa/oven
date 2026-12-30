@@ -451,6 +451,7 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
     use oven_proto::local::{Action, Open, VERSION};
     let socket = directory().unwrap().join("sessions");
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    legacy_management(&listener).await;
     let server = tokio::spawn(async move {
         let (mut incompatible, _) = listener.accept().await.unwrap();
         send(&mut incompatible, &(VERSION + 1)).await.unwrap();
@@ -877,6 +878,11 @@ async fn desktop_lifetime(root: &std::path::Path) {
     terminal.shutdown().await;
     tokio::time::sleep(settle).await;
     assert_eq!(std::fs::read(&pid).unwrap(), original);
+    let status = oven_client::server_status().await.unwrap();
+    assert_eq!(status.protocol, oven_proto::local::VERSION);
+    let activity = status.activity.unwrap();
+    assert_eq!(activity.clients, 1);
+    assert!(!activity.idle());
     assert!(oven_client::stop_server().await.is_err());
     drop(pending);
     while pid.exists() {
@@ -914,6 +920,7 @@ async fn desktop_lifetime(root: &std::path::Path) {
     terminal.shutdown().await;
     tokio::time::sleep(settle).await;
     assert_eq!(std::fs::read(&pid).unwrap(), original);
+    management_rechecks_idle().await;
 }
 
 fn scheduled_provider(
@@ -1035,6 +1042,13 @@ async fn background_schedule(root: &std::path::Path) {
         .await
         .unwrap()
         .unwrap();
+    let activity = oven_client::server_status()
+        .await
+        .unwrap()
+        .activity
+        .unwrap();
+    assert_eq!(activity.running_schedules, 1);
+    assert!(!activity.idle());
     assert!(oven_client::stop_server().await.is_err());
     assert_eq!(std::fs::read(&pid).unwrap(), original);
     let app = oven_client::open(root, Some(&session), false)
@@ -1345,4 +1359,83 @@ async fn temporary_project_access(root: &std::path::Path) {
         PermissionProfile::Workspace
     );
     restored.shutdown().await;
+}
+
+async fn management_rechecks_idle() {
+    use oven_client::wire::{connect, read, send};
+    use oven_proto::local::{
+        Open, VERSION,
+        management::{self, Command, Reply},
+    };
+    let mut io = connect().await.unwrap();
+    assert_eq!(read::<_, u32>(&mut io).await.unwrap(), VERSION);
+    send(
+        &mut io,
+        &Open::Manage {
+            version: management::VERSION,
+        },
+    )
+    .await
+    .unwrap();
+    let Reply::Status {
+        activity,
+        stop_if_idle,
+        ..
+    } = read(&mut io).await.unwrap()
+    else {
+        panic!("expected status");
+    };
+    assert!(stop_if_idle && activity.idle(), "{activity:?}");
+    let pending = oven_client::DesktopConnection::connect().await.unwrap();
+    send(&mut io, &Command::StopIfIdle).await.unwrap();
+    assert_eq!(read::<_, Reply>(&mut io).await.unwrap(), Reply::Busy);
+    drop(pending);
+}
+
+#[cfg(unix)]
+async fn legacy_management(listener: &tokio::net::UnixListener) {
+    use oven_client::wire::{read, send};
+    use oven_proto::local::Open;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let old = async || {
+        let (mut io, _) = listener.accept().await.unwrap();
+        send(&mut io, &5u32).await.unwrap();
+        assert!(matches!(
+            read(&mut io).await.unwrap(),
+            Open::Manage { version: 1 }
+        ));
+    };
+    let ((), status) = tokio::join!(old(), oven_client::server_status());
+    let status = status.unwrap();
+    assert_eq!(status.protocol, 5);
+    assert!(status.activity.is_none());
+
+    // A v5 fallback must check the greeting again in case the owner changed.
+    for version in [5u32, 4] {
+        let ((), result) = tokio::join!(
+            async {
+                old().await;
+                let (mut io, _) = listener.accept().await.unwrap();
+                send(&mut io, &version).await.unwrap();
+                if version == 5 {
+                    assert!(matches!(read(&mut io).await.unwrap(), Open::Stop));
+                    send(&mut io, &Ok::<_, String>(())).await.unwrap();
+                }
+                assert_eq!(io.read(&mut [0]).await.unwrap(), 0);
+            },
+            oven_client::stop_server()
+        );
+        assert_eq!(result.is_ok(), version == 5);
+    }
+    let ((), result) = tokio::join!(
+        async {
+            let (mut io, _) = listener.accept().await.unwrap();
+            send(&mut io, &5u32).await.unwrap();
+            assert!(matches!(read(&mut io).await.unwrap(), Open::Manage { .. }));
+            io.write_all(&[0]).await.unwrap();
+        },
+        oven_client::stop_server()
+    );
+    assert!(result.is_err());
 }

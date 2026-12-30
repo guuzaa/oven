@@ -8,6 +8,7 @@ use super::{
 };
 use anyhow::Result;
 use oven_host::environment::Environment;
+use oven_proto::local::management::ServerActivity;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -17,6 +18,7 @@ use tokio::{
 
 pub(super) enum Control {
     Desktop(Environment, oneshot::Sender<()>),
+    Status(oneshot::Sender<ServerActivity>),
     Stop(oneshot::Sender<Result<(), String>>),
     Schedule(schedule::Message),
     SessionClosed,
@@ -56,6 +58,21 @@ pub async fn serve() -> Result<()> {
     result
 }
 
+async fn activity(
+    server: &Server,
+    scheduler: &Scheduler,
+    clients: &mut JoinSet<Result<()>>,
+) -> ServerActivity {
+    // Completed connections can still be waiting in the join set. The
+    // requesting task is waiting on its reply and cannot have finished.
+    while clients.try_join_next().is_some() {}
+    ServerActivity {
+        clients: clients.len() - 1,
+        sessions: server.sessions.lock().await.len(),
+        running_schedules: scheduler.running_count(),
+    }
+}
+
 async fn run(
     mut listener: Listener,
     server: Arc<Server>,
@@ -87,8 +104,11 @@ async fn run(
                     mode = Mode::Background;
                     let _ = ready.send(());
                 }
+                Control::Status(reply) => {
+                    let _ = reply.send(activity(&server, &scheduler, &mut clients).await);
+                }
                 Control::Stop(reply) => {
-                    if clients.len() == 1 && !scheduler.running() && server.sessions.lock().await.is_empty() {
+                    if activity(&server, &scheduler, &mut clients).await.idle() {
                         let _ = reply.send(Ok(()));
                         // Only the stop request remains. Flush its acknowledgement before exit.
                         let _ = clients.join_next().await;
