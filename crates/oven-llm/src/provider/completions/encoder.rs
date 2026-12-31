@@ -85,11 +85,7 @@ fn request<M>(
     stream: bool,
     messages: M,
 ) -> ChatCompletionRequest<M> {
-    let tools = if req.tools.is_empty() {
-        None
-    } else {
-        Some(req.tools.iter().map(encode_tool).collect())
-    };
+    let tools = (!req.tools.is_empty()).then(|| req.tools.iter().map(encode_tool).collect());
 
     let stop = match &options.sampling.stop {
         None => None,
@@ -320,11 +316,17 @@ fn encode_tool_choice(choice: &ToolChoice) -> serde_json::Value {
 mod tests {
     use super::*;
     use crate::domain::message::ToolUse;
+    use crate::domain::message::test_blocks::{png, remote_image, tool_result};
     use crate::domain::options::CallOptions;
+    use serde_json::{Value, json};
+
+    fn wire(req: Request) -> ChatCompletionRequest {
+        encode_request(&req, &CallOptions::sample(), Channels::default(), false).unwrap()
+    }
 
     #[test]
     fn incremental_json_matches_full_encoding_including_errors() {
-        let options = sample_options();
+        let options = CallOptions::sample();
         for req in crate::provider::message::serialization_cases() {
             for stream in [false, true] {
                 let expected = encode_request(&req, &options, Channels::default(), stream)
@@ -342,20 +344,11 @@ mod tests {
         }
     }
 
-    fn sample_options() -> CallOptions {
-        CallOptions::new("gpt-4")
-    }
-
     // --- encode_request: system field (Requirement 3.1) ---
 
     #[test]
     fn system_field_generates_first_system_message() {
-        let req = Request {
-            system: Some("be helpful".to_string()),
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::text("hi")]))],
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(Request::builder().system("be helpful").prompt("hi").build());
         assert_eq!(wire.messages[0].role, "system");
         assert_eq!(wire.messages[0].content, Some("be helpful".into()));
         assert_eq!(wire.messages[1].role, "user");
@@ -363,11 +356,7 @@ mod tests {
 
     #[test]
     fn no_system_field_produces_no_system_message() {
-        let req = Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::text("hi")]))],
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(Request::builder().prompt("hi").build());
         assert_eq!(wire.messages.len(), 1);
         assert_eq!(wire.messages[0].role, "user");
     }
@@ -378,11 +367,7 @@ mod tests {
     fn system_message_with_non_text_block_errors() {
         let message = Message {
             role: Role::System,
-            content: vec![ContentBlock::tool_use(
-                "id1".to_string(),
-                "f".to_string(),
-                serde_json::json!({}),
-            )],
+            content: vec![ContentBlock::tool_use("id1", "f", json!({}))],
         };
         let err = encode_system_message(&message).unwrap_err();
         assert!(matches!(err, CompletionsEncodeError::InvalidContent(_)));
@@ -402,20 +387,16 @@ mod tests {
 
     #[test]
     fn stop_single_value_serializes_as_single() {
-        let req = Request {
-            ..Default::default()
-        };
-        let options = sample_options().stop(vec!["STOP".to_string()]);
+        let req = Request::default();
+        let options = CallOptions::sample().stop(vec!["STOP".to_string()]);
         let wire = encode_request(&req, &options, Channels::default(), true).unwrap();
         assert_eq!(wire.stop, Some(StopValue::Single("STOP".to_string())));
     }
 
     #[test]
     fn stop_multiple_values_serializes_as_multiple() {
-        let req = Request {
-            ..Default::default()
-        };
-        let options = sample_options().stop(vec!["A".to_string(), "B".to_string()]);
+        let req = Request::default();
+        let options = CallOptions::sample().stop(vec!["A".to_string(), "B".to_string()]);
         let wire = encode_request(&req, &options, Channels::default(), false).unwrap();
         assert_eq!(
             wire.stop,
@@ -425,37 +406,30 @@ mod tests {
 
     #[test]
     fn stop_none_maps_to_none() {
-        let req = Request::default();
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(Request::default());
         assert_eq!(wire.stop, None);
     }
 
     #[test]
     fn stop_empty_vec_maps_to_none() {
-        let req = Request {
-            ..Default::default()
-        };
-        let options = sample_options().stop(vec![]);
+        let req = Request::default();
+        let options = CallOptions::sample().stop(vec![]);
         let wire = encode_request(&req, &options, Channels::default(), false).unwrap();
         assert_eq!(wire.stop, None);
+    }
+
+    fn encode(message: Message) -> Result<Vec<WireMessage>, CompletionsEncodeError> {
+        let mut out = Vec::new();
+        encode_message(&message, &mut out)?;
+        Ok(out)
     }
 
     // --- encode_user_message / ToolResult expansion (Requirement 3.2) ---
 
     #[test]
     fn image_parts_keep_order_and_never_turn_into_empty_text() {
-        use crate::ImageSource;
-        let image = ContentBlock::Image {
-            source: ImageSource::Base64 {
-                media_type: "image/png".into(),
-                data: "AAAA".into(),
-            },
-        };
-        let remote = ContentBlock::Image {
-            source: ImageSource::Url {
-                url: "https://example.com/b.jpg".into(),
-            },
-        };
+        let image = png("AAAA");
+        let remote = remote_image("https://example.com/b.jpg");
         let mut out = Vec::new();
         encode_message(
             &Message::user(vec![image.clone(), ContentBlock::text("compare"), remote]),
@@ -463,29 +437,23 @@ mod tests {
         )
         .unwrap();
         encode_message(&Message::user(vec![image]), &mut out).unwrap();
-        let first = serde_json::json!({"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}});
+        let first = json!({"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}});
         assert_eq!(
             out[0].content,
             Some(
-                serde_json::json!([first,{"type":"text","text":"compare"},{"type":"image_url","image_url":{"url":"https://example.com/b.jpg"}}])
+                json!([first,{"type":"text","text":"compare"},{"type":"image_url","image_url":{"url":"https://example.com/b.jpg"}}])
             )
         );
-        assert_eq!(out[1].content, Some(serde_json::json!([first])));
+        assert_eq!(out[1].content, Some(json!([first])));
     }
 
     #[test]
     fn tool_result_expands_to_independent_tool_message() {
         let message = Message::user(vec![
             ContentBlock::text("here is the result:"),
-            ContentBlock::ToolResult {
-                tool_use_id: "call_1".to_string(),
-                images: Vec::new(),
-                content: vec![ContentBlock::text("42")],
-                is_error: false,
-            },
+            tool_result("call_1", "42", false),
         ]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
+        let out = encode(message).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].role, "user");
         assert_eq!(out[0].content, Some("here is the result:".into()));
@@ -497,42 +465,21 @@ mod tests {
     #[test]
     fn tool_result_preserves_relative_order_with_other_blocks() {
         let message = Message::user(vec![
-            ContentBlock::ToolResult {
-                tool_use_id: "call_1".to_string(),
-                images: Vec::new(),
-                content: vec![ContentBlock::text("first")],
-                is_error: false,
-            },
+            tool_result("call_1", "first", false),
             ContentBlock::text("middle"),
-            ContentBlock::ToolResult {
-                tool_use_id: "call_2".to_string(),
-                images: Vec::new(),
-                content: vec![ContentBlock::text("second")],
-                is_error: false,
-            },
+            tool_result("call_2", "second", false),
         ]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
-        let tool_call_ids: Vec<Option<String>> =
-            out.iter().map(|m| m.tool_call_id.clone()).collect();
-        assert_eq!(
-            tool_call_ids,
-            vec![Some("call_1".to_string()), None, Some("call_2".to_string())]
-        );
+        let out = encode(message).unwrap();
+        let ids: Vec<_> = out.iter().map(|m| m.tool_call_id.as_deref()).collect();
+        assert_eq!(ids, [Some("call_1"), None, Some("call_2")]);
         assert_eq!(out[1].role, "user");
         assert_eq!(out[1].content, Some("middle".into()));
     }
 
     #[test]
     fn tool_result_is_error_prefixes_error_text() {
-        let message = Message::user(vec![ContentBlock::ToolResult {
-            tool_use_id: "call_1".to_string(),
-            images: Vec::new(),
-            content: vec![ContentBlock::text("boom")],
-            is_error: true,
-        }]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
+        let message = Message::user(vec![tool_result("call_1", "boom", true)]);
+        let out = encode(message).unwrap();
         assert_eq!(out[0].content, Some("Error: boom".into()));
     }
 
@@ -541,15 +488,10 @@ mod tests {
         let message = Message::user(vec![ContentBlock::ToolResult {
             tool_use_id: "call_1".to_string(),
             images: Vec::new(),
-            content: vec![ContentBlock::tool_use(
-                "id1".to_string(),
-                "f".to_string(),
-                serde_json::json!({}),
-            )],
+            content: vec![ContentBlock::tool_use("id1", "f", json!({}))],
             is_error: false,
         }]);
-        let mut out = Vec::new();
-        let err = encode_message(&message, &mut out).unwrap_err();
+        let err = encode(message).unwrap_err();
         assert_eq!(
             err,
             CompletionsEncodeError::UnsupportedToolResultContent("call_1".to_string())
@@ -558,26 +500,15 @@ mod tests {
 
     #[test]
     fn tool_use_in_user_message_errors() {
-        let message = Message::user(vec![ContentBlock::tool_use(
-            "id1".to_string(),
-            "f".to_string(),
-            serde_json::json!({}),
-        )]);
-        let mut out = Vec::new();
-        let err = encode_message(&message, &mut out).unwrap_err();
+        let message = Message::user(vec![ContentBlock::tool_use("id1", "f", json!({}))]);
+        let err = encode(message).unwrap_err();
         assert!(matches!(err, CompletionsEncodeError::InvalidContent(_)));
     }
 
     #[test]
     fn user_message_with_only_tool_result_has_no_extra_empty_user_message() {
-        let message = Message::user(vec![ContentBlock::ToolResult {
-            tool_use_id: "call_1".to_string(),
-            images: Vec::new(),
-            content: vec![ContentBlock::text("ok")],
-            is_error: false,
-        }]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
+        let message = Message::user(vec![tool_result("call_1", "ok", false)]);
+        let out = encode(message).unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].role, "tool");
     }
@@ -617,7 +548,7 @@ mod tests {
 
     #[test]
     fn assistant_no_thinking_omits_reasoning_content() {
-        let message = Message::assistant(vec![ContentBlock::text("hi")]);
+        let message = Message::assistant_text("hi");
         let wire = encode_assistant_message(&message).unwrap();
         assert_eq!(wire.reasoning_content, None);
     }
@@ -643,7 +574,7 @@ mod tests {
         let message = Message::assistant(vec![ContentBlock::tool_use(
             "call_1",
             "read_file",
-            serde_json::json!({"path": "src/main.rs", "limit": 10}),
+            json!({"path": "src/main.rs", "limit": 10}),
         )]);
         let wire = encode_assistant_message(&message).unwrap();
         let tool_calls = wire.tool_calls.unwrap();
@@ -656,16 +587,8 @@ mod tests {
     #[test]
     fn assistant_tool_use_converts_to_tool_calls() {
         let message = Message::assistant(vec![
-            ContentBlock::tool_use(
-                "call_1".to_string(),
-                "get_weather".to_string(),
-                serde_json::json!({"city": "Beijing"}),
-            ),
-            ContentBlock::tool_use(
-                "call_2".to_string(),
-                "get_time".to_string(),
-                serde_json::json!({}),
-            ),
+            ContentBlock::tool_use("call_1", "get_weather", json!({"city": "Beijing"})),
+            ContentBlock::tool_use("call_2", "get_time", json!({})),
         ]);
         let wire = encode_assistant_message(&message).unwrap();
         assert_eq!(wire.content, None);
@@ -674,32 +597,22 @@ mod tests {
         assert_eq!(tool_calls[0].id, "call_1");
         assert_eq!(tool_calls[0].function.name, "get_weather");
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&tool_calls[0].function.arguments).unwrap(),
-            serde_json::json!({"city": "Beijing"})
+            serde_json::from_str::<Value>(&tool_calls[0].function.arguments).unwrap(),
+            json!({"city": "Beijing"})
         );
         assert_eq!(tool_calls[1].id, "call_2");
     }
 
     #[test]
     fn assistant_message_with_image_errors() {
-        use crate::domain::message::ImageSource;
-        let message = Message::assistant(vec![ContentBlock::Image {
-            source: ImageSource::Url {
-                url: "https://example.com/a.png".to_string(),
-            },
-        }]);
+        let message = Message::assistant(vec![remote_image("https://example.com/a.png")]);
         let err = encode_assistant_message(&message).unwrap_err();
         assert!(matches!(err, CompletionsEncodeError::InvalidContent(_)));
     }
 
     #[test]
     fn assistant_message_with_tool_result_errors() {
-        let message = Message::assistant(vec![ContentBlock::ToolResult {
-            tool_use_id: "call_1".to_string(),
-            images: Vec::new(),
-            content: vec![ContentBlock::text("x")],
-            is_error: false,
-        }]);
+        let message = Message::assistant(vec![tool_result("call_1", "x", false)]);
         let err = encode_assistant_message(&message).unwrap_err();
         assert!(matches!(err, CompletionsEncodeError::InvalidContent(_)));
     }
@@ -709,21 +622,10 @@ mod tests {
     #[test]
     fn tool_message_expands_each_tool_result() {
         let message = Message::tool(vec![
-            ContentBlock::ToolResult {
-                tool_use_id: "call_1".into(),
-                images: Vec::new(),
-                content: vec![ContentBlock::text("result 1")],
-                is_error: false,
-            },
-            ContentBlock::ToolResult {
-                tool_use_id: "call_2".into(),
-                images: Vec::new(),
-                content: vec![ContentBlock::text("result 2")],
-                is_error: true,
-            },
+            tool_result("call_1", "result 1", false),
+            tool_result("call_2", "result 2", true),
         ]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
+        let out = encode(message).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].role, "tool");
         assert_eq!(out[0].tool_call_id.as_deref(), Some("call_1"));
@@ -736,8 +638,7 @@ mod tests {
     #[test]
     fn tool_message_non_tool_result_errors() {
         let message = Message::tool(vec![ContentBlock::text("oops")]);
-        let mut out = Vec::new();
-        let err = encode_message(&message, &mut out).unwrap_err();
+        let err = encode(message).unwrap_err();
         assert!(matches!(err, CompletionsEncodeError::InvalidContent(_)));
     }
 
@@ -745,26 +646,17 @@ mod tests {
 
     #[test]
     fn tool_choice_auto_maps_to_auto_string() {
-        assert_eq!(
-            encode_tool_choice(&ToolChoice::Auto),
-            serde_json::json!("auto")
-        );
+        assert_eq!(encode_tool_choice(&ToolChoice::Auto), "auto");
     }
 
     #[test]
     fn tool_choice_any_maps_to_required_string() {
-        assert_eq!(
-            encode_tool_choice(&ToolChoice::Any),
-            serde_json::json!("required")
-        );
+        assert_eq!(encode_tool_choice(&ToolChoice::Any), "required");
     }
 
     #[test]
     fn tool_choice_none_maps_to_none_string() {
-        assert_eq!(
-            encode_tool_choice(&ToolChoice::None),
-            serde_json::json!("none")
-        );
+        assert_eq!(encode_tool_choice(&ToolChoice::None), "none");
     }
 
     #[test]
@@ -772,7 +664,7 @@ mod tests {
         let value = encode_tool_choice(&ToolChoice::Tool("get_weather".to_string()));
         assert_eq!(
             value,
-            serde_json::json!({"type": "function", "function": {"name": "get_weather"}})
+            json!({"type": "function", "function": {"name": "get_weather"}})
         );
     }
 
@@ -783,7 +675,7 @@ mod tests {
         let tool = Tool {
             name: "get_weather".to_string(),
             description: Some("query weather".to_string()),
-            input_schema: Arc::new(serde_json::json!({"type": "object"})),
+            input_schema: Arc::new(json!({"type": "object"})),
         };
         let wire = encode_tool(&tool);
         assert_eq!(wire.kind, "function");
@@ -791,7 +683,7 @@ mod tests {
         assert_eq!(wire.function.description, Some("query weather".to_string()));
         assert_eq!(
             wire.function.parameters,
-            Arc::new(serde_json::json!({"type": "object"}))
+            Arc::new(json!({"type": "object"}))
         );
     }
 
@@ -809,7 +701,7 @@ mod tests {
             tools: vec![Tool {
                 name: "get_weather".to_string(),
                 description: None,
-                input_schema: Arc::new(serde_json::json!({})),
+                input_schema: Arc::new(json!({})),
             }],
             ..Default::default()
         };
@@ -834,70 +726,47 @@ mod tests {
 
     #[test]
     fn encode_request_no_stream_has_no_stream_options() {
-        let req = Request::default();
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(Request::default());
         assert!(!wire.stream);
         assert_eq!(wire.stream_options, None);
     }
 
+    fn reasoning_request(
+        level: Option<&'static str>,
+        toggle: Option<bool>,
+    ) -> ChatCompletionRequest {
+        let channels = Channels {
+            level,
+            toggle,
+            ..Default::default()
+        };
+        encode_request(&Request::default(), &CallOptions::sample(), channels, false).unwrap()
+    }
+
     #[test]
     fn encode_request_sends_the_level_channel() {
-        let req = Request::default();
-        let wire = encode_request(
-            &req,
-            &sample_options(),
-            Channels {
-                budget_tokens: None,
-                level: Some("high"),
-                toggle: None,
-            },
-            false,
-        )
-        .unwrap();
+        let wire = reasoning_request(Some("high"), None);
         assert_eq!(wire.reasoning_effort, Some("high".to_string()));
         assert!(wire.thinking.is_none());
     }
 
     #[test]
     fn encode_request_sends_the_toggle_channel() {
-        let req = Request::default();
-        let wire = encode_request(
-            &req,
-            &sample_options(),
-            Channels {
-                budget_tokens: None,
-                level: None,
-                toggle: Some(true),
-            },
-            false,
-        )
-        .unwrap();
+        let wire = reasoning_request(None, Some(true));
         assert_eq!(wire.thinking.unwrap().mode, "enabled");
         assert!(wire.reasoning_effort.is_none());
     }
 
     #[test]
     fn encode_request_off_turns_the_switch_off() {
-        let req = Request::default();
-        let wire = encode_request(
-            &req,
-            &sample_options(),
-            Channels {
-                budget_tokens: None,
-                level: Some("none"),
-                toggle: Some(false),
-            },
-            false,
-        )
-        .unwrap();
+        let wire = reasoning_request(Some("none"), Some(false));
         assert_eq!(wire.thinking.unwrap().mode, "disabled");
         assert_eq!(wire.reasoning_effort, Some("none".to_string()));
     }
 
     #[test]
     fn encode_request_unset_sends_no_reasoning_field() {
-        let req = Request::default();
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = reasoning_request(None, None);
         assert!(wire.thinking.is_none());
         assert!(wire.reasoning_effort.is_none());
     }
@@ -905,18 +774,7 @@ mod tests {
     #[test]
     fn encode_request_each_level_word_reaches_the_wire() {
         for word in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
-            let req = Request::default();
-            let wire = encode_request(
-                &req,
-                &sample_options(),
-                Channels {
-                    budget_tokens: None,
-                    level: Some(word),
-                    toggle: None,
-                },
-                false,
-            )
-            .unwrap();
+            let wire = reasoning_request(Some(word), None);
             assert_eq!(wire.reasoning_effort, Some(word.to_string()));
         }
     }

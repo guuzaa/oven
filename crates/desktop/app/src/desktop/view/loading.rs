@@ -8,8 +8,7 @@ pub(super) const UPDATE_SIZE: f32 = 16.;
 // share the scene clock and respect the system's reduced-motion setting.
 pub(super) fn spinner(t: Theme, size: f32) -> Svg {
     Icon::LoaderCircle
-        .draw(size)
-        .text_color(rgb(t.accent))
+        .tinted(size, t.accent)
         .with_timed_transformation(
             TimedTransformation::rotation(Duration::from_millis(900), Default::default())
                 .with_max_fps(30.),
@@ -104,7 +103,7 @@ impl Desktop {
                         div()
                             .id("oven-logo")
                             .aria_label("Oven")
-                            .child(Icon::Oven.draw(64.).text_color(rgb(t.ink))),
+                            .child(Icon::Oven.tinted(64., t.ink)),
                     ),
                     cx,
                 )),

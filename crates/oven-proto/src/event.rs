@@ -328,12 +328,7 @@ mod tests {
             name: "read".into(),
             view: ToolView::named("Read src/lib.rs"),
         });
-        let json = serde_json::to_string(&event).unwrap();
-        assert_eq!(
-            serde_json::from_str::<AgentEvent>(&json).unwrap(),
-            event,
-            "the wire form must round-trip"
-        );
+        crate::assert_wire_round_trip(&event);
     }
 
     #[test]
@@ -344,8 +339,7 @@ mod tests {
             sources: Vec::new(),
             provider_ms: 120,
         });
-        let json = serde_json::to_string(&event).unwrap();
-        assert_eq!(serde_json::from_str::<AgentEvent>(&json).unwrap(), event);
+        crate::assert_wire_round_trip(&event);
     }
 
     #[test]
@@ -363,8 +357,7 @@ mod tests {
             }),
             provider_ms: 410,
         });
-        let json = serde_json::to_string(&event).unwrap();
-        assert_eq!(serde_json::from_str::<AgentEvent>(&json).unwrap(), event);
+        crate::assert_wire_round_trip(&event);
     }
 
     #[test]
@@ -372,7 +365,6 @@ mod tests {
         let event = AgentEvent::Turn(TurnEvent::Prompt {
             text: "read note.txt".into(),
         });
-        let json = serde_json::to_string(&event).unwrap();
-        assert_eq!(serde_json::from_str::<AgentEvent>(&json).unwrap(), event);
+        crate::assert_wire_round_trip(&event);
     }
 }

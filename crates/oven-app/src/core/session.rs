@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub use title::rename;
 pub(crate) use title::session_title;
 
@@ -438,16 +438,16 @@ impl SessionStore {
         }
     }
 
+    fn lock_shared(&self) -> MutexGuard<'_, SharedSession> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn current(&self) -> Session {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .session
-            .clone()
+        self.lock_shared().session.clone()
     }
 
     pub(crate) fn set_current(&self, session: Session) {
-        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut shared = self.lock_shared();
         shared.cancel_title();
         shared.session = session;
         shared.title = None;
@@ -484,26 +484,20 @@ impl SessionStore {
     }
 
     pub(crate) fn format_version(&self) -> u32 {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .format_version
+        self.lock_shared().format_version
     }
 
     pub(crate) fn mark_content(&self, has_content: bool) {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .has_content = has_content;
+        self.lock_shared().has_content = has_content;
     }
 
     pub(crate) fn session_id(&self) -> Option<String> {
-        let shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let shared = self.lock_shared();
         shared.has_content.then(|| shared.session.id().to_string())
     }
 
     pub(crate) fn state(&self) -> oven_proto::SessionState {
-        let shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let shared = self.lock_shared();
         if !shared.has_content {
             return Default::default();
         }
@@ -519,7 +513,7 @@ impl SessionStore {
     /// The session file that is current, including one `/clear` just opened
     /// that has no messages yet.
     pub(crate) fn current_id(&self) -> String {
-        self.current().id().to_string()
+        self.lock_shared().session.id().to_string()
     }
 }
 
@@ -1061,7 +1055,8 @@ fn validate_id(id: &str) -> Result<(), SessionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oven_llm::{ContentBlock, Message};
+    use crate::test_support::{test_meta, usage};
+    use oven_llm::{ContentBlock, Message, Role};
     use oven_proto::{SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
 
     #[tokio::test]
@@ -1147,6 +1142,47 @@ mod tests {
         assert_eq!(outer.id(), inner.id());
     }
 
+    fn legacy_envelope(message: Message, input: u32, output: u32) -> String {
+        serde_json::json!({
+            "message": message,
+            "usage": {"input_tokens": input, "output_tokens": output}
+        })
+        .to_string()
+    }
+
+    fn meta_record(format_version: u32, working_dir: Option<&str>) -> Record {
+        Record::SessionMeta(SessionMeta {
+            format_version,
+            ..test_meta("/ws", working_dir.map(str::to_owned))
+        })
+    }
+
+    fn assert_message(record: &Record, timestamp: u64, role: Role) {
+        let Record::Message {
+            timestamp: at,
+            message,
+            model: None,
+        } = record
+        else {
+            panic!("unexpected message record: {record:?}");
+        };
+        assert_eq!(*at, timestamp);
+        assert_eq!(message.role, role);
+    }
+
+    fn assert_usage(record: &Record, timestamp: u64, expected: Usage) {
+        let Record::TokenUsage {
+            timestamp: at,
+            usage,
+            breakdown: None,
+        } = record
+        else {
+            panic!("unexpected usage record: {record:?}");
+        };
+        assert_eq!(*at, timestamp);
+        assert_eq!(*usage, expected);
+    }
+
     fn message_record(timestamp: u64, message: Message) -> Record {
         Record::Message {
             timestamp,
@@ -1191,123 +1227,47 @@ mod tests {
 
     #[tokio::test]
     async fn records_roundtrip_preserves_usage_and_timestamps() {
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
         let usage = Usage {
             input_tokens: 123,
             output_tokens: 45,
             cache_read_tokens: Some(6),
             reasoning_tokens: 7,
         };
-        session
-            .append_records(&[
-                message_record(11, Message::user_text("hello")),
-                message_record(22, Message::assistant(vec![ContentBlock::text("hi")])),
-                usage_record(22, usage),
-            ])
-            .await
-            .unwrap();
-
-        let loaded = session.load_records().await.unwrap();
+        let loaded = roundtrip(&[
+            message_record(11, Message::user_text("hello")),
+            message_record(22, Message::assistant(vec![ContentBlock::text("hi")])),
+            usage_record(22, usage),
+        ])
+        .await;
         assert_eq!(loaded.len(), 3);
-        match (&loaded[0], &loaded[1], &loaded[2]) {
-            (
-                Record::Message {
-                    timestamp: t1,
-                    model: None,
-                    message,
-                },
-                Record::Message {
-                    timestamp: t2,
-                    model: None,
-                    message: assistant,
-                },
-                Record::TokenUsage {
-                    timestamp: t3,
-                    usage: u,
-                    breakdown: None,
-                },
-            ) => {
-                assert_eq!(*t1, 11);
-                assert_eq!(message.role, oven_llm::Role::User);
-                assert_eq!(*t2, 22);
-                assert_eq!(assistant.role, oven_llm::Role::Assistant);
-                assert_eq!(*t3, 22);
-                assert_eq!(*u, usage);
-            }
-            _ => panic!("unexpected record kinds"),
-        }
+        assert_message(&loaded[0], 11, Role::User);
+        assert_message(&loaded[1], 22, Role::Assistant);
+        assert_usage(&loaded[2], 22, usage);
     }
 
     #[tokio::test]
     async fn load_accepts_legacy_bare_message_lines() {
-        use std::io::Write;
-
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
-        writeln!(
-            file,
-            "{}",
-            serde_json::to_string(&Message::user_text("old")).unwrap()
-        )
-        .unwrap();
-        file.flush().unwrap();
-
-        let loaded = session.load_records().await.unwrap();
+        let loaded = load_lines(&[&serde_json::to_string(&Message::user_text("old")).unwrap()])
+            .await
+            .unwrap();
         assert_eq!(loaded.len(), 1);
-        assert!(
-            matches!(&loaded[0], Record::Message { timestamp: 0, message, model: None } if message.role == oven_llm::Role::User)
-        );
+        assert_message(&loaded[0], 0, Role::User);
     }
 
     #[tokio::test]
     async fn load_accepts_legacy_envelope_lines() {
-        use std::io::Write;
-
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
-        // Non-zero usage: expands into a message plus a token-usage record.
-        writeln!(
-            file,
-            r#"{{"message":{},"usage":{{"input_tokens":12,"output_tokens":3}}}}"#,
-            serde_json::to_string(&Message::assistant(vec![ContentBlock::text("hi")])).unwrap()
-        )
+        let loaded = load_lines(&[
+            // Non-zero usage: expands into a message plus a token-usage record.
+            &legacy_envelope(Message::assistant(vec![ContentBlock::text("hi")]), 12, 3),
+            // Zero usage: just the message.
+            &legacy_envelope(Message::user_text("plain"), 0, 0),
+        ])
+        .await
         .unwrap();
-        // Zero usage: just the message.
-        writeln!(
-            file,
-            r#"{{"message":{},"usage":{{"input_tokens":0,"output_tokens":0}}}}"#,
-            serde_json::to_string(&Message::user_text("plain")).unwrap()
-        )
-        .unwrap();
-        file.flush().unwrap();
-
-        let loaded = session.load_records().await.unwrap();
         assert_eq!(loaded.len(), 3);
-        match (&loaded[0], &loaded[1]) {
-            (
-                Record::Message {
-                    timestamp: 0,
-                    model: None,
-                    message,
-                },
-                Record::TokenUsage {
-                    timestamp: 0,
-                    usage,
-                    breakdown: None,
-                },
-            ) => {
-                assert_eq!(message.role, oven_llm::Role::Assistant);
-                assert_eq!(usage.input_tokens, 12);
-                assert_eq!(usage.output_tokens, 3);
-            }
-            _ => panic!("expected envelope expansion"),
-        }
-        assert!(
-            matches!(&loaded[2], Record::Message { timestamp: 0, message, model: None } if message.role == oven_llm::Role::User)
-        );
+        assert_message(&loaded[0], 0, Role::Assistant);
+        assert_usage(&loaded[1], 0, usage(12, 3));
+        assert_message(&loaded[2], 0, Role::User);
     }
 
     #[test]
@@ -1338,14 +1298,7 @@ mod tests {
         let session = Session::open(dir, "valid").await.unwrap();
         session
             .overwrite(&[
-                Record::SessionMeta(SessionMeta {
-                    archive: None,
-                    title: None,
-                    root: root.clone(),
-                    working_dir: Some(root.clone()),
-                    created_at: 1,
-                    format_version: SESSION_FORMAT_VERSION,
-                }),
+                Record::SessionMeta(test_meta(&root, Some(root.clone()))),
                 Record::Message {
                     timestamp: 1,
                     model: None,
@@ -1379,12 +1332,8 @@ mod tests {
             );
         }
         let legacy = Record::SessionMeta(SessionMeta {
-            archive: None,
-            title: None,
-            root,
-            working_dir: None,
-            created_at: 1,
             format_version: SESSION_FORMAT_WITHOUT_VERSION,
+            ..test_meta(root, None)
         });
         fs::write(&other, serde_json::to_vec(&legacy).unwrap())
             .await
@@ -1399,14 +1348,7 @@ mod tests {
     async fn summaries_decode_legacy_messages_and_stop_after_first_user() {
         let tmp = tmp();
         let session = Session::open(tmp.path(), "preview").await.unwrap();
-        let meta = Record::SessionMeta(SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_WITHOUT_VERSION,
-            working_dir: Some("/ws".into()),
-        });
+        let meta = meta_record(SESSION_FORMAT_WITHOUT_VERSION, Some("/ws"));
         let user = Message::user_text("你好");
         let data = format!(
             "{}\n{}\ninvalid tail\n",
@@ -1434,12 +1376,8 @@ mod tests {
         let tmp = tmp();
         let session = Session::open(tmp.path(), "s").await.unwrap();
         let meta = SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
             created_at: 123,
-            format_version: SESSION_FORMAT_VERSION,
-            working_dir: Some("/ws".into()),
+            ..test_meta("/ws", Some("/ws".into()))
         };
         session
             .append_records(&[
@@ -1458,19 +1396,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_without_a_format_version_reads_as_the_format_that_introduced_it() {
-        use std::io::Write;
-
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
-        writeln!(
-            file,
-            r#"{{"type":"session_meta","root":"/ws","created_at":1}}"#
-        )
-        .unwrap();
-        file.flush().unwrap();
-
-        let loaded = session.load_records().await.unwrap();
+        let loaded = load_lines(&[r#"{"type":"session_meta","root":"/ws","created_at":1}"#])
+            .await
+            .unwrap();
         assert!(
             matches!(&loaded[0], Record::SessionMeta(meta) if meta.format_version == SESSION_FORMAT_WITHOUT_VERSION),
             "a file without a version is in the format that introduced it"
@@ -1491,24 +1419,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_file_in_a_format_below_the_first_is_refused() {
-        use std::io::Write;
-
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
-        writeln!(
-            file,
-            r#"{{"type":"session_meta","root":"/ws","created_at":1,"format_version":0}}"#
-        )
-        .unwrap();
-        writeln!(
-            file,
-            r#"{{"type":"thinking","timestamp":1,"duration_ms":2}}"#
-        )
-        .unwrap();
-        file.flush().unwrap();
-
-        let error = session.load_records().await.unwrap_err();
+        let error = load_lines(&[
+            r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":0}"#,
+            r#"{"type":"thinking","timestamp":1,"duration_ms":2}"#,
+        ])
+        .await
+        .unwrap_err();
         assert!(
             refused_as(&error, "0"),
             "no oven wrote format 0, so a file that names it is refused: {error}"
@@ -1517,20 +1433,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_newer_meta_in_a_shape_this_build_does_not_know_is_refused_as_a_format() {
-        use std::io::Write;
-
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
         // No `root`: this build could not deserialize it.
-        writeln!(
-            file,
-            r#"{{"type":"session_meta","workspace":"/ws","created_at":1,"format_version":99}}"#
-        )
-        .unwrap();
-        file.flush().unwrap();
-
-        let error = session.load_records().await.unwrap_err();
+        let error = load_lines(&[
+            r#"{"type":"session_meta","workspace":"/ws","created_at":1,"format_version":99}"#,
+        ])
+        .await
+        .unwrap_err();
         assert!(
             refused_as(&error, "99"),
             "the version is read before the meta is: {error}"
@@ -1552,56 +1460,51 @@ mod tests {
         matches!(error, SessionError::UnsupportedFormat(_, named, _) if named == version)
     }
 
-    async fn session_with_lines(tmp: &tempdir::TempDir, lines: &[&str]) -> Session {
+    async fn roundtrip(records: &[Record]) -> Vec<Record> {
+        let tmp = tmp();
+        let session = Session::open(tmp.path(), "s").await.unwrap();
+        session.append_records(records).await.unwrap();
+        session.load_records().await.unwrap()
+    }
+
+    async fn load_lines(lines: &[&str]) -> Result<Vec<Record>, SessionError> {
+        let tmp = tmp();
         let session = Session::open(tmp.path(), "s").await.unwrap();
         std::fs::write(session.path(), lines.join("\n") + "\n").unwrap();
-        session
+        session.load_records().await
     }
 
     #[tokio::test]
     async fn a_file_in_a_negative_format_is_refused_as_that_format() {
-        let tmp = tmp();
-        let session = session_with_lines(
-            &tmp,
-            &[r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":-1}"#],
-        )
-        .await;
-
-        let error = session.load_records().await.unwrap_err();
+        let error = load_lines(&[
+            r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":-1}"#,
+        ])
+        .await
+        .unwrap_err();
         assert!(refused_as(&error, "-1"), "{error}");
     }
 
     #[tokio::test]
     async fn a_meta_further_down_that_names_a_newer_format_refuses_the_file() {
-        let tmp = tmp();
-        let session = session_with_lines(
-            &tmp,
-            &[
-                r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":2}"#,
-                r#"{"type":"thinking","timestamp":1,"duration_ms":2}"#,
-                r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":99}"#,
-            ],
-        )
-        .await;
-
-        let error = session.load_records().await.unwrap_err();
+        let error = load_lines(&[
+            r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":2}"#,
+            r#"{"type":"thinking","timestamp":1,"duration_ms":2}"#,
+            r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":99}"#,
+        ])
+        .await
+        .unwrap_err();
         assert!(refused_as(&error, "99"), "{error}");
     }
 
     #[tokio::test]
     async fn a_meta_behind_a_skipped_line_names_the_files_format() {
-        let tmp = tmp();
-        let session = session_with_lines(
-            &tmp,
-            &[
-                r#"{"type":"from_a_newer_oven"}"#,
-                r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":2}"#,
-            ],
-        )
-        .await;
-
         // The skipped line yields no record, so the meta is first.
-        let loaded = session.load_records().await.unwrap();
+        let loaded = load_lines(&[
+            r#"{"type":"from_a_newer_oven"}"#,
+            r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":2}"#,
+        ])
+        .await
+        .unwrap();
         assert_eq!(session_format_version(&loaded), 2);
     }
 
@@ -1684,14 +1587,7 @@ mod tests {
     fn a_meta_further_down_does_not_name_the_files_format() {
         let records = vec![
             message_record(1, Message::user_text("old")),
-            Record::SessionMeta(SessionMeta {
-                archive: None,
-                title: None,
-                root: "/ws".into(),
-                created_at: 1,
-                format_version: SESSION_FORMAT_VERSION,
-                working_dir: Some("/elsewhere".into()),
-            }),
+            meta_record(SESSION_FORMAT_VERSION, Some("/elsewhere")),
         ];
         assert_eq!(
             session_format_version(&records),
@@ -1702,14 +1598,7 @@ mod tests {
 
     #[test]
     fn a_session_resumed_in_another_directory_says_so() {
-        let records = vec![Record::SessionMeta(SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_VERSION,
-            working_dir: Some("/elsewhere".into()),
-        })];
+        let records = vec![meta_record(SESSION_FORMAT_VERSION, Some("/elsewhere"))];
 
         let notice = working_dir_notice(&records, Path::new("/ws")).unwrap();
         assert!(
@@ -1720,28 +1609,14 @@ mod tests {
 
     #[test]
     fn a_session_resumed_in_the_same_directory_says_nothing() {
-        let records = vec![Record::SessionMeta(SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_VERSION,
-            working_dir: Some("/ws".into()),
-        })];
+        let records = vec![meta_record(SESSION_FORMAT_VERSION, Some("/ws"))];
 
         assert!(working_dir_notice(&records, Path::new("/ws")).is_none());
     }
 
     #[test]
     fn a_file_without_a_working_dir_is_ignored() {
-        let records = vec![Record::SessionMeta(SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_WITHOUT_VERSION,
-            working_dir: None,
-        })];
+        let records = vec![meta_record(SESSION_FORMAT_WITHOUT_VERSION, None)];
 
         assert!(session_working_dir(&records).is_none());
         assert!(working_dir_notice(&records, Path::new("/elsewhere")).is_none());
@@ -1749,14 +1624,7 @@ mod tests {
 
     #[test]
     fn the_format_of_a_file_is_the_one_its_meta_records() {
-        let records = vec![Record::SessionMeta(SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_WITHOUT_VERSION,
-            working_dir: None,
-        })];
+        let records = vec![meta_record(SESSION_FORMAT_WITHOUT_VERSION, None)];
         assert_eq!(
             session_format_version(&records),
             SESSION_FORMAT_WITHOUT_VERSION
@@ -1788,14 +1656,7 @@ mod tests {
             SESSION_FORMAT_WITHOUT_VERSION,
         );
         store
-            .append_records(vec![Record::SessionMeta(SessionMeta {
-                archive: None,
-                title: None,
-                root: "/ws".into(),
-                created_at: 1,
-                format_version: SESSION_FORMAT_VERSION,
-                working_dir: Some("/ws".into()),
-            })])
+            .append_records(vec![meta_record(SESSION_FORMAT_VERSION, Some("/ws"))])
             .await
             .unwrap();
 
@@ -1817,14 +1678,7 @@ mod tests {
         let session = Session::open(tmp.path(), "s").await.unwrap();
         let store = SessionStore::new(session, Path::new("/ws"), false, SESSION_FORMAT_VERSION);
         store
-            .append_records(vec![Record::SessionMeta(SessionMeta {
-                archive: None,
-                title: None,
-                root: "/ws".into(),
-                created_at: 1,
-                format_version: SESSION_FORMAT_VERSION,
-                working_dir: Some("/ws".into()),
-            })])
+            .append_records(vec![meta_record(SESSION_FORMAT_VERSION, Some("/ws"))])
             .await
             .unwrap();
 
@@ -1929,21 +1783,15 @@ mod tests {
 
     #[tokio::test]
     async fn thinking_records_roundtrip() {
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        session
-            .append_records(&[
-                message_record(1, Message::user_text("q")),
-                message_record(40, Message::assistant(vec![ContentBlock::text("a")])),
-                Record::Thinking {
-                    timestamp: 12,
-                    duration_ms: 1_500,
-                },
-            ])
-            .await
-            .unwrap();
-
-        let loaded = session.load_records().await.unwrap();
+        let loaded = roundtrip(&[
+            message_record(1, Message::user_text("q")),
+            message_record(40, Message::assistant(vec![ContentBlock::text("a")])),
+            Record::Thinking {
+                timestamp: 12,
+                duration_ms: 1_500,
+            },
+        ])
+        .await;
         assert_eq!(loaded.len(), 3);
         assert!(matches!(
             &loaded[2],
@@ -1956,26 +1804,12 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_type_is_skipped_and_messages_still_load() {
-        use std::io::Write;
-
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
-        writeln!(file, r#"{{"type":"future_widget","payload":1}}"#).unwrap();
-        writeln!(
-            file,
-            "{}",
-            serde_json::to_string(&Record::Message {
-                timestamp: 1,
-                model: None,
-                message: Message::user_text("kept"),
-            })
-            .unwrap()
-        )
+        let loaded = load_lines(&[
+            r#"{"type":"future_widget","payload":1}"#,
+            &serde_json::to_string(&message_record(1, Message::user_text("kept"))).unwrap(),
+        ])
+        .await
         .unwrap();
-        file.flush().unwrap();
-
-        let loaded = session.load_records().await.unwrap();
         assert_eq!(loaded.len(), 1);
         assert!(
             matches!(&loaded[0], Record::Message { message, .. } if message.role == oven_llm::Role::User)
@@ -1984,25 +1818,14 @@ mod tests {
 
     #[tokio::test]
     async fn legacy_envelope_still_loads_after_type_skip() {
-        use std::io::Write;
-
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
-        writeln!(file, r#"{{"type":"future_widget","payload":1}}"#).unwrap();
-        writeln!(
-            file,
-            r#"{{"message":{},"usage":{{"input_tokens":4,"output_tokens":1}}}}"#,
-            serde_json::to_string(&Message::user_text("old")).unwrap()
-        )
+        let loaded = load_lines(&[
+            r#"{"type":"future_widget","payload":1}"#,
+            &legacy_envelope(Message::user_text("old"), 4, 1),
+        ])
+        .await
         .unwrap();
-        file.flush().unwrap();
-
-        let loaded = session.load_records().await.unwrap();
         assert_eq!(loaded.len(), 2);
-        assert!(
-            matches!(&loaded[0], Record::Message { timestamp: 0, message, model: None } if message.role == oven_llm::Role::User)
-        );
+        assert_message(&loaded[0], 0, Role::User);
         assert!(matches!(
             &loaded[1],
             Record::TokenUsage { usage, .. } if usage.input_tokens == 4
@@ -2011,21 +1834,15 @@ mod tests {
 
     #[tokio::test]
     async fn todo_list_records_roundtrip() {
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        session
-            .append_records(&[
-                message_record(1, Message::user_text("hello")),
-                Record::TodoList {
-                    timestamp: 2,
-                    items: vec![],
-                },
-                message_record(3, Message::assistant(vec![ContentBlock::text("hi")])),
-            ])
-            .await
-            .unwrap();
-
-        let loaded = session.load_records().await.unwrap();
+        let loaded = roundtrip(&[
+            message_record(1, Message::user_text("hello")),
+            Record::TodoList {
+                timestamp: 2,
+                items: vec![],
+            },
+            message_record(3, Message::assistant(vec![ContentBlock::text("hi")])),
+        ])
+        .await;
         assert_eq!(loaded.len(), 3);
         assert!(matches!(&loaded[1], Record::TodoList { items, .. } if items.is_empty()));
     }
@@ -2038,15 +1855,7 @@ mod tests {
             .append_records(&[
                 message_record(1, Message::user_text("a")),
                 message_record(2, Message::user_text("b")),
-                usage_record(
-                    2,
-                    Usage {
-                        input_tokens: 1,
-                        output_tokens: 2,
-                        cache_read_tokens: None,
-                        reasoning_tokens: 0,
-                    },
-                ),
+                usage_record(2, usage(1, 2)),
             ])
             .await
             .unwrap();

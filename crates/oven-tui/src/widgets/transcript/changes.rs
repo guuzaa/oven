@@ -51,6 +51,7 @@ struct FileChange {
     first_title: String,
 }
 
+#[derive(Default)]
 pub(super) struct ChangeSet {
     pub row: usize,
     paths: HashMap<String, usize>,
@@ -96,12 +97,7 @@ impl ChangeSet {
     pub fn new(row: usize) -> Self {
         Self {
             row,
-            paths: HashMap::new(),
-            files: Vec::new(),
-            pending: HashMap::new(),
-            latest: None,
-            totals: Totals::default(),
-            successful_files: 0,
+            ..Self::default()
         }
     }
 

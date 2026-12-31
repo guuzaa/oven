@@ -5,10 +5,12 @@ const MOVED_TO_BACKGROUND: &str =
 use crate::core::config::{AppConfig, ProviderConfig, ProviderSelection};
 use crate::core::event::EventBus;
 use crate::core::memory::{DESCRIPTION_LABEL, KIND_LABEL, SOURCE_LABEL};
-use crate::core::session::{Session, canonical_root};
+use crate::core::session::{Session, canonical_root, recent_session_id};
 use crate::memory::{AMBIGUOUS_MEMORY, MEMORY_DISABLED, NO_MEMORIES, REMOVED_MEMORY};
 use crate::platform::trace::TraceMode;
-use crate::test_support::MockProvider;
+use crate::test_support::{
+    Completion, pending_approval, scripted, spawn_app, test_meta, text_reply, tool_reply, usage,
+};
 use crate::{App, AppBuilder, NOTICE_MARK, NodeStatus};
 use crate::{LocalShell, runtime::*};
 use oven_mem::NOT_FOUND;
@@ -19,29 +21,31 @@ use oven_proto::{
 use std::borrow::Borrow;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::sync::oneshot;
 
-use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::collections::VecDeque;
 
 use async_trait::async_trait;
-use futures::Stream;
+use futures::StreamExt;
 use futures::stream::BoxStream;
 use oven_agent::{Agent, PendingInbox, PendingInput, Tool, ToolOutcome, TurnContext};
 use oven_llm::{
     CallOptions, ContentBlock, Delta, Message, ModelId, ModelInfo, Provider, ProviderError,
-    ProviderName, ReasoningEffort, Request, Response, Role, Router, StopReason, StreamEvent,
-    ToolUse, Usage,
+    ProviderName, ReasoningEffort, Request, Response, Result as LlmResult, Role, Router,
+    StopReason, StreamEvent, ToolUse, Usage,
 };
 use oven_proto::{
     AgentError, AgentEvent, AgentEventEnvelope, AgentId, AgentMode, AnswerResponse,
     ApprovalDecision, LoopLimitDecision, MAX_ITERS_EXCEEDED, Record, SESSION_FORMAT_VERSION,
-    ToolEvent, TurnEvent, TurnId, UserResponse,
+    ToolEvent, TurnEvent, TurnId, UserRequestId, UserResponse,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
+
+type Events = mpsc::UnboundedReceiver<Arc<AppEvent>>;
 
 #[path = "delegation_test.rs"]
 mod delegation;
@@ -115,16 +119,105 @@ fn subagent_updates_share_one_wake_until_consumed() {
     agents.wake_rx.try_recv().unwrap();
 }
 
-async fn spawn_app(app: &AppBuilder, provider: Box<dyn Provider>) -> App {
-    let agents = app.build_agent_with_provider(provider).await.unwrap();
+fn mock_agents() -> AppAgents {
+    agent_from(scripted(vec![]))
+}
+
+fn configured_runtime(
+    root: &Path,
+    agents: AppAgents,
+    config: AppConfig,
+    config_path: Option<PathBuf>,
+) -> App {
     spawn_runtime(
         AppId::next(),
         agents,
         None,
-        app.root().to_path_buf(),
-        app.config().clone(),
-        None,
+        root.into(),
+        config,
+        config_path,
     )
+}
+
+fn test_runtime(root: &Path, agents: AppAgents) -> App {
+    configured_runtime(root, agents, AppConfig::default(), None)
+}
+
+fn project_runtime(root: &Path, agents: AppAgents) -> App {
+    configured_runtime(
+        root,
+        agents,
+        AppConfig::default(),
+        Some(root.join("config.toml")),
+    )
+}
+
+fn setup_project(name: &str) -> (tempdir::TempDir, PathBuf, App) {
+    let tmp = tempdir::TempDir::new(name).unwrap();
+    let path = tmp.path().join("config.toml");
+    let app = project_runtime(tmp.path(), mock_agents());
+    (tmp, path, app)
+}
+
+async fn ready_project(root: &Path, agents: AppAgents) -> App {
+    project_runtime(root, agents).ready().await.unwrap()
+}
+
+async fn scripted_app(name: &str, replies: Vec<Response>) -> (tempdir::TempDir, App) {
+    app_with_provider(name, scripted(replies)).await
+}
+
+async fn app_with_provider(name: &str, provider: Box<dyn Provider>) -> (tempdir::TempDir, App) {
+    let tmp = tempdir::TempDir::new(name).unwrap();
+    let app = spawn_app(&AppBuilder::new(tmp.path()), provider).await;
+    (tmp, app)
+}
+
+async fn legacy_app(name: &str, replies: Vec<Response>) -> (tempdir::TempDir, App) {
+    let tmp = tempdir::TempDir::new(name).unwrap();
+    let builder = AppBuilder::legacy_fixture(tmp.path());
+    let app = spawn_app(&builder, scripted(replies)).await;
+    (tmp, app)
+}
+
+fn init_git(root: &Path) {
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+fn note_fixture(name: &str) -> tempdir::TempDir {
+    let tmp = tempdir::TempDir::new(name).unwrap();
+    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
+    tmp
+}
+
+fn session_fixture(name: &str) -> (tempdir::TempDir, AppBuilder, PathBuf) {
+    let tmp = tempdir::TempDir::new(name).unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let dir = tmp.path().join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    (tmp, app, dir)
+}
+
+async fn resolve_session(
+    app: &AppBuilder,
+    dir: &Path,
+    id: Option<&str>,
+    replies: Vec<Response>,
+) -> App {
+    let session = Session::resolve(dir, id).await.unwrap();
+    spawn_app_session(app, scripted(replies), session).await
+}
+
+async fn open_session(app: &AppBuilder, dir: &Path, replies: Vec<Response>) -> App {
+    let session = Session::open(dir, "s1").await.unwrap();
+    spawn_app_session(app, scripted(replies), session).await
 }
 
 async fn spawn_app_session(app: &AppBuilder, provider: Box<dyn Provider>, session: Session) -> App {
@@ -152,19 +245,21 @@ async fn spawn_app_session(app: &AppBuilder, provider: Box<dyn Provider>, sessio
 }
 
 fn text_response(text: &str) -> Response {
-    Response {
-        id: "resp".into(),
-        model: "mock".into(),
-        role: Role::Assistant,
-        content: vec![ContentBlock::text(text)],
-        stop_reason: Some(StopReason::EndTurn),
-        usage: Some(Usage {
-            input_tokens: 10,
-            output_tokens: 5,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
-        }),
-    }
+    text_reply(text, usage(10, 5))
+}
+
+fn text_replies(replies: &[&str]) -> Vec<Response> {
+    replies.iter().map(|text| text_response(text)).collect()
+}
+
+fn has_message<M: Borrow<Message>>(messages: &[M], role: Role, expected: &str) -> bool {
+    messages.iter().map(Borrow::borrow).any(|message| {
+        message.role == role
+            && message
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Text { text } if text == expected))
+    })
 }
 
 fn history(handle: &App) -> Vec<Arc<Message>> {
@@ -197,43 +292,13 @@ struct RecordingProvider {
     seen: Arc<Mutex<Vec<String>>>,
 }
 
-impl RecordingProvider {
-    fn new(seen: Arc<Mutex<Vec<String>>>) -> Self {
-        Self { seen }
-    }
-}
-
-#[async_trait]
-impl Provider for RecordingProvider {
-    async fn complete(
-        &self,
-        _req: &Request,
-        options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for RecordingProvider {
+    async fn complete(&self, _req: &Request, options: &CallOptions) -> LlmResult<Response> {
         self.seen
             .lock()
             .unwrap()
             .push(format!("request:{}", options.model.as_str()));
         Ok(text_response(&format!("echo:{}", options.model.as_str())))
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("mock".into())
     }
 }
 
@@ -244,62 +309,46 @@ fn recorder() -> Arc<Mutex<Vec<String>>> {
 /// Mock provider that also advertises a model catalog entry with a context
 /// window, so context-based paths (auto-compaction, ctx state) activate.
 struct WindowedProvider {
-    inner: MockProvider,
+    inner: Mutex<VecDeque<Response>>,
     info: ModelInfo,
-    image_requests: Option<Arc<Mutex<Vec<Request>>>>,
+    captured_requests: Option<CapturedRequests>,
+}
+
+type CapturedRequests = Arc<Mutex<Vec<Request>>>;
+
+fn capturing_provider(replies: Vec<Response>) -> (WindowedProvider, CapturedRequests) {
+    WindowedProvider::new(100_000, replies).capture()
 }
 
 impl WindowedProvider {
+    fn capture(mut self) -> (Self, CapturedRequests) {
+        let captured = CapturedRequests::default();
+        self.captured_requests = Some(captured.clone());
+        (self, captured)
+    }
+
     fn new(context_window: u32, responses: Vec<Response>) -> Self {
         let mut info = ModelInfo::minimal("default", ProviderName::Custom("mock".into()));
         info.context_window = context_window;
         Self {
-            inner: MockProvider::new(responses),
-            image_requests: None,
+            inner: Mutex::new(responses.into()),
+            captured_requests: None,
             info,
         }
     }
 }
 
-#[async_trait]
-impl Provider for WindowedProvider {
-    async fn complete(
-        &self,
-        req: &Request,
-        options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
-        if let Some(requests) = &self.image_requests {
+impl Completion for WindowedProvider {
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
+        if let Some(requests) = &self.captured_requests {
             requests.lock().unwrap().push(req.clone());
         }
         self.inner.complete(req, options).await
     }
 
-    async fn stream(
-        &self,
-        req: &Request,
-        options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        self.inner.stream(req, options).await
-    }
-
     fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
         Some(&self.info)
     }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("mock".into())
-    }
-}
-
-fn response_with_usage(text: &str, input: u32, output: u32) -> Response {
-    let mut response = text_response(text);
-    response.usage = Some(Usage {
-        input_tokens: input,
-        output_tokens: output,
-        cache_read_tokens: None,
-        reasoning_tokens: 0,
-    });
-    response
 }
 
 fn compaction_of(ev: &AppEvent) -> Option<&CompactionEvent> {
@@ -377,8 +426,49 @@ fn turn_id_of(ev: &AppEvent) -> Option<TurnId> {
     }
 }
 
-fn settle_timeout() -> std::time::Duration {
-    std::time::Duration::from_secs(if cfg!(windows) { 15 } else { 2 })
+fn settle_timeout() -> Duration {
+    Duration::from_secs(if cfg!(windows) { 15 } else { 2 })
+}
+
+impl App {
+    async fn schedule(&self, input: Input, delivery: Delivery) -> InputId {
+        let CommandResult::Accepted(id) = self
+            .apply(Command::Schedule { input, delivery })
+            .await
+            .unwrap()
+        else {
+            panic!("expected a scheduled input");
+        };
+        id
+    }
+
+    async fn submit_queued(&self, input: Input) -> QueuedInput {
+        let CommandResult::Submitted(queued) = self.apply(Command::Submit { input }).await.unwrap()
+        else {
+            panic!("expected a submitted input");
+        };
+        queued
+    }
+
+    async fn withdraw(&self, id: InputId) -> CommandResult {
+        self.apply(Command::Withdraw { id }).await.unwrap()
+    }
+
+    async fn decide(&self, id: UserRequestId, decision: ApprovalDecision) -> bool {
+        self.respond(id, UserResponse::Approval(decision)).await
+    }
+
+    async fn assert_reply(&self, prompt: &str, expected: &str) {
+        let reply = self
+            .prompt(prompt)
+            .await
+            .unwrap_or_else(|error| panic!("{prompt}: {error}"));
+        assert_eq!(reply, expected, "reply to {prompt:?}");
+    }
+
+    async fn submit_text(&self, text: &str) -> Input {
+        self.submit(self.classify(text)).await.unwrap()
+    }
 }
 
 async fn wait_state(handle: &App, ready: impl FnMut(&AppState) -> bool) {
@@ -399,54 +489,79 @@ async fn wait_for_active_subagent(handle: &App) {
     .await;
 }
 
-async fn wait_turn_id(sub: &mut mpsc::UnboundedReceiver<Arc<AppEvent>>) -> TurnId {
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            match sub.recv().await {
-                Some(ev) => {
-                    if let AppEventKind::Agent(env) = &ev.kind
-                        && matches!(env.event, AgentEvent::Turn(TurnEvent::Started))
-                    {
-                        return env.turn_id;
-                    }
-                }
-                None => panic!("channel closed before TurnStarted"),
-            }
+/// Each event restarts this timeout. Return false if the stream closes first.
+async fn received_event(
+    events: &mut Events,
+    name: &str,
+    mut done: impl FnMut(&AppEvent) -> bool,
+) -> bool {
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap_or_else(|_| panic!("timeout waiting for {name}"))
+    {
+        if done(&event) {
+            return true;
         }
-    })
-    .await
-    .expect("timeout waiting for TurnStarted")
+    }
+    false
 }
 
-async fn wait_settled(sub: &mut mpsc::UnboundedReceiver<Arc<AppEvent>>) {
-    tokio::time::timeout(settle_timeout(), async {
-        loop {
-            match sub.recv().await {
-                Some(ev)
-                    if is_turn_completed(&ev)
-                        || is_turn_cancelled(&ev)
-                        || is_shell_done(&ev)
-                        || is_exited(&ev)
-                        || notification(&ev).is_some() =>
-                {
-                    return;
-                }
-                Some(ev) if matches!(ev.kind, AppEventKind::Error(_)) => return,
-                Some(_) => {}
-                None => panic!("channel closed before settle"),
+async fn completed_turns(events: &mut Events, count: usize) -> usize {
+    let mut completed = 0;
+    while completed < count && received_event(events, "turn completion", is_turn_completed).await {
+        completed += 1;
+    }
+    completed
+}
+
+async fn wait_event<T>(
+    events: &mut Events,
+    timeout: Duration,
+    name: &str,
+    mut pick: impl FnMut(&AppEvent) -> Option<T>,
+) -> T {
+    tokio::time::timeout(timeout, async {
+        while let Some(event) = events.recv().await {
+            if let Some(value) = pick(&event) {
+                return value;
             }
+        }
+        panic!("channel closed before {name}")
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timeout waiting for {name}"))
+}
+
+async fn wait_turn_id(sub: &mut Events) -> TurnId {
+    wait_event(sub, Duration::from_secs(2), "TurnStarted", |ev| {
+        match &ev.kind {
+            AppEventKind::Agent(env)
+                if matches!(env.event, AgentEvent::Turn(TurnEvent::Started)) =>
+            {
+                Some(env.turn_id)
+            }
+            _ => None,
         }
     })
     .await
-    .expect("timeout waiting for command to settle");
+}
+
+async fn wait_settled(sub: &mut Events) {
+    wait_event(sub, settle_timeout(), "command to settle", |ev| {
+        (is_turn_completed(ev)
+            || is_turn_cancelled(ev)
+            || is_shell_done(ev)
+            || is_exited(ev)
+            || notification(ev).is_some()
+            || matches!(ev.kind, AppEventKind::Error(_)))
+        .then_some(())
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn spawn_prompt_emits_done_and_idle() {
-    let tmp = tempdir::TempDir::new("app-runtime").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![text_response("hello")]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app("app-runtime", vec![text_response("hello")]).await;
 
     let mut rx = handle.subscribe();
     assert!(
@@ -470,10 +585,7 @@ async fn spawn_prompt_emits_done_and_idle() {
 
 #[tokio::test]
 async fn handle_exposes_slash_commands() {
-    let tmp = tempdir::TempDir::new("app-runtime-slash").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = legacy_app("app-runtime-slash", vec![]).await;
 
     let commands = handle.slash_commands();
     let names: Vec<&str> = commands.iter().map(|(n, _)| n.as_str()).collect();
@@ -509,10 +621,7 @@ async fn handle_exposes_slash_commands() {
 
 #[tokio::test]
 async fn plan_slash_on_idle_switches() {
-    let tmp = tempdir::TempDir::new("app-runtime-plan").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = legacy_app("app-runtime-plan", vec![]).await;
 
     let status = handle.prompt("/plan").await.unwrap();
     assert!(status.contains("current mode: agent"));
@@ -527,79 +636,45 @@ async fn plan_slash_on_idle_switches() {
     handle.shutdown().await;
 }
 
+#[track_caller]
+fn assert_slash_notification(events: &mut Events, expected: impl Fn(&str) -> bool) {
+    let mut saw_reply = false;
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !is_turn_completed(&event),
+            "a slash command completed a turn"
+        );
+        saw_reply |= notification(&event).is_some_and(&expected);
+    }
+    assert!(saw_reply, "missing slash command reply");
+}
+
 #[tokio::test]
 async fn model_slash_switch_uses_the_selected_model() {
     let seen = recorder();
-    let mut agents = agent_from(Box::new(RecordingProvider::new(seen.clone())));
+    let mut agents = agent_from(RecordingProvider { seen: seen.clone() }.boxed());
     agents.main.set_model("gpt-4o");
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        PathBuf::from("/tmp"),
-        AppConfig::default(),
-        None,
-    );
+    let handle = test_runtime(Path::new("/tmp"), agents);
 
     let mut rx = handle.subscribe();
     let out = handle.prompt("/model gpt-4o-turbo low").await.unwrap();
     assert_eq!(out, "model switched to mock/gpt-4o-turbo (effort: low)");
-    let mut saw_reply = false;
-    let mut saw_done = false;
-    while let Ok(ev) = rx.try_recv() {
-        match &ev.kind {
-            AppEventKind::Notification { text }
-                if text == "model switched to mock/gpt-4o-turbo (effort: low)" =>
-            {
-                saw_reply = true;
-            }
-            AppEventKind::Agent(env)
-                if matches!(env.event, AgentEvent::Turn(TurnEvent::Completed { .. })) =>
-            {
-                saw_done = true;
-            }
-            _ => {}
-        }
-    }
-    assert!(saw_reply);
-    assert!(!saw_done);
+    assert_slash_notification(&mut rx, |text| text == out);
     // The switch only changes the model carried by subsequent requests;
     // the provider object is never rebuilt or replaced.
-    assert_eq!(
-        handle.prompt("hello").await.unwrap(),
-        "echo:mock/gpt-4o-turbo"
-    );
+    handle.assert_reply("hello", "echo:mock/gpt-4o-turbo").await;
     handle.shutdown().await;
 }
 
 #[tokio::test]
 async fn slash_reply_emits_reply_not_done() {
-    let tmp = tempdir::TempDir::new("app-runtime-slash-reply").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = legacy_app("app-runtime-slash-reply", vec![]).await;
 
     let mut rx = handle.subscribe();
     let out = handle.prompt("/model").await.unwrap();
     assert!(out.contains("current model"));
 
-    let mut saw_reply = false;
-    let mut saw_done = false;
-    while let Ok(ev) = rx.try_recv() {
-        match &ev.kind {
-            AppEventKind::Notification { text } if text.contains("current model") => {
-                saw_reply = true;
-            }
-            AppEventKind::Agent(env)
-                if matches!(env.event, AgentEvent::Turn(TurnEvent::Completed { .. })) =>
-            {
-                saw_done = true;
-            }
-            _ => {}
-        }
-    }
-    assert!(saw_reply);
-    assert!(!saw_done);
+    assert_slash_notification(&mut rx, |text| text.contains("current model"));
     handle.shutdown().await;
 }
 
@@ -607,7 +682,7 @@ async fn slash_reply_emits_reply_not_done() {
 async fn stop_controls_report_missing_and_empty_subagents_to_the_subscriber() {
     let root = tempfile::tempdir().unwrap();
     let app = App::builder(root.path());
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let handle = spawn_app(&app, scripted(vec![])).await;
     let mut events = handle.subscribe();
     let id = AgentId::next();
     handle.stop_subagent(id);
@@ -636,13 +711,10 @@ async fn stop_controls_report_missing_and_empty_subagents_to_the_subscriber() {
 
 #[tokio::test]
 async fn slash_exit_emits_exit_event() {
-    let tmp = tempdir::TempDir::new("app-runtime-exit").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app("app-runtime-exit", vec![]).await;
 
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("/exit")).await.unwrap();
+    handle.submit_text("/exit").await;
 
     let mut saw_exit = false;
     while let Some(ev) = rx.recv().await {
@@ -657,22 +729,16 @@ async fn slash_exit_emits_exit_event() {
 
 #[tokio::test]
 async fn slash_clear_does_not_call_provider() {
-    let tmp = tempdir::TempDir::new("app-runtime-clear-noprovider").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
-    assert_eq!(handle.prompt("/clear").await.unwrap(), "history cleared");
+    let (_tmp, handle) = legacy_app("app-runtime-clear-noprovider", vec![]).await;
+    handle.assert_reply("/clear", "history cleared").await;
     handle.shutdown().await;
 }
 
 #[tokio::test]
 async fn slash_clear_emits_history_cleared_and_resets_usage() {
-    let tmp = tempdir::TempDir::new("app-runtime-clear-events").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![text_response("one")]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = legacy_app("app-runtime-clear-events", vec![text_response("one")]).await;
 
-    assert_eq!(handle.prompt("hello").await.unwrap(), "one");
+    handle.assert_reply("hello", "one").await;
 
     let mut rx = handle.subscribe();
     let out = handle.prompt("/clear").await.unwrap();
@@ -686,18 +752,11 @@ async fn slash_clear_emits_history_cleared_and_resets_usage() {
     }
     assert_eq!(cleared, Some(HistoryChangeReason::Cleared));
     assert!(handle.todos().is_empty());
-    let usage = handle.last_turn_usage();
-    assert_eq!(usage.input_tokens, 0);
-    assert_eq!(usage.output_tokens, 0);
+    assert_eq!(handle.last_turn_usage(), Usage::default());
     handle.shutdown().await;
 }
 
-const FIRST_STEP_USAGE: Usage = Usage {
-    input_tokens: 40,
-    output_tokens: 7,
-    cache_read_tokens: None,
-    reasoning_tokens: 0,
-};
+const FIRST_STEP_USAGE: Usage = usage(40, 7);
 
 const LAST_STEP_USAGE: Usage = Usage {
     input_tokens: 90,
@@ -708,20 +767,16 @@ const LAST_STEP_USAGE: Usage = Usage {
 
 #[tokio::test]
 async fn usage_reaches_subscribers_before_the_turn_completes() {
-    let tmp = tempdir::TempDir::new("app-runtime-usage-stream").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
+    let tmp = note_fixture("app-runtime-usage-stream");
     let app = AppBuilder::new(tmp.path());
-    let mut first = tool_response("c1", "file_read", serde_json::json!({"path": "note.txt"}));
+    let mut first = read_call("c1", "note.txt");
     first.usage = Some(FIRST_STEP_USAGE);
     let mut last = text_response("done");
     last.usage = Some(LAST_STEP_USAGE);
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![first, last]))).await;
+    let handle = spawn_app(&app, scripted(vec![first, last])).await;
 
     let mut rx = handle.subscribe();
-    handle
-        .submit(handle.classify("read note.txt"))
-        .await
-        .unwrap();
+    handle.submit_text("read note.txt").await;
     let mut events = Vec::new();
     while let Some(ev) = rx.recv().await {
         let completed = is_turn_completed(&ev);
@@ -755,11 +810,9 @@ async fn slash_compact_archives_history_and_keeps_session() {
     let app = AppBuilder::legacy_fixture(tmp.path());
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![text_response("one"), text_response("the summary")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let handle = open_session(&app, &dir, text_replies(&["one", "the summary"])).await;
 
-    assert_eq!(handle.prompt("hello").await.unwrap(), "one");
+    handle.assert_reply("hello", "one").await;
     assert_eq!(handle.session_id().as_deref(), Some("s1"));
 
     let mut rx = handle.subscribe();
@@ -805,12 +858,7 @@ async fn slash_compact_archives_history_and_keeps_session() {
     assert_eq!(page.messages[0].message.text(), "hello");
     assert_eq!(page.messages[1].message.text(), "one");
     assert!(page.earlier.is_none());
-    let records = Session::open(&dir, &new_id)
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let records = session_records(&dir, &new_id).await;
     assert!(records.iter().any(|r| matches!(
         r,
         Record::Message { message, .. } if message.role == Role::User
@@ -820,25 +868,16 @@ async fn slash_compact_archives_history_and_keeps_session() {
 
 #[tokio::test]
 async fn slash_compact_on_empty_history_notifies_without_provider_call() {
-    let tmp = tempdir::TempDir::new("app-runtime-compact-empty").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
-    assert_eq!(
-        handle.prompt("/compact").await.unwrap(),
-        "nothing to compact"
-    );
+    let (_tmp, handle) = legacy_app("app-runtime-compact-empty", vec![]).await;
+    handle.assert_reply("/compact", "nothing to compact").await;
     handle.shutdown().await;
 }
 
 #[tokio::test]
 async fn failed_compact_keeps_history_and_reports_error() {
-    let tmp = tempdir::TempDir::new("app-runtime-compact-fail").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![text_response("one")]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = legacy_app("app-runtime-compact-fail", vec![text_response("one")]).await;
 
-    assert_eq!(handle.prompt("hello").await.unwrap(), "one");
+    handle.assert_reply("hello", "one").await;
     let err = handle.prompt("/compact").await.unwrap_err();
     assert!(err.to_string().contains("compact failed"), "got: {err}");
     assert_eq!(history(&handle).len(), 2);
@@ -852,30 +891,30 @@ async fn auto_compact_triggers_when_context_exceeds_threshold() {
     let provider = WindowedProvider::new(
         10_000,
         vec![
-            response_with_usage("one", 9_000, 5),
-            response_with_usage("the summary", 9_000, 5),
+            text_reply("one", usage(9_000, 5)),
+            text_reply("the summary", usage(9_000, 5)),
         ],
     );
     let session = Session::open(tmp.path(), "auto").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(provider), session).await;
+    let handle = spawn_app_session(&app, provider.boxed(), session).await;
 
     let mut rx = handle.subscribe();
-    assert_eq!(handle.prompt("hello").await.unwrap(), "one");
+    handle.assert_reply("hello", "one").await;
 
-    let completed = tokio::time::timeout(settle_timeout(), async {
-        loop {
-            let ev = rx.recv().await.expect("event stream open");
-            if let Some(CompactionEvent::Completed {
-                before_tokens,
-                after_tokens,
-            }) = compaction_of(&ev)
-            {
-                return (*before_tokens, *after_tokens);
-            }
-        }
-    })
-    .await
-    .expect("auto-compaction should complete");
+    let completed =
+        wait_event(
+            &mut rx,
+            settle_timeout(),
+            "auto-compaction",
+            |ev| match compaction_of(ev)? {
+                CompactionEvent::Completed {
+                    before_tokens,
+                    after_tokens,
+                } => Some((*before_tokens, *after_tokens)),
+                _ => None,
+            },
+        )
+        .await;
     assert_eq!(completed, (9_000, 5));
     assert_eq!(history(&handle).len(), 1);
     assert_eq!(handle.session_id().as_deref(), Some("auto"));
@@ -885,19 +924,13 @@ async fn auto_compact_triggers_when_context_exceeds_threshold() {
 
 #[tokio::test]
 async fn oversized_drafts_leave_history_and_usage_untouched() {
-    let tmp = tempdir::TempDir::new("draft-overflow").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("draft-overflow");
     let session = Session::open(&dir, "draft").await.unwrap();
     let provider = WindowedProvider::new(
         12_000,
-        vec![
-            response_with_usage("first", 2600, 10),
-            text_response("next"),
-        ],
+        vec![text_reply("first", usage(2600, 10)), text_response("next")],
     );
-    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    let handle = spawn_app_session(&app, provider.boxed(), session.clone()).await;
     let big = "X".repeat(42_000);
     let mut events = handle.subscribe();
     for initial in [true, false] {
@@ -939,18 +972,11 @@ async fn oversized_drafts_leave_history_and_usage_untouched() {
 async fn preflight_compacts_only_old_messages_and_runs_the_draft_once() {
     let tmp = tempdir::TempDir::new("preflight-compact").unwrap();
     let app = AppBuilder::new(tmp.path());
-    let mut provider = WindowedProvider::new(
-        12_000,
-        vec![
-            text_response("first"),
-            text_response("brief summary"),
-            text_response("second"),
-        ],
-    );
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    provider.image_requests = Some(requests.clone());
+    let (provider, requests) =
+        WindowedProvider::new(12_000, text_replies(&["first", "brief summary", "second"]))
+            .capture();
     let session = Session::open(tmp.path(), "auto").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(provider), session).await;
+    let handle = spawn_app_session(&app, provider.boxed(), session).await;
     let old = "a".repeat(18_000);
     let draft = "b".repeat(18_000);
     assert_eq!(handle.prompt(&old).await.unwrap(), "first");
@@ -979,13 +1005,12 @@ async fn preflight_respects_disabled_compaction_and_rechecks_after_one_summary()
                 ..Default::default()
             })
             .await;
-        let mut provider = WindowedProvider::new(
+        let (provider, requests) = WindowedProvider::new(
             12_000,
             vec![text_response("ok"), text_response(&"s".repeat(18_000))],
-        );
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        provider.image_requests = Some(requests.clone());
-        let handle = spawn_app(&app, Box::new(provider)).await;
+        )
+        .capture();
+        let handle = spawn_app(&app, provider.boxed()).await;
         handle.prompt(&"a".repeat(18_000)).await.unwrap();
         let draft = "b".repeat(18_000);
         let err = handle.prompt(&draft).await.unwrap_err();
@@ -998,21 +1023,15 @@ async fn preflight_respects_disabled_compaction_and_rechecks_after_one_summary()
 
 #[tokio::test]
 async fn cancelling_preflight_keeps_the_original_session_and_does_not_send() {
-    let mut armed = arm_summary(CompactKind::Manual, CompactPoint::Before);
-    armed.provider.info = gate_info(12_000);
+    let mut armed = arm_summary(CompactKind::Manual, StallPoint::Before);
+    armed.provider.info = Some(gate_info(12_000));
     let calls = armed.provider.calls.clone();
     let (_tmp, handle, dir) = open_compact_session(Box::new(armed.provider)).await;
     handle.prompt(&"a".repeat(18_000)).await.unwrap();
     let before = compact_snap(&handle, &dir).await;
     let mut events = handle.subscribe();
-    handle
-        .submit(handle.classify(&"b".repeat(18_000)))
-        .await
-        .unwrap();
-    tokio::time::timeout(settle_timeout(), armed.started)
-        .await
-        .unwrap()
-        .unwrap();
+    handle.submit_text(&"b".repeat(18_000)).await;
+    wait_for_summary(armed.started).await;
     handle.cancel_compaction();
     let report = wait_compaction_cancelled(&handle, &mut events).await;
     assert_eq!(report.cancel_count, 1);
@@ -1030,7 +1049,7 @@ async fn preflight_failure_preserves_the_original_conversation() {
     let tmp = tempdir::TempDir::new("preflight-failure").unwrap();
     let app = AppBuilder::new(tmp.path());
     let provider = WindowedProvider::new(12_000, vec![text_response("first")]);
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let handle = spawn_app(&app, provider.boxed()).await;
     let big = "a".repeat(18_000);
     handle.prompt(&big).await.unwrap();
     let before = replay_shape(&history(&handle));
@@ -1042,17 +1061,15 @@ async fn preflight_failure_preserves_the_original_conversation() {
 
 #[tokio::test]
 async fn auto_compact_skipped_when_window_unknown() {
-    let tmp = tempdir::TempDir::new("app-runtime-autocompact-skip").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![
-        response_with_usage("one", 1_000_000, 5),
-        text_response("two"),
-    ]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app(
+        "app-runtime-autocompact-skip",
+        vec![text_reply("one", usage(1_000_000, 5)), text_response("two")],
+    )
+    .await;
 
     let mut rx = handle.subscribe();
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
-    assert_eq!(handle.prompt("second").await.unwrap(), "two");
+    handle.assert_reply("first", "one").await;
+    handle.assert_reply("second", "two").await;
 
     while let Ok(ev) = rx.try_recv() {
         assert!(
@@ -1066,37 +1083,22 @@ async fn auto_compact_skipped_when_window_unknown() {
 
 #[tokio::test]
 async fn slash_exit_returns_goodbye() {
-    let tmp = tempdir::TempDir::new("app-runtime-exit-prompt").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
-    assert_eq!(handle.prompt("/exit").await.unwrap(), "goodbye");
+    let (_tmp, handle) = legacy_app("app-runtime-exit-prompt", vec![]).await;
+    handle.assert_reply("/exit", "goodbye").await;
     handle.shutdown().await;
 }
 
 #[tokio::test]
 async fn model_slash_model_only_restores_target_default() {
     let seen = recorder();
-    let mut agents = agent_from(Box::new(RecordingProvider::new(seen.clone())));
+    let mut agents = agent_from(RecordingProvider { seen: seen.clone() }.boxed());
     agents.main.set_model("gpt-4o");
-    agents
-        .main
-        .set_reasoning_effort(Some(oven_llm::ReasoningEffort::Low));
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        PathBuf::from("/tmp"),
-        AppConfig::default(),
-        None,
-    );
+    agents.main.set_reasoning_effort(Some(ReasoningEffort::Low));
+    let handle = test_runtime(Path::new("/tmp"), agents);
 
     let out = handle.prompt("/model gpt-4o-turbo").await.unwrap();
     assert_eq!(out, "model switched to mock/gpt-4o-turbo");
-    assert_eq!(
-        handle.prompt("hello").await.unwrap(),
-        "echo:mock/gpt-4o-turbo"
-    );
+    handle.assert_reply("hello", "echo:mock/gpt-4o-turbo").await;
     handle.shutdown().await;
 }
 
@@ -1104,20 +1106,13 @@ async fn model_slash_model_only_restores_target_default() {
 async fn controls_are_served_during_setup_discovery() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let tmp = tempdir::TempDir::new("app-setup-controls").unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_owned(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = test_runtime(tmp.path(), mock_agents());
     let setup = format!(
         "/setup name=fixture api_key=dummy base_url=http://{} model=local protocol=completions",
         listener.local_addr().unwrap()
     );
     let mut events = handle.subscribe();
-    handle.submit(handle.classify(&setup)).await.unwrap();
+    handle.submit_text(&setup).await;
     let (socket, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
         .await
         .unwrap()
@@ -1179,14 +1174,7 @@ async fn ollama_discovery_drives_both_the_menu_and_native_chat() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"model":"team/model:8b","message":{"role":"assistant","content":"OK"},"done":true,"done_reason":"stop"})))
         .expect(1).mount(&server).await;
     let tmp = tempdir::TempDir::new("ollama-effort").unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_owned(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = test_runtime(tmp.path(), mock_agents());
     wait_setup(
         &handle,
         &format!(
@@ -1221,7 +1209,7 @@ async fn ollama_discovery_drives_both_the_menu_and_native_chat() {
         .await
         .unwrap();
     assert!(notice.contains("effort: high"), "{notice}");
-    assert_eq!(handle.prompt("test").await.unwrap(), "OK");
+    handle.assert_reply("test", "OK").await;
     handle.shutdown().await;
 }
 
@@ -1244,11 +1232,9 @@ async fn setup_retries_rejected_provider_and_keeps_other_discovered_models() {
         .await;
     let tmp = tempdir::TempDir::new("app-setup-retry").unwrap();
     let config = tmp.path().join("config.toml");
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_path_buf(),
+    let handle = configured_runtime(
+        tmp.path(),
+        mock_agents(),
         AppConfig::default(),
         Some(config.clone()),
     );
@@ -1259,7 +1245,7 @@ async fn setup_retries_rejected_provider_and_keeps_other_discovered_models() {
         )
     };
     let mut events = handle.subscribe();
-    handle.submit(handle.classify(&setup("bad"))).await.unwrap();
+    handle.submit_text(&setup("bad")).await;
     wait_settled(&mut events).await;
     assert!(!config.exists());
     assert!(handle.configured_providers().is_empty());
@@ -1288,40 +1274,9 @@ async fn setup_retries_rejected_provider_and_keeps_other_discovered_models() {
 
 #[tokio::test]
 async fn setup_slash_persists_and_registers_provider() {
-    let tmp = tempdir::TempDir::new("app-runtime-setup").unwrap();
-    let cfg_path = tmp.path().join("config.toml");
-    let agents = agent_from(Box::new(MockProvider::new(vec![])));
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        Some(cfg_path.clone()),
-    );
+    let (_tmp, cfg_path, handle) = setup_project("app-runtime-setup");
 
-    let mut rx = handle.subscribe();
-    handle
-        .submit(
-            handle.classify("/setup name=deepseek api_key=sk-test base_url=http://127.0.0.1:1/v1"),
-        )
-        .await
-        .unwrap();
-    let mut out = String::new();
-    loop {
-        match rx.recv().await {
-            Some(ev) => {
-                if let Some(text) = notification(&ev) {
-                    out.push_str(text);
-                    break;
-                }
-                if matches!(ev.kind, AppEventKind::Error(_)) {
-                    panic!("setup failed: {ev:?}");
-                }
-            }
-            None => panic!("channel closed before notify"),
-        }
-    }
+    let out = wait_setup(&handle, SETUP_DEEPSEEK).await;
     assert!(out.contains("provider updated"));
     assert!(out.contains("name=deepseek"));
     assert!(!out.contains("kind="));
@@ -1350,15 +1305,8 @@ async fn setup_slash_persists_and_registers_provider() {
 #[tokio::test]
 async fn setup_registers_without_dropping_existing_vendor() {
     let tmp = tempdir::TempDir::new("app-runtime-setup-keep").unwrap();
-    let agents = agent_from(Box::new(MockProvider::new(vec![])));
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let agents = mock_agents();
+    let handle = test_runtime(tmp.path(), agents);
 
     let notice = wait_setup(
         &handle,
@@ -1366,11 +1314,7 @@ async fn setup_registers_without_dropping_existing_vendor() {
     )
     .await;
     assert!(notice.contains("base_url=http://127.0.0.1:1/v1"));
-    wait_setup(
-        &handle,
-        "/setup name=deepseek api_key=sk-test base_url=http://127.0.0.1:1/v1",
-    )
-    .await;
+    wait_setup(&handle, SETUP_DEEPSEEK).await;
 
     let providers = handle.configured_providers();
     assert!(providers.contains(&"xai".to_string()), "{providers:?}");
@@ -1385,17 +1329,7 @@ async fn setup_registers_without_dropping_existing_vendor() {
 
 #[tokio::test]
 async fn model_slash_persists_model_and_effort() {
-    let tmp = tempdir::TempDir::new("app-runtime-model-save").unwrap();
-    let cfg_path = tmp.path().join("config.toml");
-    let agents = agent_from(Box::new(MockProvider::new(vec![])));
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        Some(cfg_path.clone()),
-    );
+    let (_tmp, cfg_path, handle) = setup_project("app-runtime-model-save");
 
     let out = handle.prompt("/model gpt-4o-turbo high").await.unwrap();
     assert!(out.contains("model switched to mock/gpt-4o-turbo (effort: high)"));
@@ -1411,16 +1345,7 @@ async fn model_slash_persists_model_and_effort() {
 
 #[tokio::test]
 async fn model_effort_round_trips_and_reset_removes_only_the_target() {
-    let tmp = tempdir::TempDir::new("oven-effort").unwrap();
-    let path = tmp.path().join("config.toml");
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        Some(path.clone()),
-    );
+    let (_tmp, path, handle) = setup_project("oven-effort");
     for (args, expected) in [
         ("one high", "high"),
         ("two", "default"),
@@ -1461,15 +1386,13 @@ async fn model_effort_round_trips_and_reset_removes_only_the_target() {
 async fn setup_uses_target_provider_reasoning_effort() {
     let tmp = tempdir::TempDir::new("app-runtime-setup-keep-effort").unwrap();
     let cfg_path = tmp.path().join("config.toml");
-    let mut agents = agent_from(Box::new(MockProvider::new(vec![])));
+    let mut agents = mock_agents();
     agents
         .main
-        .set_reasoning_effort(Some(oven_llm::ReasoningEffort::High));
-    let handle = spawn_runtime(
-        AppId::next(),
+        .set_reasoning_effort(Some(ReasoningEffort::High));
+    let handle = configured_runtime(
+        tmp.path(),
         agents,
-        None,
-        tmp.path().to_path_buf(),
         AppConfig {
             active_provider: ProviderSelection {
                 name: "mock".into(),
@@ -1478,7 +1401,7 @@ async fn setup_uses_target_provider_reasoning_effort() {
                 "mock".into(),
                 ProviderConfig {
                     name: Some("mock".into()),
-                    reasoning_effort: Some(oven_llm::ReasoningEffort::High),
+                    reasoning_effort: Some(ReasoningEffort::High),
                     ..Default::default()
                 },
             )]
@@ -1489,24 +1412,7 @@ async fn setup_uses_target_provider_reasoning_effort() {
         Some(cfg_path.clone()),
     );
 
-    let mut rx = handle.subscribe();
-    handle
-        .submit(
-            handle.classify("/setup name=deepseek api_key=sk-test base_url=http://127.0.0.1:1/v1"),
-        )
-        .await
-        .unwrap();
-    loop {
-        match rx.recv().await {
-            Some(ev)
-                if notification(&ev).is_some() || matches!(ev.kind, AppEventKind::Error(_)) =>
-            {
-                break;
-            }
-            Some(_) => {}
-            None => panic!("channel closed before notify"),
-        }
-    }
+    wait_setup(&handle, SETUP_DEEPSEEK).await;
     let current = handle.prompt("/model").await.unwrap();
     assert!(current.contains("reasoning effort: default"));
     let saved = std::fs::read_to_string(&cfg_path).unwrap();
@@ -1514,37 +1420,25 @@ async fn setup_uses_target_provider_reasoning_effort() {
     handle.shutdown().await;
 }
 
+const SETUP_DEEPSEEK: &str = "/setup name=deepseek api_key=sk-test base_url=http://127.0.0.1:1/v1";
+
 async fn wait_setup(handle: &App, input: &str) -> String {
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify(input)).await.unwrap();
-    loop {
-        match rx.recv().await {
-            Some(ev) => {
-                if let Some(text) = notification(&ev) {
-                    return text.to_string();
-                }
-                if let AppEventKind::Error(message) = &ev.kind {
-                    panic!("setup failed: {message}");
-                }
-            }
-            None => panic!("channel closed before notify"),
+    handle.submit_text(input).await;
+    while let Some(event) = rx.recv().await {
+        if let Some(text) = notification(&event) {
+            return text.to_owned();
+        }
+        if let AppEventKind::Error(message) = &event.kind {
+            panic!("setup failed: {message}");
         }
     }
+    panic!("channel closed before notify")
 }
 
 #[tokio::test]
 async fn setup_persists_multiple_vendors_and_reuses_saved_key() {
-    let tmp = tempdir::TempDir::new("app-runtime-setup-multi").unwrap();
-    let cfg_path = tmp.path().join("config.toml");
-    let agents = agent_from(Box::new(MockProvider::new(vec![])));
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        Some(cfg_path.clone()),
-    );
+    let (_tmp, cfg_path, handle) = setup_project("app-runtime-setup-multi");
 
     wait_setup(
         &handle,
@@ -1583,11 +1477,9 @@ async fn setup_persists_multiple_vendors_and_reuses_saved_key() {
 async fn settings_save_keeps_the_session_and_saved_selection() {
     let tmp = tempdir::TempDir::new("app-settings-save").unwrap();
     let path = tmp.path().join("config.toml");
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_owned(),
+    let handle = configured_runtime(
+        tmp.path(),
+        mock_agents(),
         AppConfig::empty(),
         Some(path.clone()),
     );
@@ -1695,14 +1587,7 @@ base_url = "http://127.0.0.1:1"
 "#,
     )
     .unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_owned(),
-        config,
-        None,
-    );
+    let handle = configured_runtime(tmp.path(), mock_agents(), config, None);
     wait_state(&handle, |s| !s.levels.models.is_empty()).await;
     let levels = handle.state().levels;
     assert!(
@@ -1741,14 +1626,7 @@ context_window = 64000
     )
     .unwrap();
     AppConfig::save_at(&path, &config).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_path_buf(),
-        config,
-        Some(path.clone()),
-    );
+    let handle = configured_runtime(tmp.path(), mock_agents(), config, Some(path.clone()));
     wait_setup(&handle, "/setup name=gateway model=second").await;
     wait_setup(
         &handle,
@@ -1807,14 +1685,7 @@ base_url = "http://127.0.0.1:1/v1"
     )
     .unwrap();
     AppConfig::save_at(&path, &config).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_owned(),
-        config,
-        Some(path.clone()),
-    );
+    let handle = configured_runtime(tmp.path(), mock_agents(), config, Some(path.clone()));
     wait_setup(&handle, "/setup name=deepseek reasoning=toggle").await;
     assert_eq!(
         handle.state().levels.effort_support(),
@@ -1886,14 +1757,7 @@ reasoning = "fixed"
     )
     .unwrap();
     AppConfig::save_at(&path, &config).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().to_owned(),
-        config,
-        Some(path.clone()),
-    );
+    let handle = configured_runtime(tmp.path(), mock_agents(), config, Some(path.clone()));
     let settings = &handle.state().levels.provider_settings["gateway"];
     assert_eq!(settings.reasoning, Some(EffortSupport::Toggle));
     assert!(settings.models["one"].reasoning.is_none());
@@ -1950,15 +1814,8 @@ reasoning = "fixed"
 #[tokio::test]
 async fn setup_new_vendor_without_key_errors() {
     let tmp = tempdir::TempDir::new("app-runtime-setup-need-key").unwrap();
-    let agents = agent_from(Box::new(MockProvider::new(vec![])));
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let agents = mock_agents();
+    let handle = test_runtime(tmp.path(), agents);
     let err = handle.prompt("/setup name=xai").await.unwrap_err();
     assert!(
         err.to_string().contains("api_key required"),
@@ -1969,10 +1826,7 @@ async fn setup_new_vendor_without_key_errors() {
 
 #[tokio::test]
 async fn open_session_without_api_key_starts() {
-    let tmp = tempdir::TempDir::new("app-first-run").unwrap();
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-    let app = AppBuilder::new(tmp.path());
+    let (_tmp, app, dir) = session_fixture("app-first-run");
     let handle = app.open_session_in(&dir, None).await.unwrap();
     handle.shutdown().await;
 }
@@ -1980,14 +1834,10 @@ async fn open_session_without_api_key_starts() {
 /// Write a session file whose meta records `working_dir`.
 fn write_session_with_working_dir(dir: &Path, id: &str, working_dir: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap();
-    let meta = Record::SessionMeta(oven_proto::SessionMeta {
-        archive: None,
-        title: None,
-        root: canonical_root(dir),
-        created_at: 1,
-        format_version: SESSION_FORMAT_VERSION,
-        working_dir: working_dir.map(str::to_string),
-    });
+    let meta = Record::SessionMeta(test_meta(
+        canonical_root(dir),
+        working_dir.map(str::to_string),
+    ));
     std::fs::write(
         dir.join(format!("{id}.jsonl")),
         format!("{}\n", serde_json::to_string(&meta).unwrap()),
@@ -1997,11 +1847,8 @@ fn write_session_with_working_dir(dir: &Path, id: &str, working_dir: Option<&str
 
 #[tokio::test]
 async fn a_session_resumed_in_another_directory_says_so() {
-    let tmp = tempdir::TempDir::new("app-session-elsewhere").unwrap();
-    let dir = tmp.path().join("sessions");
+    let (_tmp, app, dir) = session_fixture("app-session-elsewhere");
     write_session_with_working_dir(&dir, "elsewhere", Some("/elsewhere"));
-
-    let app = AppBuilder::new(tmp.path());
     let handle = app.open_session_in(&dir, Some("elsewhere")).await.unwrap();
     let notice = handle
         .startup_notice()
@@ -2012,10 +1859,8 @@ async fn a_session_resumed_in_another_directory_says_so() {
 
 #[tokio::test]
 async fn session_writer_is_released_on_shutdown() {
-    let tmp = tempdir::TempDir::new("app-session-writer").unwrap();
-    let dir = tmp.path().join("sessions");
+    let (tmp, builder, dir) = session_fixture("app-session-writer");
     write_session_with_working_dir(&dir, "shared", Some(&canonical_root(tmp.path())));
-    let builder = AppBuilder::new(tmp.path());
     let handle = builder.open_session_in(&dir, Some("shared")).await.unwrap();
     assert!(!handle.is_read_only());
     let first = builder.open_session_in(&dir, Some("shared")).await.unwrap();
@@ -2118,11 +1963,8 @@ async fn live_session_reader_tolerates_an_incomplete_last_record_only() {
 
 #[tokio::test]
 async fn a_session_resumed_in_the_same_directory_says_nothing() {
-    let tmp = tempdir::TempDir::new("app-session-same").unwrap();
-    let dir = tmp.path().join("sessions");
+    let (tmp, app, dir) = session_fixture("app-session-same");
     write_session_with_working_dir(&dir, "same", Some(&canonical_root(tmp.path())));
-
-    let app = AppBuilder::new(tmp.path());
     let handle = app.open_session_in(&dir, Some("same")).await.unwrap();
     assert!(handle.startup_notice().is_none());
     handle.shutdown().await;
@@ -2130,11 +1972,8 @@ async fn a_session_resumed_in_the_same_directory_says_nothing() {
 
 #[tokio::test]
 async fn a_session_without_a_working_dir_is_ignored() {
-    let tmp = tempdir::TempDir::new("app-session-old").unwrap();
-    let dir = tmp.path().join("sessions");
+    let (_tmp, app, dir) = session_fixture("app-session-old");
     write_session_with_working_dir(&dir, "old", None);
-
-    let app = AppBuilder::new(tmp.path());
     let handle = app.open_session_in(&dir, Some("old")).await.unwrap();
     assert!(handle.startup_notice().is_none());
     handle.shutdown().await;
@@ -2195,9 +2034,7 @@ async fn spawn_without_api_key_still_errors() {
 
 #[tokio::test]
 async fn setup_slash_rejects_kind() {
-    let tmp = tempdir::TempDir::new("app-runtime-setup-bad").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let (_tmp, handle) = legacy_app("app-runtime-setup-bad", vec![]).await;
     let err = handle.prompt("/setup kind=chat").await.unwrap_err();
     assert!(err.to_string().contains("kind is no longer used"));
     handle.shutdown().await;
@@ -2215,7 +2052,7 @@ async fn spawn_applies_configured_reasoning_effort() {
                 "mock".into(),
                 ProviderConfig {
                     name: Some("mock".into()),
-                    reasoning_effort: Some(oven_llm::ReasoningEffort::Medium),
+                    reasoning_effort: Some(ReasoningEffort::Medium),
                     ..Default::default()
                 },
             )]
@@ -2224,7 +2061,7 @@ async fn spawn_applies_configured_reasoning_effort() {
             ..AppConfig::default()
         })
         .await;
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let handle = spawn_app(&app, scripted(vec![])).await;
     let out = handle.prompt("/model").await.unwrap();
     assert!(out.contains("reasoning effort: medium"));
     handle.shutdown().await;
@@ -2232,35 +2069,18 @@ async fn spawn_applies_configured_reasoning_effort() {
 
 #[tokio::test]
 async fn session_persists_across_spawns() {
-    let tmp = tempdir::TempDir::new("app-runtime-sess").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-runtime-sess");
 
-    let mock1 = MockProvider::new(vec![text_response("one")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock1), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    let handle = open_session(&app, &dir, vec![text_response("one")]).await;
+    handle.assert_reply("first", "one").await;
     handle.shutdown().await;
 
     let loaded = loaded_messages(&dir, "s1").await;
-    assert!(loaded.iter().any(|m| {
-        m.role == Role::User
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text } if text == "first"))
-    }));
-    assert!(loaded.iter().any(|m| {
-        m.role == Role::Assistant
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text } if text == "one"))
-    }));
+    assert!(has_message(&loaded, Role::User, "first"));
+    assert!(has_message(&loaded, Role::Assistant, "one"));
 
-    let mock2 = MockProvider::new(vec![text_response("two")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock2), session).await;
-    assert_eq!(handle.prompt("second").await.unwrap(), "two");
+    let handle = open_session(&app, &dir, vec![text_response("two")]).await;
+    handle.assert_reply("second", "two").await;
     handle.shutdown().await;
 
     let loaded = loaded_messages(&dir, "s1").await;
@@ -2269,35 +2089,19 @@ async fn session_persists_across_spawns() {
 
 #[tokio::test]
 async fn resumed_session_restores_usage_and_rewind_rolls_it_back() {
-    let tmp = tempdir::TempDir::new("app-runtime-resume-usage").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-runtime-resume-usage");
 
     // First process: two turns, each mocked as 10 in / 5 out.
-    let mock1 = MockProvider::new(vec![text_response("one"), text_response("two")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock1), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
-    assert_eq!(handle.prompt("second").await.unwrap(), "two");
-    assert_eq!(
-        (
-            handle.last_turn_usage().input_tokens,
-            handle.last_turn_usage().output_tokens
-        ),
-        (10, 5)
-    );
+    let handle = open_session(&app, &dir, text_replies(&["one", "two"])).await;
+    handle.assert_reply("first", "one").await;
+    handle.assert_reply("second", "two").await;
+    assert_eq!(handle.last_turn_usage(), usage(10, 5));
     handle.shutdown().await;
 
     // The persisted file carries one TokenUsage record per turn; the
     // cumulative sum survives the restart. The TUI status bar shows the
     // last turn's record, not the session total.
-    let records = Session::open(&dir, "s1")
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let records = session_records(&dir, "s1").await;
     let persisted: Usage = records
         .iter()
         .filter_map(|r| match r {
@@ -2316,42 +2120,22 @@ async fn resumed_session_restores_usage_and_rewind_rolls_it_back() {
     );
 
     // Second process: resume, then rewind the last exchange.
-    let mock2 = MockProvider::new(vec![text_response("three")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock2), session).await;
+    let handle = open_session(&app, &dir, vec![text_response("three")]).await;
     let timed = handle.state().history;
     assert_eq!(timed.len(), history(&handle).len());
     assert!(
         timed.iter().any(|entry| entry.timestamp > 0),
         "resumed history keeps Record timestamps"
     );
-    assert_eq!(
-        (
-            handle.last_turn_usage().input_tokens,
-            handle.last_turn_usage().output_tokens
-        ),
-        (10, 5)
-    );
+    assert_eq!(handle.last_turn_usage(), usage(10, 5));
     let mut sub = handle.subscribe();
     handle.rewind().await.unwrap();
     wait_rewound(&mut sub).await;
     assert_eq!(user_texts(&history(&handle)), vec!["first"]);
-    assert_eq!(
-        (
-            handle.last_turn_usage().input_tokens,
-            handle.last_turn_usage().output_tokens
-        ),
-        (10, 5)
-    );
+    assert_eq!(handle.last_turn_usage(), usage(10, 5));
 
-    assert_eq!(handle.prompt("third").await.unwrap(), "three");
-    assert_eq!(
-        (
-            handle.last_turn_usage().input_tokens,
-            handle.last_turn_usage().output_tokens
-        ),
-        (10, 5)
-    );
+    handle.assert_reply("third", "three").await;
+    assert_eq!(handle.last_turn_usage(), usage(10, 5));
     handle.rewind().await.unwrap();
     wait_rewound(&mut sub).await;
 
@@ -2361,15 +2145,10 @@ async fn resumed_session_restores_usage_and_rewind_rolls_it_back() {
 #[tokio::test]
 async fn thinking_duration_survives_a_session_resume() {
     const THINKING: &str = "weighing options";
-    let tmp = tempdir::TempDir::new("app-runtime-resume-thinking").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-runtime-resume-thinking");
 
-    let mock = MockProvider::new(vec![thinking_response(THINKING, "one")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    let handle = open_session(&app, &dir, vec![thinking_response(THINKING, "one")]).await;
+    handle.assert_reply("first", "one").await;
     assert!(
         timed_thinking_ms(&handle)
             .iter()
@@ -2380,21 +2159,13 @@ async fn thinking_duration_survives_a_session_resume() {
     handle.shutdown().await;
 
     assert!(
-        Session::open(&dir, "s1")
-            .await
-            .unwrap()
-            .load_records()
-            .await
-            .unwrap()
-            .iter()
-            .any(
-                |record| matches!(record, Record::Thinking { duration_ms, .. } if *duration_ms > 0)
-            ),
+        session_records(&dir, "s1").await.iter().any(
+            |record| matches!(record, Record::Thinking { duration_ms, .. } if *duration_ms > 0)
+        ),
         "the transcript rebuilds thinking time from the persisted record"
     );
 
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(MockProvider::new(vec![])), session).await;
+    let handle = open_session(&app, &dir, vec![]).await;
     assert!(
         timed_thinking_ms(&handle)
             .iter()
@@ -2407,24 +2178,19 @@ async fn thinking_duration_survives_a_session_resume() {
 
 #[tokio::test]
 async fn slash_clear_starts_new_session() {
-    let tmp = tempdir::TempDir::new("app-runtime-clear").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (tmp, app, dir) = session_fixture("app-runtime-clear");
 
     // Turn 1 persists a message so the file is non-empty.
-    let mock = MockProvider::new(vec![text_response("one"), text_response("fresh")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    let handle = open_session(&app, &dir, text_replies(&["one", "fresh"])).await;
+    handle.assert_reply("first", "one").await;
 
     // `/clear` switches the runtime to a fresh uuid v7 session.
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("/clear")).await.unwrap();
+    handle.submit_text("/clear").await;
     wait_settled(&mut rx).await;
 
     // Turn 3 continues in the same handle and persists to the new session.
-    assert_eq!(handle.prompt("hello").await.unwrap(), "fresh");
+    handle.assert_reply("hello", "fresh").await;
     let sid_after_clear = handle.session_id().expect("session id present");
     assert!(uuid::Uuid::parse_str(&sid_after_clear).is_ok());
     handle.shutdown().await;
@@ -2460,18 +2226,8 @@ async fn slash_clear_starts_new_session() {
         new_trace[0].events[0].turn_id
     );
     let old = loaded_messages(&dir, "s1").await;
-    assert!(old.iter().any(|m| {
-        m.role == Role::User
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text } if text == "first"))
-    }));
-    assert!(!old.iter().any(|m| {
-        m.role == Role::User
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text } if text == "hello"))
-    }));
+    assert!(has_message(&old, Role::User, "first"));
+    assert!(!has_message(&old, Role::User, "hello"));
 
     let mut fresh_ids: Vec<String> = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
@@ -2488,50 +2244,27 @@ async fn slash_clear_starts_new_session() {
     assert_eq!(fresh_ids, [sid_after_clear]);
     let fresh = loaded_messages(&dir, &fresh_ids[0]).await;
     assert_eq!(fresh.iter().filter(|m| m.role == Role::User).count(), 1);
-    assert!(fresh.iter().any(|m| {
-        m.role == Role::User
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text } if text == "hello"))
-    }));
+    assert!(has_message(&fresh, Role::User, "hello"));
 }
 
 #[tokio::test]
 async fn open_session_creates_uuid_when_id_missing() {
-    let tmp = tempdir::TempDir::new("app-tui-session").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-tui-session");
 
-    let mock = MockProvider::new(vec![text_response("one")]);
-    let session = Session::resolve(&dir, Some("missing")).await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let handle = resolve_session(&app, &dir, Some("missing"), vec![text_response("one")]).await;
     assert!(history(&handle).is_empty(), "fresh session has no history");
-    assert_eq!(handle.prompt("hello").await.unwrap(), "one");
+    handle.assert_reply("hello", "one").await;
     handle.shutdown().await;
 
     assert!(!dir.join("missing.jsonl").exists());
-    let files: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.ends_with(".jsonl"))
-        .collect();
-    assert_eq!(files.len(), 1);
-    let stem = files[0].strip_suffix(".jsonl").unwrap();
-    let parsed = uuid::Uuid::parse_str(stem).unwrap();
-    assert_eq!(parsed.get_version_num(), 7);
+    only_session_id(&dir);
 }
 
 #[tokio::test]
 async fn fresh_session_without_messages_has_no_id_and_no_file() {
-    let tmp = tempdir::TempDir::new("app-runtime-fresh").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-runtime-fresh");
 
-    let mock = MockProvider::new(vec![]);
-    let session = Session::resolve(&dir, None).await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let handle = resolve_session(&app, &dir, None, vec![]).await;
     assert!(
         handle.session_id().is_none(),
         "empty session must not expose an id"
@@ -2547,19 +2280,14 @@ async fn fresh_session_without_messages_has_no_id_and_no_file() {
 
 #[tokio::test]
 async fn clear_without_new_messages_has_no_id_and_no_file() {
-    let tmp = tempdir::TempDir::new("app-runtime-clear-empty").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-runtime-clear-empty");
 
-    let mock = MockProvider::new(vec![text_response("one")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    let handle = open_session(&app, &dir, vec![text_response("one")]).await;
+    handle.assert_reply("first", "one").await;
 
     // `/clear` switches to a fresh empty session; nothing written after.
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("/clear")).await.unwrap();
+    handle.submit_text("/clear").await;
     wait_settled(&mut rx).await;
     assert!(
         handle.session_id().is_none(),
@@ -2567,118 +2295,92 @@ async fn clear_without_new_messages_has_no_id_and_no_file() {
     );
     handle.shutdown().await;
 
-    let files: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.ends_with(".jsonl"))
-        .collect();
+    let files = jsonl_names(&dir);
     assert_eq!(files, ["s1.jsonl"]);
 }
 
 #[tokio::test]
 async fn open_session_without_id_creates_uuid() {
-    let tmp = tempdir::TempDir::new("app-tui-session").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-tui-session");
 
-    let mock = MockProvider::new(vec![text_response("one")]);
-    let session = Session::resolve(&dir, None).await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("hi").await.unwrap(), "one");
+    let handle = resolve_session(&app, &dir, None, vec![text_response("one")]).await;
+    handle.assert_reply("hi", "one").await;
     let sid = handle.session_id().expect("session id present");
     assert!(uuid::Uuid::parse_str(&sid).is_ok());
     handle.shutdown().await;
 
-    let files: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.ends_with(".jsonl"))
-        .collect();
-    assert_eq!(files.len(), 1);
-    let stem = files[0].strip_suffix(".jsonl").unwrap();
-    let parsed = uuid::Uuid::parse_str(stem).unwrap();
-    assert_eq!(parsed.get_version_num(), 7);
-    assert_eq!(sid, stem);
+    assert_eq!(sid, only_session_id(&dir));
 }
 
 #[tokio::test]
 async fn open_session_resumes_existing_id() {
-    let tmp = tempdir::TempDir::new("app-tui-session").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-tui-session");
 
-    let mock1 = MockProvider::new(vec![text_response("one")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock1), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    let handle = open_session(&app, &dir, vec![text_response("one")]).await;
+    handle.assert_reply("first", "one").await;
     handle.shutdown().await;
 
-    let mock2 = MockProvider::new(vec![text_response("two")]);
-    let session = Session::resolve(&dir, Some("s1")).await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock2), session).await;
+    let handle = resolve_session(&app, &dir, Some("s1"), vec![text_response("two")]).await;
     assert_eq!(handle.session_id().as_deref(), Some("s1"));
     let resumed = history(&handle);
     assert_eq!(resumed.iter().filter(|m| m.role == Role::User).count(), 1);
-    assert!(resumed.iter().any(|m| {
-        m.role == Role::User
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text } if text == "first"))
-    }));
-    assert!(resumed.iter().any(|m| {
-        m.role == Role::Assistant
-            && m.content
-                .iter()
-                .any(|b| matches!(b, ContentBlock::Text { text } if text == "one"))
-    }));
-    assert_eq!(handle.prompt("second").await.unwrap(), "two");
+    assert!(has_message(&resumed, Role::User, "first"));
+    assert!(has_message(&resumed, Role::Assistant, "one"));
+    handle.assert_reply("second", "two").await;
     handle.shutdown().await;
 
-    let files: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.ends_with(".jsonl"))
-        .collect();
+    let files = jsonl_names(&dir);
     assert_eq!(files, ["s1.jsonl"]);
     let loaded = loaded_messages(&dir, "s1").await;
     assert_eq!(loaded.iter().filter(|m| m.role == Role::User).count(), 2);
 }
 
+/// Optional setup response, one held request, then the fallback for all later calls.
 struct BlockOnceProvider {
     name: &'static str,
     reply: &'static str,
-    release: Mutex<Option<oneshot::Receiver<()>>>,
+    before_block: Mutex<Option<Response>>,
+    held: Mutex<Option<HeldCall>>,
+    calls: Option<mpsc::UnboundedSender<oven_agent::ModelSelection>>,
 }
 
-#[async_trait]
-impl Provider for BlockOnceProvider {
-    async fn complete(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
-        let rx = self.release.lock().unwrap().take();
-        if let Some(rx) = rx {
-            let _ = rx.await;
+struct HeldCall {
+    release: oneshot::Receiver<()>,
+    response: Response,
+    entered: Option<oneshot::Sender<()>>,
+}
+
+impl BlockOnceProvider {
+    fn on_release(&mut self, response: Response) -> oneshot::Receiver<()> {
+        let (tx, rx) = oneshot::channel();
+        let call = self.held.get_mut().unwrap().as_mut().unwrap();
+        call.response = response;
+        call.entered = Some(tx);
+        rx
+    }
+}
+
+impl Completion for BlockOnceProvider {
+    const STREAM_ERROR: &'static str = "no stream";
+
+    async fn complete(&self, _req: &Request, options: &CallOptions) -> LlmResult<Response> {
+        if let Some(calls) = &self.calls {
+            calls
+                .send((options.model.clone(), options.reasoning_effort))
+                .unwrap();
         }
-        Ok(text_response(self.reply))
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "no stream".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
+        if let Some(setup) = self.before_block.lock().unwrap().take() {
+            return Ok(setup);
+        }
+        let held = self.held.lock().unwrap().take();
+        let Some(call) = held else {
+            return Ok(text_response(self.reply));
+        };
+        if let Some(entered) = call.entered {
+            let _ = entered.send(());
+        }
+        let _ = call.release.await;
+        Ok(call.response)
     }
 
     fn provider_name(&self) -> ProviderName {
@@ -2687,15 +2389,20 @@ impl Provider for BlockOnceProvider {
 }
 
 fn block_once(name: &'static str, reply: &'static str) -> (oneshot::Sender<()>, BlockOnceProvider) {
-    let (tx, rx) = oneshot::channel();
-    (
-        tx,
-        BlockOnceProvider {
-            name,
-            reply,
-            release: Mutex::new(Some(rx)),
-        },
-    )
+    let (tx, release) = oneshot::channel();
+    let held = HeldCall {
+        release,
+        response: text_response(reply),
+        entered: None,
+    };
+    let provider = BlockOnceProvider {
+        name,
+        reply,
+        before_block: Mutex::default(),
+        held: Mutex::new(Some(held)),
+        calls: None,
+    };
+    (tx, provider)
 }
 
 #[tokio::test]
@@ -2704,28 +2411,18 @@ async fn cancel_during_turn_returns_idle() {
     // until we cancel (cancel wins the select over complete).
     let (tx, provider) = block_once("block", "late");
 
-    let tmp = tempdir::TempDir::new("app-runtime-cancel").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let (_tmp, handle) = app_with_provider("app-runtime-cancel", provider.boxed()).await;
     let mut sub = handle.subscribe();
-    handle.submit(handle.classify("block")).await.unwrap();
+    handle.submit_text("block").await;
     let turn_id = wait_turn_id(&mut sub).await;
     handle.cancel(turn_id);
 
-    let mut saw_cancelled = false;
     let mut saw_error = false;
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
-            Ok(Some(ev)) if is_turn_cancelled(&ev) => {
-                saw_cancelled = true;
-                break;
-            }
-            Ok(Some(ev)) if matches!(ev.kind, AppEventKind::Error(_)) => saw_error = true,
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(_) => panic!("timeout waiting for cancel"),
-        }
-    }
+    let saw_cancelled = received_event(&mut sub, "cancel", |ev| {
+        saw_error |= matches!(ev.kind, AppEventKind::Error(_));
+        is_turn_cancelled(ev)
+    })
+    .await;
     assert!(saw_cancelled);
     assert!(!saw_error);
     drop(tx);
@@ -2738,32 +2435,17 @@ async fn user_input_during_turn_is_buffered_and_runs_after() {
     // in flight must be buffered and run as its own turn afterwards.
     let (tx, provider) = block_once("block-once", "done");
 
-    let tmp = tempdir::TempDir::new("app-runtime-buffer").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let (_tmp, handle) = app_with_provider("app-runtime-buffer", provider.boxed()).await;
     let mut sub = handle.subscribe();
 
-    handle.submit(handle.classify("first")).await.unwrap();
+    handle.submit_text("first").await;
     tokio::task::yield_now().await;
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    handle.submit(handle.classify("second")).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    handle.submit_text("second").await;
 
     drop(tx);
 
-    let mut completed = 0usize;
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
-            Ok(Some(ev)) if is_turn_completed(&ev) => {
-                completed += 1;
-                if completed == 2 {
-                    break;
-                }
-            }
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(_) => panic!("timeout waiting for two completed turns"),
-        }
-    }
+    let completed = completed_turns(&mut sub, 2).await;
     assert_eq!(completed, 2);
     handle.shutdown().await;
 }
@@ -2771,24 +2453,14 @@ async fn user_input_during_turn_is_buffered_and_runs_after() {
 #[tokio::test]
 async fn unconsumed_steering_runs_once_in_submission_order_after_disconnect() {
     let (release, provider) = block_once("delivery", "done");
-    let tmp = tempdir::TempDir::new("app-delivery").unwrap();
-    let handle = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    let (_tmp, handle) = app_with_provider("app-delivery", provider.boxed()).await;
     let mut sub = handle.subscribe();
-    handle.submit(handle.classify("first")).await.unwrap();
+    handle.submit_text("first").await;
     wait_turn_id(&mut sub).await;
-    let send = || {
-        handle.apply(Command::Schedule {
-            input: Input::Chat("repeat".into()),
-            delivery: oven_proto::Delivery::CurrentTurn,
-        })
-    };
-    let CommandResult::Accepted(first) = send().await.unwrap() else {
-        panic!()
-    };
-    handle.submit(handle.classify("next")).await.unwrap();
-    let CommandResult::Accepted(second) = send().await.unwrap() else {
-        panic!()
-    };
+    let send = || handle.schedule(Input::Chat("repeat".into()), Delivery::CurrentTurn);
+    let first = send().await;
+    handle.submit_text("next").await;
+    let second = send().await;
     assert_ne!(first, second);
     assert_eq!(
         handle
@@ -2800,19 +2472,10 @@ async fn unconsumed_steering_runs_once_in_submission_order_after_disconnect() {
         [("repeat", true), ("next", false), ("repeat", true)]
     );
     assert_eq!(
-        handle
-            .apply(Command::Withdraw { id: second })
-            .await
-            .unwrap(),
+        handle.withdraw(second).await,
         CommandResult::Withdrawn(Input::Chat("repeat".into()))
     );
-    assert_eq!(
-        handle
-            .apply(Command::Withdraw { id: second })
-            .await
-            .unwrap(),
-        CommandResult::Refused
-    );
+    assert_eq!(handle.withdraw(second).await, CommandResult::Refused);
     drop(sub);
     drop(release);
     wait_state(&handle, |s| {
@@ -2820,10 +2483,7 @@ async fn unconsumed_steering_runs_once_in_submission_order_after_disconnect() {
     })
     .await;
     assert!(handle.state().queued_inputs.is_empty());
-    assert_eq!(
-        handle.apply(Command::Withdraw { id: first }).await.unwrap(),
-        CommandResult::Refused
-    );
+    assert_eq!(handle.withdraw(first).await, CommandResult::Refused);
     let messages = history(&handle);
     assert!(matches!(&messages[2].content[0],ContentBlock::Text{text} if text=="repeat"));
     assert!(matches!(&messages[4].content[0],ContentBlock::Text{text} if text=="next"));
@@ -2836,44 +2496,19 @@ async fn unconsumed_steering_runs_once_in_submission_order_after_disconnect() {
 struct SteerCapture {
     seen: Arc<Mutex<Vec<Request>>>,
     release: Mutex<Option<oneshot::Receiver<()>>>,
-    responses: Mutex<std::collections::VecDeque<Response>>,
+    responses: Mutex<VecDeque<Response>>,
 }
 
-#[async_trait]
-impl Provider for SteerCapture {
-    async fn complete(
-        &self,
-        req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for SteerCapture {
+    const STREAM_ERROR: &'static str = "no stream";
+
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
         self.seen.lock().unwrap().push(req.clone());
         let rx = self.release.lock().unwrap().take();
         if let Some(rx) = rx {
             let _ = rx.await;
         }
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more mock responses".into(),
-            })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "no stream".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
+        self.responses.complete(req, options).await
     }
 
     fn provider_name(&self) -> ProviderName {
@@ -2895,36 +2530,19 @@ async fn check_tool_delivery(delivery: Delivery) {
     const FOLLOW_UP: &str = "also check the tests";
 
     let tmp = tempdir::TempDir::new("app-runtime-steer").unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(tmp.path())
-            .status()
-            .unwrap()
-            .success()
-    );
+    init_git(tmp.path());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let provider = SteerCapture {
         seen: Arc::clone(&seen),
         release: Mutex::new(None),
-        responses: Mutex::new(
-            vec![
-                tool_response(
-                    "c1",
-                    "bash",
-                    serde_json::json!({"command": write_approved_command()}),
-                ),
-                text_response("done"),
-            ]
-            .into(),
-        ),
+        responses: Mutex::new(vec![approved_write("c1", "bash"), text_response("done")].into()),
     };
 
     let app = AppBuilder::legacy_fixture(tmp.path());
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let handle = spawn_app(&app, provider.boxed()).await;
     let mut sub = handle.subscribe();
     handle.set_mode(AgentMode::Ask).await.unwrap();
-    handle.submit(handle.classify("run it")).await.unwrap();
+    handle.submit_text("run it").await;
     let turn_id = wait_turn_id(&mut sub).await;
     // Hold a real tool boundary, not a model that has yet to request a tool.
     wait_state(&handle, |s| s.pending_request.is_some()).await;
@@ -2933,16 +2551,7 @@ async fn check_tool_delivery(delivery: Delivery) {
     else {
         panic!("expected approval")
     };
-    let CommandResult::Accepted(id) = handle
-        .apply(Command::Schedule {
-            input: handle.classify(FOLLOW_UP),
-            delivery,
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("a chat parks while the turn runs")
-    };
+    let id = handle.schedule(handle.classify(FOLLOW_UP), delivery).await;
     if delivery == Delivery::NextTurn {
         let promote = |turn_id| handle.apply(Command::DeliverNow { id, turn_id });
         assert_eq!(
@@ -2961,32 +2570,11 @@ async fn check_tool_delivery(delivery: Delivery) {
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].id, id);
     assert_eq!(queued[0].delivery, Some(Delivery::CurrentTurn));
-    assert!(
-        handle
-            .respond(
-                request_id,
-                UserResponse::Approval(ApprovalDecision::Rejected)
-            )
-            .await
-    );
+    assert!(handle.decide(request_id, ApprovalDecision::Rejected).await);
 
-    let mut completed = 0usize;
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
-            Ok(Some(ev)) if is_turn_completed(&ev) => {
-                completed += 1;
-                break;
-            }
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(_) => panic!("timeout waiting for the turn"),
-        }
-    }
+    let completed = completed_turns(&mut sub, 1).await;
     assert_eq!(completed, 1, "the follow-up stays inside the running turn");
-    assert_eq!(
-        handle.apply(Command::Withdraw { id }).await.unwrap(),
-        CommandResult::Refused
-    );
+    assert_eq!(handle.withdraw(id).await, CommandResult::Refused);
 
     let reqs = seen.lock().unwrap().clone();
     assert_eq!(reqs.len(), 2);
@@ -3013,20 +2601,11 @@ async fn check_tool_delivery(delivery: Delivery) {
 
 #[tokio::test]
 async fn a_submit_command_queues_the_input_it_was_given() {
-    let tmp = tempdir::TempDir::new("app-submit-command").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![text_response("one")]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app("app-submit-command", vec![text_response("one")]).await;
 
     let input = handle.classify("hi");
-    let result = handle
-        .apply(Command::Submit {
-            input: input.clone(),
-        })
-        .await
-        .unwrap();
-
-    assert!(matches!(result,CommandResult::Submitted(queued) if queued.input==input));
+    let queued = handle.submit_queued(input.clone()).await;
+    assert_eq!(queued.input, input);
     wait_state(&handle, |state| {
         state.history.len() == 2 && state.levels.phase.is_idle()
     })
@@ -3038,20 +2617,11 @@ async fn a_submit_command_queues_the_input_it_was_given() {
 
 #[tokio::test]
 async fn current_turn_delivery_starts_a_turn_when_idle() {
-    let tmp = tempdir::TempDir::new("app-steer-idle").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![text_response("one")]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app("app-steer-idle", vec![text_response("one")]).await;
 
-    let result = handle
-        .apply(Command::Schedule {
-            delivery: oven_proto::Delivery::CurrentTurn,
-            input: handle.classify("hi"),
-        })
-        .await
-        .unwrap();
-
-    assert!(matches!(result, CommandResult::Accepted(_)));
+    handle
+        .schedule(handle.classify("hi"), Delivery::CurrentTurn)
+        .await;
     wait_state(&handle, |state| state.history.len() == 2).await;
     handle.shutdown().await;
 }
@@ -3060,24 +2630,17 @@ async fn current_turn_delivery_starts_a_turn_when_idle() {
 async fn an_unpark_command_takes_a_parked_chat_back() {
     const FOLLOW_UP: &str = "also check the tests";
 
-    let tmp = tempdir::TempDir::new("app-unpark-command").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
+    let tmp = note_fixture("app-unpark-command");
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (release_tx, release_rx) = oneshot::channel();
     let provider = SteerCapture {
         seen: Arc::clone(&seen),
         release: Mutex::new(Some(release_rx)),
-        responses: Mutex::new(
-            vec![
-                tool_response("c1", "file_read", serde_json::json!({"path": "note.txt"})),
-                text_response("done"),
-            ]
-            .into(),
-        ),
+        responses: Mutex::new(vec![read_call("c1", "note.txt"), text_response("done")].into()),
     };
 
     let app = AppBuilder::new(tmp.path());
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let handle = spawn_app(&app, provider.boxed()).await;
     handle
         .apply(Command::Submit {
             input: handle.classify("read note.txt"),
@@ -3085,7 +2648,7 @@ async fn an_unpark_command_takes_a_parked_chat_back() {
         .await
         .unwrap();
 
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if !seen.lock().unwrap().is_empty() {
                 return;
@@ -3096,24 +2659,16 @@ async fn an_unpark_command_takes_a_parked_chat_back() {
     .await
     .expect("the first request never started");
 
-    let parked = handle
-        .apply(Command::Schedule {
-            delivery: oven_proto::Delivery::CurrentTurn,
-            input: handle.classify(FOLLOW_UP),
-        })
-        .await
-        .unwrap();
-    let CommandResult::Accepted(id) = parked else {
-        panic!("not parked")
-    };
-
-    let taken = handle.apply(Command::Withdraw { id }).await.unwrap();
+    let id = handle
+        .schedule(handle.classify(FOLLOW_UP), Delivery::CurrentTurn)
+        .await;
+    let taken = handle.withdraw(id).await;
     assert_eq!(
         taken,
         CommandResult::Withdrawn(Input::Chat(FOLLOW_UP.into()))
     );
 
-    let again = handle.apply(Command::Withdraw { id }).await.unwrap();
+    let again = handle.withdraw(id).await;
     assert_eq!(again, CommandResult::Refused, "it is taken back only once");
 
     drop(release_tx);
@@ -3122,27 +2677,15 @@ async fn an_unpark_command_takes_a_parked_chat_back() {
 
 #[tokio::test]
 async fn session_persists_root_meta_and_recent_index() {
-    use crate::core::session::{canonical_root, recent_session_id};
+    let (tmp, app, dir) = session_fixture("app-runtime-meta");
 
-    let tmp = tempdir::TempDir::new("app-runtime-meta").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-
-    let mock = MockProvider::new(vec![text_response("one")]);
-    let session = Session::resolve(&dir, None).await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("hi").await.unwrap(), "one");
+    let handle = resolve_session(&app, &dir, None, vec![text_response("one")]).await;
+    handle.assert_reply("hi", "one").await;
     let sid = handle.session_id().expect("session id after content");
     handle.shutdown().await;
 
     // The session file's first record is the meta with the root.
-    let records = Session::open(&dir, &sid)
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let records = session_records(&dir, &sid).await;
     match &records[0] {
         Record::SessionMeta(meta) => {
             assert_eq!(meta.root, canonical_root(tmp.path()));
@@ -3163,22 +2706,15 @@ async fn session_persists_root_meta_and_recent_index() {
 
 #[tokio::test]
 async fn clear_updates_recent_index_to_fresh_session() {
-    use crate::core::session::recent_session_id;
+    let (tmp, app, dir) = session_fixture("app-runtime-recent-clear");
 
-    let tmp = tempdir::TempDir::new("app-runtime-recent-clear").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-
-    let mock = MockProvider::new(vec![text_response("one"), text_response("fresh")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    let handle = open_session(&app, &dir, text_replies(&["one", "fresh"])).await;
+    handle.assert_reply("first", "one").await;
 
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("/clear")).await.unwrap();
+    handle.submit_text("/clear").await;
     wait_settled(&mut rx).await;
-    assert_eq!(handle.prompt("hello").await.unwrap(), "fresh");
+    handle.assert_reply("hello", "fresh").await;
     let fresh = handle.session_id().expect("new session after /clear");
     handle.shutdown().await;
 
@@ -3193,12 +2729,8 @@ async fn clear_updates_recent_index_to_fresh_session() {
 }
 
 async fn loaded_messages(dir: &Path, id: &str) -> Vec<Message> {
-    Session::open(dir, id)
+    session_records(dir, id)
         .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap()
         .into_iter()
         .filter_map(|record| match record {
             Record::Message { message, .. } => Some(message),
@@ -3219,43 +2751,30 @@ fn user_texts<M: Borrow<Message>>(messages: &[M]) -> Vec<String> {
         .collect()
 }
 
-async fn wait_rewound(sub: &mut mpsc::UnboundedReceiver<Arc<AppEvent>>) -> HistoryChangeReason {
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            match sub.recv().await {
-                Some(ev) => {
-                    if let Some(reason) = history_change_reason(&ev) {
-                        return reason;
-                    }
-                }
-                None => panic!("channel closed before rewind"),
-            }
-        }
-    })
+async fn wait_rewound(sub: &mut Events) -> HistoryChangeReason {
+    wait_event(
+        sub,
+        Duration::from_secs(2),
+        "HistoryChanged",
+        history_change_reason,
+    )
     .await
-    .expect("timeout waiting for HistoryChanged")
 }
 
 #[tokio::test]
 async fn rewind_while_idle_emits_rewound_and_drops_last_exchange() {
-    let tmp = tempdir::TempDir::new("app-runtime-rewind").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![
-        text_response("one"),
-        text_response("two"),
-        text_response("three"),
-    ]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) =
+        scripted_app("app-runtime-rewind", text_replies(&["one", "two", "three"])).await;
 
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
-    assert_eq!(handle.prompt("second").await.unwrap(), "two");
+    handle.assert_reply("first", "one").await;
+    handle.assert_reply("second", "two").await;
 
     let mut sub = handle.subscribe();
     handle.rewind().await.unwrap();
     assert_eq!(wait_rewound(&mut sub).await, HistoryChangeReason::Rewound);
     assert_eq!(user_texts(&history(&handle)), vec!["first"]);
 
-    assert_eq!(handle.prompt("third").await.unwrap(), "three");
+    handle.assert_reply("third", "three").await;
     handle.rewind().await.unwrap();
     assert_eq!(wait_rewound(&mut sub).await, HistoryChangeReason::Rewound);
     assert_eq!(user_texts(&history(&handle)), vec!["first"]);
@@ -3265,11 +2784,8 @@ async fn rewind_while_idle_emits_rewound_and_drops_last_exchange() {
 
 #[tokio::test]
 async fn overflowing_edit_preserves_the_saved_suffix() {
-    let provider = WindowedProvider::new(
-        12_000,
-        vec![text_response("first"), text_response("second")],
-    );
-    let (_tmp, handle, dir) = open_compact_session(Box::new(provider)).await;
+    let provider = WindowedProvider::new(12_000, text_replies(&["first", "second"]));
+    let (_tmp, handle, dir) = open_compact_session(provider.boxed()).await;
     handle.prompt(&"x".repeat(18_000)).await.unwrap();
     handle.prompt("keep").await.unwrap();
     let before = compact_snap(&handle, &dir).await;
@@ -3298,13 +2814,8 @@ async fn overflowing_edit_preserves_the_saved_suffix() {
 async fn rejected_edit_keeps_the_entire_conversation_and_saved_file() {
     let tmp = tempfile::tempdir().unwrap();
     let session = Session::open(tmp.path(), "original").await.unwrap();
-    let mock = MockProvider::new(vec![text_response("first"), text_response("second")]);
-    let app = spawn_app_session(
-        &AppBuilder::new(tmp.path()),
-        Box::new(mock),
-        session.clone(),
-    )
-    .await;
+    let mock = scripted(text_replies(&["first", "second"]));
+    let app = spawn_app_session(&AppBuilder::new(tmp.path()), mock, session.clone()).await;
     app.prompt("original prompt").await.unwrap();
     app.prompt("follow-up").await.unwrap();
     let original = app.state();
@@ -3336,7 +2847,7 @@ async fn failed_grep_can_retry_inside_workspace_and_finish_turn() {
     let tmp = tempfile::tempdir().unwrap();
     let outside = tmp.path().parent().unwrap().join("Reader.zig");
     std::fs::write(tmp.path().join("local.zig"), "needle").unwrap();
-    let mock = MockProvider::new(vec![
+    let mock = scripted(vec![
         tool_response(
             "outside",
             "grep",
@@ -3349,8 +2860,8 @@ async fn failed_grep_can_retry_inside_workspace_and_finish_turn() {
         ),
         text_response("found locally"),
     ]);
-    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(mock)).await;
-    assert_eq!(app.prompt("find needle").await.unwrap(), "found locally");
+    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), mock).await;
+    app.assert_reply("find needle", "found locally").await;
     assert!(has_text(&app, |s| s
         .starts_with("Tool grep failed: path escapes root")
         && s.contains("relative path")));
@@ -3366,12 +2877,9 @@ async fn committed_tool_steps_survive_a_later_provider_failure() {
         std::fs::write(tmp.path().join("note.txt"), "kept").unwrap();
         let dir = tmp.path().join("sessions");
         let session = Session::open(&dir, "original").await.unwrap();
-        let mock = MockProvider::new(vec![
-            text_response("first"),
-            tool_response("read", "file_read", serde_json::json!({"path":"note.txt"})),
-        ]);
+        let mock = scripted(vec![text_response("first"), read_call("read", "note.txt")]);
         let builder = AppBuilder::new(tmp.path());
-        let app = spawn_app_session(&builder, Box::new(mock), session.clone()).await;
+        let app = spawn_app_session(&builder, mock, session.clone()).await;
         app.prompt("original prompt").await.unwrap();
         if editing {
             let original = app.state();
@@ -3415,13 +2923,8 @@ async fn edit_replaces_a_saved_suffix_in_place() {
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let session = Session::open(&dir, "original").await.unwrap();
-    let mock = MockProvider::new(vec![
-        text_response("one"),
-        text_response("two"),
-        text_response("three"),
-        text_response("revised"),
-    ]);
-    let app = spawn_app_session(&AppBuilder::new(tmp.path()), Box::new(mock), session).await;
+    let mock = scripted(text_replies(&["one", "two", "three", "revised"]));
+    let app = spawn_app_session(&AppBuilder::new(tmp.path()), mock, session).await;
     for prompt in ["keep", "change", "later"] {
         app.prompt(prompt).await.unwrap();
     }
@@ -3444,12 +2947,7 @@ async fn edit_replaces_a_saved_suffix_in_place() {
     assert_eq!(app.session_id().as_deref(), Some("original"));
     assert_eq!(user_texts(&history(&app)), vec!["keep", "replacement"]);
     app.shutdown().await;
-    let records = Session::open(&dir, "original")
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let records = session_records(&dir, "original").await;
     assert_eq!(
         user_texts(&saved_messages(&records)),
         vec!["keep", "replacement"]
@@ -3458,10 +2956,7 @@ async fn edit_replaces_a_saved_suffix_in_place() {
 
 #[tokio::test]
 async fn rewind_with_nothing_to_remove_emits_none() {
-    let tmp = tempdir::TempDir::new("app-runtime-rewind-empty").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app("app-runtime-rewind-empty", vec![]).await;
 
     let mut sub = handle.subscribe();
     handle.rewind().await.unwrap();
@@ -3474,16 +2969,11 @@ async fn rewind_with_nothing_to_remove_emits_none() {
 
 #[tokio::test]
 async fn rewind_truncates_persisted_session_file() {
-    let tmp = tempdir::TempDir::new("app-runtime-rewind-session").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-runtime-rewind-session");
 
-    let mock = MockProvider::new(vec![text_response("one"), text_response("two")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
-    assert_eq!(handle.prompt("second").await.unwrap(), "two");
+    let handle = open_session(&app, &dir, text_replies(&["one", "two"])).await;
+    handle.assert_reply("first", "one").await;
+    handle.assert_reply("second", "two").await;
 
     let mut sub = handle.subscribe();
     handle.rewind().await.unwrap();
@@ -3501,20 +2991,17 @@ async fn rewind_truncates_persisted_session_file() {
 
 #[tokio::test]
 async fn rewind_all_turns_clears_session_content() {
-    let tmp = tempdir::TempDir::new("app-runtime-rewind-empty").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (_tmp, app, dir) = session_fixture("app-runtime-rewind-empty");
 
-    let mock = MockProvider::new(vec![text_response("one")]);
+    let mock = scripted(vec![text_response("one")]);
     let session = Session::open(&dir, "s1")
         .await
         .unwrap()
         .lock_writer()
         .await
         .unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    let handle = spawn_app_session(&app, mock, session).await;
+    handle.assert_reply("first", "one").await;
     assert_eq!(handle.session_id().as_deref(), Some("s1"));
     handle
         .rename_session("s1", Some("First".into()))
@@ -3543,31 +3030,21 @@ async fn rewind_during_turn_is_queued_until_turn_ends() {
     // boundary race must stay safe).
     let (tx, provider) = block_once("rewind-block", "done");
 
-    let tmp = tempdir::TempDir::new("app-runtime-rewind-queue").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let (_tmp, handle) = app_with_provider("app-runtime-rewind-queue", provider.boxed()).await;
     let mut sub = handle.subscribe();
 
-    handle.submit(handle.classify("block")).await.unwrap();
+    handle.submit_text("block").await;
     tokio::task::yield_now().await;
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
     handle.rewind().await.unwrap();
     drop(tx);
 
     let mut saw_completed = false;
-    let mut rewound = false;
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
-            Ok(Some(ev)) if is_turn_completed(&ev) => saw_completed = true,
-            Ok(Some(ev)) if is_history_changed(&ev) => {
-                rewound = true;
-                break;
-            }
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(_) => panic!("timeout waiting for rewind after turn"),
-        }
-    }
+    let rewound = received_event(&mut sub, "rewind after turn", |ev| {
+        saw_completed |= is_turn_completed(ev);
+        is_history_changed(ev)
+    })
+    .await;
     assert!(
         saw_completed,
         "TurnCompleted must arrive before the queued Rewind runs"
@@ -3585,81 +3062,21 @@ const MODEL_SWITCHED_NOTICE: &str = "model switched to mock/gpt-4o-turbo (effort
 
 #[tokio::test]
 async fn model_slash_switches_immediately_during_turn() {
-    use tokio::sync::oneshot;
-
-    struct AwaitProvider {
-        calls: mpsc::UnboundedSender<oven_agent::ModelSelection>,
-        entered: Mutex<Option<oneshot::Sender<()>>>,
-        release: Mutex<Option<oneshot::Receiver<()>>>,
-    }
-
-    #[async_trait]
-    impl Provider for AwaitProvider {
-        async fn complete(
-            &self,
-            _req: &Request,
-            options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            self.calls
-                .send((options.model.clone(), options.reasoning_effort))
-                .unwrap();
-            if let Some(tx) = self.entered.lock().unwrap().take() {
-                let _ = tx.send(());
-            }
-            let rx = self.release.lock().unwrap().take();
-            if let Some(rx) = rx {
-                let _ = rx.await;
-                return Ok(tool_response(
-                    "call_1",
-                    "unknown_tool",
-                    serde_json::json!({}),
-                ));
-            }
-            Ok(text_response("done"))
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
-        }
-
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("mock".into())
-        }
-    }
-
     // Hold the first provider request open until the runtime acknowledges the switch.
     let (calls, mut received) = mpsc::unbounded_channel();
-    let (entered_tx, entered_rx) = oneshot::channel();
-    let (release_tx, release_rx) = oneshot::channel();
-    let provider = AwaitProvider {
-        calls,
-        entered: Mutex::new(Some(entered_tx)),
-        release: Mutex::new(Some(release_rx)),
-    };
+    let (release_tx, mut provider) = block_once("mock", "done");
+    provider.calls = Some(calls);
+    let entered_rx = provider.on_release(tool_response(
+        "call_1",
+        "unknown_tool",
+        serde_json::json!({}),
+    ));
 
-    let mut agents = agent_from(Box::new(provider));
+    let mut agents = agent_from(provider.boxed());
     agents.main.set_model("gpt-4o");
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        PathBuf::from("/tmp"),
-        AppConfig::default(),
-        None,
-    );
+    let handle = test_runtime(Path::new("/tmp"), agents);
     let mut sub = handle.subscribe();
-    handle.submit(handle.classify("block")).await.unwrap();
+    handle.submit_text("block").await;
     entered_rx.await.expect("turn entered complete");
 
     assert_eq!(received.try_recv().unwrap(), (ModelId::new("gpt-4o"), None));
@@ -3671,25 +3088,12 @@ async fn model_slash_switches_immediately_during_turn() {
     .expect("model switch stalled while the provider was busy")
     .unwrap();
 
-    let mut saw_switch_notice = false;
     let mut completed_before_switch = false;
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
-            Ok(Some(ev)) if is_turn_completed(&ev) => {
-                if !saw_switch_notice {
-                    completed_before_switch = true;
-                }
-            }
-            Ok(Some(ev)) if matches!(&ev.kind, AppEventKind::Notification { text } if *text == MODEL_SWITCHED_NOTICE) =>
-            {
-                saw_switch_notice = true;
-                break;
-            }
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(_) => panic!("timeout waiting for immediate /model switch"),
-        }
-    }
+    let saw_switch_notice = received_event(&mut sub, "immediate /model switch", |ev| {
+        completed_before_switch |= is_turn_completed(ev);
+        notification(ev) == Some(MODEL_SWITCHED_NOTICE)
+    })
+    .await;
 
     assert!(
         saw_switch_notice,
@@ -3737,28 +3141,25 @@ struct GatedWindowProvider {
     gate: tokio::sync::Mutex<Option<oneshot::Receiver<()>>>,
 }
 
-impl GatedWindowProvider {
-    fn new(
-        models: Vec<ModelInfo>,
-        entered: oneshot::Sender<()>,
-        release: oneshot::Receiver<()>,
-    ) -> Self {
-        Self {
-            calls: AtomicUsize::new(0),
-            models,
-            entered: Mutex::new(Some(entered)),
-            gate: tokio::sync::Mutex::new(Some(release)),
-        }
-    }
+fn switching_agents() -> (AppAgents, oneshot::Receiver<()>, oneshot::Sender<()>) {
+    let (entered, ready) = oneshot::channel();
+    let (release, gate) = oneshot::channel();
+    let provider = GatedWindowProvider {
+        calls: AtomicUsize::new(0),
+        models: vec![
+            windowed_model(MODEL_WITH_SMALL_WINDOW, SMALL_WINDOW),
+            windowed_model(MODEL_WITH_LARGE_WINDOW, LARGE_WINDOW),
+        ],
+        entered: Mutex::new(Some(entered)),
+        gate: tokio::sync::Mutex::new(Some(gate)),
+    };
+    let mut agents = agent_from(provider.boxed());
+    agents.main.set_model(MODEL_WITH_SMALL_WINDOW);
+    (agents, ready, release)
 }
 
-#[async_trait]
-impl Provider for GatedWindowProvider {
-    async fn complete(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for GatedWindowProvider {
+    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             return Ok(tool_response(
                 "call_1",
@@ -3774,17 +3175,6 @@ impl Provider for GatedWindowProvider {
             let _ = release.await;
         }
         Ok(text_response("done"))
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
     }
 
     fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
@@ -3811,17 +3201,7 @@ fn live_model_and_turn_progress_while_disk_writes_are_blocked() {
             let session = Session::open(&tmp.path().join("sessions"), "test")
                 .await
                 .unwrap();
-            let (entered, ready) = oneshot::channel();
-            let (finish, gate) = oneshot::channel();
-            let mut agents = agent_from(Box::new(GatedWindowProvider::new(
-                vec![
-                    windowed_model(MODEL_WITH_SMALL_WINDOW, SMALL_WINDOW),
-                    windowed_model(MODEL_WITH_LARGE_WINDOW, LARGE_WINDOW),
-                ],
-                entered,
-                gate,
-            )));
-            agents.main.set_model(MODEL_WITH_SMALL_WINDOW);
+            let (agents, ready, finish) = switching_agents();
             let handle = spawn_runtime(
                 AppId::next(),
                 agents,
@@ -3831,7 +3211,7 @@ fn live_model_and_turn_progress_while_disk_writes_are_blocked() {
                 Some(path.clone()),
             );
             let mut events = handle.subscribe();
-            handle.submit(handle.classify("work")).await.unwrap();
+            handle.submit_text("work").await;
             ready.await.unwrap();
             let turn_id = handle.state().levels.phase.turn_id().unwrap();
             let (release, wait) = oneshot::channel::<()>();
@@ -3852,10 +3232,7 @@ fn live_model_and_turn_progress_while_disk_writes_are_blocked() {
                 while !is_turn_completed(&events.recv().await.unwrap()) {}
                 handle.apply(Command::Cancel { turn_id }).await.unwrap();
                 assert_eq!(handle.state().levels.phase, AppPhase::Finishing);
-                handle
-                    .submit(handle.classify("/model gpt-4o high"))
-                    .await
-                    .unwrap();
+                handle.submit_text("/model gpt-4o high").await;
                 handle.set_mode(AgentMode::Plan).await.unwrap();
                 assert_eq!(handle.state().levels.context_window, Some(SMALL_WINDOW));
                 assert!(!path.exists());
@@ -3876,51 +3253,27 @@ fn live_model_and_turn_progress_while_disk_writes_are_blocked() {
 
 #[tokio::test]
 async fn mid_turn_model_switch_publishes_the_new_context_window() {
-    let (entered_tx, entered_rx) = oneshot::channel();
-    let (release_tx, release_rx) = oneshot::channel();
-    let models = vec![
-        windowed_model(MODEL_WITH_SMALL_WINDOW, SMALL_WINDOW),
-        windowed_model(MODEL_WITH_LARGE_WINDOW, LARGE_WINDOW),
-    ];
-    let mut agents = agent_from(Box::new(GatedWindowProvider::new(
-        models, entered_tx, release_rx,
-    )));
-    agents.main.set_model(MODEL_WITH_SMALL_WINDOW);
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        PathBuf::from("/tmp"),
-        AppConfig::default(),
-        None,
-    );
+    let (agents, entered_rx, release_tx) = switching_agents();
+    let handle = test_runtime(Path::new("/tmp"), agents);
     let mut rx = handle.subscribe();
 
-    handle.submit(handle.classify("work")).await.unwrap();
+    handle.submit_text("work").await;
     entered_rx.await.expect("second provider response started");
 
     handle
-        .submit(handle.classify(&format!("/model {MODEL_WITH_LARGE_WINDOW} low")))
-        .await
-        .unwrap();
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await {
-            Ok(Some(ev)) if is_turn_completed(&ev) => {
-                panic!("turn completed before the mid-turn model switch")
-            }
-            Ok(Some(ev))
-                if matches!(
-                    &ev.kind,
-                    AppEventKind::Notification { text } if text.contains("model switched")
-                ) =>
-            {
-                break;
-            }
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("channel closed before the mid-turn model switch"),
-            Err(_) => panic!("timeout waiting for the mid-turn model switch"),
-        }
-    }
+        .submit_text(&format!("/model {MODEL_WITH_LARGE_WINDOW} low"))
+        .await;
+    assert!(
+        received_event(&mut rx, "the mid-turn model switch", |ev| {
+            assert!(
+                !is_turn_completed(ev),
+                "turn completed before the mid-turn model switch"
+            );
+            notification(ev).is_some_and(|text| text.contains("model switched"))
+        })
+        .await,
+        "channel closed before the mid-turn model switch"
+    );
     let state = handle.state();
     assert!(state.levels.phase.is_active(), "the turn is still running");
     assert_eq!(
@@ -3946,67 +3299,14 @@ async fn mid_turn_model_switch_publishes_the_new_context_window() {
 
 #[tokio::test]
 async fn set_mode_applies_during_in_flight_turn() {
-    use tokio::sync::oneshot;
-
-    struct AwaitProvider {
-        entered: Mutex<Option<oneshot::Sender<()>>>,
-        release: Mutex<Option<oneshot::Receiver<()>>>,
-    }
-
-    #[async_trait]
-    impl Provider for AwaitProvider {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            if let Some(tx) = self.entered.lock().unwrap().take() {
-                let _ = tx.send(());
-            }
-            let rx = self.release.lock().unwrap().take();
-            if let Some(rx) = rx {
-                let _ = rx.await;
-                return Ok(tool_response(
-                    "write_1",
-                    "file_write",
-                    serde_json::json!({"path":"forbidden.txt","content":"unexpected"}),
-                ));
-            }
-            Ok(text_response("late"))
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
-        }
-
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("await-mode".into())
-        }
-    }
-
-    let (entered_tx, entered_rx) = oneshot::channel();
-    let (release_tx, release_rx) = oneshot::channel();
-    let provider = AwaitProvider {
-        entered: Mutex::new(Some(entered_tx)),
-        release: Mutex::new(Some(release_rx)),
-    };
+    let (release_tx, mut provider) = block_once("await-mode", "late");
+    let entered_rx = provider.on_release(write_call("write_1", "forbidden.txt", "unexpected"));
 
     let tmp = tempdir::TempDir::new("mode-switch").unwrap();
-    let handle = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(provider)).await;
+    let handle = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), provider.boxed()).await;
     assert_eq!(handle.state().levels.mode, AgentMode::Agent);
     let mut events = handle.subscribe();
-    handle.submit(handle.classify("block")).await.unwrap();
+    handle.submit_text("block").await;
     entered_rx.await.expect("turn entered complete");
     tokio::time::timeout(settle_timeout(), handle.set_mode(AgentMode::Plan))
         .await
@@ -4042,6 +3342,13 @@ async fn set_mode_applies_during_in_flight_turn() {
 const APPROVED_FILE: &str = "approved.txt";
 const APPROVED_CONTENT: &str = "approved";
 
+fn assert_approved_file(root: &Path) {
+    assert_eq!(
+        std::fs::read_to_string(root.join(APPROVED_FILE)).unwrap(),
+        APPROVED_CONTENT
+    );
+}
+
 fn write_approved_command() -> &'static str {
     #[cfg(windows)]
     {
@@ -4053,49 +3360,121 @@ fn write_approved_command() -> &'static str {
     }
 }
 
-fn tool_response(id: &str, name: &str, input: serde_json::Value) -> Response {
-    Response {
-        id: "resp".into(),
-        model: "mock".into(),
-        role: Role::Assistant,
-        content: vec![ContentBlock::ToolUse(ToolUse::new(id, name, input))],
-        stop_reason: Some(StopReason::ToolUse),
-        usage: Some(Usage {
-            input_tokens: 10,
-            output_tokens: 5,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
-        }),
-    }
+fn write_call(id: &str, path: &str, content: &str) -> Response {
+    tool_response(
+        id,
+        "file_write",
+        serde_json::json!({"path": path, "content": content}),
+    )
 }
 
-async fn review_host(
-    app: &App,
-    old: oven_proto::UserRequestId,
-) -> (oven_proto::UserRequestId, oven_proto::ToolView) {
-    assert!(
-        !app.respond(
-            old,
-            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce)
-        )
-        .await
-    );
-    assert!(
-        app.respond(old, UserResponse::Approval(ApprovalDecision::ReviewHost))
-            .await
-    );
-    let Some((
-        _,
-        AgentEvent::Tool(ToolEvent::ApprovalRequested {
-            request_id,
-            view,
-            spec: Some(spec),
-            ..
+fn read_call(id: &str, path: &str) -> Response {
+    tool_response(id, "file_read", serde_json::json!({"path": path}))
+}
+
+fn todo_call(call_id: &str, id: &str, content: &str, status: &str) -> Response {
+    tool_response(
+        call_id,
+        "todo_write",
+        serde_json::json!({
+            "todos": [{"id": id, "content": content, "status": status}]
         }),
-    )) = app.state().pending_request
-    else {
-        panic!()
-    };
+    )
+}
+
+fn delegate_note(prompt: &str) -> Response {
+    tool_response(
+        "c1",
+        "task",
+        serde_json::json!({
+            "description": "read note.txt",
+            "prompt": prompt,
+            "role": "explore",
+        }),
+    )
+}
+
+fn tool_response(id: &str, name: &str, input: serde_json::Value) -> Response {
+    tool_reply(id, name, input, usage(10, 5))
+}
+
+/// The event and the pending state must describe the same unanswered request.
+async fn wait_request(
+    app: &App,
+    events: &mut Events,
+    identify: impl Fn(&AgentEvent) -> Option<UserRequestId>,
+) -> UserRequestId {
+    while let Some(event) = events.recv().await {
+        let AppEventKind::Agent(env) = &event.kind else {
+            continue;
+        };
+        if let Some(id) = identify(&env.event) {
+            let state = app.state();
+            assert!(
+                matches!(state.levels.phase, AppPhase::Awaiting { .. }),
+                "phase: {:?}",
+                state.levels.phase
+            );
+            let (_, pending) = state.pending_request.expect("missing pending request");
+            assert_eq!(identify(&pending), Some(id));
+            return id;
+        }
+        assert!(
+            !matches!(
+                env.event,
+                AgentEvent::Turn(TurnEvent::Completed { .. } | TurnEvent::Failed { .. })
+            ),
+            "turn ended before request"
+        );
+    }
+    panic!("channel closed before request")
+}
+
+async fn respond_and_finish(
+    app: &App,
+    events: &mut Events,
+    id: UserRequestId,
+    response: UserResponse,
+) {
+    assert!(app.respond(id, response).await);
+    assert!(app.state().pending_request.is_none());
+    while let Some(event) = events.recv().await {
+        if is_turn_completed(&event) {
+            return;
+        }
+    }
+    panic!("channel closed before turn completion")
+}
+
+fn approved_write(id: &str, name: &str) -> Response {
+    tool_response(
+        id,
+        name,
+        serde_json::json!({"command": write_approved_command()}),
+    )
+}
+
+async fn ask_bash_approval(prefix: &str) -> (tempdir::TempDir, App, Events, UserRequestId) {
+    let (tmp, handle) = legacy_app(
+        prefix,
+        vec![approved_write("c1", "bash"), text_response("done")],
+    )
+    .await;
+    let mut events = handle.subscribe();
+    handle.set_mode(AgentMode::Ask).await.unwrap();
+    handle.submit_text("run it").await;
+    let id = wait_request(&handle, &mut events, |event| match event {
+        AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id, .. }) => Some(*request_id),
+        _ => None,
+    })
+    .await;
+    (tmp, handle, events, id)
+}
+
+async fn review_host(app: &App, old: UserRequestId) -> (UserRequestId, oven_proto::ToolView) {
+    assert!(!app.decide(old, ApprovalDecision::ConfirmHostOnce).await);
+    assert!(app.decide(old, ApprovalDecision::ReviewHost).await);
+    let (request_id, view, spec) = pending_approval(&app.state());
     assert_ne!(old, request_id);
     assert_eq!(spec.scope, oven_proto::ApprovalScope::HostOnce);
     (request_id, view)
@@ -4103,78 +3482,24 @@ async fn review_host(
 
 #[tokio::test]
 async fn repro_ask_mode_bash_requests_approval() {
-    let tmp = tempdir::TempDir::new("app-runtime-approval").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "bash",
-            serde_json::json!({"command": write_approved_command()}),
-        ),
-        text_response("done"),
-    ]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
-    let mut rx = handle.subscribe();
-    handle.set_mode(AgentMode::Ask).await.unwrap();
-    handle.submit(handle.classify("run it")).await.unwrap();
-
-    let mut request_id = None;
-    while let Some(ev) = rx.recv().await {
-        if let AppEventKind::Agent(env) = &ev.kind {
-            if let AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }) =
-                &env.event
-            {
-                request_id = Some(*id);
-                break;
-            }
-            if let AgentEvent::Turn(TurnEvent::Completed { .. }) = &env.event {
-                panic!("turn completed without requesting approval");
-            }
-        }
-    }
-    let request_id = request_id.expect("approval requested");
-    assert!(
-        matches!(handle.state().levels.phase, AppPhase::Awaiting { .. }),
-        "phase: {:?}",
-        handle.state().levels.phase
-    );
-    assert!(
-        matches!(handle.state().pending_request, Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }))) if id == request_id)
-    );
+    let (tmp, handle, mut rx, request_id) = ask_bash_approval("app-runtime-approval").await;
     let (request_id, _) = review_host(&handle, request_id).await;
-    handle
-        .respond(
-            request_id,
-            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce),
-        )
-        .await;
-    assert!(handle.state().pending_request.is_none());
-
-    while let Some(ev) = rx.recv().await {
-        if let AppEventKind::Agent(env) = &ev.kind
-            && matches!(env.event, AgentEvent::Turn(TurnEvent::Completed { .. }))
-        {
-            break;
-        }
-    }
-    assert_eq!(
-        std::fs::read_to_string(tmp.path().join(APPROVED_FILE)).unwrap(),
-        APPROVED_CONTENT
-    );
+    respond_and_finish(
+        &handle,
+        &mut rx,
+        request_id,
+        UserResponse::Approval(ApprovalDecision::ConfirmHostOnce),
+    )
+    .await;
+    assert_approved_file(tmp.path());
     handle.shutdown().await;
 }
 
 #[tokio::test]
 async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
-    let tmp = tempdir::TempDir::new("cancel-approval").unwrap();
-    let mock = MockProvider::new(vec![tool_response(
-        "c1",
-        "bash",
-        serde_json::json!({"command": write_approved_command()}),
-    )]);
-    let handle = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(mock)).await;
+    let (tmp, handle) = legacy_app("cancel-approval", vec![approved_write("c1", "bash")]).await;
     handle.set_mode(AgentMode::Ask).await.unwrap();
-    handle.submit(handle.classify("run")).await.unwrap();
+    handle.submit_text("run").await;
     wait_state(&handle, |state| {
         matches!(state.levels.phase, AppPhase::Awaiting { .. })
     })
@@ -4187,10 +3512,7 @@ async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
     handle.cancel(turn);
     let accepted = tokio::time::timeout(
         settle_timeout(),
-        handle.respond(
-            request_id,
-            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce),
-        ),
+        handle.decide(request_id, ApprovalDecision::ConfirmHostOnce),
     )
     .await
     .expect("reply was queued behind the cancelled turn");
@@ -4203,32 +3525,7 @@ async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
 
 #[tokio::test]
 async fn answering_a_closed_request_is_refused() {
-    let tmp = tempdir::TempDir::new("app-runtime-respond-refused").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "bash",
-            serde_json::json!({"command": write_approved_command()}),
-        ),
-        text_response("done"),
-    ]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
-    let mut rx = handle.subscribe();
-    handle.set_mode(AgentMode::Ask).await.unwrap();
-    handle.submit(handle.classify("run it")).await.unwrap();
-
-    let mut request_id = None;
-    while let Some(ev) = rx.recv().await {
-        if let AppEventKind::Agent(env) = &ev.kind
-            && let AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }) =
-                &env.event
-        {
-            request_id = Some(*id);
-            break;
-        }
-    }
-    let request_id = request_id.expect("approval requested");
+    let (_tmp, handle, _rx, request_id) = ask_bash_approval("app-runtime-respond-refused").await;
     let (request_id, _) = review_host(&handle, request_id).await;
     let approval = || Command::Respond {
         request_id,
@@ -4251,79 +3548,47 @@ async fn answering_a_closed_request_is_refused() {
 async fn answer_tool_asks_the_user_and_hands_back_their_reply() {
     const QUESTION: &str = "which database?";
     const ANSWER: &str = "postgres";
-    let tmp = tempdir::TempDir::new("app-runtime-question").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "answer",
-            serde_json::json!({
-                "question": QUESTION,
-                "options": [{ "label": ANSWER }, { "label": "sqlite" }]
-            }),
-        ),
-        text_response("done"),
-    ]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app(
+        "app-runtime-question",
+        vec![
+            tool_response(
+                "c1",
+                "answer",
+                serde_json::json!({
+                    "question": QUESTION,
+                    "options": [{ "label": ANSWER }, { "label": "sqlite" }]
+                }),
+            ),
+            text_response("done"),
+        ],
+    )
+    .await;
     let mut rx = handle.subscribe();
-    handle
-        .submit(handle.classify("set up the database"))
-        .await
-        .unwrap();
+    handle.submit_text("set up the database").await;
 
-    let mut request_id = None;
-    while let Some(ev) = rx.recv().await {
-        if let AppEventKind::Agent(env) = &ev.kind {
-            if let AgentEvent::Tool(ToolEvent::QuestionAsked {
-                request_id: id,
-                question,
-            }) = &env.event
-            {
-                assert_eq!(question.question, QUESTION);
-                assert_eq!(question.options.len(), 2);
-                request_id = Some(*id);
-                break;
-            }
-            if let AgentEvent::Turn(TurnEvent::Completed { .. }) = &env.event {
-                panic!("turn completed without asking the user");
-            }
-        }
-    }
-    let request_id = request_id.expect("question asked");
-    assert!(
-        matches!(handle.state().levels.phase, AppPhase::Awaiting { .. }),
-        "phase: {:?}",
-        handle.state().levels.phase
-    );
-
-    assert!(
-        matches!(handle.state().pending_request, Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id: id, .. }))) if id == request_id)
-    );
-    handle
-        .respond(
+    let request_id = wait_request(&handle, &mut rx, |event| {
+        let AgentEvent::Tool(ToolEvent::QuestionAsked {
             request_id,
-            UserResponse::Answer(AnswerResponse::Answered {
-                answer: ANSWER.into(),
-            }),
-        )
-        .await;
-    assert!(handle.state().pending_request.is_none());
-
-    while let Some(ev) = rx.recv().await {
-        if let AppEventKind::Agent(env) = &ev.kind
-            && matches!(env.event, AgentEvent::Turn(TurnEvent::Completed { .. }))
-        {
-            break;
-        }
-    }
-    let answered = history(&handle).iter().any(|message| {
-        message.content.iter().any(|block| match block {
-            ContentBlock::ToolResult { content, .. } => content
-                .iter()
-                .any(|block| matches!(block, ContentBlock::Text { text } if text.contains(ANSWER))),
-            _ => false,
-        })
-    });
+            question,
+        }) = event
+        else {
+            return None;
+        };
+        assert_eq!(question.question, QUESTION);
+        assert_eq!(question.options.len(), 2);
+        Some(*request_id)
+    })
+    .await;
+    respond_and_finish(
+        &handle,
+        &mut rx,
+        request_id,
+        UserResponse::Answer(AnswerResponse::Answered {
+            answer: ANSWER.into(),
+        }),
+    )
+    .await;
+    let answered = tool_result_contains(&handle, ANSWER);
     assert!(answered, "the user's answer must reach the model");
     handle.shutdown().await;
 }
@@ -4331,13 +3596,13 @@ async fn answer_tool_asks_the_user_and_hands_back_their_reply() {
 async fn spawn_loop_limit_app(tmp: &tempdir::TempDir) -> App {
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![
-        tool_response("c1", "file_read", serde_json::json!({"path": "note.txt"})),
-        tool_response("c2", "file_read", serde_json::json!({"path": "note.txt"})),
-        tool_response("c3", "file_read", serde_json::json!({"path": "note.txt"})),
+    let mock = scripted(vec![
+        read_call("c1", "note.txt"),
+        read_call("c2", "note.txt"),
+        read_call("c3", "note.txt"),
         text_response("done"),
     ]);
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
+    let agents = app.build_agent_with_provider(mock).await.unwrap();
     spawn_runtime(
         AppId::next(),
         agents,
@@ -4356,47 +3621,20 @@ async fn loop_limit_continue_completes_turn() {
     let tmp = tempdir::TempDir::new("app-runtime-loop-limit-continue").unwrap();
     let handle = spawn_loop_limit_app(&tmp).await;
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("read it")).await.unwrap();
+    handle.submit_text("read it").await;
 
-    let mut request_id = None;
-    while let Some(ev) = rx.recv().await {
-        if let AppEventKind::Agent(env) = &ev.kind {
-            match &env.event {
-                AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id: id, .. }) => {
-                    request_id = Some(*id);
-                    break;
-                }
-                AgentEvent::Turn(TurnEvent::Completed { .. } | TurnEvent::Failed { .. }) => {
-                    panic!("turn ended without loop limit prompt");
-                }
-                _ => {}
-            }
-        }
-    }
-    let request_id = request_id.expect("loop limit requested");
-    assert!(
-        matches!(handle.state().levels.phase, AppPhase::Awaiting { .. }),
-        "phase: {:?}",
-        handle.state().levels.phase
-    );
-    assert!(
-        matches!(handle.state().pending_request, Some((_, AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id: id, .. }))) if id == request_id)
-    );
-    handle
-        .respond(
-            request_id,
-            UserResponse::LoopLimit(LoopLimitDecision::Continue),
-        )
-        .await;
-    assert!(handle.state().pending_request.is_none());
-
-    while let Some(ev) = rx.recv().await {
-        if let AppEventKind::Agent(env) = &ev.kind
-            && matches!(env.event, AgentEvent::Turn(TurnEvent::Completed { .. }))
-        {
-            break;
-        }
-    }
+    let request_id = wait_request(&handle, &mut rx, |event| match event {
+        AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id, .. }) => Some(*request_id),
+        _ => None,
+    })
+    .await;
+    respond_and_finish(
+        &handle,
+        &mut rx,
+        request_id,
+        UserResponse::LoopLimit(LoopLimitDecision::Continue),
+    )
+    .await;
     assert!(handle.state().levels.phase.is_idle());
     handle.shutdown().await;
 }
@@ -4423,23 +3661,13 @@ fn last_jsonl_line(path: &Path) -> String {
 
 #[tokio::test]
 async fn never_todo_write_session_has_no_todo_list_line() {
-    let tmp = tempdir::TempDir::new("app-runtime-no-todo").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![text_response("one"), text_response("two")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
-    assert_eq!(handle.prompt("second").await.unwrap(), "two");
+    let (_tmp, app, dir) = session_fixture("app-runtime-no-todo");
+    let handle = open_session(&app, &dir, text_replies(&["one", "two"])).await;
+    handle.assert_reply("first", "one").await;
+    handle.assert_reply("second", "two").await;
     handle.shutdown().await;
 
-    let records = Session::open(&dir, "s1")
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let records = session_records(&dir, "s1").await;
     assert!(
         !records.iter().any(|r| matches!(r, Record::TodoList { .. })),
         "never-write sessions must not grow a todo_list line"
@@ -4448,20 +3676,17 @@ async fn never_todo_write_session_has_no_todo_list_line() {
 
 #[tokio::test]
 async fn todo_write_appends_snapshot_without_advancing_prefix() {
-    let tmp = tempdir::TempDir::new("app-runtime-todo-snap").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![
+    let (_tmp, app, dir) = session_fixture("app-runtime-todo-snap");
+    let mock = scripted(vec![
         tool_response("c1", "todo_write", serde_json::json!({"todos": []})),
         text_response("cleared"),
         text_response("next"),
     ]);
     let session = Session::open(&dir, "s1").await.unwrap();
     let path = session.path().to_path_buf();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let handle = spawn_app_session(&app, mock, session).await;
     handle.set_mode(AgentMode::Plan).await.unwrap();
-    assert_eq!(handle.prompt("clear list").await.unwrap(), "cleared");
+    handle.assert_reply("clear list", "cleared").await;
     let last = last_jsonl_line(&path);
     assert!(
         last.contains("\"type\":\"todo_list\""),
@@ -4469,7 +3694,7 @@ async fn todo_write_appends_snapshot_without_advancing_prefix() {
     );
     assert!(last.contains("\"items\":[]"), "{last}");
 
-    assert_eq!(handle.prompt("second").await.unwrap(), "next");
+    handle.assert_reply("second", "next").await;
     handle.shutdown().await;
 
     let loaded = loaded_messages(&dir, "s1").await;
@@ -4478,177 +3703,94 @@ async fn todo_write_appends_snapshot_without_advancing_prefix() {
 
 #[tokio::test]
 async fn cancel_does_not_roll_back_todos() {
-    use tokio::sync::oneshot;
-
-    struct WriteThenBlock {
-        release: Mutex<Option<oneshot::Receiver<()>>>,
-        step: Mutex<u8>,
-    }
-
-    #[async_trait]
-    impl Provider for WriteThenBlock {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            let n = {
-                let mut step = self.step.lock().unwrap();
-                let n = *step;
-                *step += 1;
-                n
-            };
-            if n == 0 {
-                return Ok(tool_response(
-                    "c1",
-                    "todo_write",
-                    serde_json::json!({
-                        "todos":[{"id":"a","content":"one","status":"in_progress"}]
-                    }),
-                ));
-            }
-            let rx = self.release.lock().unwrap().take();
-            if let Some(rx) = rx {
-                let _ = rx.await;
-            }
-            Ok(text_response("late"))
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
-        }
-
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("todo-cancel".into())
-        }
-    }
-
-    let (tx, rx) = oneshot::channel();
-    let provider = WriteThenBlock {
-        release: Mutex::new(Some(rx)),
-        step: Mutex::new(0),
-    };
+    let (tx, mut provider) = block_once("todo-cancel", "late");
+    provider.before_block = Mutex::new(Some(todo_call("c1", "a", "one", "in_progress")));
     let tmp = tempdir::TempDir::new("app-runtime-todo-cancel").unwrap();
     let app = AppBuilder::new(tmp.path());
     let agents = app
-        .build_agent_with_provider(Box::new(provider))
+        .build_agent_with_provider(provider.boxed())
         .await
         .unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = test_runtime(tmp.path(), agents);
     handle.set_mode(AgentMode::Plan).await.unwrap();
     let mut sub = handle.subscribe();
-    handle.submit(handle.classify("plan")).await.unwrap();
+    handle.submit_text("plan").await;
 
     let mut turn_id = None;
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
-            Ok(Some(ev)) if wrote_todos(&ev) => break,
-            Ok(Some(ev)) => {
-                if turn_id.is_none() {
-                    turn_id = turn_id_of(&ev);
-                }
+    assert!(
+        received_event(&mut sub, "the checklist", |ev| {
+            if wrote_todos(ev) {
+                return true;
             }
-            Ok(None) => panic!("channel closed before the checklist"),
-            Err(_) => panic!("timeout waiting for the checklist"),
-        }
-    }
+            turn_id = turn_id.or_else(|| turn_id_of(ev));
+            false
+        })
+        .await,
+        "channel closed before the checklist"
+    );
     let turn_id = turn_id.unwrap_or_else(|| match handle.state().levels.phase {
         AppPhase::Running { turn_id } | AppPhase::Cancelling { turn_id } => turn_id,
         _ => panic!("expected a running turn"),
     });
     handle.cancel(turn_id);
     drop(tx);
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
-            Ok(Some(ev)) if is_turn_cancelled(&ev) => break,
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("channel closed before TurnCancelled"),
-            Err(_) => panic!("timeout waiting for cancel"),
-        }
-    }
+    assert!(
+        received_event(&mut sub, "cancel", is_turn_cancelled).await,
+        "channel closed before TurnCancelled"
+    );
     assert_eq!(handle.todos().items[0].id, "a");
     handle.shutdown().await;
 }
 
-#[tokio::test]
-async fn rewind_restores_previous_todo_list() {
-    let tmp = tempdir::TempDir::new("app-runtime-todo-rewind").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "todo_write",
-            serde_json::json!({
-                "todos":[{"id":"a","content":"one","status":"pending"}]
-            }),
-        ),
-        text_response("first"),
-        tool_response(
-            "c2",
-            "todo_write",
-            serde_json::json!({
-                "todos":[{"id":"b","content":"two","status":"in_progress"}]
-            }),
-        ),
-        text_response("second"),
-    ]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
+async fn plan_session(app: &AppBuilder, dir: &Path, replies: Vec<Response>) -> App {
+    let session = Session::open(dir, "s1").await.unwrap();
+    let agents = app
+        .build_agent_with_provider(scripted(replies))
+        .await
+        .unwrap();
     let handle = spawn_runtime(
         AppId::next(),
         agents,
         Some(session),
-        tmp.path().to_path_buf(),
+        app.root().into(),
         AppConfig::default(),
         None,
     );
     handle.set_mode(AgentMode::Plan).await.unwrap();
-    assert_eq!(handle.prompt("t1").await.unwrap(), "first");
-    assert_eq!(handle.prompt("t2").await.unwrap(), "second");
+    handle
+}
+
+#[tokio::test]
+async fn rewind_restores_previous_todo_list() {
+    let (_tmp, app, dir) = session_fixture("app-runtime-todo-rewind");
+    let replies = vec![
+        todo_call("c1", "a", "one", "pending"),
+        text_response("first"),
+        todo_call("c2", "b", "two", "in_progress"),
+        text_response("second"),
+    ];
+    let handle = plan_session(&app, &dir, replies).await;
+    handle.assert_reply("t1", "first").await;
+    handle.assert_reply("t2", "second").await;
     assert_eq!(handle.todos().items[0].id, "b");
 
     let mut sub = handle.subscribe();
     handle.rewind().await.unwrap();
-    loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
-            Ok(Some(ev)) if is_history_changed(&ev) => {
-                assert_eq!(handle.todos().items[0].id, "a");
-                break;
+    assert!(
+        received_event(&mut sub, "rewind", |ev| {
+            if !is_history_changed(ev) {
+                return false;
             }
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("channel closed before HistoryChanged"),
-            Err(_) => panic!("timeout waiting for rewind"),
-        }
-    }
+            assert_eq!(handle.todos().items[0].id, "a");
+            true
+        })
+        .await,
+        "channel closed before HistoryChanged"
+    );
     assert_eq!(handle.todos().items[0].id, "a");
     handle.shutdown().await;
 
-    let records = Session::open(&dir, "s1")
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let records = session_records(&dir, "s1").await;
     let last_list = records.iter().rev().find_map(|r| match r {
         Record::TodoList { items, .. } => Some(items.as_slice()),
         _ => None,
@@ -4658,36 +3800,25 @@ async fn rewind_restores_previous_todo_list() {
 
 #[tokio::test]
 async fn next_prompt_clears_finished_todos() {
-    let tmp = tempdir::TempDir::new("app-runtime-todo-dismiss").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "todo_write",
-            serde_json::json!({
-                "todos":[{"id":"a","content":"one","status":"completed"}]
-            }),
-        ),
-        text_response("done"),
-        text_response("next"),
-    ]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let (_tmp, app, dir) = session_fixture("app-runtime-todo-dismiss");
+    let handle = open_session(
+        &app,
+        &dir,
+        vec![
+            todo_call("c1", "a", "one", "completed"),
+            text_response("done"),
+            text_response("next"),
+        ],
+    )
+    .await;
     handle.set_mode(AgentMode::Plan).await.unwrap();
-    assert_eq!(handle.prompt("t1").await.unwrap(), "done");
+    handle.assert_reply("t1", "done").await;
     assert_eq!(handle.todos().items[0].id, "a");
-    assert_eq!(handle.prompt("t2").await.unwrap(), "next");
+    handle.assert_reply("t2", "next").await;
     assert!(handle.todos().is_empty());
     handle.shutdown().await;
 
-    let records = Session::open(&dir, "s1")
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let records = session_records(&dir, "s1").await;
     let last_list = records.iter().rev().find_map(|r| match r {
         Record::TodoList { items, .. } => Some(items.as_slice()),
         _ => None,
@@ -4697,28 +3828,20 @@ async fn next_prompt_clears_finished_todos() {
 
 #[tokio::test]
 async fn resume_hydrates_todos_from_snapshot() {
-    let tmp = tempdir::TempDir::new("app-runtime-todo-hydrate").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mock1 = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "todo_write",
-            serde_json::json!({
-                "todos":[{"id":"keep","content":"stay","status":"pending"}]
-            }),
-        ),
-        text_response("one"),
-    ]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock1), session).await;
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    let (_tmp, app, dir) = session_fixture("app-runtime-todo-hydrate");
+    let handle = open_session(
+        &app,
+        &dir,
+        vec![
+            todo_call("c1", "keep", "stay", "pending"),
+            text_response("one"),
+        ],
+    )
+    .await;
+    handle.assert_reply("first", "one").await;
     handle.shutdown().await;
 
-    let mock2 = MockProvider::new(vec![text_response("two")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock2), session).await;
+    let handle = open_session(&app, &dir, vec![text_response("two")]).await;
     assert_eq!(handle.todos().items.len(), 1);
     assert_eq!(handle.todos().items[0].id, "keep");
     handle.shutdown().await;
@@ -4730,43 +3853,22 @@ async fn slash_clear_does_not_copy_todos_to_new_session() {
     let app = AppBuilder::legacy_fixture(tmp.path());
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "todo_write",
-            serde_json::json!({
-                "todos":[{"id":"old","content":"gone","status":"pending"}]
-            }),
-        ),
+    let replies = vec![
+        todo_call("c1", "old", "gone", "pending"),
         text_response("one"),
         text_response("fresh"),
-    ]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        Some(session),
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
-    handle.set_mode(AgentMode::Plan).await.unwrap();
-    assert_eq!(handle.prompt("first").await.unwrap(), "one");
+    ];
+    let handle = plan_session(&app, &dir, replies).await;
+    handle.assert_reply("first", "one").await;
     assert!(!handle.todos().is_empty());
 
     handle.prompt("/clear").await.unwrap();
     assert!(handle.todos().is_empty());
-    assert_eq!(handle.prompt("hello").await.unwrap(), "fresh");
+    handle.assert_reply("hello", "fresh").await;
     let sid = handle.session_id().expect("new session");
     handle.shutdown().await;
 
-    let fresh = Session::open(&dir, &sid)
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let fresh = session_records(&dir, &sid).await;
     assert!(
         !fresh.iter().any(|r| matches!(r, Record::TodoList { .. })),
         "new session must not inherit the old todo_list"
@@ -4830,14 +3932,11 @@ fn assert_one_started_one_terminal(envs: &[&AgentEventEnvelope]) {
 
 #[tokio::test]
 async fn successful_turn_lifecycle_matches_invariants() {
-    let tmp = tempdir::TempDir::new("app-runtime-lifecycle").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![text_response("hello")]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app("app-runtime-lifecycle", vec![text_response("hello")]).await;
     assert!(handle.state().levels.phase.is_idle());
 
     let mut rx = handle.subscribe();
-    assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
+    handle.assert_reply("hi", "hello").await;
     assert!(handle.state().levels.phase.is_idle());
 
     let mut events = Vec::new();
@@ -4856,16 +3955,14 @@ async fn successful_turn_lifecycle_matches_invariants() {
 #[tokio::test]
 async fn cancelled_turn_lifecycle_matches_invariants() {
     let (tx, provider) = block_once("block-lifecycle", "late");
-    let tmp = tempdir::TempDir::new("app-runtime-cancel-lifecycle").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let (_tmp, handle) = app_with_provider("app-runtime-cancel-lifecycle", provider.boxed()).await;
     let mut sub = handle.subscribe();
-    handle.submit(handle.classify("block")).await.unwrap();
+    handle.submit_text("block").await;
 
     let mut events = Vec::new();
     let mut cancelled = false;
     loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(2), sub.recv()).await {
+        match tokio::time::timeout(Duration::from_secs(2), sub.recv()).await {
             Ok(Some(ev)) => {
                 if !cancelled
                     && let AppEventKind::Agent(env) = &ev.kind
@@ -4889,16 +3986,9 @@ async fn cancelled_turn_lifecycle_matches_invariants() {
         }
     }
     drop(tx);
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            if handle.state().levels.phase.is_idle() {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("timeout waiting for Idle phase");
+    tokio::time::timeout(Duration::from_secs(2), handle.wait_until_idle())
+        .await
+        .expect("timeout waiting for Idle phase");
     let envs = agent_envelopes(&events);
     assert_one_started_one_terminal(&envs);
     assert!(matches!(
@@ -4910,10 +4000,7 @@ async fn cancelled_turn_lifecycle_matches_invariants() {
 
 #[tokio::test]
 async fn bang_shell_does_not_call_provider() {
-    let tmp = tempdir::TempDir::new("app-runtime-shell").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let mock = MockProvider::new(vec![]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = legacy_app("app-runtime-shell", vec![]).await;
 
     let out = handle.prompt("!echo hi").await.unwrap();
     assert!(out.contains("hi"), "{out}");
@@ -4934,9 +4021,7 @@ async fn bang_shell_does_not_call_provider() {
 
 #[tokio::test]
 async fn ask_mode_bang_shell_runs_without_approval() {
-    let tmp = tempdir::TempDir::new("app-runtime-shell-ask").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let (_tmp, handle) = legacy_app("app-runtime-shell-ask", vec![]).await;
     handle.set_mode(AgentMode::Ask).await.unwrap();
 
     let out = handle.prompt("!echo hi").await.unwrap();
@@ -4951,9 +4036,7 @@ async fn ask_mode_bang_shell_runs_without_approval() {
 
 #[tokio::test]
 async fn empty_bang_does_not_push_history() {
-    let tmp = tempdir::TempDir::new("app-runtime-shell-empty").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let (_tmp, handle) = legacy_app("app-runtime-shell-empty", vec![]).await;
     let out = handle.prompt("!").await.unwrap();
     assert!(out.contains("empty shell command"), "{out}");
     assert!(history(&handle).is_empty());
@@ -4962,11 +4045,9 @@ async fn empty_bang_does_not_push_history() {
 
 #[tokio::test]
 async fn bang_shell_nonzero_exit_is_finished_not_agent_turn() {
-    let tmp = tempdir::TempDir::new("app-runtime-shell-exit").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let (_tmp, handle) = scripted_app("app-runtime-shell-exit", vec![]).await;
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("!exit 7")).await.unwrap();
+    handle.submit_text("!exit 7").await;
     wait_settled(&mut rx).await;
     let parsed = LocalShell::try_parse(&user_texts(&history(&handle))[0]).unwrap();
     assert_eq!(parsed.exit_code, Some(7));
@@ -4980,25 +4061,15 @@ async fn bang_shell_nonzero_exit_is_finished_not_agent_turn() {
 
 #[tokio::test]
 async fn bang_shell_cancel_commits_cancelled_envelope() {
-    let tmp = tempdir::TempDir::new("app-runtime-shell-cancel").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let (_tmp, handle) = scripted_app("app-runtime-shell-cancel", vec![]).await;
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("!sleep 60")).await.unwrap();
+    handle.submit_text("!sleep 60").await;
 
-    let turn_id = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            let ev = rx
-                .recv()
-                .await
-                .expect("channel closed before shell started");
-            if let AppEventKind::Shell(ShellEvent::Started { .. }) = ev.kind {
-                return handle.state().levels.phase.turn_id().expect("running");
-            }
-        }
+    let turn_id = wait_event(&mut rx, Duration::from_secs(2), "shell start", |ev| {
+        matches!(ev.kind, AppEventKind::Shell(ShellEvent::Started { .. }))
+            .then(|| handle.state().levels.phase.turn_id().expect("running"))
     })
-    .await
-    .expect("timeout waiting for shell start");
+    .await;
 
     handle.cancel(turn_id);
     wait_settled(&mut rx).await;
@@ -5017,8 +4088,7 @@ async fn bang_shell_persists_and_rewinds() {
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
 
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(MockProvider::new(vec![])), session).await;
+    let handle = open_session(&app, &dir, vec![]).await;
     let _ = handle.prompt("!echo persisted").await.unwrap();
     handle.shutdown().await;
 
@@ -5036,8 +4106,7 @@ async fn bang_shell_persists_and_rewinds() {
     let parsed = LocalShell::try_parse(text).expect("envelope");
     assert_eq!(parsed.command, "echo persisted");
 
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(MockProvider::new(vec![])), session).await;
+    let handle = open_session(&app, &dir, vec![]).await;
     assert_eq!(history(&handle).len(), 1);
     let mut sub = handle.subscribe();
     handle.rewind().await.unwrap();
@@ -5052,29 +4121,13 @@ async fn bang_shell_queues_behind_agent_turn() {
     struct BlockProvider {
         release: Mutex<Option<oneshot::Receiver<()>>>,
     }
-    #[async_trait]
-    impl Provider for BlockProvider {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
+    impl Completion for BlockProvider {
+        const STREAM_ERROR: &'static str = "unused";
+
+        async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
             let rx = self.release.lock().unwrap().take().unwrap();
             let _ = rx.await;
             Ok(text_response("done"))
-        }
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "unused".into(),
-            })
-        }
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
         }
         fn provider_name(&self) -> ProviderName {
             ProviderName::Custom("block-shell-queue".into())
@@ -5086,18 +4139,16 @@ async fn bang_shell_queues_behind_agent_turn() {
     let app = AppBuilder::legacy_fixture(tmp.path());
     let handle = spawn_app(
         &app,
-        Box::new(BlockProvider {
+        BlockProvider {
             release: Mutex::new(Some(rx)),
-        }),
+        }
+        .boxed(),
     )
     .await;
     let mut sub = handle.subscribe();
-    handle.submit(handle.classify("block")).await.unwrap();
+    handle.submit_text("block").await;
     let _ = wait_turn_id(&mut sub).await;
-    handle
-        .submit(handle.classify("!echo queued"))
-        .await
-        .unwrap();
+    handle.submit_text("!echo queued").await;
     let _ = tx.send(());
     wait_settled(&mut sub).await;
     wait_settled(&mut sub).await;
@@ -5110,53 +4161,21 @@ async fn bang_shell_queues_behind_agent_turn() {
     handle.shutdown().await;
 }
 
-/// A response that reports its own token usage, so a test can tell whose
-/// usage reached published state.
-fn text_response_using(text: &str, usage: Usage) -> Response {
-    Response {
-        usage: Some(usage),
-        ..text_response(text)
-    }
-}
-
-const CHILD_USAGE: Usage = Usage {
-    input_tokens: 900,
-    output_tokens: 100,
-    cache_read_tokens: None,
-    reasoning_tokens: 0,
-};
+const CHILD_USAGE: Usage = usage(900, 100);
 
 #[tokio::test]
 async fn task_runs_a_subagent_and_returns_its_report() {
-    let tmp = tempdir::TempDir::new("app-runtime-subagent").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "task",
-            serde_json::json!({
-                "description": "read note.txt",
-                "prompt": "read note.txt and report what it says",
-                "role": "explore",
-            }),
-        ),
-        text_response_using("the file says hello", CHILD_USAGE),
+    let tmp = note_fixture("app-runtime-subagent");
+    let mock = scripted(vec![
+        delegate_note("read note.txt and report what it says"),
+        text_reply("the file says hello", CHILD_USAGE),
         text_response("done"),
     ]);
-    let app = AppBuilder::new(tmp.path());
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let main_id = agents.main.id();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), mock).await;
+    let main_id = handle.agent_id();
     let mut rx = handle.subscribe();
 
-    assert_eq!(handle.prompt("delegate it").await.unwrap(), "done");
+    handle.assert_reply("delegate it", "done").await;
 
     let subagents = handle.subagents();
     assert_eq!(subagents.len(), 1, "{subagents:?}");
@@ -5175,14 +4194,7 @@ async fn task_runs_a_subagent_and_returns_its_report() {
     assert_eq!(subagents[0].steps, 1, "the subagent ran one step");
     assert!(matches!(subagents[0].status, NodeStatus::Completed));
 
-    let report_reached_the_model = history(&handle).iter().any(|message| {
-        message.content.iter().any(|block| match block {
-            ContentBlock::ToolResult { content, .. } => content
-                .iter()
-                .any(|block| matches!(block, ContentBlock::Text { text } if text.contains("the file says hello"))),
-            _ => false,
-        })
-    });
+    let report_reached_the_model = tool_result_contains(&handle, "the file says hello");
     assert!(
         report_reached_the_model,
         "the subagent's report is the tool result"
@@ -5239,32 +4251,15 @@ async fn task_runs_a_subagent_and_returns_its_report() {
 #[tokio::test]
 async fn a_subagent_says_what_it_was_asked() {
     let tmp = tempdir::TempDir::new("app-runtime-subagent-prompt").unwrap();
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "task",
-            serde_json::json!({
-                "description": "read note.txt",
-                "prompt": "read note.txt and report what it says",
-                "role": "explore",
-            }),
-        ),
+    let mock = scripted(vec![
+        delegate_note("read note.txt and report what it says"),
         text_response("the file says hello"),
         text_response("done"),
     ]);
-    let app = AppBuilder::new(tmp.path());
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), mock).await;
     let mut rx = handle.subscribe();
 
-    assert_eq!(handle.prompt("delegate it").await.unwrap(), "done");
+    handle.assert_reply("delegate it", "done").await;
 
     let subagent = handle.subagents()[0].id;
     let mut prompts = Vec::new();
@@ -5289,7 +4284,7 @@ async fn a_subagent_says_what_it_was_asked() {
 #[tokio::test]
 async fn subagents_can_be_turned_off() {
     let tmp = tempdir::TempDir::new("app-runtime-subagent-off").unwrap();
-    let mock = MockProvider::new(vec![
+    let mock = scripted(vec![
         tool_response(
             "c1",
             "task",
@@ -5306,29 +4301,13 @@ async fn subagents_can_be_turned_off() {
             ..AppConfig::default()
         })
         .await;
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        app.config().clone(),
-        None,
-    );
+    let handle = spawn_app(&app, mock).await;
 
-    assert_eq!(
-        handle.prompt("delegate it").await.unwrap(),
-        "no subagent for me"
-    );
+    handle
+        .assert_reply("delegate it", "no subagent for me")
+        .await;
     assert!(handle.subagents().is_empty());
-    let refused = history(&handle).iter().any(|message| {
-        message.content.iter().any(|block| match block {
-            ContentBlock::ToolResult { content, .. } => content
-                .iter()
-                .any(|block| matches!(block, ContentBlock::Text { text } if text.contains("unknown tool: task"))),
-            _ => false,
-        })
-    });
+    let refused = tool_result_contains(&handle, "unknown tool: task");
     assert!(refused, "the unmounted tool is reported as unknown");
     handle.shutdown().await;
 }
@@ -5351,32 +4330,27 @@ enum SubagentWait {
 }
 
 struct SubagentProvider {
-    driver: MockProvider,
+    driver: Mutex<VecDeque<Response>>,
     wait: SubagentWait,
 }
 
 impl SubagentProvider {
     fn rendezvous(responses: Vec<Response>) -> Self {
         Self {
-            driver: MockProvider::new(responses),
+            driver: Mutex::new(responses.into()),
             wait: SubagentWait::Both(tokio::sync::Barrier::new(2)),
         }
     }
     fn slow(responses: Vec<Response>, delay: Duration) -> Self {
         Self {
-            driver: MockProvider::new(responses),
+            driver: Mutex::new(responses.into()),
             wait: SubagentWait::Delay(delay),
         }
     }
 }
 
-#[async_trait]
-impl Provider for SubagentProvider {
-    async fn complete(
-        &self,
-        req: &Request,
-        options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for SubagentProvider {
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
         if !is_subagent(req) {
             return self.driver.complete(req, options).await;
         }
@@ -5387,21 +4361,6 @@ impl Provider for SubagentProvider {
             SubagentWait::Delay(delay) => tokio::time::sleep(*delay).await,
         }
         Ok(text_response("the subagent's report"))
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
     }
 
     fn provider_name(&self) -> ProviderName {
@@ -5435,16 +4394,7 @@ async fn tool_calls_in_one_step_run_concurrently() {
         parallel_tool_response(&[delegate("c1", "one"), delegate("c2", "two")]),
         text_response("both done"),
     ]);
-    let app = AppBuilder::new(tmp.path());
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), mock.boxed()).await;
 
     let out = tokio::time::timeout(Duration::from_secs(5), handle.prompt("delegate both"))
         .await
@@ -5460,7 +4410,7 @@ async fn tool_calls_in_one_step_run_concurrently() {
 struct GatedProvider {
     gate: Arc<Notify>,
     first: AtomicBool,
-    responses: Mutex<std::collections::VecDeque<Response>>,
+    responses: Mutex<VecDeque<Response>>,
 }
 
 impl GatedProvider {
@@ -5473,39 +4423,12 @@ impl GatedProvider {
     }
 }
 
-#[async_trait]
-impl Provider for GatedProvider {
-    async fn complete(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for GatedProvider {
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
         if self.first.swap(false, Ordering::SeqCst) {
             self.gate.notified().await;
         }
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more mock responses".into(),
-            })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
+        self.responses.complete(req, options).await
     }
 
     fn provider_name(&self) -> ProviderName {
@@ -5518,27 +4441,16 @@ impl Provider for GatedProvider {
 #[tokio::test]
 async fn a_finished_subagent_notifies_the_driver() {
     const NOTICE: &str = "explore#1: done · 3 steps, 6 tool calls · 1040 tokens · 32.4s";
-    let tmp = tempdir::TempDir::new("app-runtime-subagent-notice").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
+    let tmp = note_fixture("app-runtime-subagent-notice");
     let gate = Arc::new(Notify::new());
     let mock = GatedProvider::new(
         Arc::clone(&gate),
-        vec![
-            tool_response("c1", "file_read", serde_json::json!({"path": "note.txt"})),
-            text_response("done"),
-        ],
+        vec![read_call("c1", "note.txt"), text_response("done")],
     );
     let app = AppBuilder::new(tmp.path());
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
+    let agents = app.build_agent_with_provider(mock.boxed()).await.unwrap();
     let inbox = Arc::clone(&agents.inbox);
-    let app = Arc::new(spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    ));
+    let app = Arc::new(test_runtime(tmp.path(), agents));
     let mut phase = app.watch_state();
     let replying = {
         let app = Arc::clone(&app);
@@ -5583,18 +4495,11 @@ async fn gated_with_notice(
     let gate = Arc::new(Notify::new());
     let mock = GatedProvider::new(Arc::clone(&gate), responses);
     let agents = AppBuilder::legacy_fixture(tmp)
-        .build_agent_with_provider(Box::new(mock))
+        .build_agent_with_provider(mock.boxed())
         .await
         .unwrap();
     let inbox = Arc::clone(&agents.inbox);
-    let app = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let app = test_runtime(tmp, agents);
     (app, inbox, gate)
 }
 
@@ -5612,11 +4517,7 @@ async fn park_notice_while_running(app: &App, inbox: &Scheduler, gate: &Notify) 
 #[tokio::test]
 async fn a_notice_missed_by_a_final_answer_wakes_a_turn() {
     let tmp = tempdir::TempDir::new("app-runtime-notice-final").unwrap();
-    let (app, inbox, gate) = gated_with_notice(
-        tmp.path(),
-        vec![text_response("first"), text_response("woken")],
-    )
-    .await;
+    let (app, inbox, gate) = gated_with_notice(tmp.path(), text_replies(&["first", "woken"])).await;
     let mut sub = app.subscribe();
     let replying = {
         let app = app.clone();
@@ -5664,8 +4565,8 @@ type ChildRequest = (Vec<String>, ModelId, Option<ReasoningEffort>);
 /// subagent answers only once the test lets it, so the test decides when it
 /// finishes relative to the driver.
 struct SplitProvider {
-    driver: Mutex<std::collections::VecDeque<Response>>,
-    child: Mutex<std::collections::VecDeque<Response>>,
+    driver: Mutex<VecDeque<Response>>,
+    child: Mutex<VecDeque<Response>>,
     child_gate: Option<Arc<Notify>>,
     captured: Option<mpsc::UnboundedSender<ChildRequest>>,
 }
@@ -5681,13 +4582,8 @@ impl SplitProvider {
     }
 }
 
-#[async_trait]
-impl Provider for SplitProvider {
-    async fn complete(
-        &self,
-        req: &Request,
-        options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for SplitProvider {
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
         let queue = if is_subagent(req) {
             if let Some(tx) = &self.captured {
                 let messages = req
@@ -5706,29 +4602,7 @@ impl Provider for SplitProvider {
         } else {
             &self.driver
         };
-        queue
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more mock responses".into(),
-            })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
+        queue.complete(req, options).await
     }
 
     fn provider_name(&self) -> ProviderName {
@@ -5753,10 +4627,21 @@ fn delegate(background: bool) -> Response {
 
 async fn spawn_split(tmp: &Path, provider: SplitProvider, config: AppConfig) -> App {
     let agents = AppBuilder::legacy_fixture(tmp)
-        .build_agent_with_provider(Box::new(provider))
+        .build_agent_with_provider(provider.boxed())
         .await
         .unwrap();
-    spawn_runtime(AppId::next(), agents, None, tmp.to_path_buf(), config, None)
+    configured_runtime(tmp, agents, config, None)
+}
+
+fn tool_result_contains(app: &App, needle: &str) -> bool {
+    history(app).iter().any(|message| {
+        message.content.iter().any(|block| match block {
+            ContentBlock::ToolResult { content, .. } => content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Text { text } if text.contains(needle))),
+            _ => false,
+        })
+    })
 }
 
 fn has_text(handle: &App, wanted: impl Fn(&str) -> bool) -> bool {
@@ -5808,10 +4693,10 @@ async fn task_model_default_keeps_the_child_model_after_a_driver_switch() {
     let app = spawn_split(tmp.path(), provider, AppConfig::default()).await;
     app.prompt("/model split/driver-a").await.unwrap();
     assert_eq!(app.state().levels.model, "split/driver-a");
-    assert_eq!(app.prompt("start").await.unwrap(), "started");
+    app.assert_reply("start", "started").await;
     app.prompt("/model split/driver-c").await.unwrap();
     assert_eq!(app.state().levels.model, "split/driver-c");
-    assert_eq!(app.prompt("follow up").await.unwrap(), "finished");
+    app.assert_reply("follow up", "finished").await;
     assert!(has_text(&app, |s| s.contains("unknown model 'unknown/model'")));
     for prompt in ["first", "omitted", "blank", "bare", "qualified"] {
         let (messages, model, effort) = rx.try_recv().unwrap();
@@ -5853,16 +4738,12 @@ async fn subagent_follow_ups_keep_context_and_use_the_requested_model_and_effort
             ),
             text_response("driver done"),
         ],
-        vec![
-            text_response("first report"),
-            text_response("second report"),
-            text_response("direct reply"),
-        ],
+        text_replies(&["first report", "second report", "direct reply"]),
         None,
     );
     provider.captured = Some(tx);
     let app = spawn_split(tmp.path(), provider, AppConfig::default()).await;
-    assert_eq!(app.prompt("ask twice").await.unwrap(), "driver done");
+    app.assert_reply("ask twice", "driver done").await;
     assert!(has_text(&app, |s| s.contains("second report")));
     let (messages, model, effort) = rx.try_recv().unwrap();
     assert_eq!(messages, ["read it"]);
@@ -5935,7 +4816,7 @@ async fn subagent_driver_can_redirect_and_stop_a_background_turn() {
     );
     provider.captured = Some(tx);
     let app = spawn_split(tmp.path(), provider, AppConfig::default()).await;
-    assert_eq!(app.prompt("start").await.unwrap(), "started");
+    app.assert_reply("start", "started").await;
     let first = tokio::time::timeout(settle_timeout(), rx.recv())
         .await
         .unwrap()
@@ -5950,13 +4831,13 @@ async fn subagent_driver_can_redirect_and_stop_a_background_turn() {
     .await
     .unwrap();
     assert_eq!(app.subagents()[0].dialog.queued, 1);
-    assert_eq!(app.prompt("redirect").await.unwrap(), "redirected");
+    app.assert_reply("redirect", "redirected").await;
     let second = tokio::time::timeout(settle_timeout(), rx.recv())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(second.0, ["read note.txt", "new task"]);
-    assert_eq!(app.prompt("stop").await.unwrap(), "stopped");
+    app.assert_reply("stop", "stopped").await;
     wait_state(&app, |s| {
         s.levels.subagents[0].status == NodeStatus::Cancelled
     })
@@ -5982,7 +4863,7 @@ async fn subagent_user_question_queues_behind_foreground_work_and_obeys_mode() {
             ),
             text_response("driver done"),
         ],
-        vec![text_response("initial"), text_response("next")],
+        text_replies(&["initial", "next"]),
         Some(gate.clone()),
     );
     let app = spawn_split(tmp.path(), provider, AppConfig::default()).await;
@@ -6001,7 +4882,7 @@ async fn subagent_user_question_queues_behind_foreground_work_and_obeys_mode() {
     assert!(app.apply(command.clone()).await.is_err());
     app.set_mode(AgentMode::Agent).await.unwrap();
     assert!(app.apply(command.clone()).await.is_err());
-    app.submit(app.classify("/plan off")).await.unwrap();
+    app.submit_text("/plan off").await;
     app.apply(command).await.unwrap();
     assert_eq!(app.subagents()[0].dialog.queued, 1);
     gate.notify_one();
@@ -6019,7 +4900,7 @@ async fn subagent_user_question_queues_behind_foreground_work_and_obeys_mode() {
 }
 
 /// Waits for the driver to finish a turn that opened with a notice.
-async fn wait_woken_turn(sub: &mut mpsc::UnboundedReceiver<Arc<AppEvent>>, main: AgentId) {
+async fn wait_woken_turn(sub: &mut Events, main: AgentId) {
     tokio::time::timeout(settle_timeout(), async {
         let mut woken = false;
         loop {
@@ -6059,7 +4940,7 @@ async fn a_background_subagent_wakes_the_idle_driver() {
     let handle = spawn_split(tmp.path(), provider, AppConfig::default()).await;
     let mut sub = handle.subscribe();
 
-    assert_eq!(handle.prompt("delegate it").await.unwrap(), "delegated");
+    handle.assert_reply("delegate it", "delegated").await;
     gate.notify_one();
     wait_woken_turn(&mut sub, handle.agent_id()).await;
 
@@ -6076,13 +4957,12 @@ async fn a_background_subagent_wakes_the_idle_driver() {
 /// inbox until a later turn uploads it.
 #[tokio::test]
 async fn a_background_subagent_notice_waits_for_a_later_turn_when_waking_is_off() {
-    let tmp = tempdir::TempDir::new("app-runtime-background-notice").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
+    let tmp = note_fixture("app-runtime-background-notice");
     let provider = SplitProvider::new(
         vec![
             delegate(true),
             text_response("delegated"),
-            tool_response("f1", "file_read", serde_json::json!({"path": "note.txt"})),
+            read_call("f1", "note.txt"),
             text_response("noted"),
         ],
         vec![text_response(CHILD_REPORT)],
@@ -6092,7 +4972,7 @@ async fn a_background_subagent_notice_waits_for_a_later_turn_when_waking_is_off(
     config.subagents.wake_on_finish = false;
     let handle = spawn_split(tmp.path(), provider, config).await;
 
-    assert_eq!(handle.prompt("delegate it").await.unwrap(), "delegated");
+    handle.assert_reply("delegate it", "delegated").await;
     wait_state(&handle, |state| {
         !state.levels.subagents.is_empty()
             && state
@@ -6103,7 +4983,7 @@ async fn a_background_subagent_notice_waits_for_a_later_turn_when_waking_is_off(
     })
     .await;
 
-    assert_eq!(handle.prompt("what did it find?").await.unwrap(), "noted");
+    handle.assert_reply("what did it find?", "noted").await;
     assert!(
         has_text(&handle, |text| text.contains(NOTICE_MARK)
             && text.contains("explore#1")
@@ -6138,16 +5018,9 @@ async fn the_user_writing_frees_a_driver_waiting_on_a_subagent() {
     };
 
     wait_for_active_subagent(&handle).await;
-    assert!(matches!(
-        handle
-            .apply(Command::Schedule {
-                input: handle.classify(FOLLOW_UP),
-                delivery: oven_proto::Delivery::CurrentTurn
-            })
-            .await
-            .unwrap(),
-        CommandResult::Accepted(_)
-    ));
+    handle
+        .schedule(handle.classify(FOLLOW_UP), Delivery::CurrentTurn)
+        .await;
     assert_eq!(replying.await.unwrap().unwrap(), "on it");
     assert!(
         handle
@@ -6171,33 +5044,15 @@ async fn the_user_writing_frees_a_driver_waiting_on_a_subagent() {
 /// when a subagent finishes.
 #[tokio::test]
 async fn a_subagent_usage_does_not_become_the_drivers_context() {
-    let tmp = tempdir::TempDir::new("app-runtime-subagent-usage").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "c1",
-            "task",
-            serde_json::json!({
-                "description": "read note.txt",
-                "prompt": "read note.txt",
-                "role": "explore",
-            }),
-        ),
-        text_response_using("report", CHILD_USAGE),
+    let tmp = note_fixture("app-runtime-subagent-usage");
+    let mock = scripted(vec![
+        delegate_note("read note.txt"),
+        text_reply("report", CHILD_USAGE),
         text_response("done"),
     ]);
-    let app = AppBuilder::new(tmp.path());
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), mock).await;
 
-    assert_eq!(handle.prompt("delegate it").await.unwrap(), "done");
+    handle.assert_reply("delegate it", "done").await;
 
     let state = handle.state();
     assert_eq!(
@@ -6224,40 +5079,22 @@ fn is_subagent(req: &Request) -> bool {
 /// never watch a subagent work. Commands that need the driver still wait.
 #[tokio::test]
 async fn agents_applies_mid_turn_while_clear_waits() {
-    let tmp = tempdir::TempDir::new("app-runtime-agents-mid-turn").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
+    let tmp = note_fixture("app-runtime-agents-mid-turn");
     let mock = SubagentProvider::slow(
-        vec![tool_response(
-            "c1",
-            "task",
-            serde_json::json!({
-                "description": "read note.txt",
-                "prompt": "read note.txt",
-                "role": "explore",
-            }),
-        )],
+        vec![delegate_note("read note.txt")],
         Duration::from_secs(30),
     );
-    let app = AppBuilder::new(tmp.path());
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), mock.boxed()).await;
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("delegate it")).await.unwrap();
+    handle.submit_text("delegate it").await;
 
     wait_for_active_subagent(&handle).await;
     assert!(
         handle.state().levels.phase.is_active(),
         "the turn is still running"
     );
-    handle.submit(handle.classify("/agents")).await.unwrap();
-    handle.submit(handle.classify("/clear")).await.unwrap();
+    handle.submit_text("/agents").await;
+    handle.submit_text("/clear").await;
 
     let mut listed = false;
     let mut cleared_queued = false;
@@ -6332,13 +5169,8 @@ impl UnsentProvider {
     }
 }
 
-#[async_trait]
-impl Provider for UnsentProvider {
-    async fn complete(
-        &self,
-        req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for UnsentProvider {
+    async fn complete(&self, req: &Request, _options: &CallOptions) -> LlmResult<Response> {
         if is_subagent(req) {
             self.release.notified().await;
             return Ok(text_response("the subagent's report"));
@@ -6349,30 +5181,7 @@ impl Provider for UnsentProvider {
         if already_ran_a_tool(req) {
             return Ok(text_response("the first turn is done"));
         }
-        Ok(tool_response(
-            "c1",
-            "task",
-            serde_json::json!({
-                "description": "read note.txt",
-                "prompt": "read note.txt",
-                "role": "explore",
-            }),
-        ))
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
+        Ok(delegate_note("read note.txt"))
     }
 
     fn provider_name(&self) -> ProviderName {
@@ -6384,28 +5193,18 @@ impl Provider for UnsentProvider {
 /// quits first, so the runtime counts it and hands the number back.
 #[tokio::test]
 async fn shutdown_reports_prompts_that_never_ran() {
-    let tmp = tempdir::TempDir::new("app-runtime-unsent").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
+    let tmp = note_fixture("app-runtime-unsent");
     let (mock, release) = UnsentProvider::new();
-    let app = AppBuilder::new(tmp.path());
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), mock.boxed()).await;
     let main = handle.agent_id();
     let mut rx = handle.subscribe();
-    handle.submit(handle.classify("one")).await.unwrap();
+    handle.submit_text("one").await;
 
     // Both arrive while the first turn is still waiting on its subagent, so
     // neither can start a turn yet.
     wait_for_active_subagent(&handle).await;
-    handle.submit(handle.classify("two")).await.unwrap();
-    handle.submit(handle.classify("three")).await.unwrap();
+    handle.submit_text("two").await;
+    handle.submit_text("three").await;
 
     // Let the subagent go: the runtime takes the first of the two messages
     // and starts a turn for it, which stays open. The second waits behind it.
@@ -6429,31 +5228,13 @@ async fn shutdown_reports_prompts_that_never_ran() {
 /// running behind an abandoned tool call.
 #[tokio::test]
 async fn cancelling_a_turn_cancels_its_subagent() {
-    let tmp = tempdir::TempDir::new("app-runtime-subagent-cancel").unwrap();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
+    let tmp = note_fixture("app-runtime-subagent-cancel");
     let mock = SubagentProvider::slow(
-        vec![tool_response(
-            "c1",
-            "task",
-            serde_json::json!({
-                "description": "read note.txt",
-                "prompt": "read note.txt",
-                "role": "explore",
-            }),
-        )],
+        vec![delegate_note("read note.txt")],
         Duration::from_secs(30),
     );
-    let app = AppBuilder::new(tmp.path());
-    let agents = app.build_agent_with_provider(Box::new(mock)).await.unwrap();
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().to_path_buf(),
-        AppConfig::default(),
-        None,
-    );
-    handle.submit(handle.classify("delegate it")).await.unwrap();
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), mock.boxed()).await;
+    handle.submit_text("delegate it").await;
 
     wait_for_active_subagent(&handle).await;
     let turn_id = handle
@@ -6496,14 +5277,14 @@ fn write_memory_file(dir: &Path, id: &str, kind: &str, description: &str, body: 
         .write(true)
         .open(&path)
         .unwrap()
-        .set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+        .set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
         .unwrap();
 }
 
 async fn spawn_memory_app(tmp: &tempdir::TempDir, store: Arc<oven_mem::MemoryStore>) -> App {
     let mut app = AppBuilder::legacy_fixture(tmp.path());
     app.set_memory(store);
-    spawn_app(&app, Box::new(MockProvider::new(vec![]))).await
+    spawn_app(&app, scripted(vec![])).await
 }
 
 #[tokio::test]
@@ -6512,16 +5293,13 @@ async fn slash_memory_lists_shows_and_removes() {
     let workspace = tmp.path().join("workspace");
     let user = tmp.path().join("user");
     let empty = spawn_memory_app(&tmp, memory_store(&workspace, &user).await).await;
-    assert_eq!(empty.prompt("/memory").await.unwrap(), NO_MEMORIES);
+    empty.assert_reply("/memory", NO_MEMORIES).await;
     empty.shutdown().await;
 
     write_memory_file(&workspace, "older", "fact", "old fact", "old body\n", 10);
     write_memory_file(&user, "newer", "preference", "new pref", "new body\n", 20);
     let handle = spawn_memory_app(&tmp, memory_store(&workspace, &user).await).await;
-    assert_eq!(
-        handle.prompt("/memory").await.unwrap(),
-        "workspace:\n- older (fact) old fact\n\nuser:\n- newer (preference) new pref\n\ncatalog: 2 of 2 memories in the model's catalog"
-    );
+    handle.assert_reply("/memory", "workspace:\n- older (fact) old fact\n\nuser:\n- newer (preference) new pref\n\ncatalog: 2 of 2 memories in the model's catalog").await;
     assert_eq!(
         handle.prompt("/memory show workspace/older").await.unwrap(),
         format!(
@@ -6533,10 +5311,7 @@ async fn slash_memory_lists_shows_and_removes() {
         format!("{REMOVED_MEMORY}: user/newer")
     );
     assert!(!user.join("newer.md").exists());
-    assert_eq!(
-        handle.prompt("/memory").await.unwrap(),
-        "workspace:\n- older (fact) old fact\n\ncatalog: 2 of 2 memories in the model's catalog at startup, with subsequent changes sent separately"
-    );
+    handle.assert_reply("/memory", "workspace:\n- older (fact) old fact\n\ncatalog: 2 of 2 memories in the model's catalog at startup, with subsequent changes sent separately").await;
     handle.shutdown().await;
 }
 
@@ -6564,10 +5339,8 @@ async fn slash_memory_ambiguous_bare_id_and_unknown_rm_are_replies() {
 
 #[tokio::test]
 async fn slash_memory_disabled_replies() {
-    let tmp = tempdir::TempDir::new("app-runtime-memory-off").unwrap();
-    let app = AppBuilder::legacy_fixture(tmp.path());
-    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
-    assert_eq!(handle.prompt("/memory").await.unwrap(), MEMORY_DISABLED);
+    let (_tmp, handle) = legacy_app("app-runtime-memory-off", vec![]).await;
+    handle.assert_reply("/memory", MEMORY_DISABLED).await;
     handle.shutdown().await;
 }
 
@@ -6595,18 +5368,18 @@ async fn memory_source_follows_the_session_after_clear() {
     let session = Session::open(&sessions, "session-one").await.unwrap();
     let handle = spawn_app_session(
         &app,
-        Box::new(MockProvider::new(vec![
+        scripted(vec![
             write("first-fact"),
             text_response("saved"),
             write("second-fact"),
             text_response("saved again"),
-        ])),
+        ]),
         session,
     )
     .await;
-    assert_eq!(handle.prompt("remember one").await.unwrap(), "saved");
+    handle.assert_reply("remember one", "saved").await;
     handle.prompt("/clear").await.unwrap();
-    assert_eq!(handle.prompt("remember two").await.unwrap(), "saved again");
+    handle.assert_reply("remember two", "saved again").await;
     let new_id = handle
         .session_id()
         .expect("the second write's session has content");
@@ -6637,12 +5410,7 @@ const KEPT_USAGE_INPUT: u32 = 21;
 const DROPPED_USAGE_INPUT: u32 = 99;
 
 fn tokens(input: u32) -> Usage {
-    Usage {
-        input_tokens: input,
-        output_tokens: 4,
-        cache_read_tokens: None,
-        reasoning_tokens: 0,
-    }
+    usage(input, 4)
 }
 
 fn replay_shape<M: Borrow<Message>>(messages: &[M]) -> Vec<(Role, String)> {
@@ -6717,18 +5485,24 @@ fn assert_replayable<M: Borrow<Message>>(messages: &[M]) {
     );
 }
 
-async fn wait_cancelled(sub: &mut mpsc::UnboundedReceiver<Arc<AppEvent>>, handle: &App) {
-    tokio::time::timeout(settle_timeout(), async {
-        loop {
-            match sub.recv().await {
-                Some(ev) if is_turn_cancelled(&ev) => return,
-                Some(_) => {}
-                None => panic!("channel closed before cancel"),
-            }
-        }
+async fn blocked_turn(handle: &App, prompt: &str, gate: oneshot::Receiver<()>) -> (TurnId, Events) {
+    let mut events = handle.subscribe();
+    handle.submit_text(prompt).await;
+    let turn_id = wait_turn_id(&mut events).await;
+    tokio::time::timeout(settle_timeout(), gate)
+        .await
+        .unwrap_or_else(|_| panic!("turn did not reach its gate: {prompt}"))
+        .expect("turn gate dropped before it signaled");
+    (turn_id, events)
+}
+
+async fn cancel_at_gate(handle: &App, prompt: &str, gate: oneshot::Receiver<()>) {
+    let (turn_id, mut events) = blocked_turn(handle, prompt, gate).await;
+    handle.cancel(turn_id);
+    wait_event(&mut events, settle_timeout(), "cancel", |ev| {
+        is_turn_cancelled(ev).then_some(())
     })
-    .await
-    .expect("timeout waiting for cancel");
+    .await;
     wait_state(handle, |state| state.levels.phase.is_idle()).await;
 }
 
@@ -6739,6 +5513,24 @@ async fn session_records(dir: &Path, id: &str) -> Vec<Record> {
         .load_records()
         .await
         .unwrap()
+}
+
+async fn cancelled_session(
+    root: &Path,
+    dir: &Path,
+    id: &str,
+    live: &[Arc<Message>],
+) -> (Vec<Record>, Vec<Message>) {
+    assert_eq!(
+        recent_session_id(dir, root).await.unwrap().as_deref(),
+        Some(id)
+    );
+    let records = session_records(dir, id).await;
+    assert_session_meta(&records, root);
+    let saved = saved_messages(&records);
+    assert_replayable(&saved);
+    assert_eq!(replay_shape(&saved), replay_shape(live));
+    (records, saved)
 }
 
 fn saved_messages(records: &[Record]) -> Vec<Message> {
@@ -6776,43 +5568,58 @@ fn assert_session_meta(records: &[Record], root: &Path) {
     }
 }
 
-/// Events of one provider round. `hang` waits forever after `events`, and
-/// signals `started` once the caller has already consumed those events.
-struct RoundStream {
-    events: std::collections::VecDeque<Result<StreamEvent, ProviderError>>,
-    started: Option<oneshot::Sender<()>>,
-    hang: bool,
+#[derive(Clone, Copy)]
+enum StallPoint {
+    Before,
+    During,
 }
 
-impl Stream for RoundStream {
-    type Item = Result<StreamEvent, ProviderError>;
+struct Stall {
+    point: StallPoint,
+    started: oneshot::Sender<()>,
+    dropped: Option<Arc<AtomicBool>>,
+}
 
-    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        if let Some(event) = this.events.pop_front() {
-            return Poll::Ready(Some(event));
-        }
-        if this.hang {
-            if let Some(started) = this.started.take() {
-                let _ = started.send(());
-            }
-            return Poll::Pending;
-        }
-        Poll::Ready(None)
+struct HeldRequest(Arc<AtomicBool>);
+
+impl Drop for HeldRequest {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
+// Construct the guard when the request is made, even if the stream isn't polled.
+async fn stall<T>(started: oneshot::Sender<()>, _held: Option<HeldRequest>) -> T {
+    let _ = started.send(());
+    std::future::pending().await
+}
+
+/// A scripted request can stall before returning a stream, or signal once
+/// the caller has consumed all scripted events and wait forever for the next.
+struct Round {
+    events: VecDeque<LlmResult<StreamEvent>>,
+    stall: Option<Stall>,
+}
+
 struct RoundProvider {
-    rounds: Mutex<std::collections::VecDeque<RoundStream>>,
+    rounds: Mutex<VecDeque<Round>>,
+    info: Option<ModelInfo>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl RoundProvider {
+    fn new(rounds: impl Into<VecDeque<Round>>) -> Self {
+        Self {
+            rounds: Mutex::new(rounds.into()),
+            info: None,
+            calls: Arc::default(),
+        }
+    }
 }
 
 #[async_trait]
 impl Provider for RoundProvider {
-    async fn complete(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
         Err(ProviderError::Api {
             status: 500,
             body: "complete disabled".into(),
@@ -6823,7 +5630,8 @@ impl Provider for RoundProvider {
         &self,
         _req: &Request,
         _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
+    ) -> LlmResult<BoxStream<'static, LlmResult<StreamEvent>>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
         let round = self
             .rounds
             .lock()
@@ -6833,19 +5641,37 @@ impl Provider for RoundProvider {
                 status: 500,
                 body: "no more rounds".into(),
             })?;
-        Ok(Box::pin(round))
+        let stream = futures::stream::iter(round.events);
+        let Some(Stall {
+            point,
+            started,
+            dropped,
+        }) = round.stall
+        else {
+            return Ok(stream.boxed());
+        };
+        let held = dropped.map(HeldRequest);
+        match point {
+            StallPoint::Before => stall(started, held).await,
+            StallPoint::During => Ok(stream
+                .chain(futures::stream::once(stall(started, held)))
+                .boxed()),
+        }
     }
 
     fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
-        None
+        self.info.as_ref()
     }
 
     fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("rounds".into())
+        self.info
+            .as_ref()
+            .map(|info| info.provider.clone())
+            .unwrap_or_else(|| ProviderName::Custom("rounds".into()))
     }
 }
 
-fn text_events(text: &str, usage: Option<Usage>) -> Vec<Result<StreamEvent, ProviderError>> {
+fn text_events(text: &str, usage: Option<Usage>) -> Vec<LlmResult<StreamEvent>> {
     let mut events = vec![
         Ok(StreamEvent::MessageStart {
             id: "resp".into(),
@@ -6871,33 +5697,28 @@ fn text_events(text: &str, usage: Option<Usage>) -> Vec<Result<StreamEvent, Prov
     events
 }
 
-fn hang_round(text: &str, started: oneshot::Sender<()>) -> RoundStream {
-    RoundStream {
+fn hang_round(text: &str, started: oneshot::Sender<()>) -> Round {
+    Round {
         events: text_events(text, None).into(),
-        started: Some(started),
-        hang: true,
+        stall: Some(Stall {
+            point: StallPoint::During,
+            started,
+            dropped: None,
+        }),
     }
 }
 
-fn finish_round(text: &str, usage: Usage) -> RoundStream {
-    RoundStream {
+fn finish_round(text: &str, usage: Usage) -> Round {
+    Round {
         events: text_events(text, Some(usage)).into(),
-        started: None,
-        hang: false,
+        stall: None,
     }
 }
 
 async fn steer_chat(handle: &App, turn_id: TurnId, text: &str) -> InputId {
-    let CommandResult::Accepted(id) = handle
-        .apply(Command::Schedule {
-            input: handle.classify(text),
-            delivery: Delivery::NextTurn,
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("expected queued chat")
-    };
+    let id = handle
+        .schedule(handle.classify(text), Delivery::NextTurn)
+        .await;
     assert_eq!(
         handle
             .apply(Command::DeliverNow { id, turn_id })
@@ -6923,20 +5744,12 @@ async fn deliver_now_redirects_a_stalled_stream_and_persists_the_visible_prefix(
             text: "<tool_call>hidden".into(),
         },
     }));
-    let provider = RoundProvider {
-        rounds: Mutex::new([stalled, finish_round(ANSWER, tokens(42))].into()),
-    };
+    let provider = RoundProvider::new([stalled, finish_round(ANSWER, tokens(42))]);
     let tmp = tempdir::TempDir::new("app-send-now").unwrap();
     let app = AppBuilder::new(tmp.path());
     let session = Session::open(tmp.path(), SESSION).await.unwrap();
     let handle = spawn_app_session(&app, Box::new(provider), session).await;
-    let mut sub = handle.subscribe();
-    handle.submit(handle.classify(PROMPT)).await.unwrap();
-    let turn_id = wait_turn_id(&mut sub).await;
-    tokio::time::timeout(settle_timeout(), rx)
-        .await
-        .unwrap()
-        .unwrap();
+    let (turn_id, mut sub) = blocked_turn(&handle, PROMPT, rx).await;
     let id = steer_chat(&handle, turn_id, CHANGE).await;
     // No token, EOF or tool result can ever arrive from the old request.
     let mut appended = Vec::new();
@@ -6986,25 +5799,15 @@ async fn deliver_now_can_interrupt_a_buffered_burst() {
     for _ in 1..COUNT {
         burst.events.insert(2, Ok(delta.clone()));
     }
-    let provider = RoundProvider {
-        rounds: Mutex::new([burst, finish_round("updated", tokens(2))].into()),
-    };
-    let tmp = tempdir::TempDir::new("app-send-now-burst").unwrap();
-    let handle = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    let provider = RoundProvider::new([burst, finish_round("updated", tokens(2))]);
+    let (_tmp, handle) = app_with_provider("app-send-now-burst", Box::new(provider)).await;
     let mut sub = handle.subscribe();
-    handle.submit(handle.classify("original")).await.unwrap();
-    let turn_id = tokio::time::timeout(settle_timeout(), async {
-        loop {
-            let event = sub.recv().await.unwrap();
-            if let AppEventKind::Agent(env) = &event.kind
-                && matches!(env.event, AgentEvent::Stream(_))
-            {
-                return env.turn_id;
-            }
-        }
+    handle.submit_text("original").await;
+    let turn_id = wait_event(&mut sub, settle_timeout(), "stream", |ev| match &ev.kind {
+        AppEventKind::Agent(env) if matches!(env.event, AgentEvent::Stream(_)) => Some(env.turn_id),
+        _ => None,
     })
-    .await
-    .unwrap();
+    .await;
     steer_chat(&handle, turn_id, "change").await;
     handle.wait_until_idle().await;
     let messages = replay_shape(&history(&handle));
@@ -7019,20 +5822,12 @@ async fn deliver_now_can_interrupt_a_buffered_burst() {
 async fn deliver_now_keeps_the_follow_up_if_the_next_request_fails() {
     const SESSION: &str = "steered-error";
     let (tx, rx) = oneshot::channel();
-    let provider = RoundProvider {
-        rounds: Mutex::new([hang_round("partial", tx), finish_round("", tokens(2))].into()),
-    };
+    let provider = RoundProvider::new([hang_round("partial", tx), finish_round("", tokens(2))]);
     let tmp = tempdir::TempDir::new("app-send-now-error").unwrap();
     let app = AppBuilder::new(tmp.path());
     let session = Session::open(tmp.path(), SESSION).await.unwrap();
     let handle = spawn_app_session(&app, Box::new(provider), session).await;
-    let mut sub = handle.subscribe();
-    handle.submit(handle.classify("original")).await.unwrap();
-    let turn_id = wait_turn_id(&mut sub).await;
-    tokio::time::timeout(settle_timeout(), rx)
-        .await
-        .unwrap()
-        .unwrap();
+    let (turn_id, _sub) = blocked_turn(&handle, "original", rx).await;
     steer_chat(&handle, turn_id, "change").await;
     wait_state(&handle, |s| s.levels.phase.is_idle()).await;
     handle.shutdown().await;
@@ -7056,11 +5851,9 @@ async fn deliver_now_can_replace_a_request_before_its_first_token() {
         release: Mutex::new(Some(blocked)),
         responses: Mutex::new([text_response("done")].into()),
     };
-    let tmp = tempdir::TempDir::new("app-send-now-first-token").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let handle = spawn_app(&app, Box::new(provider)).await;
+    let (_tmp, handle) = app_with_provider("app-send-now-first-token", provider.boxed()).await;
     let mut sub = handle.subscribe();
-    handle.submit(handle.classify("original")).await.unwrap();
+    handle.submit_text("original").await;
     let turn_id = wait_turn_id(&mut sub).await;
     tokio::time::timeout(settle_timeout(), async {
         while seen.lock().unwrap().is_empty() {
@@ -7118,15 +5911,9 @@ impl Tool for HoldTool {
     }
 }
 
-fn tool_response_using(id: &str, name: &str, input: serde_json::Value, usage: Usage) -> Response {
-    let mut response = tool_response(id, name, input);
-    response.usage = Some(usage);
-    response
-}
-
 async fn resume_view(app: &AppBuilder, dir: &Path, id: &str) -> (Vec<(Role, String)>, Usage) {
     let session = Session::open(dir, id).await.unwrap();
-    let handle = spawn_app_session(app, Box::new(MockProvider::new(vec![])), session).await;
+    let handle = spawn_app_session(app, scripted(vec![]), session).await;
     let shape = replay_shape(&history(&handle));
     let usage = handle.last_turn_usage();
     handle.shutdown().await;
@@ -7135,34 +5922,16 @@ async fn resume_view(app: &AppBuilder, dir: &Path, id: &str) -> (Vec<(Role, Stri
 
 #[tokio::test]
 async fn cancel_on_the_first_turn_during_streaming_persists_the_prompt() {
-    use crate::core::session::recent_session_id;
-
     const SESSION_ID: &str = "cancel-stream";
     const PROMPT: &str = "draft the notes";
 
     let (started_tx, started_rx) = oneshot::channel();
-    let provider = RoundProvider {
-        rounds: Mutex::new(std::collections::VecDeque::from([hang_round(
-            CANCEL_PARTIAL,
-            started_tx,
-        )])),
-    };
+    let provider = RoundProvider::new([hang_round(CANCEL_PARTIAL, started_tx)]);
 
-    let tmp = tempdir::TempDir::new("app-cancel-stream").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (tmp, app, dir) = session_fixture("app-cancel-stream");
     let session = Session::open(&dir, SESSION_ID).await.unwrap();
     let handle = spawn_app_session(&app, Box::new(provider), session).await;
-    let mut sub = handle.subscribe();
-    handle.submit(handle.classify(PROMPT)).await.unwrap();
-    let turn_id = wait_turn_id(&mut sub).await;
-    tokio::time::timeout(settle_timeout(), started_rx)
-        .await
-        .expect("stream did not reach the partial reply")
-        .unwrap();
-    handle.cancel(turn_id);
-    wait_cancelled(&mut sub, &handle).await;
+    cancel_at_gate(&handle, PROMPT, started_rx).await;
 
     assert_eq!(handle.session_id().as_deref(), Some(SESSION_ID));
     assert_eq!(handle.last_turn_usage(), Usage::default());
@@ -7178,18 +5947,7 @@ async fn cancel_on_the_first_turn_during_streaming_persists_the_prompt() {
     handle.shutdown().await;
 
     assert!(dir.join(format!("{SESSION_ID}.jsonl")).exists());
-    assert_eq!(
-        recent_session_id(&dir, tmp.path())
-            .await
-            .unwrap()
-            .as_deref(),
-        Some(SESSION_ID)
-    );
-    let records = session_records(&dir, SESSION_ID).await;
-    assert_session_meta(&records, tmp.path());
-    let saved = saved_messages(&records);
-    assert_replayable(&saved);
-    assert_eq!(replay_shape(&saved), replay_shape(&live));
+    let (records, saved) = cancelled_session(tmp.path(), &dir, SESSION_ID, &live).await;
     assert!(
         saved_usage_inputs(&records).is_empty(),
         "a stream that never finished has no usage"
@@ -7208,8 +5966,6 @@ async fn cancel_on_the_first_turn_during_streaming_persists_the_prompt() {
 
 #[tokio::test]
 async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
-    use crate::core::session::recent_session_id;
-
     const SESSION_ID: &str = "cancel-tool";
     const PROMPT: &str = "track the work";
     const TODO_ID: &str = "keep";
@@ -7221,8 +5977,8 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
         entered: Mutex::new(Some(entered_tx)),
     };
     let kept = tokens(KEPT_USAGE_INPUT);
-    let provider = MockProvider::new(vec![
-        tool_response_using(
+    let provider = scripted(vec![
+        tool_reply(
             FINISHED_CALL,
             TodoWriteTool::NAME,
             serde_json::json!({
@@ -7230,7 +5986,7 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
             }),
             kept,
         ),
-        tool_response_using(
+        tool_reply(
             OPEN_CALL,
             "hold",
             serde_json::json!({}),
@@ -7239,13 +5995,10 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
     ]);
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(TodoWriteTool), Arc::new(hold)];
     let mut router = Router::new();
-    router.register(Box::new(provider));
+    router.register(provider);
     let agent = Agent::new(router, tools);
 
-    let tmp = tempdir::TempDir::new("app-cancel-tool").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (tmp, app, dir) = session_fixture("app-cancel-tool");
     let session = Session::open(&dir, SESSION_ID).await.unwrap();
     let handle = spawn_runtime(
         AppId::next(),
@@ -7256,15 +6009,7 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
         None,
     );
     handle.set_mode(AgentMode::Plan).await.unwrap();
-    let mut sub = handle.subscribe();
-    handle.submit(handle.classify(PROMPT)).await.unwrap();
-    let turn_id = wait_turn_id(&mut sub).await;
-    tokio::time::timeout(settle_timeout(), entered_rx)
-        .await
-        .expect("the open tool call did not start")
-        .unwrap();
-    handle.cancel(turn_id);
-    wait_cancelled(&mut sub, &handle).await;
+    cancel_at_gate(&handle, PROMPT, entered_rx).await;
 
     assert_eq!(handle.session_id().as_deref(), Some(SESSION_ID));
     assert_eq!(handle.last_turn_usage(), kept);
@@ -7285,18 +6030,7 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
     );
     handle.shutdown().await;
 
-    assert_eq!(
-        recent_session_id(&dir, tmp.path())
-            .await
-            .unwrap()
-            .as_deref(),
-        Some(SESSION_ID)
-    );
-    let records = session_records(&dir, SESSION_ID).await;
-    assert_session_meta(&records, tmp.path());
-    let saved = saved_messages(&records);
-    assert_replayable(&saved);
-    assert_eq!(replay_shape(&saved), replay_shape(&live));
+    let (records, saved) = cancelled_session(tmp.path(), &dir, SESSION_ID, &live).await;
     assert_eq!(saved_usage_inputs(&records), vec![KEPT_USAGE_INPUT]);
     let todo_ids: Vec<&str> = records
         .iter()
@@ -7312,7 +6046,7 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
     assert_eq!(todo_ids, vec![TODO_ID]);
 
     let session = Session::open(&dir, SESSION_ID).await.unwrap();
-    let resumed = spawn_app_session(&app, Box::new(MockProvider::new(vec![])), session).await;
+    let resumed = spawn_app_session(&app, scripted(vec![]), session).await;
     assert_eq!(replay_shape(&history(&resumed)), replay_shape(&saved));
     assert_eq!(resumed.last_turn_usage(), kept);
     assert_eq!(resumed.todos().items[0].id, TODO_ID);
@@ -7321,8 +6055,6 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
 
 #[tokio::test]
 async fn cancel_on_a_later_turn_keeps_earlier_turns() {
-    use crate::core::session::recent_session_id;
-
     const SESSION_ID: &str = "cancel-later";
     const FIRST_PROMPT: &str = "remember this";
     const KEPT_ANSWER: &str = "noted";
@@ -7330,31 +6062,18 @@ async fn cancel_on_a_later_turn_keeps_earlier_turns() {
 
     let (started_tx, started_rx) = oneshot::channel();
     let kept = tokens(KEPT_USAGE_INPUT);
-    let provider = RoundProvider {
-        rounds: Mutex::new(std::collections::VecDeque::from([
-            finish_round(KEPT_ANSWER, kept),
-            hang_round(CANCEL_PARTIAL, started_tx),
-        ])),
-    };
+    let provider = RoundProvider::new([
+        finish_round(KEPT_ANSWER, kept),
+        hang_round(CANCEL_PARTIAL, started_tx),
+    ]);
 
-    let tmp = tempdir::TempDir::new("app-cancel-later").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (tmp, app, dir) = session_fixture("app-cancel-later");
     let session = Session::open(&dir, SESSION_ID).await.unwrap();
     let handle = spawn_app_session(&app, Box::new(provider), session).await;
-    assert_eq!(handle.prompt(FIRST_PROMPT).await.unwrap(), KEPT_ANSWER);
+    handle.assert_reply(FIRST_PROMPT, KEPT_ANSWER).await;
     assert_eq!(handle.last_turn_usage(), kept);
 
-    let mut sub = handle.subscribe();
-    handle.submit(handle.classify(SECOND_PROMPT)).await.unwrap();
-    let turn_id = wait_turn_id(&mut sub).await;
-    tokio::time::timeout(settle_timeout(), started_rx)
-        .await
-        .expect("the later turn did not start streaming")
-        .unwrap();
-    handle.cancel(turn_id);
-    wait_cancelled(&mut sub, &handle).await;
+    cancel_at_gate(&handle, SECOND_PROMPT, started_rx).await;
 
     assert_eq!(handle.session_id().as_deref(), Some(SESSION_ID));
     assert_eq!(
@@ -7374,18 +6093,7 @@ async fn cancel_on_a_later_turn_keeps_earlier_turns() {
     );
     handle.shutdown().await;
 
-    assert_eq!(
-        recent_session_id(&dir, tmp.path())
-            .await
-            .unwrap()
-            .as_deref(),
-        Some(SESSION_ID)
-    );
-    let records = session_records(&dir, SESSION_ID).await;
-    assert_session_meta(&records, tmp.path());
-    let saved = saved_messages(&records);
-    assert_replayable(&saved);
-    assert_eq!(replay_shape(&saved), replay_shape(&live));
+    let (records, saved) = cancelled_session(tmp.path(), &dir, SESSION_ID, &live).await;
     assert_eq!(saved_usage_inputs(&records), vec![KEPT_USAGE_INPUT]);
     assert!(
         !replay_shape(&saved)
@@ -7409,12 +6117,6 @@ enum CompactKind {
     Auto,
 }
 
-#[derive(Clone, Copy)]
-enum CompactPoint {
-    Before,
-    During,
-}
-
 struct CompactSnap {
     id: Option<String>,
     files: Vec<String>,
@@ -7422,6 +6124,15 @@ struct CompactSnap {
     session_bytes: Vec<u8>,
     recent_map: std::collections::BTreeMap<String, String>,
     history: Vec<(Role, String)>,
+}
+
+fn only_session_id(dir: &Path) -> String {
+    let files = jsonl_names(dir);
+    assert_eq!(files.len(), 1);
+    let stem = files[0].strip_suffix(".jsonl").unwrap();
+    let parsed = uuid::Uuid::parse_str(stem).unwrap();
+    assert_eq!(parsed.get_version_num(), 7);
+    stem.to_owned()
 }
 
 fn jsonl_names(dir: &Path) -> Vec<String> {
@@ -7484,10 +6195,7 @@ impl CancelReport {
     }
 }
 
-async fn wait_compaction_cancelled(
-    handle: &App,
-    rx: &mut mpsc::UnboundedReceiver<Arc<AppEvent>>,
-) -> CancelReport {
+async fn wait_compaction_cancelled(handle: &App, rx: &mut Events) -> CancelReport {
     let mut report = CancelReport {
         cancel_count: 0,
         errors: Vec::new(),
@@ -7521,175 +6229,48 @@ async fn wait_compaction_cancelled(
     report
 }
 
-enum GateRound {
-    Finish(Vec<Result<StreamEvent, ProviderError>>),
-    Block {
-        started: Mutex<Option<oneshot::Sender<()>>>,
-        dropped: Arc<AtomicBool>,
-    },
-    Hang {
-        events: Vec<Result<StreamEvent, ProviderError>>,
-        started: Mutex<Option<oneshot::Sender<()>>>,
-        dropped: Arc<AtomicBool>,
-    },
-}
-
-struct SummaryGate {
-    rounds: Mutex<std::collections::VecDeque<GateRound>>,
-    info: ModelInfo,
-    calls: Arc<AtomicUsize>,
-}
-
-struct ParkedSummary {
-    events: std::collections::VecDeque<Result<StreamEvent, ProviderError>>,
-    started: Option<oneshot::Sender<()>>,
-    dropped: Arc<AtomicBool>,
-}
-
-impl Drop for ParkedSummary {
-    fn drop(&mut self) {
-        self.dropped.store(true, Ordering::SeqCst);
-    }
-}
-
-impl Stream for ParkedSummary {
-    type Item = Result<StreamEvent, ProviderError>;
-
-    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        if let Some(event) = this.events.pop_front() {
-            return Poll::Ready(Some(event));
-        }
-        if let Some(started) = this.started.take() {
-            let _ = started.send(());
-        }
-        Poll::Pending
-    }
-}
-
-struct HeldRequest {
-    dropped: Arc<AtomicBool>,
-}
-
-impl Drop for HeldRequest {
-    fn drop(&mut self) {
-        self.dropped.store(true, Ordering::SeqCst);
-    }
-}
-
-#[async_trait]
-impl Provider for SummaryGate {
-    async fn complete(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "complete disabled".into(),
-        })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let round = self
-            .rounds
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more rounds".into(),
-            })?;
-        match round {
-            GateRound::Finish(events) => Ok(Box::pin(futures::stream::iter(events))),
-            GateRound::Hang {
-                events,
-                started,
-                dropped,
-            } => Ok(Box::pin(ParkedSummary {
-                events: events.into(),
-                started: started.lock().unwrap().take(),
-                dropped,
-            })),
-            GateRound::Block { started, dropped } => {
-                let _held = HeldRequest { dropped };
-                if let Some(started) = started.lock().unwrap().take() {
-                    let _ = started.send(());
-                }
-                std::future::pending().await
-            }
-        }
-    }
-
-    fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
-        Some(&self.info)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("gate".into())
-    }
-}
-
 fn gate_info(window: u32) -> ModelInfo {
     let mut info = ModelInfo::declared("default", ProviderName::Custom("gate".into()));
     info.context_window = window;
     info
 }
 
-fn finish_turn(input_tokens: u32) -> GateRound {
-    GateRound::Finish(text_events(
-        COMPACT_KEPT,
-        Some(Usage {
-            input_tokens,
-            output_tokens: 5,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
-        }),
-    ))
-}
-
 struct ArmedSummary {
-    provider: SummaryGate,
+    provider: RoundProvider,
     started: oneshot::Receiver<()>,
     dropped: Arc<AtomicBool>,
 }
 
-fn arm_summary(kind: CompactKind, point: CompactPoint) -> ArmedSummary {
+async fn wait_for_summary(started: oneshot::Receiver<()>) {
+    tokio::time::timeout(settle_timeout(), started)
+        .await
+        .expect("the summary request should start")
+        .expect("summary gate dropped before it signaled");
+}
+
+fn arm_summary(kind: CompactKind, point: StallPoint) -> ArmedSummary {
     let (started_tx, started_rx) = oneshot::channel();
     let dropped = Arc::new(AtomicBool::new(false));
-    let gate = match point {
-        CompactPoint::Before => GateRound::Block {
-            started: Mutex::new(Some(started_tx)),
-            dropped: Arc::clone(&dropped),
+    let (window, input_tokens) = match kind {
+        CompactKind::Manual => (0, 10),
+        CompactKind::Auto => (10_000, 9_000),
+    };
+    let summary = Round {
+        events: match point {
+            StallPoint::Before => VecDeque::new(),
+            StallPoint::During => text_events(COMPACT_PARTIAL, None).into(),
         },
-        CompactPoint::During => GateRound::Hang {
-            events: text_events(COMPACT_PARTIAL, None),
-            started: Mutex::new(Some(started_tx)),
-            dropped: Arc::clone(&dropped),
-        },
+        stall: Some(Stall {
+            point,
+            started: started_tx,
+            dropped: Some(dropped.clone()),
+        }),
     };
-    let window = match kind {
-        CompactKind::Manual => 0,
-        CompactKind::Auto => 10_000,
-    };
-    let input_tokens = match kind {
-        CompactKind::Manual => 10,
-        CompactKind::Auto => 9_000,
-    };
+    let mut provider =
+        RoundProvider::new([finish_round(COMPACT_KEPT, usage(input_tokens, 5)), summary]);
+    provider.info = Some(gate_info(window));
     ArmedSummary {
-        provider: SummaryGate {
-            rounds: Mutex::new(std::collections::VecDeque::from([
-                finish_turn(input_tokens),
-                gate,
-            ])),
-            info: gate_info(window),
-            calls: Arc::new(AtomicUsize::new(0)),
-        },
+        provider,
         started: started_rx,
         dropped,
     }
@@ -7705,7 +6286,7 @@ async fn open_compact_session(provider: Box<dyn Provider>) -> (tempdir::TempDir,
     (tmp, handle, dir)
 }
 
-async fn cancel_compaction_leaves_the_session(kind: CompactKind, point: CompactPoint, twice: bool) {
+async fn cancel_compaction_leaves_the_session(kind: CompactKind, point: StallPoint, twice: bool) {
     let armed = arm_summary(kind, point);
     let calls = Arc::clone(&armed.provider.calls);
     let dropped = Arc::clone(&armed.dropped);
@@ -7715,23 +6296,14 @@ async fn cancel_compaction_leaves_the_session(kind: CompactKind, point: CompactP
     let mut rx = handle.subscribe();
     match kind {
         CompactKind::Manual => {
-            assert_eq!(
-                handle.prompt(COMPACT_PROMPT_TEXT).await.unwrap(),
-                COMPACT_KEPT
-            );
-            handle.submit(handle.classify("/compact")).await.unwrap();
+            handle.assert_reply(COMPACT_PROMPT_TEXT, COMPACT_KEPT).await;
+            handle.submit_text("/compact").await;
         }
         CompactKind::Auto => {
-            handle
-                .submit(handle.classify(COMPACT_PROMPT_TEXT))
-                .await
-                .unwrap();
+            handle.submit_text(COMPACT_PROMPT_TEXT).await;
         }
     }
-    tokio::time::timeout(settle_timeout(), started)
-        .await
-        .expect("the summary request should start")
-        .expect("summary gate dropped before it signaled");
+    wait_for_summary(started).await;
 
     let before = compact_snap(&handle, &dir).await;
     handle.cancel_compaction();
@@ -7796,38 +6368,32 @@ async fn cancel_compaction_leaves_the_session(kind: CompactKind, point: CompactP
 
 #[tokio::test]
 async fn cancel_manual_compact_before_streaming_leaves_the_session() {
-    cancel_compaction_leaves_the_session(CompactKind::Manual, CompactPoint::Before, true).await;
+    cancel_compaction_leaves_the_session(CompactKind::Manual, StallPoint::Before, true).await;
 }
 
 #[tokio::test]
 async fn cancel_manual_compact_during_streaming_leaves_the_session() {
-    cancel_compaction_leaves_the_session(CompactKind::Manual, CompactPoint::During, false).await;
+    cancel_compaction_leaves_the_session(CompactKind::Manual, StallPoint::During, false).await;
 }
 
 #[tokio::test]
 async fn cancel_auto_compact_before_streaming_leaves_the_session() {
-    cancel_compaction_leaves_the_session(CompactKind::Auto, CompactPoint::Before, false).await;
+    cancel_compaction_leaves_the_session(CompactKind::Auto, StallPoint::Before, false).await;
 }
 
 #[tokio::test]
 async fn cancel_auto_compact_during_streaming_leaves_the_session() {
-    cancel_compaction_leaves_the_session(CompactKind::Auto, CompactPoint::During, false).await;
+    cancel_compaction_leaves_the_session(CompactKind::Auto, StallPoint::During, false).await;
 }
 
 #[tokio::test]
 async fn shutdown_during_compaction_leaves_the_session() {
-    let armed = arm_summary(CompactKind::Manual, CompactPoint::Before);
+    let armed = arm_summary(CompactKind::Manual, StallPoint::Before);
     let dropped = Arc::clone(&armed.dropped);
     let (_tmp, handle, dir) = open_compact_session(Box::new(armed.provider)).await;
-    assert_eq!(
-        handle.prompt(COMPACT_PROMPT_TEXT).await.unwrap(),
-        COMPACT_KEPT
-    );
-    handle.submit(handle.classify("/compact")).await.unwrap();
-    tokio::time::timeout(settle_timeout(), armed.started)
-        .await
-        .expect("the summary request should start")
-        .expect("summary gate dropped before it signaled");
+    handle.assert_reply(COMPACT_PROMPT_TEXT, COMPACT_KEPT).await;
+    handle.submit_text("/compact").await;
+    wait_for_summary(armed.started).await;
 
     let session_bytes = read_bytes(&dir.join(format!("{COMPACT_SESSION}.jsonl")));
     let recent_map = crate::session::load_recent(&dir).await.unwrap();
@@ -7863,21 +6429,13 @@ fn empty_response() -> Response {
         role: Role::Assistant,
         content: Vec::new(),
         stop_reason: Some(StopReason::EndTurn),
-        usage: Some(Usage {
-            input_tokens: 10,
-            output_tokens: 0,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
-        }),
+        usage: Some(usage(10, 0)),
     }
 }
 
 #[tokio::test]
 async fn a_turn_whose_reply_says_nothing_fails_instead_of_reporting_success() {
-    let tmp = tempdir::TempDir::new("app-runtime-empty-reply").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![empty_response()]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (_tmp, handle) = scripted_app("app-runtime-empty-reply", vec![empty_response()]).await;
 
     let error = handle.prompt("hi").await.unwrap_err();
 
@@ -7913,7 +6471,7 @@ async fn wait_for_trace(dir: &Path) -> String {
         {
             return written;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the trace was not written: {dir:?}");
 }
@@ -7925,25 +6483,20 @@ async fn wait_for_trace_count(dir: &Path, count: usize) {
         if trace_files(dir).len() == count {
             return;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the traces did not settle at {count}: {dir:?}");
 }
 
 #[tokio::test]
 async fn a_run_with_a_session_writes_its_trace() {
-    let tmp = tempdir::TempDir::new("app-runtime-trace").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![text_response("hello")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let (tmp, app, dir) = session_fixture("app-runtime-trace");
+    let handle = open_session(&app, &dir, vec![text_response("hello")]).await;
     // The agent id is a counter every test in the binary shares, so the
     // trace is asked for the id it was given.
     let agent = handle.agent_id();
 
-    assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
+    handle.assert_reply("hi", "hello").await;
     handle.shutdown().await;
 
     let traces = tmp.path().join("traces");
@@ -7961,21 +6514,14 @@ async fn a_run_with_a_session_writes_its_trace() {
 
 #[tokio::test]
 async fn resuming_appends_a_second_run_to_the_same_history() {
-    let tmp = tempdir::TempDir::new("app-runtime-trace-runs").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
+    let (tmp, app, dir) = session_fixture("app-runtime-trace-runs");
 
-    let mock = MockProvider::new(vec![text_response("hello")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
+    let handle = open_session(&app, &dir, vec![text_response("hello")]).await;
+    handle.assert_reply("hi", "hello").await;
     handle.shutdown().await;
 
-    let mock = MockProvider::new(vec![text_response("hello again")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
-    assert_eq!(handle.prompt("hi again").await.unwrap(), "hello again");
+    let handle = open_session(&app, &dir, vec![text_response("hello again")]).await;
+    handle.assert_reply("hi again", "hello again").await;
     handle.shutdown().await;
 
     let traces = tmp.path().join("traces");
@@ -7995,15 +6541,10 @@ async fn resuming_appends_a_second_run_to_the_same_history() {
 
 #[tokio::test]
 async fn a_run_that_was_not_asked_to_trace_writes_one_anyway() {
-    let tmp = tempdir::TempDir::new("app-runtime-no-trace").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let dir = tmp.path().join("sessions");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![text_response("hello")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let (tmp, app, dir) = session_fixture("app-runtime-no-trace");
+    let handle = open_session(&app, &dir, vec![text_response("hello")]).await;
 
-    assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
+    handle.assert_reply("hi", "hello").await;
     handle.shutdown().await;
 
     let traces = tmp.path().join("traces");
@@ -8016,12 +6557,10 @@ async fn a_run_that_was_not_asked_to_trace_writes_one_anyway() {
 
 #[tokio::test]
 async fn a_run_without_a_session_writes_its_trace() {
-    let tmp = tempdir::TempDir::new("app-runtime-trace-no-session").unwrap();
-    let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![text_response("hello")]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let (tmp, handle) =
+        scripted_app("app-runtime-trace-no-session", vec![text_response("hello")]).await;
 
-    assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
+    handle.assert_reply("hi", "hello").await;
     handle.shutdown().await;
 
     let traces = tmp.path().join("traces/runs");
@@ -8039,11 +6578,9 @@ async fn a_run_asked_to_be_quiet_writes_no_trace() {
     let app = AppBuilder::new(tmp.path()).with_trace_mode(TraceMode::Quiet);
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
-    let mock = MockProvider::new(vec![text_response("hello")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let handle = open_session(&app, &dir, vec![text_response("hello")]).await;
 
-    assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
+    handle.assert_reply("hi", "hello").await;
     handle.shutdown().await;
 
     let traces = tmp.path().join("traces");
@@ -8065,10 +6602,8 @@ async fn temporary_run_limits_do_not_prune_session_history() {
     std::fs::create_dir_all(&dir).unwrap();
 
     for _ in 0..2 {
-        let mock = MockProvider::new(vec![text_response("hello")]);
-        let session = Session::open(&dir, "s1").await.unwrap();
-        let handle = spawn_app_session(&app, Box::new(mock), session).await;
-        assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
+        let handle = open_session(&app, &dir, vec![text_response("hello")]).await;
+        handle.assert_reply("hi", "hello").await;
         handle.shutdown().await;
     }
 
@@ -8094,10 +6629,10 @@ async fn temporary_run_limits_do_not_prune_session_history() {
 async fn the_trace_of_a_run_is_whole_when_the_app_leaves() {
     let tmp = tempdir::TempDir::new("app-runtime-trace-whole").unwrap();
     let app = AppBuilder::new(tmp.path());
-    let mock = MockProvider::new(vec![text_response("hello")]);
-    let app = spawn_app(&app, Box::new(mock)).await;
+    let mock = scripted(vec![text_response("hello")]);
+    let app = spawn_app(&app, mock).await;
 
-    assert_eq!(app.prompt("hi").await.unwrap(), "hello");
+    app.assert_reply("hi", "hello").await;
     app.shutdown().await;
 
     let traces = tmp.path().join("traces/runs");
@@ -8126,8 +6661,8 @@ async fn image_round_trip_reopens_without_the_source_and_resends_on_followup() {
     let provider = || {
         let mut mock = WindowedProvider::new(128000, vec![text_response("seen")]);
         mock.info.capabilities.supports_vision = true;
-        mock.image_requests = Some(requests.clone());
-        Box::new(mock)
+        mock.captured_requests = Some(requests.clone());
+        mock.boxed()
     };
     let handle = spawn_app_session(&app, provider(), session.clone()).await;
     handle
@@ -8152,7 +6687,7 @@ async fn image_round_trip_reopens_without_the_source_and_resends_on_followup() {
         1
     );
     let handle = spawn_app_session(&app, provider(), session.clone()).await;
-    assert_eq!(handle.prompt("compare").await.unwrap(), "seen");
+    handle.assert_reply("compare", "seen").await;
     assert!(history(&handle).iter().any(|m| matches!(
         m.content.first(),
         Some(ContentBlock::Image {
@@ -8216,7 +6751,7 @@ async fn image_on_legacy_session_forks_before_writing_new_sources() {
     let original = std::fs::read_to_string(session.path()).unwrap();
     let mut provider = WindowedProvider::new(128000, vec![text_response("ok")]);
     provider.info.capabilities.supports_vision = true;
-    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    let handle = spawn_app_session(&app, provider.boxed(), session.clone()).await;
     let image = crate::images::from_rgba(1, 1, vec![255; 4]).unwrap();
     handle
         .submit(Input::Images {
@@ -8237,12 +6772,7 @@ async fn image_on_legacy_session_forks_before_writing_new_sources() {
     let id = handle.session_id().unwrap();
     handle.shutdown().await;
     assert_eq!(std::fs::read_to_string(session.path()).unwrap(), original);
-    let records = Session::open(&dir, &id)
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let records = session_records(&dir, &id).await;
     assert_eq!(crate::session::session_format_version(&records), 3);
     assert!(matches!(&records[1],Record::Message{message,..} if message.text()=="before"));
     assert!(matches!(&records[4],Record::Message{message,..} if message.text()=="after"));
@@ -8273,8 +6803,8 @@ async fn compact_saves_workspace_fact_with_original_source_and_clean_summary() {
     let session = Session::open(&dir, "s1").await.unwrap();
     let response = r#"brief
 OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"test output"},{"id":"invalid/../id","description":"bad","body":"bad"}]"#;
-    let mock = MockProvider::new(vec![text_response("one"), text_response(response)]);
-    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    let mock = scripted(vec![text_response("one"), text_response(response)]);
+    let handle = spawn_app_session(&app, mock, session).await;
     handle.prompt("hello").await.unwrap();
     assert!(
         handle
@@ -8306,8 +6836,8 @@ async fn ask_compact_does_not_save_memory() {
     app.set_memory(store.clone());
     let response = r#"brief
 OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"output"}]"#;
-    let mock = MockProvider::new(vec![text_response("one"), text_response(response)]);
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let mock = scripted(vec![text_response("one"), text_response(response)]);
+    let handle = spawn_app(&app, mock).await;
     handle.set_mode(AgentMode::Ask).await.unwrap();
     handle.prompt("hello").await.unwrap();
     assert!(
@@ -8321,11 +6851,38 @@ OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"output"}]"#;
     handle.shutdown().await;
 }
 
+fn plugin_dir(root: &Path) -> PathBuf {
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    dir
+}
+
+fn plugin_file(root: &Path, file: &str, source: &str) {
+    let dir = root.join("plugins");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(file), source).unwrap();
+}
+
+async fn enable_plugin(app: &App, plugin: &oven_proto::PluginInfo) {
+    app.prompt(format!(
+        "/plugins enable {} {}",
+        plugin.id,
+        &plugin.digest[..12]
+    ))
+    .await
+    .unwrap();
+}
+
+async fn enable_first_plugin(app: &App, id: &str) {
+    let plugins = app.state().plugins;
+    assert_eq!(plugins[0].id, id);
+    enable_plugin(app, &plugins[0]).await;
+}
+
 #[tokio::test]
 async fn js_review_requires_authorization_and_scopes_instructions_to_one_turn() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
+    let dir = plugin_dir(tmp.path());
     let script = dir.join("review.js");
     let source = r#"// @plugin review
 // @api 1
@@ -8338,23 +6895,9 @@ oven.registerCommand({name:"review", description:"Review", run:async function(ct
     std::fs::write(&script, source).unwrap();
     let captured = Arc::new(Mutex::new(Vec::new()));
     let open = || {
-        let mut provider = WindowedProvider::new(
-            100000,
-            vec![
-                text_response("ok"),
-                text_response("done"),
-                text_response("verified"),
-            ],
-        );
-        provider.image_requests = Some(captured.clone());
-        spawn_runtime(
-            AppId::next(),
-            agent_from(Box::new(provider)),
-            None,
-            tmp.path().into(),
-            AppConfig::default(),
-            Some(tmp.path().join("config.toml")),
-        )
+        let mut provider = WindowedProvider::new(100000, text_replies(&["ok", "done", "verified"]));
+        provider.captured_requests = Some(captured.clone());
+        project_runtime(tmp.path(), agent_from(provider.boxed()))
     };
     let handle = open();
     wait_state(&handle, |s| s.plugins.len() == 1).await;
@@ -8368,9 +6911,9 @@ oven.registerCommand({name:"review", description:"Review", run:async function(ct
         .unwrap();
     assert!(handle.state().plugins[0].generation.is_some());
     assert!(handle.prompt("/review").await.is_err());
-    assert_eq!(handle.prompt("/review specific").await.unwrap(), "ok");
-    assert_eq!(handle.prompt("next").await.unwrap(), "done");
-    assert_eq!(handle.prompt("/verify tests").await.unwrap(), "verified");
+    handle.assert_reply("/review specific", "ok").await;
+    handle.assert_reply("next", "done").await;
+    handle.assert_reply("/verify tests", "verified").await;
     let mut started = vec![];
     while let Ok(event) = events.try_recv() {
         if let AppEventKind::InputStarted(queued) = &event.kind {
@@ -8417,10 +6960,9 @@ oven.registerCommand({name:"review", description:"Review", run:async function(ct
 #[tokio::test]
 async fn js_tool_and_continuation_share_turn_and_do_not_leak_context() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("count.js"),
+    plugin_file(
+        tmp.path(),
+        "count.js",
         r#"// @plugin count
 // @api 1
 // @capabilities tool, before_finish, build_context, before_tool_call
@@ -8436,10 +6978,10 @@ oven.on("before_finish",async function(ctx) {
     ctx.turn.state.checked=true
     return {action:"continue",instruction:"review_candidate"}
 })"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("second.js"),
+    );
+    plugin_file(
+        tmp.path(),
+        "second.js",
         r#"// @plugin second
 // @api 1
 // @capabilities before_finish, after_step
@@ -8447,42 +6989,23 @@ oven.on("after_step",async function() { throw Error("non-fatal observation failu
 oven.on("before_finish",async function(ctx) {
     if (ctx.text=="candidate") { return {action:"continue",instruction:"second_check",reason:"verify"} }
 })"#,
-    )
-    .unwrap();
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            parallel_tool_response(&[
-                ("a", "count", serde_json::json!({"text":"中文"})),
-                ("b", "count", serde_json::json!({"text":"deny"})),
-                ("c", "count", serde_json::json!({"text":17})),
-            ]),
-            text_response("candidate"),
-            text_response("accepted"),
-        ],
     );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(provider)),
-        None,
-        tmp.path().into(),
-        AppConfig::default(),
-        Some(tmp.path().join("config.toml")),
-    );
+    let (provider, captured) = capturing_provider(vec![
+        parallel_tool_response(&[
+            ("a", "count", serde_json::json!({"text":"中文"})),
+            ("b", "count", serde_json::json!({"text":"deny"})),
+            ("c", "count", serde_json::json!({"text":17})),
+        ]),
+        text_response("candidate"),
+        text_response("accepted"),
+    ]);
+    let app = project_runtime(tmp.path(), agent_from(provider.boxed()));
     wait_state(&app, |s| s.plugins.len() == 2).await;
     for plugin in app.state().plugins.iter().rev() {
-        app.prompt(&format!(
-            "/plugins enable {} {}",
-            plugin.id,
-            &plugin.digest[..12]
-        ))
-        .await
-        .unwrap();
+        enable_plugin(&app, plugin).await;
     }
     let mut events = app.subscribe();
-    assert_eq!(app.prompt("count").await.unwrap(), "accepted");
+    app.assert_reply("count", "accepted").await;
     let mut stops = Vec::new();
     while let Ok(event) = events.try_recv() {
         if let AppEventKind::Agent(env) = &event.kind
@@ -8540,20 +7063,8 @@ oven.on("before_finish",async function(ctx) {
 async fn a_plugin_is_not_published_when_approval_cannot_be_saved() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let dir = root.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("helper.md"), "Read $ARGUMENTS").unwrap();
-    let app = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        root.into(),
-        AppConfig::default(),
-        Some(root.join("config.toml")),
-    )
-    .ready()
-    .await
-    .unwrap();
+    plugin_file(root, "helper.md", "Read $ARGUMENTS");
+    let app = ready_project(root, mock_agents()).await;
     let digest = app.state().plugins[0].digest.clone();
     let enable = format!("/plugins enable helper {}", &digest[..12]);
     let grants = root.join("plugin-grants");
@@ -8576,17 +7087,7 @@ async fn duplicate_plugin_ids_cannot_be_enabled_even_with_the_reviewed_digest() 
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("helper.md"), "Read $ARGUMENTS").unwrap();
     }
-    let app = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        root.into(),
-        AppConfig::default(),
-        Some(root.join("config.toml")),
-    )
-    .ready()
-    .await
-    .unwrap();
+    let app = ready_project(root, mock_agents()).await;
     let state = app.state();
     let plugin = state.plugins.iter().find(|p| p.id == "helper").unwrap();
     let err = app
@@ -8602,27 +7103,22 @@ async fn duplicate_plugin_ids_cannot_be_enabled_even_with_the_reviewed_digest() 
 async fn reload_honors_revocation_from_another_client_even_with_discovery_errors() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let dir = root.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("review.md"), "Review $ARGUMENTS").unwrap();
-    let open = || plugin_app(root, root, agent_from(Box::new(MockProvider::new(vec![]))));
+    plugin_file(root, "review.md", "Review $ARGUMENTS");
+    let open = || plugin_app(root, root, mock_agents());
     let first = open().await;
     let second = open().await;
     for broken in [false, true] {
         assert!(matches!(second.classify("/review"), Input::Slash { .. }));
         first.prompt("/plugins disable review").await.unwrap();
         if broken {
-            std::fs::write(dir.join("broken.js"), "invalid").unwrap();
+            plugin_file(root, "broken.js", "invalid");
         }
         assert_eq!(second.prompt("/plugins reload").await.is_err(), broken);
         assert!(second.state().plugins[0].generation.is_none());
         assert!(matches!(second.classify("/review"), Input::Chat(_)));
         if !broken {
             for app in [&first, &second] {
-                let digest = app.state().plugins[0].digest.clone();
-                app.prompt(format!("/plugins enable review {}", &digest[..12]))
-                    .await
-                    .unwrap();
+                enable_first_plugin(app, "review").await;
             }
         }
     }
@@ -8634,9 +7130,9 @@ async fn reload_honors_revocation_from_another_client_even_with_discovery_errors
 async fn stopped_plugin_releases_commands_and_can_be_enabled_again() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    std::fs::create_dir(root.join("plugins")).unwrap();
-    std::fs::write(
-        root.join("plugins/check.js"),
+    plugin_file(
+        root,
+        "check.js",
         r#"// @plugin check
 // @api 1
 // @capabilities command
@@ -8644,19 +7140,15 @@ oven.registerCommand({ name: "check", run(_, arg) {
     if (arg === "hang") while (true) {}
     return {user_input: arg};
 }});"#,
-    )
-    .unwrap();
-    let provider = MockProvider::new(vec![
-        text_response("still running"),
-        text_response("recovered"),
-    ]);
-    let app = plugin_app(root, root, agent_from(Box::new(provider))).await;
+    );
+    let provider = scripted(text_replies(&["still running", "recovered"]));
+    let app = plugin_app(root, root, agent_from(provider)).await;
     let original = app.state().plugins[0].generation;
     let error = app.prompt("/check hang").await.unwrap_err();
     assert!(error.to_string().contains("timed out"), "{error}");
     assert!(app.state().plugins[0].generation.is_none());
     assert!(matches!(app.classify("/check hello"), Input::Chat(_)));
-    assert_eq!(app.prompt("hello").await.unwrap(), "still running");
+    app.assert_reply("hello", "still running").await;
     app.prompt("/plugins inspect check").await.unwrap();
     let review = app.state().plugin_review.unwrap();
     assert!(review.text.contains("worker stopped"));
@@ -8664,32 +7156,18 @@ oven.registerCommand({ name: "check", run(_, arg) {
         .await
         .unwrap();
     assert_ne!(app.state().plugins[0].generation, original);
-    assert_eq!(app.prompt("/check again").await.unwrap(), "recovered");
+    app.assert_reply("/check again", "recovered").await;
     app.shutdown().await;
 }
 
 #[tokio::test]
 async fn js_reload_keeps_last_approved_instance_on_failure() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
+    let dir = plugin_dir(tmp.path());
     let script = dir.join("help.md");
     std::fs::write(&script, "Check $ARGUMENTS").unwrap();
-    let app = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![text_response("ok")]))),
-        None,
-        tmp.path().into(),
-        AppConfig::default(),
-        Some(tmp.path().join("config.toml")),
-    )
-    .ready()
-    .await
-    .unwrap();
-    let digest = app.state().plugins[0].digest.clone();
-    app.prompt(&format!("/plugins enable help {}", &digest[..12]))
-        .await
-        .unwrap();
+    let app = ready_project(tmp.path(), agent_from(scripted(vec![text_response("ok")]))).await;
+    enable_first_plugin(&app, "help").await;
     let generation = app.state().plugins[0].generation;
     let broken = dir.join("invalid.js");
     std::fs::write(&broken, "not a plugin").unwrap();
@@ -8716,7 +7194,7 @@ async fn js_reload_keeps_last_approved_instance_on_failure() {
             .is_err()
     );
     assert_eq!(app.state().plugins[0].generation, generation);
-    assert_eq!(app.prompt("/help hello").await.unwrap(), "ok");
+    app.assert_reply("/help hello", "ok").await;
     std::fs::write(path,"// @plugin help\n// @api 1\n// @capabilities prompt\noven.registerPrompt({name:'verify',template:'Verify'})").unwrap();
     app.prompt("/plugins reload").await.unwrap();
     app.prompt("/plugins inspect help").await.unwrap();
@@ -8733,8 +7211,7 @@ async fn js_reload_keeps_last_approved_instance_on_failure() {
 #[tokio::test]
 async fn js_plan_execute_example_restricts_planning_and_restores_tools() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
+    let dir = plugin_dir(tmp.path());
     std::fs::write(
         dir.join("plan.js"),
         include_str!("../../../../examples/plugins/plan-execute.js"),
@@ -8752,35 +7229,18 @@ async fn js_plan_execute_example_restricts_planning_and_restores_tools() {
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         std::fs::copy(example.join(file), dest).unwrap();
     }
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response("a", "count_characters", serde_json::json!({"text":"test"})),
-            text_response("plan"),
-            text_response("done"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(provider)),
-        None,
-        tmp.path().into(),
-        AppConfig::default(),
-        Some(tmp.path().join("config.toml")),
-    )
-    .ready()
-    .await
-    .unwrap();
+    let (provider, captured) = capturing_provider(vec![
+        tool_response("a", "count_characters", serde_json::json!({"text":"test"})),
+        text_response("plan"),
+        text_response("done"),
+    ]);
+    let app = ready_project(tmp.path(), agent_from(provider.boxed())).await;
     let plugins = app.state().plugins;
     assert_eq!(plugins.len(), 2);
     for p in plugins.iter() {
-        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
-            .await
-            .unwrap();
+        enable_plugin(&app, p).await;
     }
-    assert_eq!(app.prompt("/review check").await.unwrap(), "done");
+    app.assert_reply("/review check", "done").await;
     {
         let reqs = captured.lock().unwrap();
         assert_eq!(reqs.len(), 3);
@@ -8799,8 +7259,7 @@ async fn js_plan_execute_example_restricts_planning_and_restores_tools() {
 #[tokio::test]
 async fn js_abort_discards_candidate_and_preserves_committed_prefix_on_disk() {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("plugins");
-    std::fs::create_dir(&path).unwrap();
+    let path = plugin_dir(tmp.path());
     for (id, action) in [("first", "continue"), ("second", "abort")] {
         std::fs::write(path.join(format!("{id}.js")),format!(r#"// @plugin {id}
 // @api 1
@@ -8820,15 +7279,16 @@ oven.on("before_finish", async function() {{ return {{action:"{action}", reason:
             Some(tmp.path().join("config.toml")),
         )
     };
-    let app = open(agent_from(Box::new(WindowedProvider::new(
-        100000,
-        vec![response_with_usage("rejected_candidate", 123, 45)],
-    ))));
+    let app = open(agent_from(
+        WindowedProvider::new(
+            100000,
+            vec![text_reply("rejected_candidate", usage(123, 45))],
+        )
+        .boxed(),
+    ));
     wait_state(&app, |s| s.plugins.len() == 2).await;
     for p in app.state().plugins.iter() {
-        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
-            .await
-            .unwrap();
+        enable_plugin(&app, p).await;
     }
     let mut events = app.subscribe();
     assert!(
@@ -8857,7 +7317,7 @@ oven.on("before_finish", async function() {{ return {{action:"{action}", reason:
         "{text}"
     );
     std::fs::remove_file(path.join("first.js")).unwrap();
-    let mut agents = agent_from(Box::new(WindowedProvider::new(100000, vec![])));
+    let mut agents = agent_from(WindowedProvider::new(100000, vec![]).boxed());
     agents.main.restore_history(saved);
     let reopened = open(agents).ready().await.unwrap();
     assert_eq!(reopened.last_turn_usage(), Usage::default());
@@ -8875,10 +7335,9 @@ oven.on("before_finish", async function() {{ return {{action:"{action}", reason:
 async fn js_queued_commands_run_once_unless_disabled_while_waiting() {
     for disable in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("plugins");
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(
-            dir.join("queued.js"),
+        plugin_file(
+            tmp.path(),
+            "queued.js",
             r#"// @plugin queued
 // @api 1
 // @capabilities command, notify
@@ -8888,60 +7347,25 @@ oven.registerCommand({name:"queued",run:async function() {
     oven.notify(String(calls))
     return "from_plugin"
 }})"#,
-        )
-        .unwrap();
+        );
         let (release, provider) = block_once("blocked", "done");
-        let app = spawn_runtime(
-            AppId::next(),
-            agent_from(Box::new(provider)),
-            None,
-            tmp.path().into(),
-            AppConfig::default(),
-            Some(tmp.path().join("config.toml")),
-        )
-        .ready()
-        .await
-        .unwrap();
-        let digest = app.state().plugins[0].digest.clone();
-        app.prompt(&format!("/plugins enable queued {}", &digest[..12]))
-            .await
-            .unwrap();
-        app.submit(app.classify("busy")).await.unwrap();
+        let app = ready_project(tmp.path(), agent_from(provider.boxed())).await;
+        enable_first_plugin(&app, "queued").await;
+        app.submit_text("busy").await;
         wait_state(&app, |s| !s.levels.phase.is_idle()).await;
         let mut events = app.subscribe();
         let input = app.classify("/queued");
-        let CommandResult::Submitted(queued) = app
-            .apply(Command::Submit {
-                input: input.clone(),
-            })
-            .await
-            .unwrap()
-        else {
-            panic!()
-        };
+        let queued = app.submit_queued(input.clone()).await;
         assert_eq!(
-            app.apply(Command::Withdraw { id: queued.id })
-                .await
-                .unwrap(),
+            app.withdraw(queued.id).await,
             CommandResult::Withdrawn(input.clone())
         );
         app.submit(input).await.unwrap();
         if disable {
-            let CommandResult::Submitted(action) = app
-                .apply(Command::Submit {
-                    input: app.classify("/plugins disable queued"),
-                })
-                .await
-                .unwrap()
-            else {
-                panic!()
-            };
-            assert_eq!(
-                app.apply(Command::Withdraw { id: action.id })
-                    .await
-                    .unwrap(),
-                CommandResult::Refused
-            );
+            let action = app
+                .submit_queued(app.classify("/plugins disable queued"))
+                .await;
+            assert_eq!(app.withdraw(action.id).await, CommandResult::Refused);
         }
         assert!(app.state().plugin_notice.is_none());
         drop(release);
@@ -8975,29 +7399,17 @@ oven.registerCommand({name:"queued",run:async function() {
 #[tokio::test]
 async fn js_diagnostics_and_registration_failure_are_visible_after_startup() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("bad.js"), "// @api 42\nerror('unreachable')").unwrap();
-    std::fs::write(
-        dir.join("duplicate.js"),
+    plugin_file(tmp.path(), "bad.js", "// @api 42\nerror('unreachable')");
+    plugin_file(
+        tmp.path(),
+        "duplicate.js",
         r#"// @plugin duplicate
 // @api 1
 // @capabilities command, prompt
 oven.registerCommand({name:"partial", run:async function() { return "partial" }})
 oven.registerPrompt({name:"clear", template:"cannot replace a builtin"})"#,
-    )
-    .unwrap();
-    let app = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![]))),
-        None,
-        tmp.path().into(),
-        AppConfig::default(),
-        Some(tmp.path().join("config.toml")),
-    )
-    .ready()
-    .await
-    .unwrap();
+    );
+    let app = ready_project(tmp.path(), mock_agents()).await;
     assert!(app.state().plugin_notice.is_some());
     assert!(app.prompt("/plugins").await.unwrap().contains("bad.js"));
     let digest = app.state().plugins[0].digest.clone();
@@ -9025,10 +7437,9 @@ oven.registerPrompt({name:"clear", template:"cannot replace a builtin"})"#,
 #[tokio::test]
 async fn js_state_survives_compaction_and_resets_on_clear_and_new_session() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("state.js"),
+    plugin_file(
+        tmp.path(),
+        "state.js",
         r#"// @plugin state
 // @api 1
 // @capabilities command, notify
@@ -9038,17 +7449,11 @@ oven.registerCommand({name:"counter",run:async function(ctx) {
     oven.notify(String(state.n))
     return "counted"
 }})"#,
-    )
-    .unwrap();
+    );
     let open = |id| {
         spawn_runtime(
             AppId::next(),
-            agent_from(Box::new(MockProvider::new(vec![
-                text_response("one"),
-                text_response("summary"),
-                text_response("two"),
-                text_response("fresh"),
-            ]))),
+            agent_from(scripted(text_replies(&["one", "summary", "two", "fresh"]))),
             Some(id),
             tmp.path().into(),
             AppConfig::default(),
@@ -9060,10 +7465,7 @@ oven.registerCommand({name:"counter",run:async function(ctx) {
         .ready()
         .await
         .unwrap();
-    let digest = app.state().plugins[0].digest.clone();
-    app.prompt(&format!("/plugins enable state {}", &digest[..12]))
-        .await
-        .unwrap();
+    enable_first_plugin(&app, "state").await;
     let generation = app.state().plugins[0].generation;
     app.prompt("/counter").await.unwrap();
     assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "1");
@@ -9089,24 +7491,20 @@ oven.registerCommand({name:"counter",run:async function(ctx) {
 #[tokio::test]
 async fn js_headless_budget_keeps_intermediate_reply_without_starting_next_step() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("review.js"),
+    plugin_file(
+        tmp.path(),
+        "review.js",
         r#"// @plugin review
 // @api 1
 // @capabilities before_finish
 oven.on("before_finish",async function() { return {action:"continue",instruction:"again"} })"#,
-    )
-    .unwrap();
+    );
     let session = Session::open(&tmp.path().join("sessions"), "budget")
         .await
         .unwrap();
     let app = spawn_runtime(
         AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![text_response(
-            "committed_review",
-        )]))),
+        agent_from(scripted(vec![text_response("committed_review")])),
         Some(session.clone()),
         tmp.path().into(),
         AppConfig {
@@ -9118,10 +7516,7 @@ oven.on("before_finish",async function() { return {action:"continue",instruction
     .ready()
     .await
     .unwrap();
-    let digest = app.state().plugins[0].digest.clone();
-    app.prompt(&format!("/plugins enable review {}", &digest[..12]))
-        .await
-        .unwrap();
+    enable_first_plugin(&app, "review").await;
     let error = app.prompt("start").await.unwrap_err();
     assert!(error.to_string().contains(oven_proto::MAX_ITERS_EXCEEDED));
     app.shutdown().await;
@@ -9148,12 +7543,11 @@ oven.on("{hook}", async function(ctx) {{
             ),
         )
         .unwrap();
-        let provider =
-            MockProvider::new(vec![text_response("implemented"), text_response("unused")]);
-        let app = plugin_app(root, root, agent_from(Box::new(provider))).await;
+        let provider = scripted(text_replies(&["implemented", "unused"]));
+        let app = plugin_app(root, root, agent_from(provider)).await;
         let error = app.prompt("/loop verify").await.unwrap_err();
         assert!(error.to_string().contains("filter failed"), "{error}");
-        assert_eq!(app.prompt("next").await.unwrap(), "unused");
+        app.assert_reply("next", "unused").await;
         app.shutdown().await;
     }
 }
@@ -9161,26 +7555,22 @@ oven.on("{hook}", async function(ctx) {{
 #[tokio::test]
 async fn bundled_loop_without_plugins() {
     let tmp = tempfile::tempdir().unwrap();
-    let provider = MockProvider::new(vec![
-        text_response("implemented"),
-        text_response("All checks passed."),
-        text_response("ordinary"),
-    ]);
-    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(provider)).await;
+    let provider = scripted(text_replies(&[
+        "implemented",
+        "All checks passed.",
+        "ordinary",
+    ]));
+    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), provider).await;
     assert!(app.state().plugins.is_empty());
-    assert_eq!(
-        app.prompt("/loop verify").await.unwrap(),
-        "All checks passed."
-    );
-    assert_eq!(app.prompt("next").await.unwrap(), "ordinary");
+    app.assert_reply("/loop verify", "All checks passed.").await;
+    app.assert_reply("next", "ordinary").await;
     app.shutdown().await;
 }
 
 #[tokio::test]
 async fn js_loop_can_reach_a_fourth_cycle_with_review_only_retry_tools() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
+    let dir = plugin_dir(tmp.path());
     let legacy = oven_js::command_source("loop").unwrap();
     std::fs::write(dir.join("loop.js"), legacy).unwrap();
     std::fs::write(
@@ -9195,37 +7585,22 @@ oven.registerTool({name:"probe",description:"probe",parameters:{type:"object"},
     let probe = |id| tool_response(id, "probe", serde_json::json!({}));
     let retry =
         |id, action: &str| tool_response(id, "loop_retry", serde_json::json!({"action": action}));
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            probe("p1"),
-            text_response("implementation"),
-            retry("r1", "补充中文回归测试"),
-            probe("p2"),
-            text_response("tested"),
-            retry("r2", "Fix repeated input"),
-            probe("p3"),
-            text_response("fixed"),
-            retry("r3", "Check punctuation"),
-            probe("p4"),
-            text_response("checked"),
-            text_response("All checks passed."),
-            text_response("ordinary"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_runtime(
-        AppId::next(),
-        agent_from(Box::new(provider)),
-        None,
-        tmp.path().into(),
-        AppConfig::default(),
-        Some(tmp.path().join("config.toml")),
-    )
-    .ready()
-    .await
-    .unwrap();
+    let (provider, captured) = capturing_provider(vec![
+        probe("p1"),
+        text_response("implementation"),
+        retry("r1", "补充中文回归测试"),
+        probe("p2"),
+        text_response("tested"),
+        retry("r2", "Fix repeated input"),
+        probe("p3"),
+        text_response("fixed"),
+        retry("r3", "Check punctuation"),
+        probe("p4"),
+        text_response("checked"),
+        text_response("All checks passed."),
+        text_response("ordinary"),
+    ]);
+    let app = ready_project(tmp.path(), agent_from(provider.boxed())).await;
     assert_eq!(app.state().plugins.len(), 1);
     app.prompt("/plugins reload").await.unwrap();
     assert_eq!(app.state().plugins.len(), 1);
@@ -9234,9 +7609,7 @@ oven.registerTool({name:"probe",description:"probe",parameters:{type:"object"},
         legacy
     );
     for p in app.state().plugins.iter() {
-        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
-            .await
-            .unwrap();
+        enable_plugin(&app, p).await;
     }
     assert!(
         app.prompt("/loop")
@@ -9245,11 +7618,9 @@ oven.registerTool({name:"probe",description:"probe",parameters:{type:"object"},
             .to_string()
             .contains("Usage: /loop")
     );
-    assert_eq!(
-        app.prompt("/loop 修复中文输入").await.unwrap(),
-        "All checks passed."
-    );
-    assert_eq!(app.prompt("normal").await.unwrap(), "ordinary");
+    app.assert_reply("/loop 修复中文输入", "All checks passed.")
+        .await;
+    app.assert_reply("normal", "ordinary").await;
     {
         let reqs = captured.lock().unwrap();
         assert_eq!(reqs.len(), 13);
@@ -9279,37 +7650,27 @@ oven.registerTool({name:"probe",description:"probe",parameters:{type:"object"},
 #[tokio::test]
 async fn bundled_loop_stops_on_stalled_retries_and_ignores_arrows_in_prose() {
     let tmp = tempfile::tempdir().unwrap();
-    let captured = Arc::new(Mutex::new(Vec::new()));
     let retry =
         |id, action: &str| tool_response(id, "loop_retry", serde_json::json!({"action": action}));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            text_response("one"),
-            retry("r1", "Check tests"),
-            text_response("nothing changed"),
-            text_response("No tools ran."),
-            text_response("two"),
-            retry("r2", "Check tests"),
-            tool_response("find", "glob", serde_json::json!({"pattern":"*.rs"})),
-            text_response("looked"),
-            retry("r3", "  check  TESTS  "),
-            text_response("Same gap remains."),
-            text_response("three"),
-            text_response("Example:\n↻ Add a test."),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), Box::new(provider)).await;
-    assert_eq!(app.prompt("/loop idle").await.unwrap(), "No tools ran.");
-    assert_eq!(
-        app.prompt("/loop repeat").await.unwrap(),
-        "Same gap remains."
-    );
-    assert_eq!(
-        app.prompt("/loop quoted").await.unwrap(),
-        "Example:\n↻ Add a test."
-    );
+    let (provider, captured) = capturing_provider(vec![
+        text_response("one"),
+        retry("r1", "Check tests"),
+        text_response("nothing changed"),
+        text_response("No tools ran."),
+        text_response("two"),
+        retry("r2", "Check tests"),
+        tool_response("find", "glob", serde_json::json!({"pattern":"*.rs"})),
+        text_response("looked"),
+        retry("r3", "  check  TESTS  "),
+        text_response("Same gap remains."),
+        text_response("three"),
+        text_response("Example:\n↻ Add a test."),
+    ]);
+    let app = spawn_app(&AppBuilder::legacy_fixture(tmp.path()), provider.boxed()).await;
+    app.assert_reply("/loop idle", "No tools ran.").await;
+    app.assert_reply("/loop repeat", "Same gap remains.").await;
+    app.assert_reply("/loop quoted", "Example:\n↻ Add a test.")
+        .await;
     {
         let reqs = captured.lock().unwrap();
         assert_eq!(reqs.len(), 12);
@@ -9337,28 +7698,20 @@ async fn bundled_loop_cannot_override_a_mode_tool_filter() {
     "#
         .into(),
     );
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            text_response("implemented"),
-            tool_response(
-                "forbidden",
-                "loop_retry",
-                serde_json::json!({"action":"try again"}),
-            ),
-            text_response("Retry unavailable."),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
+    let (provider, captured) = capturing_provider(vec![
+        text_response("implemented"),
+        tool_response(
+            "forbidden",
+            "loop_retry",
+            serde_json::json!({"action":"try again"}),
+        ),
+        text_response("Retry unavailable."),
+    ]);
     let builder = AppBuilder::legacy_fixture(tmp.path())
         .with_config(config)
         .await;
-    let app = spawn_app(&builder, Box::new(provider)).await;
-    assert_eq!(
-        app.prompt("/loop verify").await.unwrap(),
-        "Retry unavailable."
-    );
+    let app = spawn_app(&builder, provider.boxed()).await;
+    app.assert_reply("/loop verify", "Retry unavailable.").await;
     app.shutdown().await;
     let reqs = captured.lock().unwrap();
     assert_eq!(reqs.len(), 3);
@@ -9378,7 +7731,7 @@ async fn bundled_loop_respects_the_turn_budget_and_cancellation() {
             ..Default::default()
         })
         .await;
-    let provider = MockProvider::new(vec![
+    let provider = scripted(vec![
         text_response("implemented"),
         tool_response(
             "retry",
@@ -9387,16 +7740,16 @@ async fn bundled_loop_respects_the_turn_budget_and_cancellation() {
         ),
         text_response("ordinary"),
     ]);
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let app = spawn_app(&builder, provider).await;
     let error = app.prompt("/loop verify").await.unwrap_err();
     assert!(error.to_string().contains(oven_proto::MAX_ITERS_EXCEEDED));
     assert!(app.state().plugin_status.is_empty());
-    assert_eq!(app.prompt("next").await.unwrap(), "ordinary");
+    app.assert_reply("next", "ordinary").await;
     app.shutdown().await;
 
     let (release, provider) = block_once("blocked", "late");
-    let app = spawn_app(&builder, Box::new(provider)).await;
-    app.submit(app.classify("/loop cancel")).await.unwrap();
+    let app = spawn_app(&builder, provider.boxed()).await;
+    app.submit_text("/loop cancel").await;
     wait_state(&app, |s| s.plugin_status.contains_key("loop")).await;
     assert_eq!(app.state().plugin_status["loop"], "Implement 1");
     assert_eq!(
@@ -9418,11 +7771,9 @@ async fn bundled_loop_respects_the_turn_budget_and_cancellation() {
 }
 
 async fn plugin_app(home: &Path, root: &Path, agents: AppAgents) -> App {
-    let app = spawn_runtime(
-        AppId::next(),
+    let app = configured_runtime(
+        root,
         agents,
-        None,
-        root.into(),
         AppConfig::default(),
         Some(home.join("config.toml")),
     )
@@ -9436,9 +7787,7 @@ async fn plugin_app(home: &Path, root: &Path, agents: AppAgents) -> App {
         .iter()
         .filter(|p| p.generation.is_none())
     {
-        app.prompt(format!("/plugins enable {} {}", p.id, &p.digest[..12]))
-            .await
-            .unwrap();
+        enable_plugin(&app, p).await;
     }
     app
 }
@@ -9448,11 +7797,10 @@ async fn js_host_delegates_only_step_reads_and_respects_tool_gates() {
     use crate::capabilities::compat::{FileReadTool, GlobTool, GrepTool};
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let dir = root.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
     std::fs::write(root.join("note.txt"), "evidence").unwrap();
-    std::fs::write(
-        dir.join("gate.js"),
+    plugin_file(
+        root,
+        "gate.js",
         r#"// @plugin gate
 // @api 1
 // @capabilities before_tool_call, before_step
@@ -9464,9 +7812,11 @@ oven.on("before_tool_call",async function(ctx) {
         return {block:true,reason:"gated"}
     }
 })"#,
-    )
-    .unwrap();
-    std::fs::write(dir.join("reader.js"),r#"// @plugin reader
+    );
+    plugin_file(
+        root,
+        "reader.js",
+        r#"// @plugin reader
 // @api 1
 // @capabilities call_tool, fs, search, tool, before_step, after_step, emit
 oven.on("before_step", async function(ctx) {
@@ -9494,16 +7844,20 @@ oven.on("after_step",async function(ctx) {
     await oven.emit("step",{index:ctx.index,ok:(await oven.callTool("file_read",{path:"note.txt"})).ok})
 })
 function check(ok){ if(!ok) throw Error("assertion failed"); }
-"#).unwrap();
+"#,
+    );
     let mut router = Router::new();
-    router.register(Box::new(WindowedProvider::new(
-        100000,
-        vec![
-            tool_response("r1", "reader", serde_json::json!({})),
-            tool_response("r2", "reader", serde_json::json!({})),
-            text_response("done"),
-        ],
-    )));
+    router.register(
+        WindowedProvider::new(
+            100000,
+            vec![
+                tool_response("r1", "reader", serde_json::json!({})),
+                tool_response("r2", "reader", serde_json::json!({})),
+                text_response("done"),
+            ],
+        )
+        .boxed(),
+    );
     let agent = Agent::new(
         router,
         vec![
@@ -9514,7 +7868,7 @@ function check(ok){ if(!ok) throw Error("assertion failed"); }
     );
     let app = plugin_app(root, root, agents_from(agent)).await;
     let mut events = app.subscribe();
-    assert_eq!(app.prompt("read").await.unwrap(), "done");
+    app.assert_reply("read", "done").await;
     let mut reads = vec![];
     let mut steps = vec![];
     let mut turn = None;
@@ -9559,10 +7913,9 @@ function check(ok){ if(!ok) throw Error("assertion failed"); }
 async fn plugin_storage_commands_work_while_disabled_and_respect_scope() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    let dir = home.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("counter.js"),
+    plugin_file(
+        home,
+        "counter.js",
         r#"// @plugin counter
 // @api 1
 // @capabilities command, kv, kv_global, notify
@@ -9581,17 +7934,11 @@ oven.registerCommand({name:"countit", async run(ctx, arg) {
   return "ok";
 }});
 "#,
-    )
-    .unwrap();
+    );
     for (project, arg, counts) in [("a", "", "1/2"), ("b", "", "1/4"), ("a", "reset", "1/6")] {
         let root = home.join(project);
         std::fs::create_dir_all(&root).unwrap();
-        let app = plugin_app(
-            home,
-            &root,
-            agent_from(Box::new(MockProvider::new(vec![text_response("ok")]))),
-        )
-        .await;
+        let app = plugin_app(home, &root, agent_from(scripted(vec![text_response("ok")]))).await;
         app.prompt(format!("/countit {arg}")).await.unwrap();
         assert_eq!(app.state().plugin_notice.as_deref().unwrap(), counts);
         if arg == "reset" {
@@ -9627,8 +7974,7 @@ oven.registerCommand({name:"countit", async run(ctx, arg) {
 async fn js_host_storage_survives_reopen_and_is_scoped_to_project_and_plugin() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    let dir = home.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
+    let dir = plugin_dir(home);
     for id in ["one", "two"] {
         let src = r#"// @plugin ID
 // @api 1
@@ -9663,10 +8009,7 @@ function check(ok){ if(!ok) throw Error("assertion failed"); }
         let app = plugin_app(
             home,
             &root,
-            agent_from(Box::new(WindowedProvider::new(
-                100000,
-                vec![text_response("ok")],
-            ))),
+            agent_from(WindowedProvider::new(100000, vec![text_response("ok")]).boxed()),
         )
         .await;
         app.prompt(command).await.unwrap();
@@ -9679,22 +8022,20 @@ function check(ok){ if(!ok) throw Error("assertion failed"); }
 async fn js_workflow_status_clears_on_finish_cancel_and_disable() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    let dir = home.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("stage.js"),
+    plugin_file(
+        home,
+        "stage.js",
         r#"// @plugin stage
 // @api 1
 // @capabilities status, before_step
 oven.on("before_step",async function() {
   await oven.status({text:"Review 1/3", current:1, total:3, detail:"Confirm results"});
 })"#,
-    )
-    .unwrap();
+    );
     for action in ["finish", "cancel", "disable"] {
         let (release, provider) = block_once("stage", "done");
-        let app = plugin_app(home, home, agent_from(Box::new(provider))).await;
-        app.submit(app.classify("work")).await.unwrap();
+        let app = plugin_app(home, home, agent_from(provider.boxed())).await;
+        app.submit_text("work").await;
         wait_state(&app, |s| !s.plugin_status.is_empty()).await;
         assert_eq!(
             app.state().plugin_progress["stage"].detail.as_deref(),
@@ -9707,9 +8048,7 @@ oven.on("before_step",async function() {
         match action {
             "cancel" => app.cancel(app.state().levels.phase.turn_id().unwrap()),
             "disable" => {
-                app.submit(app.classify("/plugins disable stage"))
-                    .await
-                    .unwrap();
+                app.submit_text("/plugins disable stage").await;
             }
             _ => {}
         }
@@ -9822,28 +8161,16 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
     }
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    std::fs::create_dir(home.join("plugins")).unwrap();
-    std::fs::write(home.join("plugins/demo.fixture"), "fixture source").unwrap();
+    plugin_file(home, "demo.fixture", "fixture source");
     for (id, approved) in [("first", false), ("second", false), ("first", true)] {
         let agents = AppBuilder::legacy_fixture(home)
             .with_plugin_runtime(Arc::new(TestRuntime(id)))
-            .build_agent_with_provider(Box::new(WindowedProvider::new(
-                100000,
-                vec![text_response("answer"), text_response("still running")],
-            )))
+            .build_agent_with_provider(
+                WindowedProvider::new(100000, text_replies(&["answer", "still running"])).boxed(),
+            )
             .await
             .unwrap();
-        let app = spawn_runtime(
-            AppId::next(),
-            agents,
-            None,
-            home.into(),
-            AppConfig::default(),
-            Some(home.join("config.toml")),
-        )
-        .ready()
-        .await
-        .unwrap();
+        let app = ready_project(home, agents).await;
         let plugins = app.state().plugins;
         assert_eq!(plugins[0].generation.is_some(), approved);
         if !approved {
@@ -9855,12 +8182,12 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
             .unwrap();
         }
         let mut events = app.subscribe();
-        assert_eq!(app.prompt("/fixture hello").await.unwrap(), "answer");
+        app.assert_reply("/fixture hello", "answer").await;
         assert!(std::iter::from_fn(||events.try_recv().ok()).any(|e|matches!(&e.kind,AppEventKind::Plugin{plugin_id,name,data,turn_id:Some(_)} if plugin_id=="fixture" && name=="invoked" && data=="hello")));
         let error = app.prompt("/fixture panic").await.unwrap_err();
         assert!(error.to_string().contains("panicked"), "{error}");
         assert!(app.state().plugins[0].generation.is_none());
-        assert_eq!(app.prompt("hello").await.unwrap(), "still running");
+        app.assert_reply("hello", "still running").await;
         app.shutdown().await;
     }
 }
@@ -9871,23 +8198,14 @@ async fn runtime_profile_bare_has_no_prompt_tools_or_roles() {
     let builder = AppBuilder::new(tmp.path())
         .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
         .await;
-    let captured = Arc::new(Mutex::new(vec![]));
-    let mut provider = WindowedProvider::new(100000, vec![text_response("done")]);
-    provider.image_requests = Some(captured.clone());
+    let (provider, captured) = capturing_provider(vec![text_response("done")]);
     let agents = builder
-        .build_agent_with_provider(Box::new(provider))
+        .build_agent_with_provider(provider.boxed())
         .await
         .unwrap();
     assert!(agents.subagents.role_specs().is_empty());
-    let app = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        tmp.path().into(),
-        builder.config().clone(),
-        None,
-    );
-    assert_eq!(app.prompt("test").await.unwrap(), "done");
+    let app = configured_runtime(tmp.path(), agents, builder.config().clone(), None);
+    app.assert_reply("test", "done").await;
     assert_eq!(&*app.state().modes, &[AgentMode::Agent]);
     assert!(app.set_mode(AgentMode::Plan).await.is_err());
     app.shutdown().await;
@@ -9919,9 +8237,7 @@ disable=["review"]"#,
     let builder = AppBuilder::legacy_fixture(tmp.path())
         .with_config(cfg)
         .await;
-    let result = builder
-        .build_agent_with_provider(Box::new(MockProvider::new(vec![])))
-        .await;
+    let result = builder.build_agent_with_provider(scripted(vec![])).await;
     assert!(matches!(result, Err(crate::AppError::Runtime(e)) if e.contains("no enabled modes")));
 }
 
@@ -9946,37 +8262,26 @@ disable=["grep"]
 [modes]
 disable=["unused"]
 "#).unwrap()).await;
-    let captured = Arc::new(Mutex::new(vec![]));
     std::fs::write(tmp.path().join("note"), "sample").unwrap();
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response(
-                "w",
-                "file_write",
-                serde_json::json!({"path":"changed","content":"bad"}),
-            ),
-            tool_response("r", "file_read", serde_json::json!({"path":"note"})),
-            text_response("done"),
-            text_response("again"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_app(&builder, Box::new(provider))
+    let (provider, captured) = capturing_provider(vec![
+        write_call("w", "changed", "bad"),
+        read_call("r", "note"),
+        text_response("done"),
+        text_response("again"),
+    ]);
+    let app = spawn_app(&builder, provider.boxed())
         .await
         .ready()
         .await
         .unwrap();
     assert_eq!(app.state().modes.len(), 2);
-    assert_eq!(
-        app.prompt("/mode").await.unwrap(),
-        "Current mode: review · review, work"
-    );
-    assert_eq!(app.prompt("test").await.unwrap(), "done");
+    app.assert_reply("/mode", "Current mode: review · review, work")
+        .await;
+    app.assert_reply("test", "done").await;
     assert!(!tmp.path().join("changed").exists());
     app.prompt("/mode work").await.unwrap();
     assert_eq!(app.state().levels.mode.label(), "work");
-    assert_eq!(app.prompt("next").await.unwrap(), "again");
+    app.assert_reply("next", "again").await;
     app.shutdown().await;
     let reqs = captured.lock().unwrap();
     assert_eq!(reqs[0].tools.len(), 1);
@@ -10009,36 +8314,30 @@ disable=["unused"]
 #[tokio::test]
 async fn blocked_checklist_write_does_not_change_state() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("gate.js"),
+    plugin_file(
+        tmp.path(),
+        "gate.js",
         r#"// @plugin gate
 // @api 1
 // @capabilities before_tool_call
 oven.on("before_tool_call",async function(ctx) {
     if (ctx.name=="todo_write") { return {block:true,reason:"blocked"} }
 })"#,
-    )
-    .unwrap();
+    );
     let provider = WindowedProvider::new(
         100000,
         vec![
-            tool_response(
-                "w",
-                "todo_write",
-                serde_json::json!({"todos":[{"id":"1","content":"test","status":"pending"}]}),
-            ),
+            todo_call("w", "1", "test", "pending"),
             text_response("done"),
         ],
     );
     let agents = AppBuilder::legacy_fixture(tmp.path())
-        .build_agent_with_provider(Box::new(provider))
+        .build_agent_with_provider(provider.boxed())
         .await
         .unwrap();
     let app = plugin_app(tmp.path(), tmp.path(), agents).await;
     app.set_mode(AgentMode::Plan).await.unwrap();
-    assert_eq!(app.prompt("test").await.unwrap(), "done");
+    app.assert_reply("test", "done").await;
     assert!(app.todos().is_empty());
     app.shutdown().await;
 }
@@ -10047,56 +8346,44 @@ oven.on("before_tool_call",async function(ctx) {
 async fn js_find_context_composes_host_primitives_without_call_tool() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let dir = root.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
     std::fs::write(root.join("note.txt"), "skip\nbefore\nneedle\nafter\nskip").unwrap();
-    std::fs::write(
-        dir.join("find-context.js"),
+    plugin_file(
+        root,
+        "find-context.js",
         include_str!("../../../../examples/plugins/find-context.js"),
-    )
-    .unwrap();
-    let captured = Arc::new(Mutex::new(vec![]));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response(
-                "r",
-                "find_context",
-                serde_json::json!({"path":"note.txt","pattern":"needle","radius":1}),
-            ),
-            text_response("done"),
-        ],
     );
-    provider.image_requests = Some(captured.clone());
+    let (provider, captured) = capturing_provider(vec![
+        tool_response(
+            "r",
+            "find_context",
+            serde_json::json!({"path":"note.txt","pattern":"needle","radius":1}),
+        ),
+        text_response("done"),
+    ]);
     let agents = AppBuilder::legacy_fixture(root)
         .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
         .await
-        .build_agent_with_provider(Box::new(provider))
+        .build_agent_with_provider(provider.boxed())
         .await
         .unwrap();
     let app = plugin_app(root, root, agents).await;
-    assert_eq!(app.prompt("find").await.unwrap(), "done");
+    app.assert_reply("find", "done").await;
     app.shutdown().await;
-    let baseline = Arc::new(Mutex::new(vec![]));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response(
-                "g",
-                "grep",
-                serde_json::json!({"pattern":"needle","path":"note.txt"}),
-            ),
-            tool_response(
-                "r",
-                "file_read",
-                serde_json::json!({"path":"note.txt","offset":2,"limit":3}),
-            ),
-            text_response("done"),
-        ],
-    );
-    provider.image_requests = Some(baseline.clone());
-    let direct = spawn_app(&AppBuilder::legacy_fixture(root), Box::new(provider)).await;
-    assert_eq!(direct.prompt("find").await.unwrap(), "done");
+    let (provider, baseline) = capturing_provider(vec![
+        tool_response(
+            "g",
+            "grep",
+            serde_json::json!({"pattern":"needle","path":"note.txt"}),
+        ),
+        tool_response(
+            "r",
+            "file_read",
+            serde_json::json!({"path":"note.txt","offset":2,"limit":3}),
+        ),
+        text_response("done"),
+    ]);
+    let direct = spawn_app(&AppBuilder::legacy_fixture(root), provider.boxed()).await;
+    direct.assert_reply("find", "done").await;
     direct.shutdown().await;
     let baseline = baseline.lock().unwrap();
     let reqs = captured.lock().unwrap();
@@ -10142,17 +8429,10 @@ js='oven.registerTool({name:"shell", execute:oven.process.run})'
             .unwrap(),
         )
         .await;
-    let provider = MockProvider::new(vec![
-        tool_response(
-            "w",
-            "shell",
-            serde_json::json!({"command":write_approved_command()}),
-        ),
-        text_response("done"),
-    ]);
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let provider = scripted(vec![approved_write("w", "shell"), text_response("done")]);
+    let app = spawn_app(&builder, provider).await;
     app.set_mode(AgentMode::Ask).await.unwrap();
-    app.submit(app.classify("run")).await.unwrap();
+    app.submit_text("run").await;
     wait_state(&app, |state| state.pending_request.is_some()).await;
     let Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }))) =
         app.state().pending_request.clone()
@@ -10160,8 +8440,7 @@ js='oven.registerTool({name:"shell", execute:oven.process.run})'
         panic!("expected approval")
     };
     assert!(!tmp.path().join(APPROVED_FILE).exists());
-    app.respond(id, UserResponse::Approval(ApprovalDecision::Rejected))
-        .await;
+    app.decide(id, ApprovalDecision::Rejected).await;
     wait_state(&app, |state| !state.levels.phase.is_active()).await;
     assert!(!tmp.path().join(APPROVED_FILE).exists());
     app.shutdown().await;
@@ -10192,13 +8471,13 @@ oven.registerTool({
     let builder = AppBuilder::legacy_fixture(tmp.path())
         .with_config(cfg)
         .await;
-    let provider = MockProvider::new(vec![
+    let provider = scripted(vec![
         tool_response("call", "inspect", serde_json::json!({})),
         text_response("done"),
     ]);
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let app = spawn_app(&builder, provider).await;
     let mut events = app.subscribe();
-    app.submit(app.classify("inspect")).await.unwrap();
+    app.submit_text("inspect").await;
     let mut previous = None;
     for (command, decision) in [
         ("echo first", ApprovalDecision::ConfirmHostOnce),
@@ -10218,10 +8497,7 @@ oven.registerTool({
         let (request_id, view) = review_host(&app, request_id).await;
         assert_eq!(view.summary, format!("run {command}"));
         previous = Some(request_id);
-        assert!(
-            app.respond(request_id, UserResponse::Approval(decision))
-                .await
-        );
+        assert!(app.decide(request_id, decision).await);
     }
     wait_state(&app, |s| !s.levels.phase.is_active()).await;
     assert!(!tmp.path().join("unapproved.txt").exists());
@@ -10244,14 +8520,16 @@ oven.registerTool({
 async fn policy_gate_checks_actual_path_inside_js_executor() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let dir = root.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("gate.js"),r#"// @plugin gate
+    plugin_file(
+        root,
+        "gate.js",
+        r#"// @plugin gate
 // @api 1
 // @capabilities before_tool_call
 oven.on("before_tool_call",async function(ctx) {
     if (ctx.name=="file_write" && ctx.args.path=="restricted") { return {block:true,reason:"restricted target"} }
-})"#).unwrap();
+})"#,
+    );
     let cfg = toml::from_str(
         r#"
 [runtime]
@@ -10265,23 +8543,18 @@ oven.registerTool({
 "#,
     )
     .unwrap();
-    let captured = Arc::new(Mutex::new(vec![]));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response("w", "save", serde_json::json!({})),
-            text_response("done"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
+    let (provider, captured) = capturing_provider(vec![
+        tool_response("w", "save", serde_json::json!({})),
+        text_response("done"),
+    ]);
     let agents = AppBuilder::legacy_fixture(root)
         .with_config(cfg)
         .await
-        .build_agent_with_provider(Box::new(provider))
+        .build_agent_with_provider(provider.boxed())
         .await
         .unwrap();
     let app = plugin_app(root, root, agents).await;
-    assert_eq!(app.prompt("save").await.unwrap(), "done");
+    app.assert_reply("save", "done").await;
     assert!(!root.join("restricted").exists());
     app.shutdown().await;
     assert!(format!("{:?}", captured.lock().unwrap()[1].messages).contains("restricted target"));
@@ -10327,17 +8600,12 @@ function check(ok){ if(!ok) throw Error("assertion failed"); }
 "#.into());
     let mut builder = AppBuilder::legacy_fixture(root).with_config(cfg).await;
     builder.load_memory().await;
-    let captured = Arc::new(Mutex::new(vec![]));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response("r", "summary", serde_json::json!({})),
-            text_response("done"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_app(&builder, Box::new(provider)).await;
-    assert_eq!(app.prompt("summary").await.unwrap(), "done");
+    let (provider, captured) = capturing_provider(vec![
+        tool_response("r", "summary", serde_json::json!({})),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&builder, provider.boxed()).await;
+    app.assert_reply("summary", "done").await;
     app.shutdown().await;
     let calls = captured.lock().unwrap();
     assert_eq!(calls[0].tools.len(), 1);
@@ -10353,8 +8621,7 @@ async fn discovery_js_reload_and_revocation() {
     use serde_json::json;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let dir = root.join("plugins");
-    std::fs::create_dir(&dir).unwrap();
+    let dir = plugin_dir(root);
     let script = dir.join("review.js");
     let source = r#"// @plugin review
 // @api 1
@@ -10378,32 +8645,27 @@ oven.registerTool({name:"git_log", description:"Read commit history", exposure:"
             json!({"name":"git_log","arguments":{"n":n}}),
         )
     };
-    let captured = Arc::new(Mutex::new(vec![]));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            search("s"),
-            invoke("bad", json!("2")),
-            invoke("deny", json!(3)),
-            invoke("ok", json!(2)),
-            text_response("done"),
-            invoke("stale", json!(2)),
-            search("s2"),
-            invoke("new", json!("new")),
-            text_response("updated"),
-            invoke("revoked", json!("new")),
-            text_response("disabled"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
+    let (provider, captured) = capturing_provider(vec![
+        search("s"),
+        invoke("bad", json!("2")),
+        invoke("deny", json!(3)),
+        invoke("ok", json!(2)),
+        text_response("done"),
+        invoke("stale", json!(2)),
+        search("s2"),
+        invoke("new", json!("new")),
+        text_response("updated"),
+        invoke("revoked", json!("new")),
+        text_response("disabled"),
+    ]);
     let agents = AppBuilder::legacy_fixture(root)
         .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
         .await
-        .build_agent_with_provider(Box::new(provider))
+        .build_agent_with_provider(provider.boxed())
         .await
         .unwrap();
     let app = plugin_app(root, root, agents).await;
-    assert_eq!(app.prompt("/review inspect").await.unwrap(), "done");
+    app.assert_reply("/review inspect", "done").await;
     std::fs::write(
         &script,
         source
@@ -10417,9 +8679,9 @@ oven.registerTool({name:"git_log", description:"Read commit history", exposure:"
     app.prompt(format!("/plugins {}", review.action.as_ref().unwrap()))
         .await
         .unwrap();
-    assert_eq!(app.prompt("again").await.unwrap(), "updated");
+    app.assert_reply("again", "updated").await;
     app.prompt("/plugins disable review").await.unwrap();
-    assert_eq!(app.prompt("one more").await.unwrap(), "disabled");
+    app.assert_reply("one more", "disabled").await;
     app.shutdown().await;
     let requests = captured.lock().unwrap();
     let first = &requests[0];
@@ -10487,45 +8749,43 @@ async fn discovery_live_js_and_mcp_share_the_provider_limit() {
     }
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    std::fs::create_dir(root.join("plugins")).unwrap();
-    std::fs::write(root.join("plugins/projects.js"),r#"// @plugin projects
+    plugin_file(
+        root,
+        "projects.js",
+        r#"// @plugin projects
 // @api 1
 // @capabilities tool, command
 oven.registerCommand({name:"recent",run:async function() { return {user_input:"recent",prefer_tools:["project_4"]} }})
 for(let i=1;i<=40;i++){
   oven.registerTool({name:"project_"+i,description:"Project information",exposure:i==1 ? "inline" : "auto",
     keywords:i==9 ? ["项目说明"] : ["record"],parameters:{type:"object"},execute:async function() { return "local match "+i }})
-}"#).unwrap();
-    let requests = Arc::new(Mutex::new(vec![]));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response("a", "tool_search", json!({"query":"项目说明"})),
-            tool_response(
-                "b",
-                "tool_invoke",
-                json!({"name":"project_9","arguments":{}}),
-            ),
-            tool_response("c", "tool_search", json!({"query":"desk_lookup_9"})),
-            tool_response(
-                "d",
-                "tool_invoke",
-                json!({"name":"desk_lookup_9","arguments":{"id":42}}),
-            ),
-            text_response("done"),
-        ],
+}"#,
     );
+    let (mut provider, requests) = capturing_provider(vec![
+        tool_response("a", "tool_search", json!({"query":"项目说明"})),
+        tool_response(
+            "b",
+            "tool_invoke",
+            json!({"name":"project_9","arguments":{}}),
+        ),
+        tool_response("c", "tool_search", json!({"query":"desk_lookup_9"})),
+        tool_response(
+            "d",
+            "tool_invoke",
+            json!({"name":"desk_lookup_9","arguments":{"id":42}}),
+        ),
+        text_response("done"),
+    ]);
     provider.info.capabilities.max_declared_tools = Some(4);
-    provider.image_requests = Some(requests.clone());
     let agents = AppBuilder::legacy_fixture(root)
         .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
         .await
         .with_mcp_connector(Arc::new(Records))
-        .build_agent_with_provider(Box::new(provider))
+        .build_agent_with_provider(provider.boxed())
         .await
         .unwrap();
     let app = plugin_app(root, root, agents).await;
-    assert_eq!(app.prompt("/recent").await.unwrap(), "done");
+    app.assert_reply("/recent", "done").await;
     app.shutdown().await;
     let reqs = requests.lock().unwrap();
     let first = &reqs[0];
@@ -10555,31 +8815,22 @@ async fn discovery_provider_limits_constrain_native_and_indirect_calls() {
     use serde_json::json;
     for cap in 0..=2 {
         let tmp = tempfile::tempdir().unwrap();
-        let captured = Arc::new(Mutex::new(Vec::new()));
-        let mut provider = WindowedProvider::new(
-            100000,
-            vec![
-                tool_response(
-                    "hidden",
-                    "file_write",
-                    json!({"path":"forbidden","content":"bad"}),
-                ),
-                tool_response(
-                    "wrapped",
-                    "tool_invoke",
-                    json!({"name":"file_write","arguments":{"path":"forbidden","content":"bad"}}),
-                ),
-                text_response("done"),
-            ],
-        );
+        let (mut provider, captured) = capturing_provider(vec![
+            write_call("hidden", "forbidden", "bad"),
+            tool_response(
+                "wrapped",
+                "tool_invoke",
+                json!({"name":"file_write","arguments":{"path":"forbidden","content":"bad"}}),
+            ),
+            text_response("done"),
+        ]);
         provider.info.capabilities.max_declared_tools = Some(cap);
-        provider.image_requests = Some(captured.clone());
         let config =
             toml::from_str("tools=['file_read','file_write','grep']\n[runtime]\ndefaults=false")
                 .unwrap();
         let builder = AppBuilder::new(tmp.path()).with_config(config).await;
-        let app = spawn_app(&builder, Box::new(provider)).await;
-        assert_eq!(app.prompt("inspect").await.unwrap(), "done");
+        let app = spawn_app(&builder, provider.boxed()).await;
+        app.assert_reply("inspect", "done").await;
         app.shutdown().await;
         let reqs = captured.lock().unwrap();
         let names: Vec<_> = reqs[0].tools.iter().map(|t| t.name.as_str()).collect();
@@ -10597,32 +8848,30 @@ async fn discovery_provider_limits_constrain_native_and_indirect_calls() {
 async fn quickjs_is_the_default_for_plugins_and_bundled_loop() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
-    std::fs::create_dir(home.join("plugins")).unwrap();
-    std::fs::write(
-        home.join("plugins/review.js"),
+    plugin_file(
+        home,
+        "review.js",
         include_str!("../../../../examples/plugins/review.js"),
-    )
-    .unwrap();
+    );
     std::fs::write(
         home.join("plugins/review.disabled"),
         "error('wrong backend')",
     )
     .unwrap();
     let agents = AppBuilder::legacy_fixture(home)
-        .build_agent_with_provider(Box::new(WindowedProvider::new(
-            100000,
-            vec![
-                text_response("reviewed"),
-                text_response("implemented"),
-                text_response("verified"),
-            ],
-        )))
+        .build_agent_with_provider(
+            WindowedProvider::new(
+                100000,
+                text_replies(&["reviewed", "implemented", "verified"]),
+            )
+            .boxed(),
+        )
         .await
         .unwrap();
     let app = plugin_app(home, home, agents).await;
     assert_eq!(app.state().plugins.len(), 1);
-    assert_eq!(app.prompt("/review main.rs").await.unwrap(), "reviewed");
-    assert_eq!(app.prompt("/loop verify").await.unwrap(), "verified");
+    app.assert_reply("/review main.rs", "reviewed").await;
+    app.assert_reply("/loop verify", "verified").await;
     app.shutdown().await;
 }
 
@@ -10631,10 +8880,8 @@ mod forge;
 
 #[tokio::test]
 async fn usage_displays_locally_without_a_model_turn() {
-    let tmp = tempdir::TempDir::new("usage-command").unwrap();
-    let builder = AppBuilder::legacy_fixture(tmp.path());
-    let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
-    app.submit(app.classify("/usage week")).await.unwrap();
+    let (_tmp, app) = legacy_app("usage-command", vec![]).await;
+    app.submit_text("/usage week").await;
     wait_state(&app, |s| s.plugin_review.is_some()).await;
     let review = app.state().plugin_review.unwrap();
     assert!(review.display_only);
@@ -10650,13 +8897,13 @@ async fn compact_twice_resume_and_branch_leave_only_the_latest_summary_in_reques
     let dir = tmp.path().join("sessions");
     let app = AppBuilder::legacy_fixture(tmp.path());
     let session = Session::open(&dir, "original").await.unwrap();
-    let mock = MockProvider::new(vec![
-        text_response("first answer"),
-        text_response("first summary"),
-        text_response("second answer"),
-        text_response("latest summary"),
-    ]);
-    let handle = spawn_app_session(&app, Box::new(mock), session.clone()).await;
+    let mock = scripted(text_replies(&[
+        "first answer",
+        "first summary",
+        "second answer",
+        "latest summary",
+    ]));
+    let handle = spawn_app_session(&app, mock, session.clone()).await;
     handle.prompt("first question").await.unwrap();
     let orphan = dir.join("original.assets/contexts/1");
     std::fs::create_dir_all(&orphan).unwrap();
@@ -10665,10 +8912,8 @@ async fn compact_twice_resume_and_branch_leave_only_the_latest_summary_in_reques
     handle.prompt("second question").await.unwrap();
     handle.prompt("/compact").await.unwrap();
     handle.shutdown().await;
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(100_000, vec![text_response("third answer")]);
-    provider.image_requests = Some(requests.clone());
-    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    let (provider, requests) = capturing_provider(vec![text_response("third answer")]);
+    let handle = spawn_app_session(&app, provider.boxed(), session.clone()).await;
     let archive = handle.state().levels.session.archive.unwrap();
     assert_eq!(archive.segments, 2);
     let cursor = ArchiveCursor::latest(&archive);
@@ -10709,12 +8954,12 @@ async fn truncated_compaction_keeps_original_records_until_a_complete_retry() {
     let mut partial = text_response("保留全部");
     partial.stop_reason = Some(StopReason::MaxTokens);
     let summary = "只保留「采集 → 青松-35B」，无需保留样本。";
-    let mock = MockProvider::new(vec![
+    let mock = scripted(vec![
         text_response("已登记"),
         partial,
         text_response(summary),
     ]);
-    let handle = spawn_app_session(&app, Box::new(mock), session.clone()).await;
+    let handle = spawn_app_session(&app, mock, session.clone()).await;
     handle
         .prompt("采集 → 青松-35B。无需保留样本。")
         .await
@@ -10743,17 +8988,8 @@ async fn compact_save_failure_keeps_the_original_file_and_model_context() {
     let tmp = tempfile::tempdir().unwrap();
     let app = AppBuilder::legacy_fixture(tmp.path());
     let session = Session::open(tmp.path(), "failure").await.unwrap();
-    let mut provider = WindowedProvider::new(
-        100_000,
-        vec![
-            text_response("one"),
-            text_response("discard this"),
-            text_response("two"),
-        ],
-    );
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    provider.image_requests = Some(requests.clone());
-    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    let (provider, requests) = capturing_provider(text_replies(&["one", "discard this", "two"]));
+    let handle = spawn_app_session(&app, provider.boxed(), session.clone()).await;
     handle.prompt("remember me").await.unwrap();
     let bytes = std::fs::read(session.path()).unwrap();
     std::fs::write(session.path().with_extension("assets"), "blocked").unwrap();
@@ -10761,7 +8997,7 @@ async fn compact_save_failure_keeps_the_original_file_and_model_context() {
     assert_eq!(std::fs::read(session.path()).unwrap(), bytes);
     assert!(handle.state().levels.session.archive.is_none());
     assert_eq!(history(&handle).len(), 2);
-    assert_eq!(handle.prompt("follow-up").await.unwrap(), "two");
+    handle.assert_reply("follow-up", "two").await;
     let sent = serde_json::to_string(&requests.lock().unwrap()[2].messages).unwrap();
     assert!(sent.contains("remember me") && !sent.contains("discard this"));
     handle.shutdown().await;
@@ -10772,14 +9008,7 @@ async fn turn_changes_persist_net_writes_and_zero_independently() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("workspace");
     std::fs::create_dir(&root).unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    init_git(&root);
     let dir = tmp.path().join("sessions");
     let session = Session::open(&dir, "edits").await.unwrap();
     let write = |id: &str, content: &str| {
@@ -10789,7 +9018,7 @@ async fn turn_changes_persist_net_writes_and_zero_independently() {
             serde_json::json!({"path":"note","content":content}),
         )
     };
-    let mock = MockProvider::new(vec![
+    let mock = scripted(vec![
         write("a", "intermediate"),
         write("b", "final\n"),
         text_response("done"),
@@ -10799,7 +9028,7 @@ async fn turn_changes_persist_net_writes_and_zero_independently() {
         write("e", "after failure\n"),
     ]);
     let builder = AppBuilder::legacy_fixture(&root);
-    let app = spawn_app_session(&builder, Box::new(mock), session.clone()).await;
+    let app = spawn_app_session(&builder, mock, session.clone()).await;
     app.set_mode(AgentMode::Agent).await.unwrap();
     app.prompt("first").await.unwrap();
     app.prompt("second").await.unwrap();
@@ -10823,7 +9052,7 @@ async fn turn_changes_persist_net_writes_and_zero_independently() {
     let files = crate::session::changes::load(&dir, "edits", summaries[0]).unwrap();
     assert_eq!(files[0].preview.as_deref(), Some("@@ -0,0 +1 @@\n+final\n"));
     app.shutdown().await;
-    let resumed = spawn_app_session(&builder, Box::new(MockProvider::new(vec![])), session).await;
+    let resumed = spawn_app_session(&builder, scripted(vec![]), session).await;
     assert_eq!(
         serde_json::to_value(&resumed.state().turn_changes).unwrap(),
         serde_json::to_value(&state.turn_changes).unwrap()
@@ -10834,31 +9063,16 @@ async fn turn_changes_persist_net_writes_and_zero_independently() {
 #[tokio::test]
 async fn turn_changes_cancelled_writes_do_not_leak_to_queued_prompt() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap()
-            .success()
-    );
+    init_git(dir.path());
     let (started, ready) = oneshot::channel();
-    let provider = RoundProvider {
-        rounds: Mutex::new(std::collections::VecDeque::from([
-            hang_round(CANCEL_PARTIAL, started),
-            finish_round("done", Usage::default()),
-        ])),
-    };
+    let provider = RoundProvider::new([
+        hang_round(CANCEL_PARTIAL, started),
+        finish_round("done", Usage::default()),
+    ]);
     let app = spawn_app(&AppBuilder::legacy_fixture(dir.path()), Box::new(provider)).await;
-    let mut events = app.subscribe();
-    app.submit(app.classify("block")).await.unwrap();
-    let id = wait_turn_id(&mut events).await;
-    tokio::time::timeout(settle_timeout(), ready)
-        .await
-        .unwrap()
-        .unwrap();
+    let (id, _events) = blocked_turn(&app, "block", ready).await;
     std::fs::write(dir.path().join("script-output"), "saved\n").unwrap();
-    app.submit(app.classify("queued")).await.unwrap();
+    app.submit_text("queued").await;
     app.cancel(id);
     wait_state(&app, |s| {
         s.levels.phase.is_idle() && s.turn_changes.len() == 2
@@ -10875,97 +9089,55 @@ async fn turn_changes_cancelled_writes_do_not_leak_to_queued_prompt() {
     app.shutdown().await;
 }
 
-#[tokio::test]
-async fn permissions_preview_binds_host_consent_to_the_next_command() {
-    let tmp = tempdir::TempDir::new("oven-permissions-host").unwrap();
+async fn host_review_app(name: &str) -> (tempdir::TempDir, App) {
+    let tmp = tempdir::TempDir::new(name).unwrap();
     let builder = AppBuilder::new(tmp.path())
         .with_config(toml::from_str("[permissions]\nallow_host_exception=true").unwrap())
         .await;
-    let provider = MockProvider::new(vec![
-        tool_response(
-            "host",
-            "bash",
-            serde_json::json!({"command":write_approved_command()}),
-        ),
-        text_response("done"),
-    ]);
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let provider = scripted(vec![approved_write("host", "bash"), text_response("done")]);
+    let app = spawn_app(&builder, provider).await;
+    (tmp, app)
+}
+
+#[tokio::test]
+async fn permissions_preview_binds_host_consent_to_the_next_command() {
+    let (tmp, app) = host_review_app("oven-permissions-host").await;
     for text in ["/permissions workspace", "/permissions host-once", "run"] {
-        app.submit(app.classify(text)).await.unwrap();
+        app.submit_text(text).await;
     }
     if oven_host::probe_mxc().await.is_ok() {
         wait_state(&app, |s| s.levels.phase.is_idle() && !s.history.is_empty()).await;
         assert!(app.state().pending_request.is_none());
         assert!(app.state().levels.permissions.sandbox_available);
-        assert_eq!(
-            std::fs::read_to_string(tmp.path().join(APPROVED_FILE)).unwrap(),
-            APPROVED_CONTENT
-        );
+        assert_approved_file(tmp.path());
         app.shutdown().await;
         return;
     }
     wait_state(&app, |s| s.pending_request.is_some()).await;
-    let Some((
-        _,
-        AgentEvent::Tool(ToolEvent::ApprovalRequested {
-            request_id,
-            spec: Some(spec),
-            ..
-        }),
-    )) = app.state().pending_request
-    else {
-        panic!()
-    };
+    let (request_id, _, spec) = pending_approval(&app.state());
     assert_eq!(spec.scope, oven_proto::ApprovalScope::HostReview);
     let (request_id, _) = review_host(&app, request_id).await;
-    assert!(
-        !app.respond(
-            request_id,
-            UserResponse::Approval(ApprovalDecision::Approved)
-        )
-        .await
-    );
+    assert!(!app.decide(request_id, ApprovalDecision::Approved).await);
     assert!(!tmp.path().join(APPROVED_FILE).exists());
     assert!(
-        app.respond(
-            request_id,
-            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce)
-        )
-        .await
+        app.decide(request_id, ApprovalDecision::ConfirmHostOnce)
+            .await
     );
     assert!(
-        !app.respond(
-            request_id,
-            UserResponse::Approval(ApprovalDecision::ConfirmHostOnce)
-        )
-        .await
+        !app.decide(request_id, ApprovalDecision::ConfirmHostOnce)
+            .await
     );
     wait_state(&app, |s| s.levels.phase.is_idle()).await;
-    assert_eq!(
-        std::fs::read_to_string(tmp.path().join(APPROVED_FILE)).unwrap(),
-        APPROVED_CONTENT
-    );
+    assert_approved_file(tmp.path());
     app.shutdown().await;
 }
 
 #[tokio::test]
 async fn permissions_headless_does_not_prompt_or_run_a_host_exception() {
-    let tmp = tempdir::TempDir::new("oven-permissions-headless").unwrap();
-    let builder = AppBuilder::new(tmp.path())
-        .with_config(toml::from_str("[permissions]\nallow_host_exception=true").unwrap())
-        .await;
-    let provider = MockProvider::new(vec![
-        tool_response(
-            "host",
-            "bash",
-            serde_json::json!({"command":write_approved_command()}),
-        ),
-        text_response("done"),
-    ]);
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let (tmp, app) = host_review_app("oven-permissions-headless").await;
     let mut events = app.subscribe();
     for text in ["/permissions workspace", "/permissions host-once"] {
-        app.submit(app.classify(text)).await.unwrap();
+        app.submit_text(text).await;
     }
     assert_eq!(
         tokio::time::timeout(settle_timeout(), app.prompt("run"))
@@ -10993,7 +9165,7 @@ async fn permissions_headless_does_not_prompt_or_run_a_host_exception() {
 async fn permissions_web_fetch_can_be_declined_before_dns() {
     let tmp = tempdir::TempDir::new("oven-permissions-web").unwrap();
     let builder = AppBuilder::new(tmp.path());
-    let provider = MockProvider::new(vec![
+    let provider = scripted(vec![
         tool_response(
             "web",
             "web_fetch",
@@ -11001,36 +9173,18 @@ async fn permissions_web_fetch_can_be_declined_before_dns() {
         ),
         text_response("done"),
     ]);
-    let app = spawn_app(&builder, Box::new(provider)).await;
-    app.submit(app.classify("/permissions workspace"))
-        .await
-        .unwrap();
-    app.submit(app.classify("fetch")).await.unwrap();
+    let app = spawn_app(&builder, provider).await;
+    app.submit_text("/permissions workspace").await;
+    app.submit_text("fetch").await;
     wait_state(&app, |s| s.pending_request.is_some()).await;
-    let Some((
-        _,
-        AgentEvent::Tool(ToolEvent::ApprovalRequested {
-            request_id,
-            spec: Some(spec),
-            ..
-        }),
-    )) = app.state().pending_request
-    else {
-        panic!()
-    };
+    let (request_id, _, spec) = pending_approval(&app.state());
     assert_eq!(
         spec.scope,
         oven_proto::ApprovalScope::WebGet {
             origin: "https://docs.example.invalid".into()
         }
     );
-    assert!(
-        app.respond(
-            request_id,
-            UserResponse::Approval(ApprovalDecision::Rejected)
-        )
-        .await
-    );
+    assert!(app.decide(request_id, ApprovalDecision::Rejected).await);
     wait_state(&app, |s| s.levels.phase.is_idle()).await;
     app.shutdown().await;
 }
@@ -11047,25 +9201,12 @@ async fn files_only_offers_file_tools_and_rejects_stale_command_calls() {
                 .unwrap(),
         )
         .await;
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response(
-                "stale",
-                "bash",
-                serde_json::json!({"command":write_approved_command()}),
-            ),
-            tool_response(
-                "file",
-                "file_write",
-                serde_json::json!({"path":"note.txt","content":"kept"}),
-            ),
-            text_response("done"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let (provider, captured) = capturing_provider(vec![
+        approved_write("stale", "bash"),
+        write_call("file", "note.txt", "kept"),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&builder, provider.boxed()).await;
     let p = app.state().levels.permissions;
     assert_eq!(p.settings.profile, PermissionProfile::FilesOnly);
     assert!(!p.host_exception_allowed && !p.full_access_allowed);
@@ -11073,7 +9214,7 @@ async fn files_only_offers_file_tools_and_rejects_stale_command_calls() {
         assert!(app.prompt(&format!("/permissions {arg}")).await.is_err());
         assert_eq!(app.state().levels.permissions.settings, p.settings);
     }
-    assert_eq!(app.prompt("write").await.unwrap(), "done");
+    app.assert_reply("write", "done").await;
     assert_eq!(
         std::fs::read_to_string(root.join("note.txt")).unwrap(),
         "kept"
@@ -11111,21 +9252,16 @@ async fn workspace_default_command_is_isolated_or_refused() {
     } else {
         "printf started > result; test -f ordinary && test ! -e .env && printf isolated > result"
     };
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response("first-run", "bash", serde_json::json!({"command":script})),
-            text_response("done"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_app(&AppBuilder::new(root), Box::new(provider)).await;
+    let (provider, captured) = capturing_provider(vec![
+        tool_response("first-run", "bash", serde_json::json!({"command":script})),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&AppBuilder::new(root), provider.boxed()).await;
     assert_eq!(
         app.state().levels.permissions.settings,
         oven_proto::PermissionSettings::default()
     );
-    assert_eq!(app.prompt("run").await.unwrap(), "done");
+    app.assert_reply("run", "done").await;
     let permissions = app.state().levels.permissions;
     assert!(permissions.sandbox_probed);
     let ready = oven_host::probe_mxc().await.is_ok();
@@ -11179,13 +9315,13 @@ async fn check_subagent_boundary(restricted_boot: bool) {
     let project = tmp.path().join(".oven.toml");
     let config = "[permissions]\nprofile='workspace'\n[mcps.fixture]\ncommand='must-not-run'";
     std::fs::write(tmp.path().join(".env"), "DO_NOT_LOAD_715").unwrap();
-    let mock = MockProvider::new(vec![
+    let mock = scripted(vec![
         tool_response(
             "delegate",
             "task",
             serde_json::json!({"role":"general","description":"inspect","prompt":"check files"}),
         ),
-        tool_response("private", "file_read", serde_json::json!({"path":".env"})),
+        read_call("private", ".env"),
         tool_response(
             "child-offline",
             "bash",
@@ -11197,27 +9333,15 @@ async fn check_subagent_boundary(restricted_boot: bool) {
                 }
             }),
         ),
-        tool_response(
-            "safe",
-            "file_write",
-            serde_json::json!({"path":"regular.txt","content":"changed"}),
-        ),
-        tool_response(
-            "protected",
-            "file_write",
-            serde_json::json!({"path":".oven.toml","content":"bad"}),
-        ),
+        write_call("safe", "regular.txt", "changed"),
+        write_call("protected", ".oven.toml", "bad"),
         text_response("inspected"),
         tool_response(
             "continue",
             "task",
             serde_json::json!({"name":"general#1","prompt":"check again"}),
         ),
-        tool_response(
-            "again",
-            "file_write",
-            serde_json::json!({"path":".env","content":"bad"}),
-        ),
+        write_call("again", ".env", "bad"),
         text_response("rechecked"),
         text_response("done"),
     ]);
@@ -11228,13 +9352,13 @@ async fn check_subagent_boundary(restricted_boot: bool) {
         builder = builder.with_config(cfg).await;
         assert!(builder.mcps().is_empty());
     }
-    let app = spawn_app(&builder, Box::new(mock)).await;
+    let app = spawn_app(&builder, mock).await;
     // With no permission table this must be true before any UI command.
     assert_eq!(
         app.state().levels.permissions.settings.profile,
         oven_proto::PermissionProfile::Workspace
     );
-    assert_eq!(app.prompt("delegate").await.unwrap(), "done");
+    app.assert_reply("delegate", "done").await;
     assert_eq!(app.subagents().len(), 1);
     assert_eq!(
         std::fs::read(tmp.path().join("regular.txt")).unwrap(),
@@ -11265,9 +9389,7 @@ async fn check_subagent_boundary(restricted_boot: bool) {
         assert!(!tmp.path().join("proof").exists());
     }
     assert!(!format!("{:?}", app.subagents()[0].dialog).contains("DO_NOT_LOAD_715"));
-    app.submit(app.classify("/permissions read-only"))
-        .await
-        .unwrap();
+    app.submit_text("/permissions read-only").await;
     let result = app
         .apply(Command::FollowUpSubagent {
             id: app.subagents()[0].id,
@@ -11283,7 +9405,7 @@ async fn check_subagent_boundary(restricted_boot: bool) {
 async fn read_only_allows_only_an_investigation_role() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("note.txt"), "fixture").unwrap();
-    let mock = MockProvider::new(vec![
+    let mock = scripted(vec![
         tool_response(
             "blocked",
             "task",
@@ -11294,15 +9416,13 @@ async fn read_only_allows_only_an_investigation_role() {
             "task",
             serde_json::json!({"role":"explore","description":"read","prompt":"read"}),
         ),
-        tool_response("read", "file_read", serde_json::json!({"path":"note.txt"})),
+        read_call("read", "note.txt"),
         text_response("read note"),
         text_response("done"),
     ]);
-    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(mock)).await;
-    app.submit(app.classify("/permissions read-only"))
-        .await
-        .unwrap();
-    assert_eq!(app.prompt("delegate").await.unwrap(), "done");
+    let app = spawn_app(&AppBuilder::new(tmp.path()), mock).await;
+    app.submit_text("/permissions read-only").await;
+    app.assert_reply("delegate", "done").await;
     assert_eq!(app.subagents().len(), 1);
     assert_eq!(app.subagents()[0].role, "explore");
     app.shutdown().await;
@@ -11313,15 +9433,11 @@ async fn startup_ceiling_applies_before_the_first_headless_turn_and_after_clear(
     let dir = tempfile::tempdir().unwrap();
     let cfg = toml::from_str("[permissions]\nprofile='read_only'\napproval='never'").unwrap();
     let builder = AppBuilder::new(dir.path()).with_config(cfg).await;
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "write",
-            "file_write",
-            serde_json::json!({"path":"ran","content":"bad"}),
-        ),
+    let mock = scripted(vec![
+        write_call("write", "ran", "bad"),
         text_response("done"),
     ]);
-    let app = spawn_app(&builder, Box::new(mock)).await;
+    let app = spawn_app(&builder, mock).await;
     let policy = app.state().levels.permissions.settings;
     assert_eq!(policy.profile, oven_proto::PermissionProfile::ReadOnly);
     assert_eq!(policy.approval, oven_proto::ApprovalMode::Never);
@@ -11340,9 +9456,9 @@ async fn startup_ceiling_applies_before_the_first_headless_turn_and_after_clear(
     ] {
         assert!(app.prompt(text).await.is_err());
     }
-    assert_eq!(app.prompt("write").await.unwrap(), "done");
+    app.assert_reply("write", "done").await;
     assert!(!dir.path().join("ran").exists());
-    app.submit(app.classify("/clear")).await.unwrap();
+    app.submit_text("/clear").await;
     app.wait_until_idle().await;
     assert_eq!(app.state().levels.permissions.settings, policy);
     assert!(app.state().plugins.is_empty());
@@ -11361,7 +9477,7 @@ async fn startup_host_ceiling_and_legacy_context_cannot_be_bypassed() {
         let builder = AppBuilder::legacy_fixture(dir.path())
             .with_config(cfg)
             .await;
-        let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
+        let app = spawn_app(&builder, scripted(vec![])).await;
         let result = app.submit(app.classify("/permissions workspace")).await;
         assert_eq!(result.is_ok(), restricted);
         assert!(
@@ -11390,20 +9506,13 @@ async fn restricted_startup_skips_plugin_discovery_and_rejects_bundled_commands(
     let config: AppConfig = toml::from_str("[permissions]").unwrap();
     let builder = AppBuilder::new(&root).with_config(config.clone()).await;
     let agents = builder
-        .build_agent_with_provider(Box::new(MockProvider::new(vec![])))
+        .build_agent_with_provider(scripted(vec![]))
         .await
         .unwrap();
-    let app = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        root,
-        config,
-        Some(home.join("config.toml")),
-    )
-    .ready()
-    .await
-    .unwrap();
+    let app = configured_runtime(&root, agents, config, Some(home.join("config.toml")))
+        .ready()
+        .await
+        .unwrap();
     assert!(app.state().plugins.is_empty());
     assert!(app.state().plugin_notice.is_none());
     for text in ["/usage week", "/loop task", "/plugins reload"] {
@@ -11437,7 +9546,7 @@ async fn workspace_default_preserves_old_config_without_loading_ambient_access()
     assert_eq!(provider.model.as_deref(), Some("old-user-model"));
     assert!(provider.base_url.is_none());
     let builder = AppBuilder::new(dir.path()).with_config(cfg).await;
-    let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
+    let app = spawn_app(&builder, scripted(vec![])).await;
     assert!(builder.mcps().is_empty() && app.state().plugins.is_empty());
     assert_eq!(app.state().levels.permissions.settings.profile, Workspace);
     for command in ["/permissions full-access", "/permissions host-once"] {
@@ -11453,7 +9562,7 @@ async fn desktop_permission_controls_use_live_policy_and_one_time_confirmation()
     let root = tempfile::tempdir().unwrap();
     let cfg = toml::from_str("[permissions]\nallow_full_access=true").unwrap();
     let builder = AppBuilder::new(root.path()).with_config(cfg).await;
-    let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
+    let app = spawn_app(&builder, scripted(vec![])).await;
     let submit = |args: &str| Command::Submit {
         input: Input::Slash {
             name: "permissions".into(),
@@ -11489,21 +9598,13 @@ async fn full_access_allows_only_explicit_controller_turns() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = toml::from_str("[permissions]\nallow_full_access=true").unwrap();
     let builder = AppBuilder::new(dir.path()).with_config(cfg).await;
-    let mock = MockProvider::new(vec![
-        tool_response(
-            "host",
-            "file_write",
-            serde_json::json!({"path":".env","content":"approved"}),
-        ),
+    let mock = scripted(vec![
+        write_call("host", ".env", "approved"),
         text_response("done"),
-        tool_response(
-            "auto",
-            "file_write",
-            serde_json::json!({"path":".env","content":"unattended"}),
-        ),
+        write_call("auto", ".env", "unattended"),
         text_response("stopped"),
     ]);
-    let app = spawn_app(&builder, Box::new(mock)).await;
+    let app = spawn_app(&builder, mock).await;
     assert!(app.prompt("/permissions full-access").await.is_err());
     assert!(
         app.apply(Command::Schedule {
@@ -11514,29 +9615,23 @@ async fn full_access_allows_only_explicit_controller_turns() {
         .is_err()
     );
     let mut events = app.subscribe();
-    app.submit(app.classify("/permissions full-access"))
-        .await
-        .unwrap();
-    let token = tokio::time::timeout(settle_timeout(), async {
-        while let Some(event) = events.recv().await {
-            if let AppEventKind::Notification { text } = &event.kind
-                && let Some((_, tail)) = text.split_once("/permissions confirm-full ")
-            {
-                return tail.split_whitespace().next().unwrap().to_owned();
-            }
-        }
-        panic!("missing confirmation");
+    app.submit_text("/permissions full-access").await;
+    let token = wait_event(&mut events, settle_timeout(), "confirmation", |event| {
+        let AppEventKind::Notification { text } = &event.kind else {
+            return None;
+        };
+        let (_, tail) = text.split_once("/permissions confirm-full ")?;
+        Some(tail.split_whitespace().next().unwrap().to_owned())
     })
-    .await
-    .unwrap();
+    .await;
     let confirm = format!("/permissions confirm-full {token}");
-    app.submit(app.classify(&confirm)).await.unwrap();
+    app.submit_text(&confirm).await;
     assert_eq!(app.state().levels.permissions.settings.profile, FullAccess);
-    app.submit(app.classify("write")).await.unwrap();
+    app.submit_text("write").await;
     wait_state(&app, |s| s.levels.phase.is_idle() && !s.history.is_empty()).await;
     let file = dir.path().join(".env");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "approved");
-    assert_eq!(app.prompt("background").await.unwrap(), "stopped");
+    app.assert_reply("background", "stopped").await;
     assert_eq!(app.state().levels.permissions.settings.profile, Workspace);
     assert_eq!(std::fs::read_to_string(file).unwrap(), "approved");
     app.shutdown().await;
@@ -11583,18 +9678,13 @@ async fn mcp_image_reaches_the_session_and_branch_without_a_vision_model() {
         .with_config(AppConfig::default())
         .await
         .with_mcp_connector(Arc::new(Gallery(data.clone())));
-    let mut provider = WindowedProvider::new(
-        100000,
-        vec![
-            tool_response("picture", "local_chart", json!({})),
-            text_response("done"),
-        ],
-    );
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    provider.image_requests = Some(requests.clone());
+    let (mut provider, requests) = capturing_provider(vec![
+        tool_response("picture", "local_chart", json!({})),
+        text_response("done"),
+    ]);
     provider.info.capabilities.supports_vision = false;
-    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
-    assert_eq!(handle.prompt("show a chart").await.unwrap(), "done");
+    let handle = spawn_app_session(&app, provider.boxed(), session.clone()).await;
+    handle.assert_reply("show a chart", "done").await;
     let state = handle.state();
     handle.shutdown().await;
     let asset = format!("asset:{}", expected.id);
@@ -11644,12 +9734,7 @@ async fn mcp_image_reaches_the_session_and_branch_without_a_vision_model() {
         .await
         .unwrap()
         .unwrap();
-    let other = Session::open(root, &branch)
-        .await
-        .unwrap()
-        .load_records()
-        .await
-        .unwrap();
+    let other = session_records(root, &branch).await;
     let copy = other
         .iter()
         .find_map(|r| match r {

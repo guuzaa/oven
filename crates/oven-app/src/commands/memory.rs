@@ -5,13 +5,10 @@ use crate::memory;
 pub struct Memory;
 
 impl SlashCommand for Memory {
-    fn name(&self) -> &'static str {
-        "memory"
-    }
-
-    fn description(&self) -> &'static str {
+    command_metadata!(
+        "memory",
         "List, show or remove memories: /memory [show <ref> | rm <ref>]"
-    }
+    );
 
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError> {
         let action = memory::parse_command(args)?;

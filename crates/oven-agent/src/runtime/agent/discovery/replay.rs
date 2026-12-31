@@ -59,6 +59,17 @@ fn fixture(n: usize) -> Fixture {
     }
 }
 
+fn tool_search(agent: &Agent) -> Arc<dyn Tool> {
+    agent
+        .resolve_discovery(
+            &mut "tool_search".into(),
+            &mut json!({}),
+            &Default::default(),
+        )
+        .unwrap()
+        .unwrap()
+}
+
 fn fixtures(count: usize) -> Vec<Arc<dyn Tool>> {
     (0..count)
         .map(|n| Arc::new(fixture(n)) as Arc<dyn Tool>)
@@ -73,8 +84,8 @@ fn prefix(req: &Request) -> Vec<u8> {
 async fn usage_breakdown_tracks_the_sent_tools_and_survives_reload() {
     let mut response = text_response("done");
     response.usage.as_mut().unwrap().input_tokens = 1600;
-    let (provider, captured) = CaptureRequests::new(vec![response]);
-    let mut agent = Agent::new(router_with(Box::new(provider)), fixtures(100))
+    let (provider, captured) = MockProvider::capturing(vec![response]);
+    let mut agent = test_agent(provider, fixtures(100))
         .with_system("stable ".repeat(300))
         .with_discovery(DiscoveryMode::Always);
     let mut sink = VecEventSink::default();
@@ -117,6 +128,14 @@ async fn compare_discovery_strategies() {
     }
 }
 
+fn invoke(id: &str, name: &str, arguments: Value) -> Response {
+    tool_response(
+        id,
+        "tool_invoke",
+        json!({"name": name, "arguments": arguments}),
+    )
+}
+
 async fn replay(count: usize, strategy: &str) {
     let search = count > 4 && strategy != "full";
     let mut responses = vec![];
@@ -131,15 +150,14 @@ async fn replay(count: usize, strategy: &str) {
         }
         let args = json!({"id":42});
         responses.push(if search && strategy == "frozen" {
-            tool_response(name, "tool_invoke", json!({"name":name,"arguments":args}))
+            invoke(name, name, args)
         } else {
             tool_response(name, name, args)
         });
         responses.push(text_response("done"));
     }
-    let (provider, captured) = CaptureRequests::new(responses);
-    let mut agent =
-        Agent::new(router_with(Box::new(provider)), fixtures(count)).with_system("stable");
+    let (provider, captured) = MockProvider::capturing(responses);
+    let mut agent = test_agent(provider, fixtures(count)).with_system("stable");
     if strategy == "full" {
         agent = agent.with_discovery(DiscoveryMode::Off)
     }
@@ -225,8 +243,8 @@ async fn replay(count: usize, strategy: &str) {
 
 #[tokio::test]
 async fn window_changes_and_compaction() {
-    let (provider, _) = CaptureRequests::new(vec![text_response("summary")]);
-    let mut agent = Agent::new(router_with(Box::new(provider)), vec![]).with_system("static");
+    let (provider, _) = MockProvider::capturing(vec![text_response("summary")]);
+    let mut agent = test_agent(provider, vec![]).with_system("static");
     agent.set_extension_tools(fixtures(100));
     for _ in 0..80 {
         agent.push_history(Message::user_text("history".repeat(40)));
@@ -251,14 +269,7 @@ async fn window_changes_and_compaction() {
     }
     assert_eq!(agent.history().last().unwrap().text(), "new user");
     let ctx = turn_ctx(&agent);
-    let search = agent
-        .resolve_discovery(
-            &mut "tool_search".into(),
-            &mut json!({}),
-            &Default::default(),
-        )
-        .unwrap()
-        .unwrap();
+    let search = tool_search(&agent);
     let query = |q| json!({"query":q});
     assert!(
         search
@@ -316,7 +327,7 @@ async fn window_changes_and_compaction() {
 async fn approval_and_trace_use_the_target() {
     let mut last = text_response("done");
     last.usage.as_mut().unwrap().cache_read_tokens = Some(0);
-    let mut call = tool_response("i", "tool_invoke", json!({"name":"bash","arguments":{}}));
+    let mut call = invoke("i", "bash", json!({}));
     call.usage.as_mut().unwrap().cache_read_tokens = Some(4);
     let provider = MockProvider::new(vec![
         tool_response("s", "tool_search", json!({"query":"record_2"})),
@@ -327,7 +338,7 @@ async fn approval_and_trace_use_the_target() {
     tools.push(Arc::new(
         StubTool::new("bash", "ran").with_permission(ToolPermission::Execute),
     ));
-    let mut agent = Agent::new(router_with(Box::new(provider)), tools);
+    let mut agent = test_agent(provider, tools);
     agent.legacy_fixture();
     agent.set_mode(AgentMode::Ask);
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -372,17 +383,13 @@ async fn discovery_budget_permissions_and_tail_boundary() {
         tools.push(Arc::new(StubTool::new(name, "ok")));
     }
     tools.push(Arc::new(TodoTool));
-    let (provider, captured) = CaptureRequests::new(vec![
+    let (provider, captured) = MockProvider::capturing(vec![
         tool_response("direct", "todo_write", json!({"todos":[]})),
-        tool_response(
-            "indirect",
-            "tool_invoke",
-            json!({"name":"todo_write","arguments":{"todos":[]}}),
-        ),
+        invoke("indirect", "todo_write", json!({"todos":[]})),
         text_response("done"),
         text_response("second"),
     ]);
-    let mut agent = Agent::new(router_with(Box::new(provider)), tools)
+    let mut agent = test_agent(provider, tools)
         .with_workspace(Some(tmp.path().into()))
         .with_system("constant");
     agent.legacy_fixture();
@@ -547,37 +554,18 @@ async fn oversized_schema_and_target_validation() {
     Arc::make_mut(&mut huge.schema)["description"] = Value::String("x".repeat(96 * 1024));
     let provider = MockProvider::new(vec![
         tool_response("huge", "tool_search", json!({"query":"record_1"})),
-        tool_response(
-            "unseen",
-            "tool_invoke",
-            json!({"name":"record_1","arguments":{"id":42}}),
-        ),
+        invoke("unseen", "record_1", json!({"id":42})),
         tool_response(
             "next",
             "tool_search",
             json!({"group":"mcp:tickets","page":2}),
         ),
-        tool_response(
-            "wrong-type",
-            "tool_invoke",
-            json!({"name":"record_3","arguments":{"id":"42"}}),
-        ),
-        tool_response(
-            "wrong-id",
-            "tool_invoke",
-            json!({"name":"record_3","arguments":{"id":7}}),
-        ),
-        tool_response(
-            "valid",
-            "tool_invoke",
-            json!({"name":"record_3","arguments":{"id":42}}),
-        ),
+        invoke("wrong-type", "record_3", json!({"id":"42"})),
+        invoke("wrong-id", "record_3", json!({"id":7})),
+        invoke("valid", "record_3", json!({"id":42})),
         text_response("done"),
     ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(provider)),
-        vec![Arc::new(huge), Arc::new(fixture(3))],
-    );
+    let mut agent = test_agent(provider, vec![Arc::new(huge), Arc::new(fixture(3))]);
     assert_eq!(run_text(&mut agent, "read").await, "done");
     let results: Vec<_> = agent.history().filter(|m| m.role == Role::Tool).collect();
     for (result, expected) in results.iter().zip([
@@ -596,7 +584,7 @@ async fn oversized_schema_and_target_validation() {
 
 #[test]
 fn stable_requests_reuse_schema_and_recheck_visibility() {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     struct Counted(AtomicU32, AtomicU32, AtomicBool);
     #[async_trait]
     impl Tool for Counted {
@@ -644,14 +632,7 @@ async fn cached_search_tracks_keyword_changes_and_live_group_filters() {
         tool.keywords = vec![word.into()];
         agent.set_extension_tools(vec![Arc::new(tool), Arc::new(fixture(3))]);
         agent.build_request();
-        let search = agent
-            .resolve_discovery(
-                &mut "tool_search".into(),
-                &mut json!({}),
-                &Default::default(),
-            )
-            .unwrap()
-            .unwrap();
+        let search = tool_search(&agent);
         let ctx = turn_ctx(&agent);
         for (query, group, hit) in [
             (word, "", true),
@@ -674,14 +655,7 @@ async fn bench_tool_search_index() {
     for count in [100, 500, 1000] {
         let mut agent = Agent::new(Router::new(), fixtures(count));
         agent.build_request();
-        let search = agent
-            .resolve_discovery(
-                &mut "tool_search".into(),
-                &mut json!({}),
-                &Default::default(),
-            )
-            .unwrap()
-            .unwrap();
+        let search = tool_search(&agent);
         let ctx = turn_ctx(&agent);
         let mut timings = vec![];
         for _ in 0..32 {

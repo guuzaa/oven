@@ -23,6 +23,7 @@ struct MentionToken {
     query: String,
 }
 
+#[derive(Default)]
 pub(crate) struct FileMentionPopup {
     text: String,
     matches: Vec<String>,
@@ -46,12 +47,7 @@ impl FileMentionPopup {
     }
 
     pub(crate) fn new() -> Self {
-        Self {
-            text: String::new(),
-            matches: Vec::new(),
-            selected: 0,
-            token: None,
-        }
+        Self::default()
     }
 
     #[inline]
@@ -124,13 +120,9 @@ impl FileMentionPopup {
                 self.close();
                 Some(FileMentionPopupAction::Handled)
             }
-            KeyCode::Tab => {
-                if let Some(fill) = self.fill_selected() {
-                    Some(fill)
-                } else {
-                    Some(FileMentionPopupAction::Handled)
-                }
-            }
+            KeyCode::Tab => self
+                .fill_selected()
+                .or(Some(FileMentionPopupAction::Handled)),
             KeyCode::Enter if key.modifiers.is_empty() => {
                 let path = self.matches.get(self.selected)?;
                 if self.is_complete(path) {

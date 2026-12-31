@@ -15,16 +15,7 @@ async fn memory_list_is_read_only_scoped_and_paginated() {
             std::fs::write(root.join(format!("rust/{id}.md")), text).unwrap();
         }
     }
-    let tool = note(
-        "memory_list",
-        Arc::new(
-            MemoryStore::load(oven_mem::MemoryRoots {
-                workspace,
-                user: Some(user),
-            })
-            .await,
-        ),
-    );
+    let tool = note("memory_list", memory_store(&tmp, true).await);
     let cx = test_context_in(AgentMode::Ask);
     assert_eq!(tool.caps().permission, ToolPermission::Read);
     let root = tool

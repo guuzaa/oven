@@ -45,7 +45,7 @@ struct MessageMetadata {
 /// (`clear` / `set_messages_with_records`). The App layer
 /// uses this to detect an in-memory reset so it can keep the persisted
 /// session store untouched and resume appending after it.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct History {
     messages: Vec<(Arc<Message>, Timestamp)>,
     // Legacy records can have usage before the first user message.
@@ -64,7 +64,7 @@ pub struct History {
 }
 
 /// A history prefix that can be sent back to the provider.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Committed {
     len: usize,
     usage: TurnUsage,
@@ -72,19 +72,7 @@ struct Committed {
 
 impl History {
     pub fn new() -> Self {
-        Self {
-            messages: Vec::new(),
-            users: 0,
-            turn_usage: Vec::new(),
-            metadata: Vec::new(),
-            tasks: BTreeMap::new(),
-            revision: 0,
-            meta: None,
-            committed: Committed {
-                len: 0,
-                usage: TurnUsage::default(),
-            },
-        }
+        Self::default()
     }
 
     /// Mark the current messages and this turn's usage as safe to replay.
@@ -452,12 +440,6 @@ impl History {
             cache_read_tokens = usage.cache_read_tokens,
             "turn usage recorded"
         );
-    }
-}
-
-impl Default for History {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

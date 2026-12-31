@@ -47,17 +47,11 @@ pub async fn sandbox_status() -> oven_proto::SandboxStatus {
 }
 
 pub async fn open(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {
-    connect_session(
-        root,
-        id,
-        SessionAccess {
-            amnesia,
-            environment: None,
-        },
-        None,
-        None,
-    )
-    .await
+    let access = SessionAccess {
+        amnesia,
+        environment: None,
+    };
+    connect_session(root, id, access, None, None).await
 }
 
 pub async fn open_interactive(
@@ -66,17 +60,8 @@ pub async fn open_interactive(
     amnesia: bool,
     environment: ProjectEnvironment,
 ) -> Result<App> {
-    connect_session(
-        root,
-        id,
-        SessionAccess {
-            amnesia,
-            environment: Some(environment),
-        },
-        None,
-        None,
-    )
-    .await
+    let access = interactive_access(amnesia, environment);
+    connect_session(root, id, access, None, None).await
 }
 
 #[derive(Clone)]
@@ -112,17 +97,15 @@ pub async fn open_paged_interactive(
     viewport: Viewport,
     environment: ProjectEnvironment,
 ) -> Result<App> {
-    connect_session(
-        root,
-        id,
-        SessionAccess {
-            environment: Some(environment),
-            amnesia: false,
-        },
-        browser,
-        Some(viewport),
-    )
-    .await
+    let access = interactive_access(false, environment);
+    connect_session(root, id, access, browser, Some(viewport)).await
+}
+
+fn interactive_access(amnesia: bool, environment: ProjectEnvironment) -> SessionAccess {
+    SessionAccess {
+        amnesia,
+        environment: Some(environment),
+    }
 }
 
 async fn connect_session(
@@ -172,6 +155,27 @@ fn only_typed_session_closure_retries_open() {
     assert!(!transient(&anyhow::anyhow!("session closing, reconnect")));
 }
 
+async fn handshake(
+    socket: &mut Stream,
+    root: &Path,
+    id: Option<String>,
+    access: SessionAccess,
+    paged: bool,
+    offer: Capabilities,
+) -> Result<Update> {
+    let session = Open::Session {
+        capabilities: Some(offer),
+        structured_errors: true,
+        root: root.to_owned(),
+        id,
+        paged,
+        desktop: offer.browser || paged,
+        access,
+    };
+    send(socket, &session).await?;
+    wire::read_update(socket).await
+}
+
 async fn open_once(
     root: &Path,
     id: Option<&str>,
@@ -184,20 +188,8 @@ async fn open_once(
     let offer = Capabilities {
         browser: browser.is_some(),
     };
-    send(
-        &mut socket,
-        &Open::Session {
-            capabilities: Some(offer),
-            structured_errors: true,
-            root: root.clone(),
-            id: id.map(str::to_owned),
-            paged: viewport.is_some(),
-            desktop: offer.browser || viewport.is_some(),
-            access,
-        },
-    )
-    .await?;
-    let mut first = wire::read_update(&mut socket).await?;
+    let id = id.map(str::to_owned);
+    let mut first = handshake(&mut socket, &root, id, access, viewport.is_some(), offer).await?;
     if matches!(first, Update::NeedEnvironment) {
         send(&mut socket, &oven_host::environment::capture()).await?;
         first = wire::read_update(&mut socket).await?;
@@ -292,20 +284,7 @@ async fn resume(
         bail!("no active session")
     };
     let mut socket = startup::existing().await?;
-    send(
-        &mut socket,
-        &Open::Session {
-            capabilities: Some(offer),
-            structured_errors: true,
-            root: root.to_owned(),
-            id: Some(id),
-            paged,
-            desktop: offer.browser || paged,
-            access,
-        },
-    )
-    .await?;
-    let update = wire::read_update(&mut socket).await?;
+    let update = handshake(&mut socket, root, Some(id), access, paged, offer).await?;
     Ok((socket, update))
 }
 

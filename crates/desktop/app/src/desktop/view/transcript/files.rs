@@ -119,10 +119,14 @@ impl FileList {
         index: usize,
         files: &std::sync::Arc<Vec<FileChange>>,
         reading: &Reading,
-        view: WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
+        pane: &TranscriptView,
     ) -> AnyElement {
-        let TranscriptContext { lang, theme: t, .. } = style;
+        let style = &pane.style;
+        let TranscriptContext {
+            lang,
+            theme: t,
+            target,
+        } = *style;
         let (i, part) = self.items[index];
         let file = &files[i];
         if let Some(j) = part {
@@ -144,34 +148,28 @@ impl FileList {
             if chunk.body.is_empty() {
                 return block
                     .child(
-                        t.muted(lang.get(if file.kind.is_some() {
-                            Key::NoPreview
-                        } else {
-                            Key::NoDetail
-                        }))
-                        .px_3(),
+                        t.muted(lang.choose(file.kind.is_some(), Key::NoPreview, Key::NoDetail))
+                            .px_3(),
                     )
                     .into_any_element();
             }
             if let Some((diff, page)) = self.comparison(index, files) {
                 return block
-                    .child(reading.comparison(index, (diff, page), self.split, style, view))
+                    .child(reading.comparison(index, (diff, page), self.split, pane))
                     .into_any_element();
             }
             return reading.text(
                 (index, 0, 0),
                 chunk.body.to_string(),
                 vec![],
-                (style, true),
+                pane,
+                true,
                 block.px_3(),
-                view,
             );
         }
         let path = file.path.clone();
         let open = self.expanded.contains(&path);
         let copy = files.clone();
-        let copy_view = view.clone();
-        let open_view = view.clone();
         let open_path = path.clone();
         let label = oven_host::display_path(&path);
         div()
@@ -188,22 +186,17 @@ impl FileList {
             .child(
                 t.icon_button(
                     ("file", i),
-                    lang.get(if open { Key::Collapse } else { Key::Expand }),
+                    lang.choose(open, Key::Collapse, Key::Expand),
                     branch_arrow(t.muted, 14., open),
                 )
                 .aria_expanded(open)
                 .size(px(24.))
-                .on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |app, cx| {
-                        let Some(session) = style.current(app) else {
-                            return;
-                        };
-                        session.changes.selection = None;
-                        let shown = session.shown_files().clone();
-                        session.files.toggle(&path, &shown);
-                        cx.notify();
-                    });
-                }),
+                .on_click(pane.session_click(move |session, _, cx| {
+                    session.changes.selection = None;
+                    let shown = session.shown_files().clone();
+                    session.files.toggle(&path, &shown);
+                    cx.notify();
+                })),
             )
             .child(
                 div()
@@ -213,25 +206,25 @@ impl FileList {
                     .truncate()
                     .cursor_pointer()
                     .hover(move |b| b.text_color(rgb(t.accent)))
-                    .on_click(move |_, w, cx| {
-                        let _ = open_view.update(cx, |app, cx| {
-                            let Some(c) = style.current(app) else { return };
-                            let path = std::path::Path::new(&open_path);
-                            let path = oven_host::project_relative(path, &c.root)
-                                .unwrap_or(path)
-                                .to_owned();
-                            app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
-                        });
-                    })
+                    .on_click(pane.click(move |app, w, cx| {
+                        let Some(c) = target.current(app) else {
+                            return;
+                        };
+                        let path = std::path::Path::new(&open_path);
+                        let path = oven_host::project_relative(path, &c.root)
+                            .unwrap_or(path)
+                            .to_owned();
+                        app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
+                    }))
                     .child(t.marquee(label)),
             )
-            .when(file.failures > 0, |d| {
-                d.child(div().text_color(rgb(t.bad)).child(format!(
+            .children((file.failures > 0).then(|| {
+                div().text_color(rgb(t.bad)).child(format!(
                     "{} {}",
                     lang.get(Key::Failed),
                     file.failures
-                )))
-            })
+                ))
+            }))
             .when_some(file.kind, |d, kind| {
                 let status = match kind {
                     oven_app::ChangeKind::Added => Key::FileAdded,
@@ -240,27 +233,23 @@ impl FileList {
                 };
                 d.child(t.muted(lang.get(status)))
             })
-            .when(file.edits > 0, |d| {
-                d.child(div().text_color(rgb(t.muted)).child(lang.edits(file.edits)))
-            })
-            .when(
-                (file.kind.is_some() && !file.uncounted) || file.edits > 0,
-                |d| d.child(results::counts(t, file.added, file.removed)),
+            .children(
+                (file.edits > 0)
+                    .then(|| div().text_color(rgb(t.muted)).child(lang.edits(file.edits))),
             )
-            .when(
-                file.edits > 0
+            .children(
+                ((file.kind.is_some() && !file.uncounted) || file.edits > 0)
+                    .then(|| results::counts(t, file.added, file.removed)),
+            )
+            .children(
+                (file.edits > 0
                     || file.kind.is_some()
-                        && file.chunks.first().is_some_and(|c| !c.body.is_empty()),
-                |d| {
-                    d.child(
-                        t.icon_button(("copy-file", i), lang.get(Key::Copy), Icon::Copy.draw(14.))
-                            .size(px(24.))
-                            .on_click(move |_, _, cx| {
-                                let _ =
-                                    copy_view.update(cx, |s, cx| s.copy_text(copy[i].diff(), cx));
-                            }),
-                    )
-                },
+                        && file.chunks.first().is_some_and(|c| !c.body.is_empty()))
+                .then(|| {
+                    t.icon_button(("copy-file", i), lang.get(Key::Copy), Icon::Copy.draw(14.))
+                        .size(px(24.))
+                        .on_click(pane.click(move |s, _, cx| s.copy_text(copy[i].diff(), cx)))
+                }),
             )
             .into_any_element()
     }

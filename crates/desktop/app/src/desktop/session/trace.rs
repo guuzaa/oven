@@ -594,6 +594,7 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{Arc, Key, Kind, Row, Run, TracePanel};
+    use crate::model::envelope;
     use crate::model::timeline::Span;
 
     #[test]
@@ -687,10 +688,7 @@ mod tests {
     #[test]
     fn live_children_fold_independently_and_selection_survives_history_refresh() {
         use crate::model::timeline::Live;
-        use oven_app::{
-            AgentEvent, AgentEventEnvelope, AgentId, ToolCallId, ToolEvent, ToolView, TurnEvent,
-            TurnId,
-        };
+        use oven_app::{AgentEvent, AgentId, ToolCallId, ToolEvent, ToolView, TurnEvent, TurnId};
         let root = AgentId::next();
         let child = AgentId::next();
         let turn_id = TurnId::next();
@@ -728,13 +726,7 @@ mod tests {
         .enumerate()
         {
             live.push(
-                &AgentEventEnvelope {
-                    agent_id,
-                    event,
-                    turn_id,
-                    at: i as u64,
-                    elapsed_ms: i as u64,
-                },
+                &envelope(agent_id, turn_id, i as u64, i as u64, event),
                 root,
             );
         }

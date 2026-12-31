@@ -2,86 +2,69 @@ use super::{Desktop, Field, Key, Locale, runtime};
 use crate::desktop::{commands::bindings, keyboard};
 use gpui::{App, Context, Entity, Keystroke, ScrollHandle, Subscription, Window};
 use oven_app::keybindings::{self, Chord, Client, Keymap, Shortcut as S};
+use runtime::settings::{self, shortcuts};
 
-pub(in crate::desktop) fn group(id: S) -> Key {
+fn shortcut(id: S) -> (Key, Key, Option<Key>) {
+    let reveal = if cfg!(windows) {
+        Key::MenuExplorer
+    } else {
+        Key::MenuFinder
+    };
+    let app = Key::SettingsApp;
+    let editing = Key::ShortcutEditing;
+    let navigation = Key::ShortcutNavigation;
+    let selection = Some(Key::ShortcutSelection);
+    let expanded = Some(Key::ShortcutExpanded);
+    let compact = Some(Key::ShortcutCompact);
     match id {
-        S::Settings
-        | S::Find
-        | S::Sidebar
-        | S::Workbench
-        | S::Usage
-        | S::FullScreen
-        | S::Close
-        | S::Help => Key::SettingsApp,
-        S::Open
-        | S::Reveal
-        | S::New
-        | S::Model
-        | S::NextTab
-        | S::PrevTab
-        | S::Rename
-        | S::Pin
-        | S::Terminal
-        | S::Mode
-        | S::Earlier
-        | S::Newer
-        | S::Summary
-        | S::Plugin => Key::ShortcutNavigation,
-        _ => Key::ShortcutEditing,
+        S::Settings => (app, Key::Preferences, None),
+        S::Find => (app, Key::Search, None),
+        S::Sidebar => (app, Key::ShortcutSidebar, None),
+        S::Workbench => (app, Key::Workbench, None),
+        S::Usage => (app, Key::TraceUsage, None),
+        S::FullScreen => (app, Key::MenuFull, None),
+        S::Close => (app, Key::MenuClose, None),
+        S::Help => (app, Key::MenuDocs, None),
+        S::Open => (navigation, Key::Open, None),
+        S::Reveal => (navigation, reveal, None),
+        S::New => (navigation, Key::New, None),
+        S::Model => (navigation, Key::Models, None),
+        S::NextTab => (navigation, Key::ShortcutNext, Some(Key::Workbench)),
+        S::PrevTab => (navigation, Key::ShortcutPrevious, Some(Key::Workbench)),
+        S::Rename => (navigation, Key::RenameSession, None),
+        S::Pin => (navigation, Key::PinSession, None),
+        S::Terminal => (navigation, Key::MenuTerminal, None),
+        S::Mode => (navigation, Key::ShortcutMode, None),
+        S::Earlier => (navigation, Key::EarlierMessages, None),
+        S::Newer => (navigation, Key::NewerMessages, None),
+        S::Summary => (navigation, Key::ShortcutSummary, None),
+        S::Plugin => (navigation, Key::ShortcutPlugin, None),
+        S::Attach => (editing, Key::AddAttachment, None),
+        S::Save => (editing, Key::NoteSave, None),
+        S::CompactSend => (editing, Key::Send, compact),
+        S::ExpandedSend => (editing, Key::Send, expanded),
+        S::TuiSend => (editing, Key::Send, None),
+        S::CompactBreak => (editing, Key::ShortcutNewline, compact),
+        S::ExpandedBreak => (editing, Key::ShortcutNewline, expanded),
+        S::TuiBreak => (editing, Key::ShortcutNewline, None),
+        S::Bold => (editing, Key::Bold, selection),
+        S::Italic => (editing, Key::Italic, selection),
+        S::Code => (editing, Key::InlineCode, selection),
+        S::Strike => (editing, Key::Strikethrough, selection),
+        S::Ordered => (editing, Key::OrderedList, None),
+        S::Bullet => (editing, Key::BulletList, None),
+        S::Task => (editing, Key::TaskList, None),
+        S::PasteImage => (editing, Key::ShortcutPaste, None),
+        S::Preview => (editing, Key::ShortcutPreview, None),
     }
 }
 
+pub(in crate::desktop) fn group(id: S) -> Key {
+    shortcut(id).0
+}
+
 pub(in crate::desktop) fn label(id: S, lang: Locale) -> String {
-    let key = match id {
-        S::Settings => Key::Preferences,
-        S::Open => Key::Open,
-        S::Reveal => {
-            if cfg!(windows) {
-                Key::MenuExplorer
-            } else {
-                Key::MenuFinder
-            }
-        }
-        S::New => Key::New,
-        S::Find => Key::Search,
-        S::Sidebar => Key::ShortcutSidebar,
-        S::Workbench => Key::Workbench,
-        S::Usage => Key::TraceUsage,
-        S::Model => Key::Models,
-        S::Attach => Key::AddAttachment,
-        S::FullScreen => Key::MenuFull,
-        S::Close => Key::MenuClose,
-        S::Help => Key::MenuDocs,
-        S::Save => Key::NoteSave,
-        S::CompactSend | S::ExpandedSend | S::TuiSend => Key::Send,
-        S::CompactBreak | S::ExpandedBreak | S::TuiBreak => Key::ShortcutNewline,
-        S::Bold => Key::Bold,
-        S::Italic => Key::Italic,
-        S::Code => Key::InlineCode,
-        S::Strike => Key::Strikethrough,
-        S::Ordered => Key::OrderedList,
-        S::Bullet => Key::BulletList,
-        S::Task => Key::TaskList,
-        S::NextTab => Key::ShortcutNext,
-        S::PrevTab => Key::ShortcutPrevious,
-        S::Rename => Key::RenameSession,
-        S::Pin => Key::PinSession,
-        S::Terminal => Key::MenuTerminal,
-        S::Mode => Key::ShortcutMode,
-        S::PasteImage => Key::ShortcutPaste,
-        S::Preview => Key::ShortcutPreview,
-        S::Earlier => Key::EarlierMessages,
-        S::Newer => Key::NewerMessages,
-        S::Summary => Key::ShortcutSummary,
-        S::Plugin => Key::ShortcutPlugin,
-    };
-    let scope = match id {
-        S::CompactSend | S::CompactBreak => Some(Key::ShortcutCompact),
-        S::ExpandedSend | S::ExpandedBreak => Some(Key::ShortcutExpanded),
-        S::NextTab | S::PrevTab => Some(Key::Workbench),
-        S::Bold | S::Italic | S::Code | S::Strike => Some(Key::ShortcutSelection),
-        _ => None,
-    };
+    let (_, key, scope) = shortcut(id);
     scope.map_or_else(
         || lang.get(key).to_owned(),
         |scope| format!("{} · {}", lang.get(key), lang.get(scope)),
@@ -338,20 +321,7 @@ impl Editor {
 }
 
 fn recorded(client: Client, k: &Keystroke) -> Option<Chord> {
-    let m = k.modifiers;
-    let mut text = String::new();
-    for (on, prefix) in [
-        (m.platform, "cmd+"),
-        (m.control, "ctrl+"),
-        (m.alt, "alt+"),
-        (m.shift, "shift+"),
-    ] {
-        if on {
-            text.push_str(prefix);
-        }
-    }
-    text.push_str(&k.key);
-    Chord::parse(client, &text)
+    Chord::parse(client, &bindings::shortcut_text(&k.key, k.modifiers, '+'))
 }
 
 impl Desktop {
@@ -370,8 +340,7 @@ impl Desktop {
             self.bar = None;
         }
         self.preferences.shortcuts = Some(editor);
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(in crate::desktop) fn edit_shortcuts(
@@ -449,8 +418,7 @@ impl Desktop {
                 && editor.capture.is_some()
             {
                 editor.cancel();
-                s.refocus = true;
-                cx.notify();
+                s.request_refocus(cx);
             }
         });
         e.capture = Some((capture, active));
@@ -477,8 +445,7 @@ impl Desktop {
             "escape"
                 if e.search.read(cx).focus.is_focused(w) && !e.search.read(cx).text.is_empty() =>
             {
-                e.search
-                    .update(cx, |field, cx| field.set(String::new(), cx));
+                e.search.update(cx, Field::clear);
             }
             "escape" => self.navigate_back(cx),
             "enter" if e.change.is_some() => self.save_shortcuts(false, cx),
@@ -516,14 +483,10 @@ impl Desktop {
         let client = editor.map.client;
         editor.busy = true;
         cx.notify();
-        let job = self.workers.background(async move {
-            tokio::task::spawn_blocking(move || {
-                let path = keybindings::path().ok_or(Key::ConfigFailed)?;
-                runtime::settings::shortcuts::recover(&path, client)
-            })
-            .await
-            .unwrap_or(Err(Key::ConfigFailed))
-        });
+        let job = self.workers.background(settings::blocking(move || {
+            let path = keybindings::path().ok_or(Key::ConfigFailed)?;
+            shortcuts::recover(&path, client)
+        }));
         Self::on_config(job, cx, move |s, result, cx| {
             let Some(editor) = &mut s.preferences.shortcuts else {
                 return;
@@ -562,26 +525,21 @@ impl Desktop {
             return;
         }
         let old = e.map.clone();
-        let prior = old.clone();
-        let requested = next.clone();
         e.busy = true;
         e.status = None;
         cx.notify();
-        let job = self.workers.background(async move {
-            tokio::task::spawn_blocking(move || {
-                let path = keybindings::path().ok_or(Key::ConfigFailed)?;
-                runtime::settings::shortcuts::save(&path, &old, &next)
-            })
-            .await
-            .unwrap_or(Err(Key::ConfigFailed))
-        });
+        let job = self.workers.background(settings::blocking(move || {
+            let path = keybindings::path().ok_or(Key::ConfigFailed)?;
+            let map = shortcuts::save(&path, &old, &next)?;
+            Ok((map, old, next))
+        }));
         Self::on_config(job, cx, move |s, result, cx| {
             let Some(editor) = &mut s.preferences.shortcuts else {
                 return;
             };
             editor.busy = false;
             match result {
-                Ok(map) => {
+                Ok((map, prior, requested)) => {
                     if map.client == Client::Desktop {
                         editor.error = bindings::apply(map.clone(), cx)
                             .err()
@@ -604,7 +562,6 @@ impl Desktop {
                 }
                 Err(key) => editor.status = Some(key),
             }
-            cx.notify();
         });
     }
 }

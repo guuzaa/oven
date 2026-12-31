@@ -1,7 +1,7 @@
 use super::{
-    App, AppConfig, AppId, BoxStream, CallOptions, ModelId, ModelInfo, Provider, ProviderError,
-    ProviderName, Request, Response, Session, StreamEvent, agent_from, canonical_root, history,
-    session_records, spawn_runtime, text_response, wait_settled,
+    App, AppConfig, AppId, BoxStream, CallOptions, LlmResult, ModelId, ModelInfo, Provider,
+    ProviderError, ProviderName, Request, Response, Session, StreamEvent, agent_from,
+    canonical_root, history, session_records, spawn_runtime, text_response, wait_settled,
 };
 use crate::session::session_title;
 use async_trait::async_trait;
@@ -41,11 +41,7 @@ struct Fixture {
 
 #[async_trait]
 impl Provider for Fixture {
-    async fn complete(
-        &self,
-        req: &Request,
-        options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
         if options.model.as_str() == TITLE {
             let _finished = Finished(&self.calls.dropped);
             self.calls
@@ -80,7 +76,7 @@ impl Provider for Fixture {
         &self,
         _: &Request,
         _: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
+    ) -> LlmResult<BoxStream<'static, LlmResult<StreamEvent>>> {
         unreachable!()
     }
     fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
@@ -211,7 +207,7 @@ async fn manual_rename_clear_and_shutdown_cancel_pending_generation() {
             "remove" => app.rename_session("chat", None).await.unwrap(),
             "clear" => {
                 let mut events = app.subscribe();
-                app.submit(app.classify("/clear")).await.unwrap();
+                app.submit_text("/clear").await;
                 wait_settled(&mut events).await;
                 assert!(app.session_id().is_none());
             }

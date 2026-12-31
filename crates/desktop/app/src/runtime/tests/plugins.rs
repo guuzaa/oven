@@ -20,22 +20,10 @@ fn workspace_blocks_existing_plugins_even_without_a_provider() {
                 std::fs::copy(fixture.join(file), dest).unwrap();
             }
             let (shutdown, rx) = watch::channel(false);
-            let (tx, ready) = tokio::sync::oneshot::channel();
-            let task = tokio::spawn(connect(root, None, rx, tx));
-            let mut conn = ready.await.unwrap().unwrap();
-            let send = |args: String| {
-                conn.send
-                    .send(Command::Submit {
-                        input: Input::Chat(format!("/plugins {args}")),
-                    })
-                    .unwrap()
-            };
+            let (mut conn, task) = test_connection(root, None, rx).await;
             assert!(conn.frames.borrow().plugins.is_empty());
-            send("reload".into());
-            conn.frames
-                .wait_for(|f| f.commands_processed > 0)
-                .await
-                .unwrap();
+            conn.chat("/plugins reload");
+            conn.wait_for(|f| f.commands_processed > 0).await;
             let frame = conn.frames.borrow().clone();
             assert!(frame.plugins.is_empty() && frame.plugin_review.is_none());
             shutdown.send(true).unwrap();
@@ -57,15 +45,7 @@ fn review_hook_rollback_removes_live_candidate_and_usage() {
             let mut projection = Projection::new(state.clone(), None);
             let turn_id = TurnId::next();
             let agent_id = state.levels.agent_id;
-            let event = |event| {
-                AppEventKind::Agent(AgentEventEnvelope {
-                    agent_id,
-                    turn_id,
-                    at: 0,
-                    elapsed_ms: 0,
-                    event,
-                })
-            };
+            let event = |event| agent_event(agent_id, turn_id, 0, event);
             state.levels.phase = AppPhase::Running { turn_id };
             state.plugin_status = Arc::new([("loop".into(), "Review".into())].into());
             projection.reconcile(&state);

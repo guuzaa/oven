@@ -3,6 +3,23 @@ pub mod input;
 pub(crate) mod syntax;
 use gpui::*;
 pub use oven_ui::*;
+pub(crate) const MONO: &str = if cfg!(windows) {
+    "Consolas"
+} else if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "monospace"
+};
+
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn assert_clipboard(cx: &VisualTestContext, expected: &str) {
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(expected)
+    );
+}
+
 pub fn current_theme(w: &gpui::Window, cx: &gpui::App) -> Theme {
     use crate::runtime::preferences::{Appearance, General};
     let general = cx.global::<General>();

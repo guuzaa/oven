@@ -83,13 +83,11 @@ impl Desktop {
             self.t(Key::Failed)
         );
         t.control("open-subagents")
-            .debug_selector(|| "open-subagents".into())
             .aria_label(label.clone())
             .tooltip(ui::hint(t, label))
             .px_2()
             .gap_1()
-            .flex_shrink_0()
-            .child(Icon::Bot.draw(15.).text_color(rgb(t.muted)))
+            .child(Icon::Bot.tinted(15., t.muted))
             .child(t.muted(total.to_string()))
             .when(active > 0, |b| {
                 b.child(
@@ -98,13 +96,11 @@ impl Desktop {
                 )
                 .child(t.muted(active.to_string()))
             })
-            .when(failed > 0, |b| {
-                b.child(
-                    t.muted(format!("{} {failed}", self.t(Key::Failed)))
-                        .debug_selector(|| "subagents-failed".into())
-                        .text_color(rgb(t.bad)),
-                )
-            })
+            .children((failed > 0).then(|| {
+                t.muted(format!("{} {failed}", self.t(Key::Failed)))
+                    .debug_selector(|| "subagents-failed".into())
+                    .text_color(rgb(t.bad))
+            }))
             .on_click(cx.listener(|s, _, w, cx| s.select_tool(Some(Tool::Subagents), w, cx)))
     }
 
@@ -130,13 +126,11 @@ impl Desktop {
             .aria_label(label.clone())
             .aria_selected(selected)
             .tooltip(ui::hint(t, label))
-            .flex_shrink_0()
             .px_2()
-            .gap_2()
             .when(selected, |row| row.bg(rgb(t.selected)))
             .text_color(rgb(if selected { t.ink } else { t.muted }))
             .child(Icon::Bot.draw(14.))
-            .child(div().flex_1().min_w_0().truncate().child(t.marquee(title)))
+            .child(t.row_label(title).flex_1())
             .when_else(
                 matches!(node.status, NodeStatus::Running { .. }),
                 |row| row.child(self.answer_spinner()),
@@ -152,9 +146,7 @@ impl Desktop {
         let rows = c.child_rows_by_status();
         let (priority, done) = rows.split_at(rows.partition_point(|n| !finished(n)));
         let render = |node: &&NodeInfo| self.child_row(session, node, cx);
-        let mut list = column()
-            .id("subagent-list")
-            .debug_selector(|| "subagent-list".into())
+        let mut list = ui::named(column(), "subagent-list")
             .max_h(relative(LIST_FRACTION))
             .flex_shrink_0()
             .scrollable_with(&agents.list)
@@ -165,13 +157,10 @@ impl Desktop {
             let label = format!("{} · {}", self.t(Key::FinishedSubagents), done.len());
             list = list.child(
                 t.control("toggle-completed-subagents")
-                    .debug_selector(|| "toggle-completed-subagents".into())
                     .aria_expanded(expanded)
                     .aria_label(label.clone())
-                    .flex_shrink_0()
                     .justify_start()
                     .px_2()
-                    .gap_2()
                     .child(branch_arrow(t.muted, 14., expanded))
                     .child(t.muted(label))
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -201,8 +190,7 @@ impl Desktop {
         let draft = &c.dock.agents.views[&id].draft;
         let title = format!("{} · {}", node.name, node.label);
         let mut header = bar()
-            .gap_2()
-            .child(div().flex_1().min_w_0().truncate().child(t.marquee(title)))
+            .child(t.row_label(title).flex_1())
             .child(t.muted(self.t(status_key(&node.status))).flex_shrink_0());
         if active && !c.read_only() {
             header = header.child(self.child_button(
@@ -235,8 +223,6 @@ impl Desktop {
         }
         column()
             .flex_1()
-            .min_h_0()
-            .min_w_0()
             .px_3()
             .pb_3()
             .gap_2()
@@ -280,11 +266,9 @@ impl Desktop {
             .gap_4()
             .py_2();
         for exchange in &node.dialog.exchanges {
-            let question = self.t(if exchange.from_user {
-                Key::SubagentUser
-            } else {
-                Key::MainAgent
-            });
+            let question = self
+                .lang
+                .choose(exchange.from_user, Key::SubagentUser, Key::MainAgent);
             messages = messages.child(
                 column()
                     .flex_shrink_0()
@@ -328,8 +312,7 @@ impl Desktop {
         let session = self.active.unwrap();
         let id = node.id;
         let active = node.status.is_active();
-        self.theme
-            .button((selector, id.0), self.t(label), primary)
+        self.button((selector, id.0), label, primary)
             .debug_selector(move || selector.into())
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.active == Some(session)
@@ -351,7 +334,7 @@ impl Desktop {
         let t = self.theme;
         let active = node.status.is_active();
         let enabled = c.can_send_child(cx);
-        let mut controls = bar().justify_end().gap_2();
+        let mut controls = bar().justify_end();
         if c.read_only() || c.frame.levels.ask_restricted {
             controls = controls.child(t.muted(self.t(Key::ReadOnlySession)));
         } else if c.frame.pending.is_some() {
@@ -381,8 +364,7 @@ impl Desktop {
                 s.send_child(false, cx)
             })
         } else {
-            t.button("child-send", self.t(label), false)
-                .debug_selector(|| "child-send".into())
+            self.button("child-send", label, false)
                 .opacity(0.5)
                 .cursor_default()
         })

@@ -4,7 +4,7 @@ use std::ops::{Add, AddAssign, Sub, SubAssign};
 
 use serde::{Deserialize, Serialize};
 
-use super::message::{ContentBlock, Role, ToolUse};
+use super::message::{ContentBlock, Role, ToolUse, collect_text};
 
 /// 一次调用的 token 用量统计。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -23,6 +23,21 @@ fn is_zero(v: &u32) -> bool {
 }
 
 impl Usage {
+    #[cfg(test)]
+    pub(crate) fn counts(
+        input_tokens: u32,
+        output_tokens: u32,
+        cache_read_tokens: Option<u32>,
+        reasoning_tokens: u32,
+    ) -> Self {
+        Self {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            reasoning_tokens,
+        }
+    }
+
     pub fn reset(&mut self) {
         *self = Default::default();
     }
@@ -115,13 +130,7 @@ pub struct Response {
 impl Response {
     /// 按出现顺序拼接所有 `Text` 内容块。
     pub fn text(&self) -> String {
-        self.content
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect()
+        collect_text(&self.content)
     }
 
     /// 按出现顺序拼接所有 `Thinking` 内容块。
@@ -133,6 +142,23 @@ impl Response {
                 _ => None,
             })
             .collect()
+    }
+
+    #[cfg(test)]
+    #[track_caller]
+    pub(crate) fn expect_text(&self, index: usize) -> &str {
+        let ContentBlock::Text { text } = &self.content[index] else {
+            panic!("expected Text at {index}, got {:?}", self.content[index]);
+        };
+        text
+    }
+
+    #[cfg(test)]
+    #[track_caller]
+    pub(crate) fn expect_tool(&self, index: usize) -> &ToolUse {
+        self.content[index]
+            .as_tool_use()
+            .expect("expected ToolUse block")
     }
 
     pub fn tool_calls(&self) -> impl Iterator<Item = &ToolUse> + '_ {
@@ -191,24 +217,14 @@ mod tests {
 
     #[test]
     fn usage_reset_fields() {
-        let mut usage = Usage {
-            input_tokens: 10,
-            output_tokens: 20,
-            cache_read_tokens: Some(1),
-            reasoning_tokens: 2,
-        };
+        let mut usage = Usage::counts(10, 20, Some(1), 2);
         usage.reset();
         assert_eq!(usage, Usage::default());
     }
 
     #[test]
     fn usage_serializes_fields() {
-        let usage = Usage {
-            input_tokens: 10,
-            output_tokens: 20,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
-        };
+        let usage = Usage::counts(10, 20, None, 0);
         let json = serde_json::to_value(usage).unwrap();
         assert_eq!(json["input_tokens"], 10);
         assert_eq!(json["output_tokens"], 20);
@@ -218,159 +234,67 @@ mod tests {
 
     #[test]
     fn usage_serializes_cache_read_tokens_when_nonzero() {
-        let usage = Usage {
-            input_tokens: 10,
-            output_tokens: 20,
-            cache_read_tokens: Some(5),
-            reasoning_tokens: 0,
-        };
+        let usage = Usage::counts(10, 20, Some(5), 0);
         let json = serde_json::to_value(usage).unwrap();
         assert_eq!(json["cache_read_tokens"], 5);
     }
 
     #[test]
     fn usage_serializes_reasoning_tokens_when_nonzero() {
-        let usage = Usage {
-            input_tokens: 10,
-            output_tokens: 20,
-            cache_read_tokens: None,
-            reasoning_tokens: 8,
-        };
+        let usage = Usage::counts(10, 20, None, 8);
         let json = serde_json::to_value(usage).unwrap();
         assert_eq!(json["reasoning_tokens"], 8);
     }
 
     #[test]
     fn usage_add_sub_all_fields() {
-        let a = Usage {
-            input_tokens: 10,
-            output_tokens: 20,
-            cache_read_tokens: Some(3),
-            reasoning_tokens: 4,
-        };
-        let b = Usage {
-            input_tokens: 5,
-            output_tokens: 7,
-            cache_read_tokens: Some(1),
-            reasoning_tokens: 2,
-        };
-        assert_eq!(
-            a + b,
-            Usage {
-                input_tokens: 15,
-                output_tokens: 27,
-                cache_read_tokens: Some(4),
-                reasoning_tokens: 6,
-            }
-        );
-        assert_eq!(
-            a - b,
-            Usage {
-                input_tokens: 5,
-                output_tokens: 13,
-                cache_read_tokens: Some(2),
-                reasoning_tokens: 2,
-            }
-        )
+        let a = Usage::counts(10, 20, Some(3), 4);
+        let b = Usage::counts(5, 7, Some(1), 2);
+        assert_eq!(a + b, Usage::counts(15, 27, Some(4), 6));
+        assert_eq!(a - b, Usage::counts(5, 13, Some(2), 2))
     }
 
     #[test]
     fn usage_add_sub_assign_accumulates() {
         let mut total = Usage::default();
-        total += Usage {
-            input_tokens: 1,
-            output_tokens: 2,
-            cache_read_tokens: Some(3),
-            reasoning_tokens: 4,
-        };
-        total += Usage {
-            input_tokens: 10,
-            output_tokens: 20,
-            cache_read_tokens: Some(30),
-            reasoning_tokens: 40,
-        };
-        assert_eq!(
-            total,
-            Usage {
-                input_tokens: 11,
-                output_tokens: 22,
-                cache_read_tokens: Some(33),
-                reasoning_tokens: 44,
-            }
-        );
-        total -= Usage {
-            input_tokens: 10,
-            output_tokens: 20,
-            cache_read_tokens: Some(30),
-            reasoning_tokens: 40,
-        };
-        assert_eq!(
-            total,
-            Usage {
-                input_tokens: 1,
-                output_tokens: 2,
-                cache_read_tokens: Some(3),
-                reasoning_tokens: 4,
-            }
-        );
+        total += Usage::counts(1, 2, Some(3), 4);
+        total += Usage::counts(10, 20, Some(30), 40);
+        assert_eq!(total, Usage::counts(11, 22, Some(33), 44));
+        total -= Usage::counts(10, 20, Some(30), 40);
+        assert_eq!(total, Usage::counts(1, 2, Some(3), 4));
     }
 
     #[test]
     fn usage_add_saturates_on_overflow() {
-        let a = Usage {
-            input_tokens: u32::MAX,
-            output_tokens: u32::MAX - 1,
-            cache_read_tokens: Some(u32::MAX),
-            reasoning_tokens: 0,
-        };
-        let b = Usage {
-            input_tokens: 1,
-            output_tokens: 5,
-            cache_read_tokens: Some(0),
-            reasoning_tokens: u32::MAX,
-        };
+        let a = Usage::counts(u32::MAX, u32::MAX - 1, Some(u32::MAX), 0);
+        let b = Usage::counts(1, 5, Some(0), u32::MAX);
         assert_eq!(
             a + b,
-            Usage {
-                input_tokens: u32::MAX,
-                output_tokens: u32::MAX,
-                cache_read_tokens: Some(u32::MAX),
-                reasoning_tokens: u32::MAX,
-            }
+            Usage::counts(u32::MAX, u32::MAX, Some(u32::MAX), u32::MAX)
         );
     }
 
+    const STOP_REASONS: [(StopReason, &str); 4] = [
+        (StopReason::EndTurn, "end_turn"),
+        (StopReason::StopSequence, "stop_sequence"),
+        (StopReason::ToolUse, "tool_use"),
+        (StopReason::MaxTokens, "max_tokens"),
+    ];
+
     #[test]
     fn stop_reason_serializes_snake_case() {
-        assert_eq!(
-            serde_json::to_string(&StopReason::EndTurn).unwrap(),
-            "\"end_turn\""
-        );
-        assert_eq!(
-            serde_json::to_string(&StopReason::StopSequence).unwrap(),
-            "\"stop_sequence\""
-        );
-        assert_eq!(
-            serde_json::to_string(&StopReason::ToolUse).unwrap(),
-            "\"tool_use\""
-        );
-        assert_eq!(
-            serde_json::to_string(&StopReason::MaxTokens).unwrap(),
-            "\"max_tokens\""
-        );
+        for (reason, wire) in STOP_REASONS {
+            assert_eq!(
+                serde_json::to_string(&reason).unwrap(),
+                format!(r#""{wire}""#)
+            );
+        }
     }
 
     #[test]
     fn stop_reason_round_trips() {
-        for reason in [
-            StopReason::EndTurn,
-            StopReason::StopSequence,
-            StopReason::ToolUse,
-            StopReason::MaxTokens,
-        ] {
-            let json = serde_json::to_string(&reason).unwrap();
-            let decoded: StopReason = serde_json::from_str(&json).unwrap();
-            assert_eq!(decoded, reason);
+        for (reason, _) in STOP_REASONS {
+            crate::assert_json_roundtrip(&reason);
         }
     }
 
@@ -382,12 +306,7 @@ mod tests {
             role: Role::Assistant,
             content: vec![ContentBlock::text("hi")],
             stop_reason: Some(StopReason::EndTurn),
-            usage: Some(Usage {
-                input_tokens: 5,
-                output_tokens: 7,
-                cache_read_tokens: None,
-                reasoning_tokens: 0,
-            }),
+            usage: Some(Usage::counts(5, 7, None, 0)),
         };
         let json = serde_json::to_value(&response).unwrap();
         assert_eq!(json["id"], "msg_1");
@@ -422,12 +341,7 @@ mod tests {
             role: Role::Assistant,
             content: vec![ContentBlock::text("42")],
             stop_reason: Some(StopReason::ToolUse),
-            usage: Some(Usage {
-                input_tokens: 1,
-                output_tokens: 2,
-                cache_read_tokens: None,
-                reasoning_tokens: 0,
-            }),
+            usage: Some(Usage::counts(1, 2, None, 0)),
         };
         let json = serde_json::to_string(&response).unwrap();
         let decoded: Response = serde_json::from_str(&json).unwrap();

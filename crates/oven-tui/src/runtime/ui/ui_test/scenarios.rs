@@ -2,6 +2,7 @@
 //! Keep the outbox local so scenarios never execute the commands they type.
 use super::*;
 use crossterm::event::KeyCode::{Char, Down, Enter, Esc, Tab, Up};
+use oven_app::AnswerResponse;
 
 struct Screen {
     ui: Ui,
@@ -11,9 +12,9 @@ struct Screen {
 
 impl Screen {
     async fn new(width: u16, height: u16) -> Self {
-        let root = tempdir::TempDir::new("oven-screen").unwrap();
+        let (root, ui) = test_ui("oven-screen").await;
         let mut screen = Self {
-            ui: test_ui(&root).await,
+            ui,
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             _root: root,
         };
@@ -22,7 +23,7 @@ impl Screen {
     }
 
     fn draw(&mut self) {
-        self.terminal.draw(|frame| self.ui.draw(frame)).unwrap();
+        self.ui.redraw(&mut self.terminal);
     }
 
     fn resize(&mut self, width: u16, height: u16) {
@@ -31,7 +32,7 @@ impl Screen {
     }
 
     fn press(&mut self, code: KeyCode) {
-        assert!(!self.ui.handle_key(key(code, KeyModifiers::NONE)));
+        assert!(!self.ui.press(code));
         self.draw();
     }
 
@@ -206,7 +207,7 @@ async fn rejecting_an_approval_after_resize_preserves_the_draft() {
 
     let mut screen = Screen::new(64, 14).await;
     screen.type_text("keep my draft");
-    screen.ui.prompt = Some(OverlayPrompt::Approval {
+    screen.ui.prompt = Some(OverlayPrompt::Choice {
         request_id: UserRequestId(9),
         popup: ChoicePopup::approval("example", "change a file"),
     });
@@ -302,7 +303,7 @@ async fn a_short_terminal_keeps_the_tool_and_choices_visible_over_a_viewer() {
     let agent = running("alpha");
     screen.ui.views.mirror(std::slice::from_ref(&agent));
     screen.ui.views.focus(agent.id);
-    screen.ui.prompt = Some(OverlayPrompt::Approval {
+    screen.ui.prompt = Some(OverlayPrompt::Choice {
         request_id: UserRequestId(9),
         popup: ChoicePopup::approval("bash", "one\ntwo\nthree"),
     });

@@ -1,25 +1,23 @@
 use super::*;
+use crate::model::history_entry;
+use oven_llm::Message;
+
 #[test]
 fn lag_recovery() {
     isolated("runtime::tests::recovery::lag_recovery", async {
-        let app = AppBuilder::new(std::env::current_dir().unwrap())
-            .with_trace_mode(trace::TraceMode::Quiet)
-            .open_interactive()
-            .await
-            .unwrap();
+        let app = quiet_app().await;
         let (sender, mut events) = broadcast::channel(1);
         let mut state = app.state();
         let mut projection = Projection::new(state.clone(), None);
         let turn_id = TurnId::next();
         let agent_id = state.levels.agent_id;
         let delta = |text: &str| {
-            AppEventKind::Agent(AgentEventEnvelope {
+            agent_event(
                 agent_id,
                 turn_id,
-                elapsed_ms: 0,
-                at: 0,
-                event: AgentEvent::Stream(StreamEvent::TextDelta { text: text.into() }),
-            })
+                0,
+                AgentEvent::Stream(StreamEvent::TextDelta { text: text.into() }),
+            )
         };
         state.levels.phase = AppPhase::Running { turn_id };
         projection.reconcile(&state);
@@ -59,9 +57,7 @@ fn lag_recovery() {
         state.pending_request = None;
         state.history = Arc::from([HistoryEntry {
             model: None,
-            message: Arc::new(oven_llm::Message::assistant_text(
-                "prefix + missing + suffix",
-            )),
+            message: Arc::new(Message::assistant_text("prefix + missing + suffix")),
             timestamp: 42,
             thinking_ms: None,
         }]);
@@ -79,22 +75,17 @@ fn live_checklist_follows_only_the_driver_until_idle() {
     isolated(
         "runtime::tests::recovery::live_checklist_follows_only_the_driver_until_idle",
         async {
-            let app = AppBuilder::new(std::env::current_dir().unwrap())
-                .with_trace_mode(trace::TraceMode::Quiet)
-                .open_interactive()
-                .await
-                .unwrap();
+            let app = quiet_app().await;
             let mut state = app.state();
             let mut projection = Projection::new(state.clone(), None);
             let turn_id = TurnId::next();
             state.levels.phase = AppPhase::Running { turn_id };
             let changed = |agent_id, content: &str| {
-                AppEventKind::Agent(AgentEventEnvelope {
+                agent_event(
                     agent_id,
                     turn_id,
-                    elapsed_ms: 0,
-                    at: 0,
-                    event: AgentEvent::TodosChanged {
+                    0,
+                    AgentEvent::TodosChanged {
                         todos: TodoList {
                             items: vec![TodoItem {
                                 id: "1".into(),
@@ -103,7 +94,7 @@ fn live_checklist_follows_only_the_driver_until_idle() {
                             }],
                         },
                     },
-                })
+                )
             };
             projection.event(&changed(state.levels.agent_id, "driver"));
             projection.reconcile(&state);
@@ -126,11 +117,7 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
     isolated(
         "runtime::tests::recovery::submitted_prompt_survives_idle_discovery_until_history_catches_up",
         async {
-            let app = AppBuilder::new(std::env::current_dir().unwrap())
-                .with_trace_mode(trace::TraceMode::Quiet)
-                .open_interactive()
-                .await
-                .unwrap();
+            let app = quiet_app().await;
             let initial = app.state();
             for command in ["loop", "review"] {
                 let mut state = initial.clone();
@@ -150,12 +137,7 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                 assert_eq!(frame.history.blocks.len(), 1);
                 assert_eq!(frame.history.blocks[0].body, format!("/{command} first"));
                 state.levels.phase = AppPhase::Idle;
-                state.history = Arc::from([HistoryEntry {
-                    model: None,
-                    message: Arc::new(oven_llm::Message::user_text("first")),
-                    timestamp: 1,
-                    thinking_ms: None,
-                }]);
+                state.history = Arc::from([history_entry(Message::user_text("first"))]);
                 projection.reconcile(&state);
                 let frame = projection.snapshot();
                 assert_eq!(frame.history.blocks.len(), 1);
@@ -193,12 +175,7 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                     check(projection.snapshot(), false);
                 }
                 state.levels.phase = AppPhase::Idle;
-                state.history = Arc::from([HistoryEntry {
-                    model: None,
-                    message: Arc::new(oven_llm::Message::user_text("first")),
-                    timestamp: 1,
-                    thinking_ms: None,
-                }]);
+                state.history = Arc::from([history_entry(Message::user_text("first"))]);
                 projection.reconcile(&state);
                 check(projection.snapshot(), false);
                 assert_eq!(
@@ -216,25 +193,13 @@ fn scheduled_inputs_appear_once_at_the_delivery_boundary() {
     isolated(
         "runtime::tests::recovery::scheduled_inputs_appear_once_at_the_delivery_boundary",
         async {
-            let app = AppBuilder::new(std::env::current_dir().unwrap())
-                .with_trace_mode(trace::TraceMode::Quiet)
-                .open_interactive()
-                .await
-                .unwrap();
+            let app = quiet_app().await;
             let mut state = app.state();
             let turn_id = TurnId::next();
             state.levels.phase = AppPhase::Running { turn_id };
             let mut projection = Projection::new(state.clone(), None);
             let agent_id = state.levels.agent_id;
-            let event = |event| {
-                AppEventKind::Agent(AgentEventEnvelope {
-                    agent_id,
-                    turn_id,
-                    at: 2345,
-                    elapsed_ms: 0,
-                    event,
-                })
-            };
+            let event = |event| agent_event(agent_id, turn_id, 2345, event);
             let delta = |text: &str| {
                 event(AgentEvent::Stream(StreamEvent::TextDelta {
                     text: text.into(),
@@ -261,16 +226,11 @@ fn scheduled_inputs_appear_once_at_the_delivery_boundary() {
 
             // The next turn can start before the desktop sees an idle snapshot.
             state.history = [
-                oven_llm::Message::assistant_text("first"),
-                oven_llm::Message::user_text("follow up"),
-                oven_llm::Message::assistant_text("second"),
+                Message::assistant_text("first"),
+                Message::user_text("follow up"),
+                Message::assistant_text("second"),
             ]
-            .map(|message| HistoryEntry {
-                model: None,
-                message: Arc::new(message),
-                timestamp: 1,
-                thinking_ms: None,
-            })
+            .map(history_entry)
             .into();
             state.levels.phase = AppPhase::Running {
                 turn_id: TurnId::next(),

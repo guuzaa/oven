@@ -1,39 +1,34 @@
 use super::stub_tools::{AskTool, StubTool, TodoTool};
 use super::*;
-use crate::RunPolicy;
-use crate::core::subagent::NOTICE_MARK;
-use crate::core::turn::{PendingInbox, PendingInput, TurnContext};
-use crate::core::view::{ToolCaps, ToolOutcome};
+use crate::{
+    RunPolicy,
+    core::{
+        interaction::{PendingRequest, UserRequest},
+        subagent::NOTICE_MARK,
+        turn::{PendingInbox, PendingInput, TurnContext, TurnOutput},
+        view::{ToolCaps, ToolOutcome},
+    },
+};
 use async_trait::async_trait;
 use futures::stream::{BoxStream, StreamExt, iter};
 use oven_llm::{
-    CallOptions, Delta, ModelId, ModelInfo, ProviderError, ProviderName, Result as LlmResult,
-    RetryPolicy, StopReason, StreamEvent as LlmStreamEvent,
+    CallOptions, ContentBlock, Delta, Message, ModelId, ModelInfo, Provider, ProviderError,
+    ProviderName, Request, Response, Result as LlmResult, RetryPolicy, Role, StopReason,
+    StreamEvent as LlmStreamEvent, ToolArgumentsError, ToolUse, Usage,
 };
-use oven_proto::{Code, ToolCallId};
-use oven_proto::{InputId, TurnId};
-use oven_proto::{NullSink, VecEventSink};
-use std::time::Duration;
-
-use oven_llm::{
-    ContentBlock, Message, Provider, Request, Response, Role, ToolArgumentsError, ToolUse, Usage,
+use oven_proto::{
+    AgentError, AnswerResponse, ApprovalDecision, Code, InputId, LoopLimitDecision,
+    MAX_ITERS_EXCEEDED, NullSink, Question, QuestionOption, StepStop, StreamEvent, ToolCallId,
+    ToolEvent, ToolPermission, ToolResult, TurnEvent, TurnId, VecEventSink,
 };
-
-use crate::core::turn::TurnOutput;
-use oven_proto::AgentError;
-use oven_proto::ToolPermission;
-use oven_proto::{ApprovalDecision, LoopLimitDecision, MAX_ITERS_EXCEEDED, StepStop};
-use oven_proto::{StreamEvent, ToolEvent, ToolResult, TurnEvent};
 use serde_json::json;
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use tokio_util::sync::CancellationToken;
-
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::sync::oneshot;
-
-use crate::core::interaction::{PendingRequest, UserRequest};
-use oven_proto::{AnswerResponse, Question, QuestionOption};
+use tokio_util::sync::CancellationToken;
 
 /// Bounds a test turn so a provider script that runs short fails on the
 /// script rather than on an unbounded loop.
@@ -50,8 +45,7 @@ fn turn_ctx_with(agent: &Agent, max_iters: usize) -> TurnContext {
 }
 
 async fn run_text(agent: &mut Agent, input: &str) -> String {
-    let ctx = turn_ctx(agent);
-    agent.run(input, &ctx, &mut NullSink).await.unwrap().text()
+    run_plain(agent, input, &mut NullSink).await.unwrap().text()
 }
 
 async fn run_plain(
@@ -63,13 +57,15 @@ async fn run_plain(
     agent.run(input, &ctx, sink).await
 }
 
-async fn run_with(
-    agent: &mut Agent,
-    input: &str,
-    ctx: &TurnContext,
-    sink: &mut impl EventSink,
-) -> Result<TurnOutput, AgentError> {
-    agent.run(input, ctx, sink).await
+async fn run_logged(agent: &mut Agent, input: &str) -> (TurnOutput, Vec<AgentEvent>) {
+    let mut sink = VecEventSink::default();
+    let output = run_plain(agent, input, &mut sink).await.unwrap();
+    assert_valid_event_sequence(&sink.events);
+    assert!(matches!(
+        sink.events.last(),
+        Some(AgentEvent::Turn(TurnEvent::Completed { .. }))
+    ));
+    (output, sink.events)
 }
 
 fn tool_approval(request: PendingRequest) -> (String, oneshot::Sender<ApprovalDecision>) {
@@ -177,22 +173,57 @@ fn assert_valid_event_sequence(events: &[AgentEvent]) {
     }
 }
 
-fn router_with(provider: Box<dyn Provider>) -> Router {
+fn test_agent(provider: impl Provider + 'static, tools: Vec<Arc<dyn Tool>>) -> Agent {
     let mut router = Router::new();
     router.register(provider);
-    router
+    Agent::new(router, tools)
 }
 
+#[derive(Default)]
 struct MockProvider {
+    name: Option<&'static str>,
+    first_error: Mutex<Option<ProviderError>>,
+    seen: Option<Arc<Mutex<Vec<Request>>>>,
+    delay: Option<Duration>,
+    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     info: Option<ModelInfo>,
     responses: Mutex<VecDeque<Response>>,
 }
 
 impl MockProvider {
+    fn capturing(responses: Vec<Response>) -> (Self, Arc<Mutex<Vec<Request>>>) {
+        let mut provider = Self::new(responses);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        provider.name = Some("capture-requests");
+        provider.seen = Some(Arc::clone(&seen));
+        (provider, seen)
+    }
+
+    fn delayed(response: Response, delay: Duration) -> Self {
+        Self {
+            name: Some("slow"),
+            delay: Some(delay),
+            ..Self::new(vec![response])
+        }
+    }
+
+    /// Fails the first call with a rate limit, then answers after `delay`.
+    fn rate_limited(delay: Duration) -> Self {
+        Self {
+            name: Some("flaky"),
+            first_error: Mutex::new(Some(ProviderError::Api {
+                status: 429,
+                body: "slow down".into(),
+            })),
+            ..Self::delayed(text_response("done"), delay)
+        }
+    }
+
     fn new(responses: Vec<Response>) -> Self {
         Self {
-            info: None,
             responses: Mutex::new(responses.into()),
+            ..Self::default()
         }
     }
 }
@@ -202,6 +233,22 @@ impl Provider for MockProvider {
     async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
         if let Some(info) = &self.info {
             oven_llm::validate_request(req, options, info, false)?;
+        }
+        if let Some(seen) = &self.seen {
+            seen.lock().unwrap().push(req.clone());
+            if let Some(tx) = self.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            let rx = self.release.lock().unwrap().take();
+            if let Some(rx) = rx {
+                let _ = rx.await;
+            }
+        }
+        if let Some(error) = self.first_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        if let Some(delay) = self.delay {
+            tokio::time::sleep(delay).await;
         }
         self.responses
             .lock()
@@ -225,112 +272,64 @@ impl Provider for MockProvider {
     }
 
     fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
+        if self.seen.is_some() && id.wire_id() == "vision" {
+            static VISION: std::sync::OnceLock<ModelInfo> = std::sync::OnceLock::new();
+            return Some(VISION.get_or_init(|| {
+                let mut info = ModelInfo::minimal("vision", self.provider_name());
+                info.capabilities.supports_vision = true;
+                info
+            }));
+        }
         self.info
             .as_ref()
             .or_else(|| ModelInfo::non_streaming(&self.provider_name(), id))
     }
 
     fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("mock".into())
-    }
-}
-
-struct SlowComplete {
-    response: Response,
-    delay: Duration,
-}
-
-impl SlowComplete {
-    fn new(response: Response, delay: Duration) -> Self {
-        Self { response, delay }
-    }
-}
-
-#[async_trait]
-impl Provider for SlowComplete {
-    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-        tokio::time::sleep(self.delay).await;
-        Ok(self.response.clone())
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> LlmResult<BoxStream<'static, LlmResult<LlmStreamEvent>>> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("slow".into())
-    }
-}
-
-/// Replays deltas as a provider stream, waiting `delay` between deltas so
-/// tests can drive a thinking window of a known length.
-struct ScriptedStream {
-    deltas: Vec<Delta>,
-    delay: Duration,
-}
-
-#[async_trait]
-impl Provider for ScriptedStream {
-    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "complete disabled in mock".into(),
-        })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> LlmResult<BoxStream<'static, LlmResult<LlmStreamEvent>>> {
-        let mut events = vec![Ok(message_start())];
-        for (index, delta) in self.deltas.iter().enumerate() {
-            events.push(Ok(LlmStreamEvent::ContentBlockStart {
-                index,
-                block: delta_block(delta),
-            }));
-            events.push(Ok(LlmStreamEvent::ContentBlockDelta {
-                index,
-                delta: delta.clone(),
-            }));
-        }
-        events.push(Ok(LlmStreamEvent::MessageStop));
-        let delay = self.delay;
-        Ok(Box::pin(iter(events).then(move |event| async move {
-            tokio::time::sleep(delay).await;
-            event
-        })))
-    }
-
-    fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
-        None
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("scripted".into())
+        ProviderName::Custom(self.name.unwrap_or("mock").into())
     }
 }
 
 /// Each `stream` call replays the next scripted round and then drops it.
 struct QueuedStreams {
+    delay: Option<Duration>,
     rounds: Mutex<VecDeque<Vec<LlmStreamEvent>>>,
 }
 
 impl QueuedStreams {
+    fn recovering(mut calls: Vec<LlmStreamEvent>, reply: &str) -> Self {
+        calls.push(LlmStreamEvent::MessageDelta {
+            stop_reason: Some(StopReason::ToolUse),
+            usage: None,
+        });
+        calls.push(LlmStreamEvent::MessageStop);
+        let mut recovery = text_events(&[reply]);
+        recovery.push(LlmStreamEvent::MessageStop);
+        Self::new(vec![calls, recovery])
+    }
+
+    /// Replays deltas as a provider stream, waiting `delay` between deltas so
+    /// tests can drive a thinking window of a known length.
+    fn deltas(deltas: Vec<Delta>, delay: Duration) -> Self {
+        let mut events = vec![message_start()];
+        for (index, delta) in deltas.into_iter().enumerate() {
+            events.push(LlmStreamEvent::ContentBlockStart {
+                index,
+                block: delta_block(&delta),
+            });
+            events.push(LlmStreamEvent::ContentBlockDelta { index, delta });
+        }
+        events.push(LlmStreamEvent::MessageStop);
+        Self {
+            delay: Some(delay),
+            ..Self::new(vec![events])
+        }
+    }
+
     fn new(rounds: Vec<Vec<LlmStreamEvent>>) -> Self {
         Self {
             rounds: Mutex::new(rounds.into()),
+            delay: None,
         }
     }
 }
@@ -358,7 +357,13 @@ impl Provider for QueuedStreams {
                 status: 500,
                 body: "no more scripted streams".into(),
             })?;
-        Ok(Box::pin(iter(events.into_iter().map(Ok))))
+        let delay = self.delay;
+        Ok(Box::pin(iter(events).then(move |event| async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
+            Ok(event)
+        })))
     }
 
     fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
@@ -366,7 +371,14 @@ impl Provider for QueuedStreams {
     }
 
     fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("queued".into())
+        ProviderName::Custom(
+            if self.delay.is_some() {
+                "scripted"
+            } else {
+                "queued"
+            }
+            .into(),
+        )
     }
 }
 
@@ -375,9 +387,7 @@ fn delta_block(delta: &Delta) -> ContentBlock {
     match delta {
         Delta::ThinkingDelta { .. } => ContentBlock::thinking(ACCUMULATED_LATER),
         Delta::TextDelta { .. } => ContentBlock::text(ACCUMULATED_LATER),
-        Delta::InputJsonDelta { .. } => {
-            ContentBlock::ToolUse(ToolUse::new("call_1", "bash", json!({})))
-        }
+        Delta::InputJsonDelta { .. } => ContentBlock::tool_use("call_1", "bash", json!({})),
     }
 }
 
@@ -389,42 +399,32 @@ fn message_start() -> LlmStreamEvent {
     }
 }
 
-fn text_response(text: &str) -> Response {
+fn scripted_response(content: Vec<ContentBlock>, stop_reason: StopReason) -> Response {
     Response {
-        id: "resp".into(),
-        model: "mock".into(),
-        role: Role::Assistant,
-        content: vec![ContentBlock::text(text)],
-        stop_reason: Some(StopReason::EndTurn),
+        content,
+        stop_reason: Some(stop_reason),
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
+            ..Usage::default()
         }),
+        ..empty_response()
     }
+}
+
+fn text_response(text: &str) -> Response {
+    scripted_response(vec![ContentBlock::text(text)], StopReason::EndTurn)
 }
 
 fn tool_response(id: &str, name: &str, input: serde_json::Value) -> Response {
-    Response {
-        id: "resp".into(),
-        model: "mock".into(),
-        role: Role::Assistant,
-        content: vec![ContentBlock::ToolUse(ToolUse::new(id, name, input))],
-        stop_reason: Some(StopReason::ToolUse),
-        usage: Some(Usage {
-            input_tokens: 10,
-            output_tokens: 5,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
-        }),
-    }
+    scripted_response(
+        vec![ContentBlock::tool_use(id, name, input)],
+        StopReason::ToolUse,
+    )
 }
 
 fn file_read_rounds(n: usize) -> Vec<Response> {
-    (0..n)
-        .map(|i| tool_response(&format!("c{i}"), "file_read", json!({"path": "note.txt"})))
-        .collect()
+    (0..n).map(|i| read_note(&format!("c{i}"))).collect()
 }
 
 /// A reply that carries nothing: no text, no tool call.
@@ -442,12 +442,9 @@ fn empty_response() -> Response {
 /// A reply the provider cut off at its output token limit.
 fn cut_off_response(text: &str) -> Response {
     Response {
-        id: "resp".into(),
-        model: "mock".into(),
-        role: Role::Assistant,
         content: vec![ContentBlock::text(text)],
         stop_reason: Some(StopReason::MaxTokens),
-        usage: None,
+        ..empty_response()
     }
 }
 
@@ -479,7 +476,7 @@ async fn final_request_validation_rolls_back_only_the_rejected_prompt() {
     info.context_window = 12_000;
     info.capabilities.supports_streaming = false;
     mock.info = Some(info);
-    let mut agent = Agent::new(router_with(Box::new(mock)), vec![]);
+    let mut agent = test_agent(mock, vec![]);
     assert_eq!(run_text(&mut agent, "hi").await, "first");
     let usage = agent.last_turn_usage();
     let rejected = "x".repeat(42_000);
@@ -494,16 +491,13 @@ async fn final_request_validation_rolls_back_only_the_rejected_prompt() {
 
 #[tokio::test]
 async fn agent_loop_executes_tool_then_finishes() {
-    let mock = MockProvider::new(vec![
-        tool_response("call_1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-    ]);
+    let mock = MockProvider::new(vec![read_note("call_1"), text_response("done")]);
 
     let tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(StubTool::new("file_read", "hello world")),
         Arc::new(StubTool::new("file_write", "written")),
     ];
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
+    let mut agent = test_agent(mock, tools);
     let result = run_text(&mut agent, "read note.txt").await;
     assert_eq!(result, "done");
     assert!(agent.history.iter().any(|m| content_has(m, "hello world")));
@@ -523,14 +517,10 @@ async fn a_landed_detail_reaches_the_transcript() {
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(
         StubTool::new("file_edit", "edited").with_detail("2 - two\n2 + 2"),
     )];
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "edit note.txt", &mut sink)
-        .await
-        .unwrap();
+    let mut agent = test_agent(mock, tools);
+    let (_, events) = run_logged(&mut agent, "edit note.txt").await;
 
-    let detail = sink
-        .events
+    let detail = events
         .iter()
         .find_map(|event| match event {
             AgentEvent::Tool(ToolEvent::Finished { detail, .. }) => detail.clone(),
@@ -551,8 +541,8 @@ async fn ask_rejects_hidden_write_tool_without_writing() {
         ),
         text_response("explained"),
     ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
+    let mut agent = test_agent(
+        mock,
         vec![Arc::new(
             StubTool::new("file_write", "written")
                 .with_permission(ToolPermission::Write)
@@ -579,8 +569,8 @@ async fn permissions_are_rechecked_after_a_tool_gets_its_execution_slot() {
         tool_response("c1", "file_write", json!({})),
         text_response("done"),
     ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
+    let mut agent = test_agent(
+        mock,
         vec![Arc::new(
             StubTool::new("file_write", "written")
                 .with_permission(ToolPermission::Write)
@@ -607,13 +597,10 @@ async fn permissions_are_rechecked_after_a_tool_gets_its_execution_slot() {
         agent.run("write", &ctx, &mut sink).await.unwrap().text(),
         "done"
     );
-    assert!(sink.1.events.iter().any(|e| matches!(
-        e,
-        AgentEvent::Tool(ToolEvent::Finished {
-            result: ToolResult::Rejected { .. },
-            ..
-        })
-    )));
+    assert!(
+        reported_tool_results(&sink.1.events)
+            .any(|result| matches!(result, ToolResult::Rejected { .. }))
+    );
     assert!(!marker.exists());
     assert!(
         agent
@@ -623,21 +610,14 @@ async fn permissions_are_rechecked_after_a_tool_gets_its_execution_slot() {
     );
 }
 
-#[tokio::test]
-async fn ask_requires_approval_before_running_bash() {
-    let tmp = tmp_dir();
-    let marker = tmp.path().join("approved.txt");
+async fn run_approved_bash(tool: StubTool, approve: impl FnOnce(PendingRequest)) {
     let mock = MockProvider::new(vec![
         tool_response("call_1", "bash", json!({"command": "anything"})),
         text_response("done"),
     ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
-        vec![Arc::new(
-            StubTool::new("bash", "ran")
-                .with_permission(ToolPermission::Execute)
-                .creating(marker.clone()),
-        )],
+    let mut agent = test_agent(
+        mock,
+        vec![Arc::new(tool.with_permission(ToolPermission::Execute))],
     );
     agent.legacy_fixture();
     agent.set_mode(AgentMode::Ask);
@@ -652,51 +632,39 @@ async fn ask_requires_approval_before_running_bash() {
         _ = &mut turn => panic!("turn completed before requesting approval"),
     };
     assert_eq!(id, ctx.turn_id);
-    let (name, responder) = tool_approval(request);
-    assert_eq!(name, "bash");
-    assert!(!marker.exists());
-    responder.send(ApprovalDecision::Approved).unwrap();
-
+    approve(request);
     assert_eq!(turn.await.unwrap().text(), "done");
+}
+
+#[tokio::test]
+async fn ask_requires_approval_before_running_bash() {
+    let tmp = tmp_dir();
+    let marker = tmp.path().join("approved.txt");
+    let tool = StubTool::new("bash", "ran").creating(marker.clone());
+    run_approved_bash(tool, |request| {
+        let (name, responder) = tool_approval(request);
+        assert_eq!(name, "bash");
+        assert!(!marker.exists());
+        responder.send(ApprovalDecision::Approved).unwrap();
+    })
+    .await;
     assert!(marker.exists(), "the approved call ran");
 }
 
 #[tokio::test]
 async fn an_approval_carries_the_call_as_it_is_asked_for() {
-    let mock = MockProvider::new(vec![
-        tool_response("call_1", "bash", json!({"command": "anything"})),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
-        vec![Arc::new(
-            StubTool::new("bash", "ran")
-                .with_permission(ToolPermission::Execute)
-                .with_request("run anything"),
-        )],
-    );
-    agent.legacy_fixture();
-    agent.set_mode(AgentMode::Ask);
-    let (requests, mut asked) = tokio::sync::mpsc::unbounded_channel();
-    let ctx = turn_ctx(&agent).with_requests(Arc::new(requests));
-    let mut sink = NullSink;
-    let turn = agent.run("run it", &ctx, &mut sink);
-    tokio::pin!(turn);
-
-    let (id, request) = tokio::select! {
-        request = asked.recv() => request.unwrap(),
-        _ = &mut turn => panic!("turn completed before requesting approval"),
-    };
-    assert_eq!(id, ctx.turn_id);
-    let UserRequest::ApproveTool {
-        view, responder, ..
-    } = request.request
-    else {
-        panic!("the turn must ask to approve a tool call");
-    };
-    assert_eq!(view.summary, "run anything");
-    responder.send(ApprovalDecision::Approved).unwrap();
-    assert_eq!(turn.await.unwrap().text(), "done");
+    let tool = StubTool::new("bash", "ran").with_request("run anything");
+    run_approved_bash(tool, |request| {
+        let UserRequest::ApproveTool {
+            view, responder, ..
+        } = request.request
+        else {
+            panic!("the turn must ask to approve a tool call");
+        };
+        assert_eq!(view.summary, "run anything");
+        responder.send(ApprovalDecision::Approved).unwrap();
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -714,8 +682,8 @@ async fn the_answer_tool_blocks_the_turn_until_the_user_replies() {
         ),
         text_response("done"),
     ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
+    let mut agent = test_agent(
+        mock,
         vec![Arc::new(AskTool::new(
             QUESTION,
             vec![
@@ -772,20 +740,14 @@ async fn the_answer_tool_blocks_the_turn_until_the_user_replies() {
 
 #[tokio::test]
 async fn event_sequence_for_tool_calling_turn() {
-    let mock = MockProvider::new(vec![
-        tool_response("call_1", "file_read", json!({"path": "note.txt"})),
-        text_response("all good"),
-    ]);
+    let mock = MockProvider::new(vec![read_note("call_1"), text_response("all good")]);
 
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(StubTool::new("file_read", "hello world"))];
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools).with_id(AgentId(7));
+    let mut agent = test_agent(mock, tools).with_id(AgentId(7));
 
-    let mut sink = VecEventSink::default();
-    let result = run_plain(&mut agent, "read it", &mut sink).await.unwrap();
+    let (result, events) = run_logged(&mut agent, "read it").await;
     assert_eq!(result.text(), "all good");
 
-    let events = sink.events;
-    assert_valid_event_sequence(&events);
     assert!(matches!(
         events.first(),
         Some(AgentEvent::Turn(TurnEvent::Started))
@@ -798,13 +760,12 @@ async fn event_sequence_for_tool_calling_turn() {
             ..
         }) if name == "file_read" && view.summary == "file_read"
     )));
-    assert!(events.iter().any(|e| matches!(
-        e,
-        AgentEvent::Tool(ToolEvent::Finished {
-            result: ToolResult::Success { output },
-            ..
-        }) if output == "hello world"
-    )));
+    assert!(reported_tool_results(&events).any(|result| {
+        matches!(
+            result,
+            ToolResult::Success { output } if output == "hello world"
+        )
+    }));
     assert!(events.iter().any(|e| matches!(
         e,
         AgentEvent::Stream(StreamEvent::TextDelta { text }) if text == "all good"
@@ -830,13 +791,11 @@ async fn event_sequence_for_tool_calling_turn() {
 /// A response with several calls, which is how the model asks for work
 /// to be done at the same time.
 fn calls_response(calls: &[(&str, &str)]) -> Response {
-    Response {
-        content: calls
-            .iter()
-            .map(|(id, name)| ContentBlock::ToolUse(ToolUse::new(*id, *name, json!({}))))
-            .collect(),
-        ..tool_response(calls[0].0, calls[0].1, json!({}))
-    }
+    let content = calls
+        .iter()
+        .map(|(id, name)| ContentBlock::tool_use(*id, *name, json!({})))
+        .collect();
+    scripted_response(content, StopReason::ToolUse)
 }
 
 struct FaultyTool(&'static str);
@@ -898,12 +857,12 @@ impl Tool for FaultyTool {
 }
 
 async fn check_tool_isolation(fault: &'static str) {
-    let (mock, seen) = CaptureRequests::new(vec![
+    let (mock, seen) = MockProvider::capturing(vec![
         calls_response(&[("bad", fault), ("good", "sibling")]),
         text_response("recovered"),
     ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
+    let mut agent = test_agent(
+        mock,
         vec![
             Arc::new(FaultyTool(fault)),
             Arc::new(StubTool::new("sibling", "ok")),
@@ -1061,35 +1020,36 @@ impl Tool for ExclusiveTool {
     }
 }
 
+async fn run_pair(first: (&'static str, bool), second: (&'static str, bool)) -> Vec<String> {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let tools = [first, second]
+        .into_iter()
+        .map(|(name, exclusive)| {
+            Arc::new(ExclusiveTool {
+                name,
+                exclusive,
+                log: Arc::clone(&log),
+            }) as Arc<dyn Tool>
+        })
+        .collect();
+    let mock = MockProvider::new(vec![
+        calls_response(&[("c1", first.0), ("c2", second.0)]),
+        text_response("done"),
+    ]);
+    let mut agent = test_agent(mock, tools);
+    run_logged(&mut agent, "go").await;
+    log.lock().unwrap().clone()
+}
+
 /// A tool that rewrites a file from what it read cannot run beside
 /// another: two edits to one file would lose one of them. Everything else
 /// runs at the same time, which is what makes several subagents at once
 /// work.
 #[tokio::test]
 async fn exclusive_tools_take_turns_and_the_rest_overlap() {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let tools: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(ExclusiveTool {
-            name: "write_a",
-            log: Arc::clone(&log),
-            exclusive: true,
-        }),
-        Arc::new(ExclusiveTool {
-            name: "write_b",
-            log: Arc::clone(&log),
-            exclusive: true,
-        }),
-    ];
-    let mock = MockProvider::new(vec![
-        calls_response(&[("c1", "write_a"), ("c2", "write_b")]),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
-    run_plain(&mut agent, "go", &mut VecEventSink::default())
-        .await
-        .unwrap();
+    let log = run_pair(("write_a", true), ("write_b", true)).await;
     assert_eq!(
-        log.lock().unwrap().as_slice(),
+        log.as_slice(),
         [
             "enter write_a",
             "leave write_a",
@@ -1099,28 +1059,7 @@ async fn exclusive_tools_take_turns_and_the_rest_overlap() {
         "exclusive calls must not overlap"
     );
 
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let tools: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(ExclusiveTool {
-            name: "read_a",
-            log: Arc::clone(&log),
-            exclusive: false,
-        }),
-        Arc::new(ExclusiveTool {
-            name: "read_b",
-            log: Arc::clone(&log),
-            exclusive: false,
-        }),
-    ];
-    let mock = MockProvider::new(vec![
-        calls_response(&[("c1", "read_a"), ("c2", "read_b")]),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
-    run_plain(&mut agent, "go", &mut VecEventSink::default())
-        .await
-        .unwrap();
-    let log = log.lock().unwrap();
+    let log = run_pair(("read_a", false), ("read_b", false)).await;
     assert_eq!(log.len(), 4, "{log:?}");
     assert!(
         log[0].starts_with("enter") && log[1].starts_with("enter"),
@@ -1133,28 +1072,7 @@ async fn exclusive_tools_take_turns_and_the_rest_overlap() {
 /// file before the write landed.
 #[tokio::test]
 async fn an_exclusive_call_does_not_overlap_the_others() {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let tools: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(ExclusiveTool {
-            name: "write_a",
-            log: Arc::clone(&log),
-            exclusive: true,
-        }),
-        Arc::new(ExclusiveTool {
-            name: "read_a",
-            log: Arc::clone(&log),
-            exclusive: false,
-        }),
-    ];
-    let mock = MockProvider::new(vec![
-        calls_response(&[("c1", "write_a"), ("c2", "read_a")]),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
-    run_plain(&mut agent, "go", &mut VecEventSink::default())
-        .await
-        .unwrap();
-    let log = log.lock().unwrap();
+    let log = run_pair(("write_a", true), ("read_a", false)).await;
     assert_eq!(log.len(), 4, "{log:?}");
     assert!(
         log[0].starts_with("enter") && log[1].starts_with("leave"),
@@ -1164,6 +1082,34 @@ async fn an_exclusive_call_does_not_overlap_the_others() {
         log[2].starts_with("enter") && log[3].starts_with("leave"),
         "the calls must not share the step: {log:?}"
     );
+}
+
+fn reported_tool_results(events: &[AgentEvent]) -> impl Iterator<Item = &ToolResult> {
+    events.iter().filter_map(|event| match event {
+        AgentEvent::Tool(ToolEvent::Finished { result, .. }) => Some(result),
+        _ => None,
+    })
+}
+
+fn tool_results(agent: &Agent) -> impl Iterator<Item = (bool, String)> {
+    agent
+        .history()
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult {
+                is_error, content, ..
+            } => Some((
+                *is_error,
+                content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+            )),
+            _ => None,
+        })
 }
 
 /// Calls finish in whatever order they finish, but a provider expects one
@@ -1188,20 +1134,17 @@ async fn tool_results_keep_the_order_the_model_asked_for() {
         calls_response(&[("c1", "slow"), ("c2", "fast")]),
         text_response("done"),
     ]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "go", &mut sink).await.unwrap();
+    let mut agent = test_agent(mock, tools);
+    let (_, events) = run_logged(&mut agent, "go").await;
 
-    let started: Vec<ToolCallId> = sink
-        .events
+    let started: Vec<ToolCallId> = events
         .iter()
         .filter_map(|e| match e {
             AgentEvent::Tool(ToolEvent::Started { call_id, .. }) => Some(*call_id),
             _ => None,
         })
         .collect();
-    let finished: Vec<ToolCallId> = sink
-        .events
+    let finished: Vec<ToolCallId> = events
         .iter()
         .filter_map(|e| match e {
             AgentEvent::Tool(ToolEvent::Finished { call_id, .. }) => Some(*call_id),
@@ -1212,22 +1155,7 @@ async fn tool_results_keep_the_order_the_model_asked_for() {
     assert_eq!(finished.len(), 2, "both calls finished");
     assert_eq!(finished[0], started[1], "the second call landed first");
 
-    let results: Vec<String> = agent
-        .history()
-        .flat_map(|message| message.content.iter())
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult { content, .. } => Some(
-                content
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<String>(),
-            ),
-            _ => None,
-        })
-        .collect();
+    let results: Vec<_> = tool_results(&agent).map(|(_, text)| text).collect();
     assert_eq!(
         results,
         ["slow last", "fast first"],
@@ -1235,51 +1163,37 @@ async fn tool_results_keep_the_order_the_model_asked_for() {
     );
 }
 
+async fn run_unmounted(name: &'static str, calls: &[(&str, &str)]) -> (Agent, Vec<String>) {
+    let mounted = PairedTool {
+        name,
+        signal: Arc::new(tokio::sync::Notify::new()),
+        waits: false,
+    };
+    let mock = MockProvider::new(vec![calls_response(calls), text_response("done")]);
+    let mut agent = test_agent(mock, vec![Arc::new(mounted)]);
+    let (_, events) = run_logged(&mut agent, "go").await;
+    let rejections = reported_tool_results(&events)
+        .filter_map(|result| match result {
+            ToolResult::Rejected { reason } => Some(reason.clone()),
+            _ => None,
+        })
+        .collect();
+    (agent, rejections)
+}
+
 /// A call to a tool that is not mounted still owes the provider a tool
 /// result, and it owes it in the order the calls were asked for. Losing it
 /// would desync the provider's tool ids for the whole conversation.
 #[tokio::test]
 async fn an_unmounted_tool_still_gets_a_result() {
-    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(PairedTool {
-        name: "known",
-        signal: Arc::new(tokio::sync::Notify::new()),
-        waits: false,
-    })];
-    let mock = MockProvider::new(vec![
-        calls_response(&[("c1", "known"), ("c2", "invented")]),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "go", &mut sink).await.unwrap();
-    assert_valid_event_sequence(&sink.events);
-    assert!(
-        sink.events.iter().any(|event| matches!(
-            event,
-            AgentEvent::Tool(ToolEvent::Finished {
-                result: ToolResult::Rejected { reason },
-                ..
-            }) if reason == "unknown tool: invented"
-        )),
+    let (agent, rejections) = run_unmounted("known", &[("c1", "known"), ("c2", "invented")]).await;
+    assert_eq!(
+        rejections,
+        ["unknown tool: invented"],
         "an unmounted name is refused, not run"
     );
 
-    let results: Vec<String> = agent
-        .history()
-        .flat_map(|message| message.content.iter())
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult { content, .. } => Some(
-                content
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<String>(),
-            ),
-            _ => None,
-        })
-        .collect();
+    let results: Vec<_> = tool_results(&agent).map(|(_, text)| text).collect();
     assert_eq!(
         results,
         ["known first", "unknown tool: invented"],
@@ -1291,28 +1205,47 @@ async fn an_unmounted_tool_still_gets_a_result() {
 /// so the next round can call the right one.
 #[tokio::test]
 async fn an_unmounted_tool_suggests_the_one_it_meant() {
-    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(PairedTool {
-        name: "file_read",
-        signal: Arc::new(tokio::sync::Notify::new()),
-        waits: false,
-    })];
-    let mock = MockProvider::new(vec![
-        calls_response(&[("c1", "file_reads")]),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "go", &mut sink).await.unwrap();
-    assert!(
-        sink.events.iter().any(|event| matches!(
-            event,
-            AgentEvent::Tool(ToolEvent::Finished {
-                result: ToolResult::Rejected { reason },
-                ..
-            }) if reason == "unknown tool: file_reads. Did you mean file_read?"
-        )),
+    let (_, rejections) = run_unmounted("file_read", &[("c1", "file_reads")]).await;
+    assert_eq!(
+        rejections,
+        ["unknown tool: file_reads. Did you mean file_read?"],
         "the refusal names the tool the model meant"
     );
+}
+
+fn text_events(parts: &[&str]) -> Vec<LlmStreamEvent> {
+    let mut events = vec![
+        message_start(),
+        LlmStreamEvent::ContentBlockStart {
+            index: 0,
+            block: ContentBlock::text(""),
+        },
+    ];
+    events.extend(parts.iter().map(|&text| LlmStreamEvent::ContentBlockDelta {
+        index: 0,
+        delta: Delta::TextDelta { text: text.into() },
+    }));
+    events
+}
+
+fn call_events(
+    index: usize,
+    id: &str,
+    name: &str,
+    arguments: impl Into<String>,
+) -> [LlmStreamEvent; 2] {
+    [
+        LlmStreamEvent::ContentBlockStart {
+            index,
+            block: ContentBlock::tool_use(id, name, serde_json::Value::String(String::new())),
+        },
+        LlmStreamEvent::ContentBlockDelta {
+            index,
+            delta: Delta::InputJsonDelta {
+                partial_json: arguments.into(),
+            },
+        },
+    ]
 }
 
 /// A truncated tool-call argument (`{`) used to fail the whole turn. The call
@@ -1331,97 +1264,26 @@ async fn invalid_tool_arguments_return_a_tool_error_and_the_turn_continues() {
     let broken = super::step::INVALID_JSON_ARGUMENTS;
 
     let valid_arguments = format!(r#"{{"path":"{NOTE_NAME}"}}"#);
-    let provider = QueuedStreams::new(vec![
-        vec![
-            message_start(),
-            LlmStreamEvent::ContentBlockStart {
-                index: 0,
-                block: ContentBlock::ToolUse(ToolUse::new(
-                    "call_ok",
-                    "file_read",
-                    serde_json::Value::String(String::new()),
-                )),
-            },
-            LlmStreamEvent::ContentBlockDelta {
-                index: 0,
-                delta: Delta::InputJsonDelta {
-                    partial_json: valid_arguments,
-                },
-            },
-            LlmStreamEvent::ContentBlockStart {
-                index: 3,
-                block: ContentBlock::ToolUse(ToolUse::new(
-                    "call_bad",
-                    "file_read",
-                    serde_json::Value::String(String::new()),
-                )),
-            },
-            LlmStreamEvent::ContentBlockDelta {
-                index: 3,
-                delta: Delta::InputJsonDelta {
-                    partial_json: BROKEN_ARGUMENTS.into(),
-                },
-            },
-            LlmStreamEvent::MessageDelta {
-                stop_reason: Some(StopReason::ToolUse),
-                usage: None,
-            },
-            LlmStreamEvent::MessageStop,
-        ],
-        vec![
-            message_start(),
-            LlmStreamEvent::ContentBlockStart {
-                index: 0,
-                block: ContentBlock::text(""),
-            },
-            LlmStreamEvent::ContentBlockDelta {
-                index: 0,
-                delta: Delta::TextDelta {
-                    text: RECOVERED.into(),
-                },
-            },
-            LlmStreamEvent::MessageStop,
-        ],
-    ]);
+    let mut calls = vec![message_start()];
+    calls.extend(call_events(0, "call_ok", "file_read", valid_arguments));
+    calls.extend(call_events(3, "call_bad", "file_read", BROKEN_ARGUMENTS));
+    let provider = QueuedStreams::recovering(calls, RECOVERED);
 
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(StubTool::new("file_read", NOTE_BODY))];
-    let mut agent = Agent::new(router_with(Box::new(provider)), tools);
-    let mut sink = VecEventSink::default();
-    let result = run_plain(&mut agent, "read the note", &mut sink)
-        .await
-        .unwrap();
+    let mut agent = test_agent(provider, tools);
+    let (result, events) = run_logged(&mut agent, "read the note").await;
     assert_eq!(result.text(), RECOVERED);
-    assert_valid_event_sequence(&sink.events);
     assert!(
-        sink.events.iter().any(|event| matches!(
-            event,
-            AgentEvent::Tool(ToolEvent::Finished {
-                result: ToolResult::Failed { error, .. },
-                ..
-            }) if error == broken
-        )),
+        reported_tool_results(&events).any(|result| {
+            matches!(
+                result,
+                ToolResult::Failed { error, .. } if error == broken
+            )
+        }),
         "broken arguments are a tool error, not a failed turn"
     );
 
-    let results: Vec<(bool, String)> = agent
-        .history()
-        .flat_map(|message| message.content.iter())
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult {
-                is_error, content, ..
-            } => Some((
-                *is_error,
-                content
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect(),
-            )),
-            _ => None,
-        })
-        .collect();
+    let results: Vec<_> = tool_results(&agent).collect();
     assert_eq!(results.len(), 2, "both calls get a result: {results:?}");
     assert!(!results[0].0, "the valid call is not an error");
     assert!(
@@ -1443,70 +1305,16 @@ async fn tool_call_markup_written_as_text_is_not_shown() {
     const RECOVERED: &str = "done";
 
     let (markup_head, markup_tail) = MARKUP.split_at(12);
-    let provider = QueuedStreams::new(vec![
-        vec![
-            message_start(),
-            LlmStreamEvent::ContentBlockStart {
-                index: 0,
-                block: ContentBlock::text(""),
-            },
-            LlmStreamEvent::ContentBlockDelta {
-                index: 0,
-                delta: Delta::TextDelta {
-                    text: markup_head.into(),
-                },
-            },
-            LlmStreamEvent::ContentBlockDelta {
-                index: 0,
-                delta: Delta::TextDelta {
-                    text: markup_tail.into(),
-                },
-            },
-            LlmStreamEvent::ContentBlockStart {
-                index: 1,
-                block: ContentBlock::ToolUse(ToolUse::new(
-                    "call_bad",
-                    "bash",
-                    serde_json::Value::String(String::new()),
-                )),
-            },
-            LlmStreamEvent::ContentBlockDelta {
-                index: 1,
-                delta: Delta::InputJsonDelta {
-                    partial_json: "{".into(),
-                },
-            },
-            LlmStreamEvent::MessageDelta {
-                stop_reason: Some(StopReason::ToolUse),
-                usage: None,
-            },
-            LlmStreamEvent::MessageStop,
-        ],
-        vec![
-            message_start(),
-            LlmStreamEvent::ContentBlockStart {
-                index: 0,
-                block: ContentBlock::text(""),
-            },
-            LlmStreamEvent::ContentBlockDelta {
-                index: 0,
-                delta: Delta::TextDelta {
-                    text: RECOVERED.into(),
-                },
-            },
-            LlmStreamEvent::MessageStop,
-        ],
-    ]);
+    let mut calls = text_events(&[markup_head, markup_tail]);
+    calls.extend(call_events(1, "call_bad", "bash", "{"));
+    let provider = QueuedStreams::recovering(calls, RECOVERED);
 
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(StubTool::new("bash", "listed"))];
-    let mut agent = Agent::new(router_with(Box::new(provider)), tools);
-    let mut sink = VecEventSink::default();
-    let result = run_plain(&mut agent, "list files", &mut sink)
-        .await
-        .unwrap();
+    let mut agent = test_agent(provider, tools);
+    let (result, events) = run_logged(&mut agent, "list files").await;
     assert_eq!(result.text(), RECOVERED);
     assert!(
-        sink.events.iter().all(|event| !matches!(
+        events.iter().all(|event| !matches!(
             event,
             AgentEvent::Stream(StreamEvent::TextDelta { text }) if text.contains("<tool_call>")
         )),
@@ -1518,25 +1326,7 @@ async fn tool_call_markup_written_as_text_is_not_shown() {
         )),
         "a reloaded session does not show the markup either"
     );
-    let results: Vec<(bool, String)> = agent
-        .history()
-        .flat_map(|message| message.content.iter())
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult {
-                is_error, content, ..
-            } => Some((
-                *is_error,
-                content
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect(),
-            )),
-            _ => None,
-        })
-        .collect();
+    let results: Vec<_> = tool_results(&agent).collect();
     assert_eq!(
         results,
         [(
@@ -1549,8 +1339,8 @@ async fn tool_call_markup_written_as_text_is_not_shown() {
 
 #[tokio::test]
 async fn cancel_before_run_emits_cancelled() {
-    let mock = MockProvider::new(vec![]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new()).with_id(AgentId(1));
+    let mock = MockProvider::default();
+    let mut agent = test_agent(mock, Vec::new()).with_id(AgentId(1));
     let cancel = CancellationToken::new();
     cancel.cancel();
     let mut sink = VecEventSink::default();
@@ -1570,25 +1360,17 @@ async fn cancel_before_run_emits_cancelled() {
 #[tokio::test]
 async fn successful_turn_has_valid_lifecycle() {
     let mock = MockProvider::new(vec![text_response("ok")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
-    let mut sink = VecEventSink::default();
-    let out = run_plain(&mut agent, "hi", &mut sink).await.unwrap();
+    let mut agent = test_agent(mock, Vec::new());
+    let (out, _) = run_logged(&mut agent, "hi").await;
     assert_eq!(out.text(), "ok");
-    assert_valid_event_sequence(&sink.events);
-    assert!(matches!(
-        sink.events.last(),
-        Some(AgentEvent::Turn(TurnEvent::Completed { .. }))
-    ));
 }
 
 #[tokio::test]
 async fn completed_duration_ms_matches_history_timestamps() {
     let mock = MockProvider::new(vec![text_response("ok")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "hi", &mut sink).await.unwrap();
-    let Some(AgentEvent::Turn(TurnEvent::Completed { duration_ms, .. })) = sink.events.last()
-    else {
+    let mut agent = test_agent(mock, Vec::new());
+    let (_, events) = run_logged(&mut agent, "hi").await;
+    let Some(AgentEvent::Turn(TurnEvent::Completed { duration_ms, .. })) = events.last() else {
         panic!("expected Completed");
     };
     let timed: Vec<(Role, u64)> = agent
@@ -1642,10 +1424,10 @@ async fn stream_auth_failure_is_not_requested_again() {
     }
 
     let completes = Arc::new(AtomicUsize::new(0));
-    let mut agent = Agent::new(
-        router_with(Box::new(AuthOnStream {
+    let mut agent = test_agent(
+        AuthOnStream {
             completes: Arc::clone(&completes),
-        })),
+        },
         Vec::new(),
     );
     let err = run_plain(&mut agent, "hi", &mut VecEventSink::default())
@@ -1656,22 +1438,15 @@ async fn stream_auth_failure_is_not_requested_again() {
     assert_eq!(agent.history().len(), 0);
 }
 
-#[tokio::test]
-async fn fallback_complete_times_thinking_and_streams_it() {
-    const THINKING: &str = "weighing options";
-    const ANSWER: &str = "done";
-    const COMPLETE_DELAY_MS: u64 = 20;
-    const MIN_THINKING_MS: u64 = 1;
-    let provider = SlowComplete::new(
-        thinking_response(THINKING, ANSWER),
-        Duration::from_millis(COMPLETE_DELAY_MS),
-    );
-    let mut agent = Agent::new(router_with(Box::new(provider)), Vec::new());
-    let mut sink = VecEventSink::default();
-    let out = run_plain(&mut agent, "hi", &mut sink).await.unwrap();
-    assert_eq!(out.text(), ANSWER);
-    assert_valid_event_sequence(&sink.events);
-    let reported = sink.events.iter().find_map(|event| match event {
+async fn assert_thinking_span(
+    provider: impl Provider + 'static,
+    answer: &str,
+    min_ms: u64,
+) -> Vec<AgentEvent> {
+    let mut agent = test_agent(provider, Vec::new());
+    let (out, events) = run_logged(&mut agent, "hi").await;
+    assert_eq!(out.text(), answer);
+    let reported = events.iter().find_map(|event| match event {
         AgentEvent::Stream(StreamEvent::ThinkingDone { duration_ms }) => Some(*duration_ms),
         _ => None,
     });
@@ -1684,11 +1459,24 @@ async fn fallback_complete_times_thinking_and_streams_it() {
         "the transcript and the persisted thinking span must agree"
     );
     assert!(
-        reported.is_some_and(|ms| ms >= MIN_THINKING_MS),
+        reported.is_some_and(|ms| ms >= min_ms),
         "expected timed thinking, got {reported:?}"
     );
-    let thinking_deltas: Vec<&str> = sink
-        .events
+    events
+}
+
+#[tokio::test]
+async fn fallback_complete_times_thinking_and_streams_it() {
+    const THINKING: &str = "weighing options";
+    const ANSWER: &str = "done";
+    const COMPLETE_DELAY_MS: u64 = 20;
+    const MIN_THINKING_MS: u64 = 1;
+    let provider = MockProvider::delayed(
+        thinking_response(THINKING, ANSWER),
+        Duration::from_millis(COMPLETE_DELAY_MS),
+    );
+    let events = assert_thinking_span(provider, ANSWER, MIN_THINKING_MS).await;
+    let thinking_deltas: Vec<&str> = events
         .iter()
         .filter_map(|event| match event {
             AgentEvent::Stream(StreamEvent::ThinkingDelta { text }) => Some(text.as_str()),
@@ -1703,8 +1491,8 @@ async fn streamed_thinking_reports_the_same_span_as_it_persists() {
     const THINKING: &str = "weighing options";
     const ANSWER: &str = "done";
     const GAP_MS: u64 = 10;
-    let provider = ScriptedStream {
-        deltas: vec![
+    let provider = QueuedStreams::deltas(
+        vec![
             Delta::ThinkingDelta {
                 thinking: THINKING.into(),
             },
@@ -1712,23 +1500,9 @@ async fn streamed_thinking_reports_the_same_span_as_it_persists() {
                 text: ANSWER.into(),
             },
         ],
-        delay: Duration::from_millis(GAP_MS),
-    };
-    let mut agent = Agent::new(router_with(Box::new(provider)), Vec::new());
-    let mut sink = VecEventSink::default();
-    let out = run_plain(&mut agent, "hi", &mut sink).await.unwrap();
-    assert_eq!(out.text(), ANSWER);
-    assert_valid_event_sequence(&sink.events);
-    let reported = sink.events.iter().find_map(|event| match event {
-        AgentEvent::Stream(StreamEvent::ThinkingDone { duration_ms }) => Some(*duration_ms),
-        _ => None,
-    });
-    let recorded = agent
-        .history_timed()
-        .filter(|(m, _, _)| m.role == Role::Assistant)
-        .find_map(|(_, _, thinking)| thinking);
-    assert_eq!(reported, recorded);
-    assert!(reported.is_some_and(|ms| ms >= GAP_MS));
+        Duration::from_millis(GAP_MS),
+    );
+    assert_thinking_span(provider, ANSWER, GAP_MS).await;
 }
 
 #[tokio::test]
@@ -1738,42 +1512,37 @@ async fn thinking_span_closes_before_the_tool_it_led_to() {
     let mut call = tool_response("c1", "todo_write", todos);
     call.content.insert(0, ContentBlock::thinking(THINKING));
     let mock = MockProvider::new(vec![call, text_response("done")]);
-    let mut agent = agent_with_todo_write(Box::new(mock));
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "plan it", &mut sink).await.unwrap();
+    let mut agent = agent_with_todo_write(mock);
+    let (_, events) = run_logged(&mut agent, "plan it").await;
 
-    assert_valid_event_sequence(&sink.events);
     assert!(
-        sink.events
+        events
             .iter()
             .any(|e| matches!(e, AgentEvent::Tool(ToolEvent::Started { .. }))),
         "the tool must have run: {:?}",
-        sink.events
+        events
     );
     assert!(
-        sink.events
+        events
             .iter()
             .any(|e| matches!(e, AgentEvent::Stream(StreamEvent::ThinkingDone { .. }))),
         "the reasoning phase must have been reported: {:?}",
-        sink.events
+        events
     );
 }
 
 #[tokio::test]
 async fn untimed_stream_emits_no_thinking_done() {
-    let provider = ScriptedStream {
-        deltas: vec![Delta::TextDelta {
+    let provider = QueuedStreams::deltas(
+        vec![Delta::TextDelta {
             text: "done".into(),
         }],
-        delay: Duration::ZERO,
-    };
-    let mut agent = Agent::new(router_with(Box::new(provider)), Vec::new());
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "hi", &mut sink).await.unwrap();
-    assert_valid_event_sequence(&sink.events);
+        Duration::ZERO,
+    );
+    let mut agent = test_agent(provider, Vec::new());
+    let (_, events) = run_logged(&mut agent, "hi").await;
     assert!(
-        !sink
-            .events
+        !events
             .iter()
             .any(|event| matches!(event, AgentEvent::Stream(StreamEvent::ThinkingDone { .. }))),
         "a response without thinking must not report a thinking window"
@@ -1783,7 +1552,7 @@ async fn untimed_stream_emits_no_thinking_done() {
 #[tokio::test]
 async fn completed_usage_is_the_last_turn_not_session_total() {
     let mock = MockProvider::new(vec![text_response("one"), text_response("two")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
+    let mut agent = test_agent(mock, Vec::new());
     let mut sink = VecEventSink::default();
     let out1 = run_plain(&mut agent, "first", &mut sink).await.unwrap();
     assert_eq!(out1.usage.input_tokens, 10);
@@ -1822,8 +1591,7 @@ async fn streamed_usage_breakdown_keeps_output_in_messages() {
         },
         LlmStreamEvent::MessageStop,
     ]]);
-    let mut agent =
-        Agent::new(router_with(Box::new(stream)), Vec::new()).with_system("abc".repeat(300));
+    let mut agent = test_agent(stream, Vec::new()).with_system("abc".repeat(300));
     run_plain(&mut agent, &"xyz".repeat(100), &mut NullSink)
         .await
         .unwrap();
@@ -1838,20 +1606,12 @@ async fn streamed_usage_breakdown_keeps_output_in_messages() {
 
 #[tokio::test]
 async fn usage_is_reported_as_each_response_arrives() {
-    let mock = MockProvider::new(vec![
-        tool_response("call_1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-    ]);
+    let mock = MockProvider::new(vec![read_note("call_1"), text_response("done")]);
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(StubTool::new("file_read", "hello"))];
-    let mut agent = Agent::new(router_with(Box::new(mock)), tools);
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "read note.txt", &mut sink)
-        .await
-        .unwrap();
-    assert_valid_event_sequence(&sink.events);
+    let mut agent = test_agent(mock, tools);
+    let (_, events) = run_logged(&mut agent, "read note.txt").await;
 
-    let reported: Vec<Usage> = sink
-        .events
+    let reported: Vec<Usage> = events
         .iter()
         .filter_map(|event| match event {
             AgentEvent::Usage { usage, .. } => Some(*usage),
@@ -1861,11 +1621,10 @@ async fn usage_is_reported_as_each_response_arrives() {
     assert_eq!(reported.len(), 2, "one report per provider response");
     assert!(reported.iter().all(|usage| usage.input_tokens == 10));
 
-    let last_usage = sink
-        .events
+    let last_usage = events
         .iter()
         .rposition(|event| matches!(event, AgentEvent::Usage { .. }));
-    let completed = sink.events.iter().position(is_terminal);
+    let completed = events.iter().position(is_terminal);
     assert!(
         last_usage < completed,
         "usage must be reported before the turn completes: {last_usage:?} vs {completed:?}"
@@ -1874,8 +1633,8 @@ async fn usage_is_reported_as_each_response_arrives() {
 
 #[tokio::test]
 async fn cancelled_turn_has_one_terminal_event() {
-    let mock = MockProvider::new(vec![]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
+    let mock = MockProvider::default();
+    let mut agent = test_agent(mock, Vec::new());
     let cancel = CancellationToken::new();
     cancel.cancel();
     let mut sink = VecEventSink::default();
@@ -1891,8 +1650,8 @@ async fn cancelled_turn_has_one_terminal_event() {
 
 #[tokio::test]
 async fn failed_turn_has_one_terminal_event() {
-    let mock = MockProvider::new(vec![]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
+    let mock = MockProvider::default();
+    let mut agent = test_agent(mock, Vec::new());
     let mut sink = VecEventSink::default();
     let err = run_plain(&mut agent, "hi", &mut sink).await.unwrap_err();
     assert!(!err.is_cancelled());
@@ -1905,7 +1664,7 @@ async fn failed_turn_has_one_terminal_event() {
 
 fn looping_read_agent(responses: Vec<Response>) -> Agent {
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(StubTool::new("file_read", "hello"))];
-    Agent::new(router_with(Box::new(MockProvider::new(responses))), tools)
+    test_agent(MockProvider::new(responses), tools)
 }
 
 fn read_note(id: &str) -> Response {
@@ -1926,21 +1685,43 @@ async fn failed_provider_request_preserves_completed_tool_steps() {
     );
 }
 
-#[tokio::test]
-async fn loop_limit_without_sender_fails() {
+async fn run_loop_limit(
+    decision: Option<LoopLimitDecision>,
+) -> (Result<TurnOutput, AgentError>, VecEventSink) {
     let mut agent = looping_read_agent(vec![
         read_note("c1"),
         read_note("c2"),
         read_note("c3"),
         text_response("done"),
     ]);
+    let mut ctx = turn_ctx_with(&agent, 2);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    if decision.is_some() {
+        ctx = ctx.with_requests(Arc::new(tx));
+    }
     let mut sink = VecEventSink::default();
-    let ctx = turn_ctx_with(&agent, 2);
-    let err = run_with(&mut agent, "read it", &ctx, &mut sink)
-        .await
-        .unwrap_err();
-    assert_eq!(err.message, MAX_ITERS_EXCEEDED);
+    let result = {
+        let turn = agent.run("read it", &ctx, &mut sink);
+        tokio::pin!(turn);
+        if let Some(decision) = decision {
+            let (id, request) = tokio::select! {
+                request = rx.recv() => request.unwrap(),
+                _ = &mut turn => panic!("turn completed before loop limit prompt"),
+            };
+            assert_eq!(id, ctx.turn_id);
+            let (max_iters, responder) = loop_limit_prompt(request);
+            assert_eq!(max_iters, 2);
+            responder.send(decision).unwrap();
+        }
+        turn.await
+    };
     assert_valid_event_sequence(&sink.events);
+    (result, sink)
+}
+
+async fn assert_iteration_limit(decision: Option<LoopLimitDecision>) {
+    let (result, sink) = run_loop_limit(decision).await;
+    assert_eq!(result.unwrap_err().message, MAX_ITERS_EXCEEDED);
     assert!(matches!(
         sink.events.last(),
         Some(AgentEvent::Turn(TurnEvent::Failed { error, .. }))
@@ -1949,32 +1730,14 @@ async fn loop_limit_without_sender_fails() {
 }
 
 #[tokio::test]
-async fn loop_limit_continue_runs_another_round() {
-    let mut agent = looping_read_agent(vec![
-        read_note("c1"),
-        read_note("c2"),
-        read_note("c3"),
-        text_response("done"),
-    ]);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let ctx = turn_ctx_with(&agent, 2).with_requests(Arc::new(tx));
-    let mut sink = VecEventSink::default();
-    let text = {
-        let turn = agent.run("read it", &ctx, &mut sink);
-        tokio::pin!(turn);
+async fn loop_limit_without_sender_fails() {
+    assert_iteration_limit(None).await;
+}
 
-        let (id, request) = tokio::select! {
-            request = rx.recv() => request.unwrap(),
-            _ = &mut turn => panic!("turn completed before loop limit prompt"),
-        };
-        assert_eq!(id, ctx.turn_id);
-        let (max_iters, responder) = loop_limit_prompt(request);
-        assert_eq!(max_iters, 2);
-        responder.send(LoopLimitDecision::Continue).unwrap();
-        turn.await.unwrap().text()
-    };
-    assert_eq!(text, "done");
-    assert_valid_event_sequence(&sink.events);
+#[tokio::test]
+async fn loop_limit_continue_runs_another_round() {
+    let (result, sink) = run_loop_limit(Some(LoopLimitDecision::Continue)).await;
+    assert_eq!(result.unwrap().text(), "done");
     assert!(matches!(
         sink.events.last(),
         Some(AgentEvent::Turn(TurnEvent::Completed { .. }))
@@ -1983,149 +1746,31 @@ async fn loop_limit_continue_runs_another_round() {
 
 #[tokio::test]
 async fn loop_limit_exit_fails() {
-    let mut agent = looping_read_agent(vec![
-        read_note("c1"),
-        read_note("c2"),
-        read_note("c3"),
-        text_response("done"),
-    ]);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let ctx = turn_ctx_with(&agent, 2).with_requests(Arc::new(tx));
-    let mut sink = VecEventSink::default();
-    let err = {
-        let turn = agent.run("read it", &ctx, &mut sink);
-        tokio::pin!(turn);
-
-        let (id, request) = tokio::select! {
-            request = rx.recv() => request.unwrap(),
-            _ = &mut turn => panic!("turn completed before loop limit prompt"),
-        };
-        assert_eq!(id, ctx.turn_id);
-        let (_, responder) = loop_limit_prompt(request);
-        responder.send(LoopLimitDecision::Exit).unwrap();
-        turn.await.unwrap_err()
-    };
-    assert_eq!(err.message, MAX_ITERS_EXCEEDED);
-    assert_valid_event_sequence(&sink.events);
-    assert!(matches!(
-        sink.events.last(),
-        Some(AgentEvent::Turn(TurnEvent::Failed { error, .. }))
-            if error.code == Code::IterationLimit
-    ));
+    assert_iteration_limit(Some(LoopLimitDecision::Exit)).await;
 }
 
-struct CaptureSystem {
-    system: Arc<Mutex<Option<Option<String>>>>,
-}
-
-impl CaptureSystem {
-    fn new() -> (Self, Arc<Mutex<Option<Option<String>>>>) {
-        let system = Arc::new(Mutex::new(None));
-        (
-            Self {
-                system: Arc::clone(&system),
-            },
-            system,
-        )
-    }
-}
-
-#[async_trait]
-impl Provider for CaptureSystem {
-    async fn complete(&self, req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-        *self.system.lock().unwrap() = Some(req.system.clone());
-        Ok(text_response("ok"))
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> LlmResult<BoxStream<'static, LlmResult<LlmStreamEvent>>> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("capture".into())
-    }
+async fn first_request(build: impl FnOnce(MockProvider) -> Agent) -> Request {
+    let (mock, seen) = MockProvider::capturing(vec![text_response("ok")]);
+    let mut agent = build(mock);
+    assert_eq!(run_text(&mut agent, "hi").await, "ok");
+    captured_requests(&seen, 1).pop().unwrap()
 }
 
 #[tokio::test]
 async fn set_system_is_reflected_in_request() {
-    let (mock, seen) = CaptureSystem::new();
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new()).with_system("hello system");
-    let result = run_text(&mut agent, "hi").await;
-    assert_eq!(result, "ok");
-    assert_eq!(
-        seen.lock().unwrap().clone(),
-        Some(Some("hello system".into()))
-    );
+    let req = first_request(|mock| test_agent(mock, Vec::new()).with_system("hello system")).await;
+    assert_eq!(req.system.as_deref(), Some("hello system"));
 }
 
 #[tokio::test]
 async fn history_system_used_when_no_base_system() {
-    let (mock, seen) = CaptureSystem::new();
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
-    agent.push_history(Message::system("from history"));
-    let result = run_text(&mut agent, "hi").await;
-    assert_eq!(result, "ok");
-    assert_eq!(
-        seen.lock().unwrap().clone(),
-        Some(Some("from history".into()))
-    );
-}
-
-struct CaptureTools {
-    names: Arc<Mutex<Vec<Vec<String>>>>,
-}
-
-impl CaptureTools {
-    fn new() -> (Self, Arc<Mutex<Vec<Vec<String>>>>) {
-        let names = Arc::new(Mutex::new(Vec::new()));
-        (
-            Self {
-                names: Arc::clone(&names),
-            },
-            names,
-        )
-    }
-}
-
-#[async_trait]
-impl Provider for CaptureTools {
-    async fn complete(&self, req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-        self.names
-            .lock()
-            .unwrap()
-            .push(req.tools.iter().map(|t| t.name.clone()).collect());
-        Ok(text_response("ok"))
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> LlmResult<BoxStream<'static, LlmResult<LlmStreamEvent>>> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("capture-tools".into())
-    }
+    let req = first_request(|mock| {
+        let mut agent = test_agent(mock, Vec::new());
+        agent.push_history(Message::system("from history"));
+        agent
+    })
+    .await;
+    assert_eq!(req.system.as_deref(), Some("from history"));
 }
 
 fn checklist_policy() -> oven_js::profile::Todo {
@@ -2136,13 +1781,13 @@ fn checklist_policy() -> oven_js::profile::Todo {
         .unwrap()
 }
 
-fn agent_with_todo_write(provider: Box<dyn Provider>) -> Agent {
-    Agent::new(router_with(provider), vec![Arc::new(TodoTool)]).with_checklist(checklist_policy())
+fn agent_with_todo_write(provider: MockProvider) -> Agent {
+    test_agent(provider, vec![Arc::new(TodoTool)]).with_checklist(checklist_policy())
 }
 
-fn agent_with_file_and_todo(provider: Box<dyn Provider>) -> Agent {
-    Agent::new(
-        router_with(provider),
+fn agent_with_file_and_todo(provider: MockProvider) -> Agent {
+    test_agent(
+        provider,
         vec![
             Arc::new(StubTool::new("file_read", "hello")),
             Arc::new(TodoTool),
@@ -2153,23 +1798,20 @@ fn agent_with_file_and_todo(provider: Box<dyn Provider>) -> Agent {
 
 #[tokio::test]
 async fn default_request_omits_todo_write_tool() {
-    let (mock, names) = CaptureTools::new();
-    let mut agent = agent_with_todo_write(Box::new(mock));
-    run_text(&mut agent, "hi").await;
-    let seen = names.lock().unwrap().clone();
-    assert_eq!(seen.len(), 1);
+    let req = first_request(agent_with_todo_write).await;
+    let seen = tool_names(&req);
     assert!(
-        !seen[0].iter().any(|n| n == "todo_write"),
+        !seen.contains(&"todo_write"),
         "Default must hide todo_write: {:?}",
-        seen[0]
+        seen
     );
 }
 
 #[tokio::test]
 async fn ask_request_hides_write_tools_but_keeps_bash() {
-    let (mock, names) = CaptureTools::new();
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
+    let (mock, requests) = MockProvider::capturing(vec![text_response("ok")]);
+    let mut agent = test_agent(
+        mock,
         vec![
             Arc::new(StubTool::new("file_read", "read")),
             Arc::new(StubTool::new("file_edit", "edited").with_permission(ToolPermission::Write)),
@@ -2181,27 +1823,28 @@ async fn ask_request_hides_write_tools_but_keeps_bash() {
     agent.legacy_fixture();
     agent.set_mode(AgentMode::Ask);
     run_text(&mut agent, "hi").await;
-    let names = names.lock().unwrap().clone();
-    assert_eq!(names.len(), 1);
-    assert!(names[0].iter().any(|name| name == "file_read"));
-    assert!(names[0].iter().any(|name| name == "bash"));
-    assert!(!names[0].iter().any(|name| name == "file_edit"));
-    assert!(!names[0].iter().any(|name| name == "file_write"));
-    assert!(!names[0].iter().any(|name| name == "todo_write"));
+    let requests = captured_requests(&requests, 1);
+    let names = tool_names(&requests[0]);
+    assert!(names.contains(&"file_read"));
+    assert!(names.contains(&"bash"));
+    assert!(!names.contains(&"file_edit"));
+    assert!(!names.contains(&"file_write"));
+    assert!(!names.contains(&"todo_write"));
 }
 
 #[tokio::test]
 async fn plan_request_includes_todo_write_tool() {
-    let (mock, names) = CaptureTools::new();
-    let mut agent = agent_with_todo_write(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    run_text(&mut agent, "hi").await;
-    let seen = names.lock().unwrap().clone();
-    assert_eq!(seen.len(), 1);
+    let req = first_request(|mock| {
+        let mut agent = agent_with_todo_write(mock);
+        agent.set_mode(AgentMode::Plan);
+        agent
+    })
+    .await;
+    let seen = tool_names(&req);
     assert!(
-        seen[0].iter().any(|n| n == "todo_write"),
+        seen.contains(&"todo_write"),
         "Plan must include todo_write: {:?}",
-        seen[0]
+        seen
     );
 }
 
@@ -2212,27 +1855,24 @@ async fn todo_write_updates_sot_and_emits_todo_updated() {
         tool_response("c1", "todo_write", todos.clone()),
         text_response("done"),
     ]);
-    let mut agent = agent_with_todo_write(Box::new(mock));
+    let mut agent = agent_with_todo_write(mock);
     agent.set_mode(AgentMode::Plan);
-    let mut sink = VecEventSink::default();
-    let result = run_plain(&mut agent, "plan it", &mut sink).await.unwrap();
+    let (result, events) = run_logged(&mut agent, "plan it").await;
     assert_eq!(result.text(), "done");
     assert_eq!(agent.todos().items.len(), 1);
     assert_eq!(agent.todos().items[0].id, "a");
     assert!(agent.todo_written_this_turn());
 
-    let events = sink.events;
     assert!(events.iter().any(|e| matches!(
         e,
         AgentEvent::TodosChanged { todos } if todos.items[0].id == "a"
     )));
-    assert!(events.iter().any(|e| matches!(
-        e,
-        AgentEvent::Tool(ToolEvent::Finished {
-            result: ToolResult::Success { output },
-            ..
-        }) if output.contains("1 todos")
-    )));
+    assert!(reported_tool_results(&events).any(|result| {
+        matches!(
+            result,
+            ToolResult::Success { output } if output.contains("1 todos")
+        )
+    }));
 }
 
 #[tokio::test]
@@ -2248,7 +1888,7 @@ async fn todo_write_error_leaves_sot_unchanged() {
         ),
         text_response("done"),
     ]);
-    let mut agent = agent_with_todo_write(Box::new(mock));
+    let mut agent = agent_with_todo_write(mock);
     agent.set_mode(AgentMode::Plan);
     agent.set_todos(oven_proto::TodoList {
         items: vec![oven_proto::TodoItem {
@@ -2257,96 +1897,22 @@ async fn todo_write_error_leaves_sot_unchanged() {
             status: oven_proto::TodoStatus::Pending,
         }],
     });
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "bad write", &mut sink).await.unwrap();
+    let (_, events) = run_logged(&mut agent, "bad write").await;
     assert_eq!(agent.todos().items[0].id, "keep");
     assert!(!agent.todo_written_this_turn());
 
-    let events = sink.events;
-    assert!(events.iter().any(|e| matches!(
-        e,
-        AgentEvent::Tool(ToolEvent::Finished {
-            result: ToolResult::Failed { output: Some(output), .. },
-            ..
-        }) if output.starts_with("Tool todo_write failed:")
-    )));
-}
-
-struct CaptureRequests {
-    seen: Arc<Mutex<Vec<Request>>>,
-    responses: Mutex<VecDeque<Response>>,
-    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
-    release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
-}
-
-impl CaptureRequests {
-    fn new(responses: Vec<Response>) -> (Self, Arc<Mutex<Vec<Request>>>) {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        (
-            Self {
-                seen: Arc::clone(&seen),
-                responses: Mutex::new(responses.into()),
-                entered: Mutex::new(None),
-                release: Mutex::new(None),
-            },
-            seen,
+    assert!(reported_tool_results(&events).any(|result| {
+        matches!(
+            result,
+            ToolResult::Failed { output: Some(output), .. } if output.starts_with("Tool todo_write failed:")
         )
-    }
-}
-
-#[async_trait]
-impl Provider for CaptureRequests {
-    async fn complete(&self, req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-        self.seen.lock().unwrap().push(req.clone());
-        if let Some(tx) = self.entered.lock().unwrap().take() {
-            let _ = tx.send(());
-        }
-        let rx = self.release.lock().unwrap().take();
-        if let Some(rx) = rx {
-            let _ = rx.await;
-        }
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more mock responses".into(),
-            })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> LlmResult<BoxStream<'static, LlmResult<LlmStreamEvent>>> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        if id.wire_id() == "vision" {
-            static VISION: std::sync::OnceLock<ModelInfo> = std::sync::OnceLock::new();
-            return Some(VISION.get_or_init(|| {
-                let mut info = ModelInfo::minimal("vision", self.provider_name());
-                info.capabilities.supports_vision = true;
-                info
-            }));
-        }
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("capture-requests".into())
-    }
+    }));
 }
 
 #[tokio::test]
 async fn screenshot_rechecks_model_before_capture_and_delivery() {
-    let (mock, seen) = CaptureRequests::new(vec![text_response("done")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), vec![]).with_model("vision");
+    let (mock, seen) = MockProvider::capturing(vec![text_response("done")]);
+    let mut agent = test_agent(mock, vec![]).with_model("vision");
     let (tx, updates) = tokio::sync::watch::channel(agent.selection());
     let mut ctx = turn_ctx(&agent).with_selection_updates(updates);
     ctx.images.router = Some(agent.router_handle());
@@ -2374,6 +1940,16 @@ async fn screenshot_rechecks_model_before_capture_and_delivery() {
     );
 }
 
+#[track_caller]
+fn captured_requests(
+    seen: &Mutex<Vec<Request>>,
+    count: usize,
+) -> std::sync::MutexGuard<'_, Vec<Request>> {
+    let requests = seen.lock().unwrap();
+    assert_eq!(requests.len(), count);
+    requests
+}
+
 fn system_of(req: &Request) -> &str {
     req.system.as_deref().unwrap_or("")
 }
@@ -2394,20 +1970,32 @@ fn tool_names(req: &Request) -> Vec<&str> {
     req.tools.iter().map(|t| t.name.as_str()).collect()
 }
 
-fn pending_item() -> oven_proto::TodoItem {
-    oven_proto::TodoItem {
-        id: "a".into(),
-        content: "one".into(),
-        status: oven_proto::TodoStatus::Pending,
+fn todos(status: oven_proto::TodoStatus) -> oven_proto::TodoList {
+    oven_proto::TodoList {
+        items: vec![oven_proto::TodoItem {
+            id: "a".into(),
+            content: "one".into(),
+            status,
+        }],
     }
 }
 
-fn completed_item() -> oven_proto::TodoItem {
-    oven_proto::TodoItem {
-        id: "a".into(),
-        content: "one".into(),
-        status: oven_proto::TodoStatus::Completed,
-    }
+async fn after_plan_read(next: &str) -> (Agent, Arc<Mutex<Vec<Request>>>) {
+    let (mut agent, seen) = pending_plan(vec![
+        read_note("c1"),
+        text_response("done"),
+        text_response(next),
+    ]);
+    run_text(&mut agent, "read it").await;
+    (agent, seen)
+}
+
+fn pending_plan(responses: Vec<Response>) -> (Agent, Arc<Mutex<Vec<Request>>>) {
+    let (mock, seen) = MockProvider::capturing(responses);
+    let mut agent = agent_with_file_and_todo(mock);
+    agent.set_mode(AgentMode::Plan);
+    agent.set_todos(todos(oven_proto::TodoStatus::Pending));
+    (agent, seen)
 }
 
 #[derive(Debug, Default)]
@@ -2421,6 +2009,12 @@ impl PendingInbox for ParkedPrompts {
     }
 }
 
+fn notice_context(agent: &Agent, notice: &str) -> TurnContext {
+    turn_ctx(agent).with_inbox(parked(vec![PendingInput::Notice {
+        text: notice.into(),
+    }]))
+}
+
 fn parked(texts: Vec<PendingInput>) -> Arc<ParkedPrompts> {
     Arc::new(ParkedPrompts {
         texts: Mutex::new(texts),
@@ -2431,14 +2025,8 @@ fn parked(texts: Vec<PendingInput>) -> Arc<ParkedPrompts> {
 async fn queued_prompts_are_appended_after_tool_results() {
     const FIRST: &str = "also check the tests";
     const SECOND: &str = "and the docs";
-    let (mock, seen) = CaptureRequests::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
-        vec![Arc::new(StubTool::new("file_read", "hello"))],
-    );
+    let (mock, seen) = MockProvider::capturing(vec![read_note("c1"), text_response("done")]);
+    let mut agent = test_agent(mock, vec![Arc::new(StubTool::new("file_read", "hello"))]);
     let ctx = turn_ctx(&agent).with_inbox(parked(vec![
         PendingInput::User {
             id: InputId(1),
@@ -2450,11 +2038,9 @@ async fn queued_prompts_are_appended_after_tool_results() {
         },
     ]));
     let mut sink = VecEventSink::default();
-    run_with(&mut agent, "read it", &ctx, &mut sink)
-        .await
-        .unwrap();
+    agent.run("read it", &ctx, &mut sink).await.unwrap();
 
-    let reqs = seen.lock().unwrap().clone();
+    let reqs = seen.lock().unwrap();
     assert_eq!(reqs.len(), 2, "the follow-up rides the tool-result upload");
     let uploaded = &reqs[1].messages;
     let tool_at = uploaded
@@ -2483,9 +2069,10 @@ async fn queued_prompt_stays_parked_when_the_turn_calls_no_tools() {
         text: "later".into(),
     }]);
     let mock = MockProvider::new(vec![text_response("done")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
+    let mut agent = test_agent(mock, Vec::new());
     let ctx = turn_ctx(&agent).with_inbox(Arc::clone(&prompts) as Arc<dyn PendingInbox>);
-    run_with(&mut agent, "hi", &ctx, &mut VecEventSink::default())
+    agent
+        .run("hi", &ctx, &mut VecEventSink::default())
         .await
         .unwrap();
 
@@ -2508,24 +2095,13 @@ async fn queued_prompt_stays_parked_when_the_turn_calls_no_tools() {
 #[tokio::test]
 async fn a_subagent_notice_rides_the_tool_result_upload_marked() {
     const NOTICE: &str = "explore#1: done · 3 steps, 6 tool calls · 1540 tokens · 32.4s";
-    let (mock, seen) = CaptureRequests::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
-        vec![Arc::new(StubTool::new("file_read", "hello"))],
-    );
-    let ctx = turn_ctx(&agent);
-    let ctx = ctx.with_inbox(parked(vec![PendingInput::Notice {
-        text: NOTICE.into(),
-    }]));
+    let (mock, seen) = MockProvider::capturing(vec![read_note("c1"), text_response("done")]);
+    let mut agent = test_agent(mock, vec![Arc::new(StubTool::new("file_read", "hello"))]);
+    let ctx = notice_context(&agent, NOTICE);
     let mut sink = VecEventSink::default();
-    run_with(&mut agent, "read it", &ctx, &mut sink)
-        .await
-        .unwrap();
+    agent.run("read it", &ctx, &mut sink).await.unwrap();
 
-    let reqs = seen.lock().unwrap().clone();
+    let reqs = seen.lock().unwrap();
     let uploaded = &reqs[1].messages;
     let notice_at = uploaded
         .iter()
@@ -2555,21 +2131,10 @@ async fn a_subagent_notice_rides_the_tool_result_upload_marked() {
 #[tokio::test]
 async fn a_notice_that_outlived_its_turn_is_still_told() {
     const NOTICE: &str = "explore#1: done · 1 steps, 2 tool calls · 40 tokens · 1.0s";
-    let mock = MockProvider::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
-        vec![Arc::new(StubTool::new("file_read", "hello"))],
-    );
-    let ctx = turn_ctx(&agent).with_inbox(parked(vec![PendingInput::Notice {
-        text: NOTICE.into(),
-    }]));
+    let mut agent = looping_read_agent(vec![read_note("c1"), text_response("done")]);
+    let ctx = notice_context(&agent, NOTICE);
     let mut sink = VecEventSink::default();
-    run_with(&mut agent, "read it", &ctx, &mut sink)
-        .await
-        .unwrap();
+    agent.run("read it", &ctx, &mut sink).await.unwrap();
 
     assert!(
         agent.history().any(|message| content_has(message, NOTICE)),
@@ -2586,16 +2151,14 @@ async fn a_notice_that_outlived_its_turn_is_still_told() {
 #[tokio::test]
 async fn a_resumed_turn_opens_with_what_was_waiting() {
     const NOTICE: &str = "explore#1: done · 1 steps, 2 tool calls · 40 tokens · 1.0s";
-    let (mock, seen) = CaptureRequests::new(vec![text_response("it found the bug")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
-    let ctx = turn_ctx(&agent).with_inbox(parked(vec![PendingInput::Notice {
-        text: NOTICE.into(),
-    }]));
+    let (mock, seen) = MockProvider::capturing(vec![text_response("it found the bug")]);
+    let mut agent = test_agent(mock, Vec::new());
+    let ctx = notice_context(&agent, NOTICE);
     let mut sink = VecEventSink::default();
     let output = agent.resume(&ctx, &mut sink).await.unwrap();
 
     assert_eq!(output.response.text(), "it found the bug");
-    let reqs = seen.lock().unwrap().clone();
+    let reqs = seen.lock().unwrap();
     let last = reqs.last().unwrap().messages.last().unwrap();
     assert_eq!(last.role, Role::User);
     assert!(content_has(last, NOTICE_MARK) && content_has(last, NOTICE));
@@ -2611,8 +2174,8 @@ async fn a_resumed_turn_opens_with_what_was_waiting() {
 
 #[tokio::test]
 async fn resuming_with_nothing_waiting_asks_the_provider_nothing() {
-    let (mock, seen) = CaptureRequests::new(vec![text_response("unused")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
+    let (mock, seen) = MockProvider::capturing(vec![text_response("unused")]);
+    let mut agent = test_agent(mock, Vec::new());
     let ctx = turn_ctx(&agent).with_inbox(parked(Vec::new()));
     let error = agent
         .resume(&ctx, &mut VecEventSink::default())
@@ -2627,18 +2190,10 @@ async fn resuming_with_nothing_waiting_asks_the_provider_nothing() {
 #[tokio::test]
 async fn rewind_past_a_notice_returns_the_prompt_it_followed() {
     const NOTICE: &str = "explore#1: done · 1 steps, 2 tool calls · 40 tokens · 1.0s";
-    let mock = MockProvider::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-    ]);
-    let mut agent = Agent::new(
-        router_with(Box::new(mock)),
-        vec![Arc::new(StubTool::new("file_read", "hello"))],
-    );
-    let ctx = turn_ctx(&agent).with_inbox(parked(vec![PendingInput::Notice {
-        text: NOTICE.into(),
-    }]));
-    run_with(&mut agent, "read it", &ctx, &mut VecEventSink::default())
+    let mut agent = looping_read_agent(vec![read_note("c1"), text_response("done")]);
+    let ctx = notice_context(&agent, NOTICE);
+    agent
+        .run("read it", &ctx, &mut VecEventSink::default())
         .await
         .unwrap();
 
@@ -2659,8 +2214,8 @@ async fn answer_models_survive_reload_without_entering_provider_requests() {
     first.model = "resolved-model-2026".into();
     let mut second = text_response("second");
     second.model.clear();
-    let (mock, seen) = CaptureRequests::new(vec![first, second]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), vec![]);
+    let (mock, seen) = MockProvider::capturing(vec![first, second]);
+    let mut agent = test_agent(mock, vec![]);
     let selected = agent.model().to_string();
     run_text(&mut agent, "one").await;
     run_text(&mut agent, "two").await;
@@ -2678,40 +2233,31 @@ async fn answer_models_survive_reload_without_entering_provider_requests() {
 
 #[tokio::test]
 async fn plan_first_request_has_plan_prompt_and_todo_write() {
-    let (mock, seen) = CaptureRequests::new(vec![text_response("ok")]);
-    let mut agent = agent_with_todo_write(Box::new(mock)).with_system("base");
-    agent.set_mode(AgentMode::Plan);
-    run_text(&mut agent, "hi").await;
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 1);
-    assert!(system_of(&reqs[0]).contains("# Plan Mode"));
-    assert!(system_of(&reqs[0]).contains("base"));
-    assert!(!system_of(&reqs[0]).contains(TODO_LIST_HEADING));
-    assert!(tool_names(&reqs[0]).contains(&"todo_write"));
+    let req = first_request(|mock| {
+        let mut agent = agent_with_todo_write(mock).with_system("base");
+        agent.set_mode(AgentMode::Plan);
+        agent
+    })
+    .await;
+    assert!(system_of(&req).contains("# Plan Mode"));
+    assert!(system_of(&req).contains("base"));
+    assert!(!system_of(&req).contains(TODO_LIST_HEADING));
+    assert!(tool_names(&req).contains(&"todo_write"));
 }
 
 #[tokio::test]
 async fn default_request_omits_plan_section_and_todo_write() {
-    let (mock, seen) = CaptureRequests::new(vec![text_response("ok")]);
-    let mut agent = agent_with_todo_write(Box::new(mock)).with_system("base");
-    run_text(&mut agent, "hi").await;
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 1);
-    assert!(!system_of(&reqs[0]).contains("# Plan Mode"));
-    assert!(!has_plan_reminder(&reqs[0]));
-    assert!(!tool_names(&reqs[0]).contains(&"todo_write"));
+    let req = first_request(|mock| agent_with_todo_write(mock).with_system("base")).await;
+    assert!(!system_of(&req).contains("# Plan Mode"));
+    assert!(!has_plan_reminder(&req));
+    assert!(!tool_names(&req).contains(&"todo_write"));
 }
 
 #[test]
 fn set_todos_shows_checklist_without_todo_write() {
-    let mut agent = Agent::new(
-        router_with(Box::new(MockProvider::new(Vec::new()))),
-        Vec::new(),
-    )
-    .with_checklist(checklist_policy());
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
+    let mut agent =
+        test_agent(MockProvider::default(), Vec::new()).with_checklist(checklist_policy());
+    agent.set_todos(todos(oven_proto::TodoStatus::Pending));
     let req = agent.build_request();
     let last = req.messages.last().unwrap();
     assert_eq!(last.role, Role::User);
@@ -2725,10 +2271,7 @@ fn set_todos_shows_checklist_without_todo_write() {
 
 #[test]
 fn the_request_aliases_the_historys_messages() {
-    let mut agent = Agent::new(
-        router_with(Box::new(MockProvider::new(Vec::new()))),
-        Vec::new(),
-    );
+    let mut agent = test_agent(MockProvider::default(), Vec::new());
     agent.push_history(Message::user_text("hi"));
     let req = agent.build_request();
     let stored = agent.shared_history();
@@ -2741,13 +2284,11 @@ fn the_request_aliases_the_historys_messages() {
 
 #[tokio::test]
 async fn compact_reshows_todo_list_on_the_next_request_only() {
-    let (mock, _) = CaptureRequests::new(vec![text_response("the summary"), text_response("ok")]);
-    let mut agent =
-        Agent::new(router_with(Box::new(mock)), Vec::new()).with_checklist(checklist_policy());
+    let (mock, _) =
+        MockProvider::capturing(vec![text_response("the summary"), text_response("ok")]);
+    let mut agent = test_agent(mock, Vec::new()).with_checklist(checklist_policy());
     agent.push_history(Message::user_text("do the thing"));
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
+    agent.set_todos(todos(oven_proto::TodoStatus::Pending));
     agent.compact(&CancellationToken::new()).await.unwrap();
 
     let req = agent.build_request();
@@ -2762,35 +2303,30 @@ async fn compact_reshows_todo_list_on_the_next_request_only() {
 
 #[tokio::test]
 async fn next_turn_clears_finished_todos() {
-    let (mock, seen) = CaptureRequests::new(vec![text_response("ok")]);
-    let mut agent = agent_with_todo_write(Box::new(mock));
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![completed_item()],
-    });
-    let mut sink = VecEventSink::default();
-    run_plain(&mut agent, "next", &mut sink).await.unwrap();
+    let (mock, seen) = MockProvider::capturing(vec![text_response("ok")]);
+    let mut agent = agent_with_todo_write(mock);
+    agent.set_todos(todos(oven_proto::TodoStatus::Completed));
+    let (_, events) = run_logged(&mut agent, "next").await;
     assert!(agent.todos().is_empty());
     assert!(agent.todo_written_this_turn());
-    assert!(sink.events.iter().any(|e| matches!(
+    assert!(events.iter().any(|e| matches!(
         e,
         AgentEvent::TodosChanged { todos } if todos.is_empty()
     )));
-    let reqs = seen.lock().unwrap().clone();
+    let reqs = seen.lock().unwrap();
     assert!(!has_todo_list(&reqs[0]));
     assert!(!system_of(&reqs[0]).contains(TODO_LIST_HEADING));
 }
 
 #[tokio::test]
 async fn next_turn_keeps_open_todos() {
-    let (mock, seen) = CaptureRequests::new(vec![text_response("ok")]);
-    let mut agent = agent_with_todo_write(Box::new(mock));
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
+    let (mock, seen) = MockProvider::capturing(vec![text_response("ok")]);
+    let mut agent = agent_with_todo_write(mock);
+    agent.set_todos(todos(oven_proto::TodoStatus::Pending));
     run_text(&mut agent, "next").await;
     assert_eq!(agent.todos().items[0].id, "a");
     assert!(!agent.todo_written_this_turn());
-    let reqs = seen.lock().unwrap().clone();
+    let reqs = seen.lock().unwrap();
     assert!(has_todo_list(&reqs[0]));
     assert!(!system_of(&reqs[0]).contains(TODO_LIST_HEADING));
 }
@@ -2802,7 +2338,7 @@ async fn completing_turn_keeps_finished_list() {
         tool_response("c1", "todo_write", todos),
         text_response("done"),
     ]);
-    let mut agent = agent_with_todo_write(Box::new(mock));
+    let mut agent = agent_with_todo_write(mock);
     agent.set_mode(AgentMode::Plan);
     run_text(&mut agent, "plan it").await;
     assert_eq!(agent.todos().items.len(), 1);
@@ -2814,19 +2350,13 @@ async fn completing_turn_keeps_finished_list() {
 
 #[tokio::test]
 async fn in_flight_set_mode_applies_to_next_step() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-    let (mock, seen) = CaptureRequests::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-    ]);
+    let (mock, seen) = MockProvider::capturing(vec![read_note("c1"), text_response("done")]);
     *mock.entered.lock().unwrap() = Some(entered_tx);
     *mock.release.lock().unwrap() = Some(release_rx);
 
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
+    let mut agent = agent_with_file_and_todo(mock);
     assert_eq!(agent.mode(), AgentMode::Agent);
 
     let mut sink = NullSink;
@@ -2842,8 +2372,7 @@ async fn in_flight_set_mode_applies_to_next_step() {
     drop(release_tx);
     assert_eq!(run.await.unwrap().text(), "done");
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 2);
+    let reqs = captured_requests(&seen, 2);
     assert!(!system_of(&reqs[0]).contains("# Plan Mode"));
     assert!(!tool_names(&reqs[0]).contains(&"todo_write"));
     assert!(system_of(&reqs[1]).contains("# Plan Mode"));
@@ -2852,22 +2381,10 @@ async fn in_flight_set_mode_applies_to_next_step() {
 
 #[tokio::test]
 async fn one_tool_round_without_todo_write_does_not_remind() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-
-    let (mock, seen) = CaptureRequests::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-    ]);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
+    let (mut agent, seen) = pending_plan(vec![read_note("c1"), text_response("done")]);
     run_text(&mut agent, "read it").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 2);
+    let reqs = captured_requests(&seen, 2);
     assert!(system_of(&reqs[0]).contains("# Plan Mode"));
     assert!(!has_plan_reminder(&reqs[0]));
     assert!(has_todo_list(&reqs[0]));
@@ -2881,24 +2398,15 @@ async fn one_tool_round_without_todo_write_does_not_remind() {
 
 #[tokio::test]
 async fn reminder_clears_after_successful_todo_write() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-
     let todos = json!({"todos":[{"id":"a","content":"one","status":"completed"}]});
-    let (mock, seen) = CaptureRequests::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
+    let (mut agent, seen) = pending_plan(vec![
+        read_note("c1"),
         tool_response("c2", "todo_write", todos),
         text_response("done"),
     ]);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
     run_text(&mut agent, "do it").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 3);
+    let reqs = captured_requests(&seen, 3);
     assert!(!has_plan_reminder(&reqs[0]));
     assert!(has_todo_list(&reqs[0]));
     assert!(!has_plan_reminder(&reqs[1]));
@@ -2911,39 +2419,25 @@ async fn reminder_clears_after_successful_todo_write() {
 
 #[tokio::test]
 async fn plan_uses_history_system_when_no_base_system() {
-    let (mock, seen) = CaptureRequests::new(vec![text_response("ok")]);
-    let mut agent = agent_with_todo_write(Box::new(mock));
-    agent.push_history(Message::system("from history"));
-    agent.set_mode(AgentMode::Plan);
-    run_text(&mut agent, "hi").await;
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 1);
-    assert!(system_of(&reqs[0]).contains("from history"));
-    assert!(system_of(&reqs[0]).contains("# Plan Mode"));
-    assert!(tool_names(&reqs[0]).contains(&"todo_write"));
+    let req = first_request(|mock| {
+        let mut agent = agent_with_todo_write(mock);
+        agent.push_history(Message::system("from history"));
+        agent.set_mode(AgentMode::Plan);
+        agent
+    })
+    .await;
+    assert!(system_of(&req).contains("from history"));
+    assert!(system_of(&req).contains("# Plan Mode"));
+    assert!(tool_names(&req).contains(&"todo_write"));
 }
 
 #[tokio::test]
 async fn leaving_plan_keeps_list_drops_prompt_and_reminder() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-
-    let (mock, seen) = CaptureRequests::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-        text_response("later"),
-    ]);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
-    run_text(&mut agent, "read it").await;
+    let (mut agent, seen) = after_plan_read("later").await;
     agent.set_mode(AgentMode::Agent);
     run_text(&mut agent, "next").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 3);
+    let reqs = captured_requests(&seen, 3);
     assert!(!has_plan_reminder(&reqs[1]));
     assert!(!has_todo_list(&reqs[2]));
     assert_eq!(agent.todos().items[0].id, "a");
@@ -2954,25 +2448,11 @@ async fn leaving_plan_keeps_list_drops_prompt_and_reminder() {
 
 #[tokio::test]
 async fn rewind_clears_todo_notice() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-
-    let (mock, seen) = CaptureRequests::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-        text_response("again"),
-    ]);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
-    run_text(&mut agent, "read it").await;
+    let (mut agent, seen) = after_plan_read("again").await;
     assert!(agent.rewind_last_turn().is_some());
     run_text(&mut agent, "again").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 3);
+    let reqs = captured_requests(&seen, 3);
     assert!(!has_plan_reminder(&reqs[1]));
     assert!(!has_plan_reminder(&reqs[2]));
     assert!(!has_todo_list(&reqs[2]));
@@ -2981,50 +2461,31 @@ async fn rewind_clears_todo_notice() {
 
 #[tokio::test]
 async fn clear_history_clears_todo_misses() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-
-    let (mock, seen) = CaptureRequests::new(vec![
-        tool_response("c1", "file_read", json!({"path": "note.txt"})),
-        text_response("done"),
-        text_response("fresh"),
-    ]);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
-    run_text(&mut agent, "read it").await;
+    let (mut agent, seen) = after_plan_read("fresh").await;
     agent.clear_history();
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
+    agent.set_todos(todos(oven_proto::TodoStatus::Pending));
     run_text(&mut agent, "fresh").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 3);
+    let reqs = captured_requests(&seen, 3);
     assert!(!has_plan_reminder(&reqs[1]));
     assert!(!has_plan_reminder(&reqs[2]));
 }
 
 #[tokio::test]
 async fn todo_list_is_sent_only_after_it_changes() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let first = json!({"todos":[{"id":"a","content":"one","status":"pending"}]});
     let second = json!({"todos":[{"id":"a","content":"one","status":"completed"}]});
-    let (mock, seen) = CaptureRequests::new(vec![
+    let (mock, seen) = MockProvider::capturing(vec![
         tool_response("c1", "todo_write", first),
-        tool_response("c2", "file_read", json!({"path": "note.txt"})),
+        read_note("c2"),
         tool_response("c3", "todo_write", second),
         text_response("done"),
     ]);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
+    let mut agent = agent_with_file_and_todo(mock);
     agent.set_mode(AgentMode::Plan);
     run_text(&mut agent, "plan it").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), 4);
+    let reqs = captured_requests(&seen, 4);
     assert!(!has_todo_list(&reqs[0]));
     assert!(has_todo_list(&reqs[1]));
     assert!(content_has(reqs[1].messages.last().unwrap(), "[pending]"));
@@ -3040,20 +2501,12 @@ async fn todo_list_is_sent_only_after_it_changes() {
 #[tokio::test]
 async fn reminder_waits_for_the_miss_threshold() {
     let misses = usize::from(checklist_policy().after);
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let mut responses = file_read_rounds(misses + 1);
     responses.push(text_response("done"));
-    let (mock, seen) = CaptureRequests::new(responses);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
+    let (mut agent, seen) = pending_plan(responses);
     run_text(&mut agent, "read it").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), misses + 2);
+    let reqs = captured_requests(&seen, misses + 2);
     for req in &reqs[..misses] {
         assert!(!has_plan_reminder(req));
     }
@@ -3066,27 +2519,15 @@ async fn reminder_waits_for_the_miss_threshold() {
 #[tokio::test]
 async fn todo_write_resets_the_reminder_streak() {
     let misses = usize::from(checklist_policy().after);
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let todos = json!({"todos":[{"id":"a","content":"one","status":"in_progress"}]});
     let mut responses = file_read_rounds(misses - 1);
     responses.push(tool_response("w", "todo_write", todos));
-    responses.push(tool_response(
-        "c-after",
-        "file_read",
-        json!({"path": "note.txt"}),
-    ));
+    responses.push(read_note("c-after"));
     responses.push(text_response("done"));
-    let (mock, seen) = CaptureRequests::new(responses);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
+    let (mut agent, seen) = pending_plan(responses);
     run_text(&mut agent, "read it").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), misses + 2);
+    let reqs = captured_requests(&seen, misses + 2);
     assert!(reqs.iter().all(|req| !has_plan_reminder(req)));
     assert!(has_todo_list(&reqs[misses]));
 }
@@ -3094,42 +2535,24 @@ async fn todo_write_resets_the_reminder_streak() {
 #[tokio::test]
 async fn rewind_clears_a_reminder_streak() {
     let misses = usize::from(checklist_policy().after);
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let mut responses = file_read_rounds(misses - 1);
     responses.push(text_response("done"));
-    responses.push(tool_response(
-        "c-again",
-        "file_read",
-        json!({"path": "note.txt"}),
-    ));
+    responses.push(read_note("c-again"));
     responses.push(text_response("again"));
-    let (mock, seen) = CaptureRequests::new(responses);
-    let mut agent = agent_with_file_and_todo(Box::new(mock));
-    agent.set_mode(AgentMode::Plan);
-    agent.set_todos(oven_proto::TodoList {
-        items: vec![pending_item()],
-    });
+    let (mut agent, seen) = pending_plan(responses);
     run_text(&mut agent, "read it").await;
     assert!(agent.rewind_last_turn().is_some());
     run_text(&mut agent, "again").await;
 
-    let reqs = seen.lock().unwrap().clone();
-    assert_eq!(reqs.len(), misses + 2);
+    let reqs = captured_requests(&seen, misses + 2);
     assert!(reqs.iter().all(|req| !has_plan_reminder(req)));
 }
 
-#[tokio::test]
-async fn a_reply_with_no_answer_fails_the_turn() {
-    let mut agent = Agent::new(
-        router_with(Box::new(MockProvider::new(vec![empty_response()]))),
-        Vec::new(),
-    );
+async fn assert_rejected(response: Response, message: &str) -> (Agent, VecEventSink) {
+    let mut agent = test_agent(MockProvider::new(vec![response]), Vec::new());
     let mut sink = VecEventSink::default();
-
     let error = run_plain(&mut agent, "hi", &mut sink).await.unwrap_err();
-
-    assert_eq!(error.message, REPLY_EMPTY);
+    assert_eq!(error.message, message);
     assert!(
         matches!(
             sink.events.last(),
@@ -3138,6 +2561,12 @@ async fn a_reply_with_no_answer_fails_the_turn() {
         "the turn must say it failed: {:?}",
         sink.events
     );
+    (agent, sink)
+}
+
+#[tokio::test]
+async fn a_reply_with_no_answer_fails_the_turn() {
+    let (agent, _) = assert_rejected(empty_response(), REPLY_EMPTY).await;
     assert_eq!(
         agent.history().len(),
         1,
@@ -3147,25 +2576,7 @@ async fn a_reply_with_no_answer_fails_the_turn() {
 
 #[tokio::test]
 async fn a_reply_cut_off_by_the_token_limit_fails_the_turn() {
-    let mut agent = Agent::new(
-        router_with(Box::new(MockProvider::new(vec![cut_off_response(
-            "half a sen",
-        )]))),
-        Vec::new(),
-    );
-    let mut sink = VecEventSink::default();
-
-    let error = run_plain(&mut agent, "hi", &mut sink).await.unwrap_err();
-
-    assert_eq!(error.message, REPLY_CUT_OFF);
-    assert!(
-        matches!(
-            sink.events.last(),
-            Some(AgentEvent::Turn(TurnEvent::Failed { .. }))
-        ),
-        "the turn must say it failed: {:?}",
-        sink.events
-    );
+    assert_rejected(cut_off_response("half a sen"), REPLY_CUT_OFF).await;
 }
 
 #[tokio::test]
@@ -3178,13 +2589,7 @@ async fn a_rejected_reply_says_what_the_provider_sent() {
         cache_read_tokens: None,
         reasoning_tokens: 653,
     });
-    let mut agent = Agent::new(
-        router_with(Box::new(MockProvider::new(vec![response]))),
-        Vec::new(),
-    );
-    let mut sink = VecEventSink::default();
-
-    run_plain(&mut agent, "hi", &mut sink).await.unwrap_err();
+    let (_, sink) = assert_rejected(response, REPLY_EMPTY).await;
 
     let rejected = sink
         .events
@@ -3208,50 +2613,9 @@ async fn a_rejected_reply_says_what_the_provider_sent() {
     assert_eq!(rejected.4.map(|usage| usage.output_tokens), Some(653));
 }
 
-/// Fails the first call with a rate limit, then answers.
-struct FlakyOnce {
-    calls: AtomicU32,
-    answer: Response,
-    /// How long the answering attempt takes.
-    delay: Duration,
-}
-
-#[async_trait]
-impl Provider for FlakyOnce {
-    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Err(ProviderError::Api {
-                status: 429,
-                body: "slow down".into(),
-            });
-        }
-        tokio::time::sleep(self.delay).await;
-        Ok(self.answer.clone())
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> LlmResult<BoxStream<'static, LlmResult<LlmStreamEvent>>> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("flaky".into())
-    }
-}
-
 /// The retries a turn reported, in the order it reported them.
-fn reported_retries(sink: &VecEventSink) -> Vec<(u32, u64, Option<u16>)> {
-    sink.events
+fn reported_retries(events: &[AgentEvent]) -> Vec<(u32, u64, Option<u16>)> {
+    events
         .iter()
         .filter_map(|event| match event {
             AgentEvent::Turn(TurnEvent::ProviderRetried {
@@ -3280,7 +2644,7 @@ impl EventSink for TimedSink {
     }
 }
 
-fn router_retrying(provider: Box<dyn Provider>) -> Router {
+fn retry_agent(provider: MockProvider) -> Agent {
     let mut router = Router::new();
     router.register(provider);
     router.with_retry_policy(
@@ -3288,25 +2652,16 @@ fn router_retrying(provider: Box<dyn Provider>) -> Router {
             .with_retries(1)
             .with_base_backoff(Duration::from_millis(2)),
     );
-    router
+    Agent::new(router, Vec::new())
 }
 
 #[tokio::test]
 async fn a_retried_call_is_reported() {
-    let mut agent = Agent::new(
-        router_retrying(Box::new(FlakyOnce {
-            calls: AtomicU32::new(0),
-            answer: text_response("done"),
-            delay: Duration::ZERO,
-        })),
-        Vec::new(),
-    );
-    let mut sink = VecEventSink::default();
-
-    run_plain(&mut agent, "go", &mut sink).await.unwrap();
+    let mut agent = retry_agent(MockProvider::rate_limited(Duration::ZERO));
+    let (_, events) = run_logged(&mut agent, "go").await;
 
     assert_eq!(
-        reported_retries(&sink),
+        reported_retries(&events),
         vec![(1, 2, Some(429))],
         "the turn says what the retry cost"
     );
@@ -3314,30 +2669,18 @@ async fn a_retried_call_is_reported() {
 
 #[tokio::test]
 async fn a_call_that_was_not_retried_is_not_reported() {
-    let mut agent = Agent::new(
-        router_retrying(Box::new(MockProvider::new(vec![text_response("done")]))),
-        Vec::new(),
-    );
-    let mut sink = VecEventSink::default();
-
-    run_plain(&mut agent, "go", &mut sink).await.unwrap();
+    let mut agent = retry_agent(MockProvider::new(vec![text_response("done")]));
+    let (_, events) = run_logged(&mut agent, "go").await;
 
     assert!(
-        reported_retries(&sink).is_empty(),
+        reported_retries(&events).is_empty(),
         "nothing was retried, so nothing is reported"
     );
 }
 
 #[tokio::test]
 async fn a_retry_is_stamped_where_the_wait_happened() {
-    let mut agent = Agent::new(
-        router_retrying(Box::new(FlakyOnce {
-            calls: AtomicU32::new(0),
-            answer: text_response("done"),
-            delay: Duration::from_millis(50),
-        })),
-        Vec::new(),
-    );
+    let mut agent = retry_agent(MockProvider::rate_limited(Duration::from_millis(50)));
     let mut sink = TimedSink::default();
 
     run_plain(&mut agent, "go", &mut sink).await.unwrap();

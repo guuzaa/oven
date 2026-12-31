@@ -1,4 +1,4 @@
-use super::{Scenario, TestAppContext, common, isolated};
+use super::{TestAppContext, common, isolated};
 use anyhow::Result;
 use oven_app::PermissionProfile::{FullAccess, Workspace};
 use std::fs;
@@ -16,40 +16,29 @@ async fn project(test: &str) -> Result<()> {
     common::launch(&mut cmd, home.path(), false).await
 }
 
-fn click(run: &mut Scenario, selector: &'static str) {
-    run.app.update(|w, cx| w.simulate_next_frame(cx));
-    let target = run.app.debug_bounds(selector).expect(selector);
-    run.app.simulate_click(target.center(), Default::default());
-}
-
 #[gpui::test]
 fn full_access_receipt_controls_the_real_idle_session(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), project, |run| {
-        run.step("idle controller", |d, _, cx| {
-            let s = d.active_session_mut()?;
+        run.session("idle controller", |s, _, cx| {
             if !s.idle() {
                 return None;
             }
             let p = &s.frame.levels.permissions;
             assert!(p.full_access_allowed);
             assert_eq!(p.settings.profile, Workspace);
-            s.composer
-                .draft
-                .update(cx, |f, cx| f.set("unsent".into(), cx));
+            s.set_draft("unsent", cx);
             Some(())
         })?;
         for selector in ["mode", "permission-access", "permission-full"] {
-            click(run, selector);
+            run.click(selector);
         }
-        let challenge = run.step("fresh challenge", |d, _, _| {
-            let s = d.active_session()?;
+        let challenge = run.session("fresh challenge", |s, _, _| {
             let p = &s.frame.levels.permissions;
             assert_eq!(p.settings.profile, Workspace);
             s.idle().then_some(p.full_access_challenge.clone()?)
         })?;
-        click(run, "permission-confirm-full");
-        run.step("full access receipt", |d, _, _| {
-            let s = d.active_session()?;
+        run.click("permission-confirm-full");
+        run.session("full access receipt", |s, _, _| {
             let p = &s.frame.levels.permissions;
             if !s.idle() || p.settings.profile != FullAccess {
                 return None;
@@ -64,26 +53,24 @@ fn full_access_receipt_controls_the_real_idle_session(cx: &mut TestAppContext) {
         })?;
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         assert!(run.app.debug_bounds("permission-tip").is_some());
-        click(run, "permission-receipt-revoke");
-        run.step("revocation acknowledged", |d, _, cx| {
-            let s = d.active_session()?;
+        run.click("permission-receipt-revoke");
+        run.session("revocation acknowledged", |s, _, cx| {
             if !s.idle() || s.frame.levels.permissions.settings.profile != Workspace {
                 return None;
             }
             assert!(s.frame.levels.permissions.full_access_challenge.is_none());
-            assert_eq!(s.composer.draft.read(cx).text, "unsent");
+            assert_eq!(s.draft(cx).text, "unsent");
             assert!(s.frame.history.blocks.is_empty());
             assert!(s.error().is_none());
             Some(())
         })?;
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         assert!(run.app.debug_bounds("permission-receipt-revoke").is_none());
-        run.step("explicit policy query", |d, _, _| {
-            assert!(d.active_session_mut()?.slash("permissions", String::new()));
+        run.session("explicit policy query", |session, _, _| {
+            assert!(session.slash("permissions", String::new()));
             Some(())
         })?;
-        run.step("full policy report", |d, _, _| {
-            let s = d.active_session()?;
+        run.session("full policy report", |s, _, _| {
             if !s.idle() || s.notice()?.lines().count() <= 2 {
                 return None;
             }

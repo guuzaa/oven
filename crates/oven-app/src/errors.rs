@@ -33,29 +33,23 @@ fn classify(error: &(dyn Error + 'static), fallback: Code) -> Option<Code> {
     if let Some(agent) = error.downcast_ref::<AgentError>() {
         return Some(agent.code);
     }
-    let app = error.downcast_ref::<AppError>();
-    match app {
+    let error: &(dyn Error + 'static) = match error.downcast_ref::<AppError>() {
         Some(AppError::ChannelClosed) => return Some(Code::ConnectionLost),
         Some(AppError::AgentBusy) => return Some(Code::AgentBusy),
         Some(AppError::Agent(e)) if !e.code.is_unknown() => return Some(e.code),
-        _ => {}
-    }
-    let config = match app {
-        Some(AppError::Config(e)) => Some(e),
-        _ => error.downcast_ref::<ConfigError>(),
+        Some(AppError::Config(e)) => e,
+        Some(AppError::Session(e)) => e,
+        Some(AppError::Trace(e)) => e,
+        _ => error,
     };
-    if let Some(e) = config {
+    if let Some(e) = error.downcast_ref::<ConfigError>() {
         return Some(match e {
             ConfigError::Write(_, e) => Code::ConfigSaveFailed.for_io(e.kind()),
             ConfigError::Serialize(..) => Code::ConfigSaveFailed,
             _ => Code::InvalidConfig,
         });
     }
-    let session = match app {
-        Some(AppError::Session(e)) => Some(e),
-        _ => error.downcast_ref::<SessionError>(),
-    };
-    if let Some(e) = session {
+    if let Some(e) = error.downcast_ref::<SessionError>() {
         return Some(match e {
             SessionError::Attachment(report) => report.code(),
             SessionError::Busy(_) | SessionError::ReadOnly => Code::SessionLocked,
@@ -67,11 +61,7 @@ fn classify(error: &(dyn Error + 'static), fallback: Code) -> Option<Code> {
             _ => fallback,
         });
     }
-    let trace = match app {
-        Some(AppError::Trace(e)) => Some(e),
-        _ => error.downcast_ref::<TraceError>(),
-    };
-    if let Some(e) = trace {
+    if let Some(e) = error.downcast_ref::<TraceError>() {
         return Some(match e {
             TraceError::NewerFormat { .. } => Code::UnsupportedRecord,
             TraceError::Parse { .. } => Code::InvalidTrace,

@@ -1,9 +1,9 @@
 use super::{
     AnswerResponse, Command, Key, Locale, TestAppContext, UNDO, Ui, UserRequestId, UserResponse,
-    formats, px, request_approval, set_question,
+    fixture, formats, px, request_approval, set_question,
 };
 use crate::model::Prompt;
-use oven_app::{AgentEvent, AnswerTool, ApprovalDecision, Input, LoopLimitDecision, TurnEvent};
+use oven_app::{AgentEvent, AnswerTool, ApprovalDecision, LoopLimitDecision, TurnEvent};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 fn prompt(
@@ -20,11 +20,6 @@ fn prompt(
         c.pending().unwrap().id
     });
     (ui, request, rx)
-}
-
-fn click(ui: &mut Ui, selector: &'static str) {
-    let button = ui.cx.debug_bounds(selector).unwrap();
-    ui.cx.simulate_click(button.center(), Default::default());
 }
 
 fn assert_answer(rx: &mut UnboundedReceiver<Command>, id: UserRequestId, expected: &str) {
@@ -44,9 +39,9 @@ fn assert_answer(rx: &mut UnboundedReceiver<Command>, id: UserRequestId, expecte
 fn a_click_selects_and_both_submit_paths_send_just_the_label(cx: &mut TestAppContext) {
     for keyboard in [true, false] {
         let (mut ui, id, mut rx) = prompt(cx, 2);
-        click(&mut ui, "answer");
+        ui.click("answer");
         ui.cx.simulate_keystrokes("tab");
-        click(&mut ui, "option-0");
+        ui.click("option-0");
         ui.session(|c, _, cx| {
             assert_eq!(c.prompt.selected, Some(0));
             assert!(c.can_submit_answer(cx));
@@ -55,9 +50,9 @@ fn a_click_selects_and_both_submit_paths_send_just_the_label(cx: &mut TestAppCon
         if keyboard {
             ui.cx.simulate_keystrokes("up enter enter");
         } else {
-            click(&mut ui, "option-1");
+            ui.click("option-1");
             assert!(rx.try_recv().is_err());
-            click(&mut ui, "answer");
+            ui.click("answer");
         }
         assert_answer(&mut rx, id, "HTML");
     }
@@ -76,7 +71,7 @@ fn typing_clears_the_choice_and_deleting_does_not_restore_it(cx: &mut TestAppCon
     assert!(rx.try_recv().is_err());
     ui.cx.simulate_keystrokes("down p d f up down");
     ui.session(|c, _, _| assert_eq!(c.prompt.selected, None));
-    click(&mut ui, "option-0");
+    ui.click("option-0");
     ui.session(|c, _, cx| {
         assert_eq!(c.prompt.selected, Some(0));
         assert!(c.prompt.answer.read(cx).text.is_empty());
@@ -87,7 +82,7 @@ fn typing_clears_the_choice_and_deleting_does_not_restore_it(cx: &mut TestAppCon
         assert_eq!(c.prompt.answer.read(cx).text, "pdf");
         assert_eq!(c.prompt.selected, None);
     });
-    click(&mut ui, "answer");
+    ui.click("answer");
     assert_answer(&mut rx, id, "pdf");
 }
 
@@ -95,9 +90,9 @@ fn typing_clears_the_choice_and_deleting_does_not_restore_it(cx: &mut TestAppCon
 fn a_free_text_question_never_skips_implicitly(cx: &mut TestAppContext) {
     for keyboard in [true, false] {
         let (mut ui, id, mut rx) = prompt(cx, 0);
-        assert!(ui.cx.debug_bounds("option-0").is_none());
+        assert!(!ui.visible("option-0"));
         ui.session(|c, _, _| assert_eq!(c.draft_placeholder(), Some(Key::AnswerText)));
-        click(&mut ui, "answer");
+        ui.click("answer");
         ui.cx.simulate_keystrokes("up down enter space enter");
         assert!(rx.try_recv().is_err());
         ui.session(|c, _, cx| assert!(!c.can_submit_answer(cx)));
@@ -108,7 +103,7 @@ fn a_free_text_question_never_skips_implicitly(cx: &mut TestAppContext) {
             ui.session(|c, w, cx| assert!(c.prompt.answer.read(cx).focus.is_focused(w)));
             ui.cx.simulate_keystrokes("tab enter");
         } else {
-            click(&mut ui, "skip-question");
+            ui.click("skip-question");
         }
         assert!(matches!(rx.try_recv(), Ok(Command::Respond {
             request_id, response: UserResponse::Answer(AnswerResponse::Declined),
@@ -127,12 +122,12 @@ fn tool_reply_limit_counts_code_points_and_preserves_the_full_draft(cx: &mut Tes
         ui.session(|c, _, cx| c.prompt.answer.update(cx, |f, cx| f.set(text, cx)))
     };
     set(&mut ui, "a".repeat(LIMIT * 9 / 10 - 1));
-    assert!(ui.cx.debug_bounds("answer-count").is_none());
+    assert!(!ui.visible("answer-count"));
     set(&mut ui, "a".repeat(LIMIT * 9 / 10));
-    assert!(ui.cx.debug_bounds("answer-count").is_some());
+    assert!(ui.visible("answer-count"));
     set(&mut ui, long.clone());
     ui.cx.simulate_keystrokes("enter");
-    click(&mut ui, "answer");
+    ui.click("answer");
     assert!(rx.try_recv().is_err());
     ui.session(|c, _, cx| {
         assert!(!c.can_submit_answer(cx));
@@ -153,13 +148,10 @@ fn a_normal_chat_is_not_limited_by_the_answer_tool(cx: &mut TestAppContext) {
     ui.session(|c, _, cx| {
         c.tx = tx;
         c.frame.levels.provider.has_api_key = true;
-        c.composer.draft.update(cx, |f, cx| f.set(text.clone(), cx));
+        c.set_draft(text.clone(), cx);
         c.send(cx);
     });
-    assert!(matches!(
-        rx.try_recv(),
-        Ok(Command::Submit { input: Input::Chat(sent) }) if sent == text
-    ));
+    fixture::assert_chat(&mut rx, &text);
 }
 
 #[gpui::test]
@@ -185,10 +177,10 @@ fn approval_and_loop_limit_still_require_an_explicit_choice(cx: &mut TestAppCont
             });
             (request_id, UserResponse::LoopLimit(LoopLimitDecision::Exit))
         };
-        assert!(ui.cx.debug_bounds("skip-question").is_none());
+        assert!(!ui.visible("skip-question"));
         ui.cx.simulate_keystrokes("enter");
         assert!(rx.try_recv().is_err());
-        click(&mut ui, "option-0");
+        ui.click("option-0");
         assert!(matches!(
             rx.try_recv(),
             Ok(Command::Respond { request_id, response }) if request_id == request && response == expected
@@ -206,39 +198,31 @@ fn compact_card_fits_the_actual_first_line_and_complete_choices(cx: &mut TestApp
         ui.cx.simulate_resize(gpui::size(px(width), px(height)));
         let (question, options) =
             ui.session(|c, _, _| (c.prompt.question.bounds(), c.prompt.options.bounds()));
-        let line = ui.cx.debug_bounds("text-0-0-0").unwrap();
+        let line = ui.bounds("text-0-0-0");
         assert_eq!(line.intersect(&question), line);
         for selector in ["option-0", "option-1", "option-2", "option-3"]
             .into_iter()
             .take(visible)
         {
-            let row = ui.cx.debug_bounds(selector).unwrap();
+            let row = ui.bounds(selector);
             assert_eq!(row.intersect(&options), row, "{selector} at {width}");
         }
         ui.advance_frame(16);
         if visible < choices {
-            assert!(ui.cx.debug_bounds("options-1-3").is_some());
+            assert!(ui.visible("options-1-3"));
             ui.cx.simulate_keystrokes("up");
             ui.advance_frame(16);
-            assert!(ui.cx.debug_bounds("options-2-4").is_some());
-            let last = ui.cx.debug_bounds("option-3").unwrap();
+            assert!(ui.visible("options-2-4"));
+            let last = ui.bounds("option-3");
             assert_eq!(last.intersect(&options), last);
         } else {
-            assert!(ui.cx.debug_bounds("all-options").is_some());
+            assert!(ui.visible("all-options"));
         }
-        let card = ui.cx.debug_bounds("request-card").unwrap();
-        assert!(
-            ui.cx
-                .debug_bounds("expand-composer")
-                .unwrap()
-                .is_contained_within(&card)
-        );
-        assert!(ui.cx.debug_bounds("skip-question").unwrap().top() > card.bottom());
-        click(&mut ui, "copy-question");
-        assert_eq!(
-            ui.cx.read_from_clipboard().unwrap().text(),
-            Some(formats(choices).question)
-        );
+        let card = ui.bounds("request-card");
+        assert!(ui.bounds("expand-composer").is_contained_within(&card));
+        assert!(ui.bounds("skip-question").top() > card.bottom());
+        ui.click("copy-question");
+        crate::ui::assert_clipboard(&ui.cx, &formats(choices).question);
     }
 }
 
@@ -247,10 +231,7 @@ fn options_and_skip_have_accessible_names_and_selection(cx: &mut TestAppContext)
     let (mut ui, _, _) = prompt(cx, 4);
     ui.cx.simulate_accessibility_activation();
     ui.cx.simulate_keystrokes("down");
-    let tree: serde_json::Value = ui.cx.update(|w, cx| {
-        w.simulate_next_frame(cx);
-        serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
-    });
+    let tree = fixture::a11y_tree(&mut ui.cx);
     let nodes = tree["nodes"].as_object().unwrap();
     let named = |label: &str| {
         nodes

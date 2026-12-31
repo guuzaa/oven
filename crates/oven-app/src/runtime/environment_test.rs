@@ -4,17 +4,11 @@ use oven_proto::PermissionProfile;
 
 pub(super) async fn turn(app: &App, text: &str) {
     let mut events = app.subscribe();
-    app.submit(app.classify(text)).await.unwrap();
-    tokio::time::timeout(settle_timeout(), async {
-        while let Some(event) = events.recv().await {
-            if is_turn_completed(&event) {
-                return;
-            }
-        }
-        panic!("session exited before completion");
+    app.submit_text(text).await;
+    wait_event(&mut events, settle_timeout(), "turn completion", |event| {
+        is_turn_completed(event).then_some(())
     })
-    .await
-    .unwrap();
+    .await;
     wait_state(app, |s| s.levels.phase.is_idle()).await;
 }
 
@@ -36,10 +30,8 @@ pub(super) async fn fixture(
         .with_config(toml::from_str(config).unwrap())
         .await;
     builder.load_memory().await;
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(100_000, replies);
-    provider.image_requests = Some(requests.clone());
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let (provider, requests) = capturing_provider(replies);
+    let app = spawn_app(&builder, provider.boxed()).await;
     assert_eq!(
         app.state().levels.permissions.settings.profile,
         PermissionProfile::Native
@@ -111,25 +103,20 @@ async fn workspace_default_failed_probe_hides_stale_commands_but_keeps_edits() {
     let invalid = root.parent().unwrap().join(PRIVATE_PATH);
     std::fs::write(&invalid, "").unwrap();
     tempfile::env::override_temp_dir(&invalid).unwrap();
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(
-        100_000,
-        vec![
-            tool_response(
-                "stale",
-                "bash",
-                serde_json::json!({"command":write_approved_command()}),
-            ),
-            tool_response(
-                "edit",
-                "file_write",
-                serde_json::json!({"path":"note.txt","content":"kept"}),
-            ),
-            text_response("done"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_app(&AppBuilder::new(&root), Box::new(provider)).await;
+    let (provider, captured) = capturing_provider(vec![
+        tool_response(
+            "stale",
+            "bash",
+            serde_json::json!({"command":write_approved_command()}),
+        ),
+        tool_response(
+            "edit",
+            "file_write",
+            serde_json::json!({"path":"note.txt","content":"kept"}),
+        ),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&AppBuilder::new(&root), provider.boxed()).await;
     turn(&app, "write").await;
     let permissions = app.state().levels.permissions;
     assert_eq!(
@@ -171,40 +158,24 @@ async fn limited_reviews_each_command_without_trusting_the_directory() {
             serde_json::json!({"command":command, "timeout_secs":10}),
         )
     };
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(
-        100_000,
-        vec![
-            run("first"),
-            run("second"),
-            run("declined-retry"),
-            text_response("done"),
-            run("headless"),
-            text_response("skipped"),
-            run("stale"),
-            text_response("changed"),
-        ],
-    );
-    provider.image_requests = Some(captured.clone());
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let (provider, captured) = capturing_provider(vec![
+        run("first"),
+        run("second"),
+        run("declined-retry"),
+        text_response("done"),
+        run("headless"),
+        text_response("skipped"),
+        run("stale"),
+        text_response("changed"),
+    ]);
+    let app = spawn_app(&builder, provider.boxed()).await;
     assert_eq!(
         app.state().levels.permissions.settings.profile,
         PermissionProfile::Limited
     );
     let output = root.join(APPROVED_FILE);
     let pending = || {
-        let Some((
-            _,
-            AgentEvent::Tool(ToolEvent::ApprovalRequested {
-                request_id,
-                view,
-                spec: Some(spec),
-                ..
-            }),
-        )) = app.state().pending_request
-        else {
-            panic!("expected host approval")
-        };
+        let (request_id, view, spec) = pending_approval(&app.state());
         assert_eq!(spec.scope, ApprovalScope::HostOnce);
         assert_eq!(spec.principal, oven_proto::Principal::Agent);
         assert_eq!(view.summary, format!("run {command}"));
@@ -216,14 +187,11 @@ async fn limited_reviews_each_command_without_trusting_the_directory() {
         (request_id, spec.operation_id)
     };
     let yes = UserResponse::Approval(ApprovalDecision::ConfirmHostOnce);
-    app.submit(app.classify("request commands")).await.unwrap();
+    app.submit_text("request commands").await;
     wait_state(&app, |s| s.pending_request.is_some()).await;
     let (first, op) = pending();
     assert!(!output.exists());
-    assert!(
-        !app.respond(first, UserResponse::Approval(ApprovalDecision::Approved))
-            .await
-    );
+    assert!(!app.decide(first, ApprovalDecision::Approved).await);
     assert!(!output.exists());
     assert!(app.respond(first, yes.clone()).await);
     wait_state(&app, |s| s.pending_request.is_some()).await;
@@ -233,10 +201,7 @@ async fn limited_reviews_each_command_without_trusting_the_directory() {
     assert_ne!(first, second);
     assert!(!app.respond(first, yes.clone()).await);
     std::fs::write(&output, "unchanged").unwrap();
-    assert!(
-        app.respond(second, UserResponse::Approval(ApprovalDecision::Rejected))
-            .await
-    );
+    assert!(app.decide(second, ApprovalDecision::Rejected).await);
     wait_state(&app, |s| s.levels.phase.is_idle()).await;
     assert_eq!(std::fs::read_to_string(&output).unwrap(), "unchanged");
     assert_eq!(project.decision().unwrap(), Some(Environment::Limited));
@@ -255,9 +220,7 @@ async fn limited_reviews_each_command_without_trusting_the_directory() {
         assert!(!declares(&requests[0], "web_fetch"));
         assert!(!declares(&requests[4], "bash"));
     }
-    app.submit(app.classify("request after handoff"))
-        .await
-        .unwrap();
+    app.submit_text("request after handoff").await;
     wait_state(&app, |s| s.pending_request.is_some()).await;
     let (stale, _) = pending();
     project.remember(Environment::ReadOnly).unwrap();
@@ -288,16 +251,12 @@ async fn verify_policy_changes(root: &Path) {
     )
     .await;
     turn(&app, "inspect").await;
-    app.submit(app.classify("/ask on")).await.unwrap();
+    app.submit_text("/ask on").await;
     turn(&app, "review").await;
-    app.submit(app.classify("/ask off")).await.unwrap();
-    app.submit(app.classify("/permissions workspace"))
-        .await
-        .unwrap();
+    app.submit_text("/ask off").await;
+    app.submit_text("/permissions workspace").await;
     turn(&app, "sandbox").await;
-    app.submit(app.classify("/permissions read-only"))
-        .await
-        .unwrap();
+    app.submit_text("/permissions read-only").await;
     turn(&app, "read only").await;
     app.shutdown().await;
     let requests = requests.lock().unwrap();
@@ -363,20 +322,9 @@ async fn verify_native_approval_after_revocation(root: &Path) {
         let call = tool_response("host", "bash", serde_json::json!({"command":command}));
         let (app, _) = fixture(root, "", vec![call, text_response("done")]).await;
         app.set_mode(AgentMode::Ask).await.unwrap();
-        app.submit(app.classify("request a command")).await.unwrap();
+        app.submit_text("request a command").await;
         wait_state(&app, |s| s.pending_request.is_some()).await;
-        let Some((
-            _,
-            AgentEvent::Tool(ToolEvent::ApprovalRequested {
-                request_id,
-                view,
-                spec: Some(spec),
-                ..
-            }),
-        )) = app.state().pending_request
-        else {
-            panic!("expected a command approval")
-        };
+        let (request_id, view, spec) = pending_approval(&app.state());
         assert_eq!(spec.scope, oven_proto::ApprovalScope::Once);
         assert!(
             view.summary.contains(command)

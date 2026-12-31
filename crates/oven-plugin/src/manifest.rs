@@ -12,6 +12,20 @@ pub const HOOKS: &[&str] = &[
     "before_finish",
 ];
 
+const HOST_CAPABILITIES: &[&str] = &[
+    "command",
+    "prompt",
+    "notify",
+    "tool",
+    "call_tool",
+    "fs",
+    "search",
+    "kv",
+    "kv_global",
+    "emit",
+    "status",
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     pub id: String,
@@ -62,22 +76,7 @@ impl Manifest {
             .split(',')
             .map(str::trim)
         {
-            if !(HOOKS.contains(&cap)
-                || matches!(
-                    cap,
-                    "command"
-                        | "prompt"
-                        | "notify"
-                        | "tool"
-                        | "call_tool"
-                        | "fs"
-                        | "search"
-                        | "kv"
-                        | "kv_global"
-                        | "emit"
-                        | "status"
-                ))
-            {
+            if !HOOKS.contains(&cap) && !HOST_CAPABILITIES.contains(&cap) {
                 return Err(format!("unknown capability {cap}"));
             }
             if !capabilities.insert(cap.to_string()) {

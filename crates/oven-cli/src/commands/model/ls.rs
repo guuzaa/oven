@@ -105,14 +105,18 @@ fn render(ctx: &Context, only: Option<&str>, remote: &Remote, ink: Palette) -> S
             continue;
         }
         let _ = writeln!(out, "\n{}", header(slug, provider, ink));
-        if let Some(Err(error)) = remote.get(slug) {
-            let _ = writeln!(
-                out,
-                "{INDENT}{} model list unavailable: {error}",
-                ink.paint(Ink::Red, "!")
-            );
-        }
-        let reported = remote.get(slug).and_then(|ids| ids.as_ref().ok());
+        let reported = match remote.get(slug) {
+            Some(Ok(ids)) => ids.as_slice(),
+            Some(Err(error)) => {
+                let _ = writeln!(
+                    out,
+                    "{INDENT}{} model list unavailable: {error}",
+                    ink.paint(Ink::Red, "!")
+                );
+                &[]
+            }
+            None => &[],
+        };
         let selected = ctx.config.active_provider.name == *slug;
         out.push_str(&table(ink, &rows(provider, selected, reported)));
     }
@@ -177,65 +181,49 @@ fn header(slug: &str, provider: &ProviderConfig, ink: Palette) -> String {
 /// Every id worth showing for one provider: the model the provider would use,
 /// then what the config declares, then what the catalog ships, then what the
 /// endpoint reports. The first source to name an id owns its row.
-fn rows(provider: &ProviderConfig, selected: bool, remote: Option<&Vec<String>>) -> Vec<Row> {
+fn rows(provider: &ProviderConfig, selected: bool, remote: &[String]) -> Vec<Row> {
     // The catalog and an endpoint list arrive unordered; a listing that
     // reshuffles between runs is worse than useless.
     let mut catalog = provider_catalog(provider);
     catalog.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-    let mut reported: Vec<&str> = remote.into_iter().flatten().map(String::as_str).collect();
+    let mut reported: Vec<_> = remote.iter().map(String::as_str).collect();
     reported.sort_unstable();
+
+    let declared = provider
+        .effective_models()
+        .map(|(id, metadata)| (id, Source::Declared, Facts::declared(&metadata)));
+    let shipped = catalog
+        .iter()
+        .map(|info| (info.id.as_str(), Source::Shipped, Facts::shipped(info)));
+    let endpoint = reported
+        .into_iter()
+        .map(|id| (id, Source::Endpoint, Facts::default()));
+
+    let model = provider.effective_model();
+    let in_use = wire_id(&model);
+    let mut current = Facts::default();
     let mut seen = BTreeSet::new();
     let mut rows = Vec::new();
+    for (id, source, facts) in declared.chain(shipped).chain(endpoint) {
+        if !seen.insert(id) {
+            continue;
+        }
+        if id == in_use {
+            current = facts;
+        } else {
+            rows.push(Row::new(source, id, facts));
+        }
+    }
 
-    let in_use = wire_id(&provider.effective_model()).to_string();
-    let facts = declared_facts(&in_use, provider)
-        .or_else(|| {
-            catalog
-                .iter()
-                .find(|info| info.id == in_use)
-                .map(Facts::shipped)
-        })
-        .unwrap_or_default();
-    seen.insert(in_use.clone());
     // One provider's model is the one in use; every other provider's is only
     // what it would fall back to.
-    let source = match selected {
-        true => Source::Active,
-        false => Source::Default,
+    let source = if selected {
+        Source::Active
+    } else {
+        Source::Default
     };
-    rows.push(Row::new(source, in_use, facts));
-
-    for (id, metadata) in provider.effective_models() {
-        if seen.insert(id.to_string()) {
-            rows.push(Row::new(
-                Source::Declared,
-                id.to_string(),
-                Facts::declared(&metadata),
-            ));
-        }
-    }
-    for info in &catalog {
-        if seen.insert(info.id.clone()) {
-            rows.push(Row::new(
-                Source::Shipped,
-                info.id.clone(),
-                Facts::shipped(info),
-            ));
-        }
-    }
-    for id in reported {
-        if seen.insert(id.to_string()) {
-            rows.push(Row::new(Source::Endpoint, id.to_string(), Facts::default()));
-        }
-    }
+    rows.insert(0, Row::new(source, in_use, current));
     rows
-}
-
-fn declared_facts(id: &str, provider: &ProviderConfig) -> Option<Facts> {
-    provider
-        .effective_models()
-        .find(|(name, _)| *name == id)
-        .map(|(_, metadata)| Facts::declared(&metadata))
 }
 
 /// The wire id inside a slug, variant included.
@@ -283,11 +271,11 @@ struct Row {
 }
 
 impl Row {
-    fn new(source: Source, id: String, facts: Facts) -> Self {
+    fn new(source: Source, id: &str, facts: Facts) -> Self {
         Self {
-            id,
-            context: facts.context(),
-            output: facts.output(),
+            id: id.into(),
+            context: tokens(facts.context_window),
+            output: tokens(facts.max_output_tokens),
             caps: facts.caps(),
             source,
         }
@@ -302,7 +290,7 @@ impl Row {
             (&self.context, Ink::Plain),
             (&self.output, Ink::Plain),
             (&self.caps, Ink::Dim),
-            (self.source.label(), self.source.label_ink()),
+            self.source.label(),
         ]
     }
 }
@@ -325,20 +313,13 @@ impl Source {
         }
     }
 
-    const fn label(self) -> &'static str {
+    const fn label(self) -> (&'static str, Ink) {
         match self {
-            Self::Active => "active",
-            Self::Default => "default",
-            Self::Declared => "declared",
-            Self::Shipped => "shipped",
-            Self::Endpoint => "endpoint",
-        }
-    }
-
-    const fn label_ink(self) -> Ink {
-        match self {
-            Self::Active => Ink::Green,
-            Self::Default | Self::Declared | Self::Shipped | Self::Endpoint => Ink::Dim,
+            Self::Active => ("active", Ink::Green),
+            Self::Default => ("default", Ink::Dim),
+            Self::Declared => ("declared", Ink::Dim),
+            Self::Shipped => ("shipped", Ink::Dim),
+            Self::Endpoint => ("endpoint", Ink::Dim),
         }
     }
 }
@@ -379,14 +360,6 @@ impl Facts {
             vision: info.capabilities.supports_vision,
             streaming: info.capabilities.supports_streaming,
         }
-    }
-
-    fn context(&self) -> String {
-        tokens(self.context_window)
-    }
-
-    fn output(&self) -> String {
-        tokens(self.max_output_tokens)
     }
 
     fn caps(&self) -> String {
@@ -489,17 +462,8 @@ mod tests {
 
     use oven_app::config::AppConfig;
 
+    use super::super::context;
     use super::*;
-
-    fn context(config: &str) -> Context {
-        let config: AppConfig = toml::from_str(config).unwrap();
-        Context {
-            user_path: Some(PathBuf::from("/tmp/does-not-exist/config.toml")),
-            project_path: PathBuf::from("/tmp/does-not-exist/.oven.toml"),
-            user_config: config.clone(),
-            config,
-        }
-    }
 
     fn plain(ctx: &Context) -> String {
         render(ctx, None, &Remote::new(), Palette::default())

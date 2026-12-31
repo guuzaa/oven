@@ -1,4 +1,4 @@
-use super::{Marker, content};
+use super::{Marker, content, ordered_digits};
 use crate::index::draft_parser;
 use crate::{BlockKind, Change, Edit, Format, MarkdownIndex, insert, lines, remove};
 use pulldown_cmark::{CodeBlockKind, Event, Tag};
@@ -19,14 +19,10 @@ pub fn space_shortcut(text: &str, at: usize) -> Option<Edit> {
     let line = text[..at].rsplit('\n').next()?;
     let token = content(line, true);
     let replacement = match token {
-        "[]" | "[ ]" | "【】" => "- [ ] ".to_owned(),
-        "- []" | "- 【】" => "- [ ] ".to_owned(),
+        "[]" | "[ ]" | "【】" | "- []" | "- 【】" => "- [ ] ".to_owned(),
         "》" => "> ".to_owned(),
         _ => {
-            let digits = token.strip_suffix('。')?;
-            if !(1..=9).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
+            let digits = ordered_digits(token, &['。'])?;
             format!("{digits}. ")
         }
     };
@@ -65,7 +61,7 @@ pub fn fence_enter(text: &str, at: usize) -> Option<Change> {
     let indent = &text[line.start..start];
     let caret = at + 1 + indent.len();
     Some(Change {
-        edits: vec![insert(at, &format!("\n{indent}\n{indent}```"))],
+        edits: vec![insert(at, format!("\n{indent}\n{indent}```"))],
         selection: caret..caret,
     })
 }
@@ -187,7 +183,7 @@ pub fn indent_list(text: &str, selection: Range<usize>, outdent: bool) -> Option
                 edits.push(remove(at..at + n));
             }
         } else {
-            edits.push(insert(at, &" ".repeat(width)));
+            edits.push(insert(at, " ".repeat(width)));
         }
         if siblings.next_if(|b| b.source.start < pos).is_some()
             && let Some(n) = &mut number

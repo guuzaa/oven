@@ -193,6 +193,7 @@ fn scan(root: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::write_fixture;
     use std::fs;
     use std::path::Path;
 
@@ -200,24 +201,16 @@ mod tests {
         tempdir::TempDir::new("oven-mention").unwrap()
     }
 
-    fn write(root: &Path, rel: &str, content: &str) {
-        let path = root.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::write(path, content).unwrap();
-    }
-
     #[test]
     fn scan_skips_gitignore_keeps_dot_dirs() {
         let tmp = tmp_dir();
         let root = tmp.path();
-        write(root, "keep.txt", "x");
-        write(root, "src/lib.rs", "x");
-        write(root, ".gitignore", "skip.txt\n");
-        write(root, "skip.txt", "x");
-        write(root, ".secret", "x");
-        write(root, ".github/ci.yml", "x");
+        write_fixture(root, "keep.txt", "x");
+        write_fixture(root, "src/lib.rs", "x");
+        write_fixture(root, ".gitignore", "skip.txt\n");
+        write_fixture(root, "skip.txt", "x");
+        write_fixture(root, ".secret", "x");
+        write_fixture(root, ".github/ci.yml", "x");
         let files = scan(root);
         assert!(files.contains(&"keep.txt".into()), "{files:?}");
         assert!(files.contains(&"src/lib.rs".into()), "{files:?}");
@@ -236,9 +229,9 @@ mod tests {
     fn scan_skips_dot_dirs_without_gitignore() {
         let tmp = tmp_dir();
         let root = tmp.path();
-        write(root, "keep.txt", "x");
-        write(root, ".secret", "x");
-        write(root, ".hidden/x.txt", "x");
+        write_fixture(root, "keep.txt", "x");
+        write_fixture(root, ".secret", "x");
+        write_fixture(root, ".hidden/x.txt", "x");
         let files = scan(root);
         assert!(files.contains(&"keep.txt".into()), "{files:?}");
         assert!(files.contains(&".secret".into()), "{files:?}");
@@ -250,8 +243,8 @@ mod tests {
     fn scan_lists_directories_with_trailing_slash() {
         let tmp = tmp_dir();
         let root = tmp.path();
-        write(root, "src/app.rs", "x");
-        write(root, "src/nested/deep.rs", "x");
+        write_fixture(root, "src/app.rs", "x");
+        write_fixture(root, "src/nested/deep.rs", "x");
         assert_eq!(
             scan(root),
             ["src/", "src/app.rs", "src/nested/", "src/nested/deep.rs"]
@@ -270,7 +263,7 @@ mod tests {
         let mut mentions = FileMentions::open(root);
         assert!(mentions.search("docs").is_empty());
 
-        write(root, "docs/guide.md", "x");
+        write_fixture(root, "docs/guide.md", "x");
         mentions.rescan();
         mentions.wait_rescan();
         assert_eq!(mentions.search("docs")[0], "docs/");
@@ -285,11 +278,11 @@ mod tests {
     fn rescan_picks_up_created_and_deleted_files() {
         let tmp = tmp_dir();
         let root = tmp.path();
-        write(root, "old.txt", "x");
+        write_fixture(root, "old.txt", "x");
         let mut mentions = FileMentions::open(root);
         assert!(mentions.search("new.txt").is_empty());
 
-        write(root, "new.txt", "x");
+        write_fixture(root, "new.txt", "x");
         mentions.rescan();
         mentions.wait_rescan();
         assert_eq!(mentions.search("new.txt"), vec!["new.txt".to_string()]);

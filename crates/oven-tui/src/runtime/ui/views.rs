@@ -203,7 +203,7 @@ impl Views {
             self.close();
             return;
         }
-        self.transcripts.entry(id).or_insert_with(Transcript::new);
+        self.transcripts.entry(id).or_default();
         if self.focus != Some(id) {
             self.follow_up = None;
         }
@@ -238,7 +238,7 @@ impl Views {
     }
 
     pub(super) fn transcript(&mut self, id: AgentId) -> &mut Transcript {
-        self.transcripts.entry(id).or_insert_with(Transcript::new)
+        self.transcripts.entry(id).or_default()
     }
 
     pub(super) fn height(&self) -> u16 {

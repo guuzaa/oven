@@ -45,6 +45,11 @@ pub struct CallOptions {
 }
 
 impl CallOptions {
+    #[cfg(test)]
+    pub(crate) fn sample() -> Self {
+        Self::new("gpt-4")
+    }
+
     /// One call, aimed at `model`.
     pub fn new(model: impl Into<ModelId>) -> Self {
         Self {

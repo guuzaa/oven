@@ -45,8 +45,8 @@ pub fn draw(
     show_settled: bool,
     selected: Option<AgentId>,
 ) {
-    let shown = rows(agents, show_settled);
-    if shown.is_empty() {
+    let mut shown = rows(agents, show_settled).peekable();
+    if shown.peek().is_none() {
         return;
     }
     paint(
@@ -56,10 +56,10 @@ pub fn draw(
         main_line(busy),
         main_style(selected == Some(main)),
     );
-    let hidden = agents.len().saturating_sub(shown.len());
-    for (index, agent) in shown.iter().enumerate() {
+    let hidden = agents.len().saturating_sub(MAX_ROWS);
+    for (index, agent) in shown.enumerate() {
         let mut text = line_text(agent);
-        if hidden > 0 && index + 1 == shown.len() {
+        if hidden > 0 && index + 1 == MAX_ROWS {
             let _ = write!(text, "  +{hidden}");
         }
         paint(
@@ -84,15 +84,14 @@ pub fn cycle(
     up: bool,
     show_settled: bool,
 ) -> Option<AgentId> {
-    let shown = strip_ids(main, agents, show_settled);
+    let shown: Vec<_> = strip_ids(main, agents, show_settled).collect();
     let n = shown.len();
     if n == 0 {
         return None;
     }
     let found = selected.and_then(|id| shown.iter().position(|row| *row == id));
     let index = match found {
-        Some(index) => {
-            let mut index = index;
+        Some(mut index) => {
             cycle_selected(&mut index, n, up);
             index
         }
@@ -103,7 +102,7 @@ pub fn cycle(
 }
 
 pub fn on_strip(main: AgentId, agents: &[NodeInfo], id: AgentId, show_settled: bool) -> bool {
-    strip_ids(main, agents, show_settled).contains(&id)
+    strip_ids(main, agents, show_settled).any(|shown| shown == id)
 }
 
 /// The agent whose row sits at `y`. The first row is the driver, so a click
@@ -116,20 +115,19 @@ pub fn row_at(
     show_settled: bool,
 ) -> Option<AgentId> {
     let offset = usize::from(y.checked_sub(area.y)?);
-    strip_ids(main, agents, show_settled).get(offset).copied()
+    strip_ids(main, agents, show_settled).nth(offset)
 }
 
 /// The driver, then the subagents [`rows`] keeps. Empty when the strip is
 /// hidden, so the driver is never a row by itself.
-fn strip_ids(main: AgentId, agents: &[NodeInfo], show_settled: bool) -> Vec<AgentId> {
-    let shown = rows(agents, show_settled);
-    if shown.is_empty() {
-        return Vec::new();
-    }
-    let mut ids = Vec::with_capacity(shown.len() + 1);
-    ids.push(main);
-    ids.extend(shown.iter().map(|agent| agent.id));
-    ids
+fn strip_ids(
+    main: AgentId,
+    agents: &[NodeInfo],
+    show_settled: bool,
+) -> impl Iterator<Item = AgentId> {
+    let mut shown = rows(agents, show_settled).peekable();
+    let driver = shown.peek().is_some().then_some(main);
+    driver.into_iter().chain(shown.map(|agent| agent.id))
 }
 
 pub(crate) fn main_line(busy: bool) -> String {
@@ -168,14 +166,13 @@ fn paint(f: &mut Frame<'_>, area: Rect, index: usize, text: String, row_style: S
 /// caller is holding it open so a transcript can be opened again. Row order
 /// is stable between redraws, which is what makes clicking a row mean the
 /// same thing twice.
-fn rows(agents: &[NodeInfo], show_settled: bool) -> Vec<&NodeInfo> {
-    if !show_settled && !agents.iter().any(|agent| agent.status.is_active()) {
-        return Vec::new();
-    }
-    let mut ordered: Vec<&NodeInfo> = agents.iter().filter(|a| a.status.is_active()).collect();
-    ordered.extend(agents.iter().rev().filter(|a| !a.status.is_active()));
-    ordered.truncate(MAX_ROWS);
-    ordered
+fn rows(agents: &[NodeInfo], show_settled: bool) -> impl Iterator<Item = &NodeInfo> {
+    let active = agents.iter().filter(|agent| agent.status.is_active());
+    let settled = agents
+        .iter()
+        .rev()
+        .filter(|agent| !agent.status.is_active());
+    active.chain(settled).take(row_count(agents, show_settled))
 }
 
 /// The row that replaces the composer while a subagent's transcript owns
@@ -287,7 +284,7 @@ mod tests {
     fn settled_subagents_take_no_rows() {
         let agents = vec![done("done#1", 1), done("done#2", 2)];
         assert_eq!(height(&agents, false), 0);
-        assert!(rows(&agents, false).is_empty());
+        assert!(rows(&agents, false).next().is_none());
     }
 
     #[test]
@@ -325,7 +322,7 @@ mod tests {
     #[test]
     fn running_subagents_come_before_finished_ones() {
         let agents = vec![done("done#1", 1), running("live#1"), done("done#2", 2)];
-        let text: Vec<String> = rows(&agents, false).iter().map(|a| line_text(a)).collect();
+        let text: Vec<String> = rows(&agents, false).map(line_text).collect();
         assert!(text[0].starts_with("◆ live#1"), "{text:?}");
         assert!(
             text[1].starts_with("◇ done#2"),

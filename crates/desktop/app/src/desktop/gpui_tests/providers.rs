@@ -53,14 +53,13 @@ fn fallback_model_stays_unselected_until_setup(cx: &mut TestAppContext) {
             .any(|s| s == Locale::En.get(Key::DraftBeforeSetup))
     );
     assert!(!before.iter().any(|s| s.contains("deepseek")));
-    assert!(ui.cx.debug_bounds("effort").is_none());
-    let send = ui.cx.debug_bounds("send").unwrap();
-    let model = ui.cx.debug_bounds("model").unwrap();
+    assert!(!ui.visible("effort"));
+    let send = ui.bounds("send");
+    let model = ui.bounds("model");
     ui.cx.simulate_click(model.center(), Default::default());
     ui.advance_frame(160);
-    assert!(ui.cx.debug_bounds("model-menu").is_some());
-    assert!(ui.cx.debug_bounds("model-add").is_some());
-    assert!(ui.cx.debug_bounds("model-manage").is_none());
+    ui.assert_visible(&["model-menu", "model-add"]);
+    assert!(!ui.visible("model-manage"));
     assert!(
         !labels(&mut ui)
             .iter()
@@ -78,23 +77,19 @@ fn fallback_model_stays_unselected_until_setup(cx: &mut TestAppContext) {
     ui.session(|c, _, _| assert_eq!(c.panel(), Panel::Providers));
     ui.cx.simulate_keystrokes("escape");
     ui.session(|c, _, cx| {
-        assert_eq!(c.composer.draft.read(cx).text, "My task");
+        assert_eq!(c.draft(cx).text, "My task");
         c.frame.levels.provider.has_api_key = true;
         assert_eq!(c.current_provider(), Some("deepseek"));
     });
     let after = labels(&mut ui);
     assert!(after.iter().any(|s| s == "deepseek/deepseek-v4-flash"));
     assert!(after.iter().any(|s| s == Locale::En.get(Key::Draft)));
-    assert!(ui.cx.debug_bounds("effort").is_some());
+    assert!(ui.visible("effort"));
     assert_eq!(ui.cx.debug_bounds("send"), Some(send));
-    let model = ui.cx.debug_bounds("model").unwrap();
+    let model = ui.bounds("model");
     ui.cx.simulate_click(model.center(), Default::default());
     ui.advance_frame(160);
-    assert!(
-        ui.cx
-            .debug_bounds("model-choice-deepseek/deepseek-v4-flash")
-            .is_some()
-    );
+    assert!(ui.visible("model-choice-deepseek/deepseek-v4-flash"));
 }
 
 #[cfg(debug_assertions)]
@@ -182,8 +177,7 @@ fn provider_validation_reveals_invalid_field_and_preserves_retry(cx: &mut TestAp
         session.configure(oven_llm::ProviderName::Custom(String::new()), cx);
     });
     ui.step(|desktop, w, cx| {
-        let active = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&active).unwrap();
+        let session = desktop.active_session_mut().unwrap();
         assert!(session.setup.endpoint.read(cx).text.is_empty());
         assert!(session.setup.model.read(cx).text.is_empty());
         // When the endpoint is invalid.
@@ -252,7 +246,7 @@ fn provider_validation_reveals_invalid_field_and_preserves_retry(cx: &mut TestAp
         session.update(frame, cx);
         assert_eq!(session.panel(), Panel::Session);
         assert!(session.setup.key.read(cx).text.is_empty());
-        assert_eq!(session.composer.draft.read(cx).text, "第一条消息");
+        assert_eq!(session.draft(cx).text, "第一条消息");
     });
 }
 
@@ -263,11 +257,10 @@ fn long_provider_list_scrolls_inside_settings_dialog(cx: &mut TestAppContext) {
     let size = crate::minimum_size();
     ui.cx.simulate_resize(size);
     ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
+        d.open_settings_section(Section::Models, cx);
         d.open_panel(Panel::Providers, cx);
     });
-    let dialog = ui.cx.debug_bounds("settings-dialog").unwrap();
+    let dialog = ui.bounds("settings-dialog");
     assert!(dialog.size.width <= px(640.));
     assert!((dialog.size.height - size.height * 0.85).abs() <= px(1.));
     ui.session(|session, _, _| {
@@ -281,10 +274,9 @@ fn long_provider_list_scrolls_inside_settings_dialog(cx: &mut TestAppContext) {
 fn saving_model_returns_to_settings(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
+        d.open_settings_section(Section::Models, cx);
         d.open_panel(Panel::Providers, cx);
-        let session = d.sessions.get_mut(&d.active.unwrap()).unwrap();
+        let session = d.active_session_mut().unwrap();
         session.configure(oven_llm::ProviderName::DeepSeek, cx);
         session.setup.configuring = true;
     });
@@ -306,13 +298,10 @@ fn settings_navigation_restores_chat_and_nested_provider_focus(cx: &mut TestAppC
     ui.session(|s, _, cx| {
         s.frame.levels.provider.name = Some("openai".into());
         s.frame.levels.provider.has_api_key = true;
-        s.composer
-            .draft
-            .update(cx, |f, cx| f.set("keep draft".into(), cx));
+        s.set_draft("keep draft", cx);
     });
     ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
+        d.open_settings_section(Section::Models, cx);
         assert_eq!(d.preferences.expanded_provider.as_deref(), Some("openai"));
         d.open_panel(Panel::Providers, cx);
     });
@@ -331,7 +320,7 @@ fn settings_navigation_restores_chat_and_nested_provider_focus(cx: &mut TestAppC
     });
     #[cfg(debug_assertions)]
     {
-        assert!(ui.cx.debug_bounds("settings-section-Models").is_some());
+        assert!(ui.visible("settings-section-Models"));
         click(&mut ui, "dialog-back");
     }
     #[cfg(not(debug_assertions))]
@@ -353,11 +342,11 @@ fn settings_navigation_restores_chat_and_nested_provider_focus(cx: &mut TestAppC
     });
     #[cfg(debug_assertions)]
     {
-        let dialog = ui.cx.debug_bounds("settings-dialog").unwrap();
-        let close = ui.cx.debug_bounds("settings-close").unwrap();
+        let dialog = ui.bounds("settings-dialog");
+        let close = ui.bounds("settings-close");
         assert!(close.is_contained_within(&dialog));
         ui.cx.simulate_click(close.center(), Default::default());
-        assert!(ui.cx.debug_bounds("settings-dialog").is_none());
+        assert!(!ui.visible("settings-dialog"));
     }
     #[cfg(not(debug_assertions))]
     ui.step(|d, _, cx| d.dismiss_settings_dialog(cx));
@@ -369,8 +358,8 @@ fn settings_navigation_restores_chat_and_nested_provider_focus(cx: &mut TestAppC
     ui.session(|s, w, cx| {
         assert!(!s.in_settings());
         assert_eq!(s.panel(), Panel::Session);
-        assert!(s.composer.draft.read(cx).focus.is_focused(w));
-        assert_eq!(s.composer.draft.read(cx).text, "keep draft");
+        assert!(s.draft(cx).focus.is_focused(w));
+        assert_eq!(s.draft(cx).text, "keep draft");
     });
 }
 
@@ -378,22 +367,16 @@ fn settings_navigation_restores_chat_and_nested_provider_focus(cx: &mut TestAppC
 #[cfg(debug_assertions)]
 fn plan_and_metered_filters_keep_names_keys_and_endpoints_separate(cx: &mut TestAppContext) {
     use crate::desktop::preferences::provider::connection_choices;
-    use crate::runtime::preferences::{Appearance, General};
+    use crate::runtime::preferences::Appearance;
     use oven_llm::ProviderName;
     let mut ui = Ui::new(cx);
     let catalog = oven_models::snapshot();
     ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
+        d.open_settings_section(Section::Models, cx);
         d.open_panel(Panel::Providers, cx);
     });
     for appearance in [Appearance::Light, Appearance::Dark] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         for viewport in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(viewport);
             for lang in Locale::ALL {
@@ -403,7 +386,7 @@ fn plan_and_metered_filters_keep_names_keys_and_endpoints_separate(cx: &mut Test
                     cx.notify();
                 });
                 ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-                let modal = ui.cx.debug_bounds("settings-dialog").unwrap();
+                let modal = ui.bounds("settings-dialog");
                 for (id, key, include, exclude) in [
                     ("plan-connections", Key::CodingPlan, "zhipu-coding", "zhipu"),
                     (
@@ -413,7 +396,7 @@ fn plan_and_metered_filters_keep_names_keys_and_endpoints_separate(cx: &mut Test
                         "zhipu-coding",
                     ),
                 ] {
-                    let bounds = ui.cx.debug_bounds(id).unwrap();
+                    let bounds = ui.bounds(id);
                     assert!(bounds.is_contained_within(&modal));
                     ui.cx.simulate_click(bounds.center(), Default::default());
                     ui.session(|s, w, cx| {
@@ -580,8 +563,7 @@ fn onboarding_minimum_window_skip_cancel_and_reopen(cx: &mut TestAppContext) {
         click(&mut window, "guide-skip");
         view.update(&mut window, |s, cx| {
             assert!(s.guide.is_none());
-            s.show_settings(cx);
-            s.show_section(Section::Models, cx);
+            s.open_settings_section(Section::Models, cx);
         });
         click(&mut window, "settings-guide");
         window.update(|w, cx| w.simulate_next_frame(cx));
@@ -647,9 +629,7 @@ fn saved_provider_switches_without_setup_and_adds_models_without_connection_fiel
 ) {
     use oven_llm::ProviderName;
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|session, _, _| {
-        session.tx = tx;
+    let mut rx = ui.capture_commands(|session, _, _| {
         let levels = &mut session.frame.levels;
         levels.provider.name = Some("openai".into());
         levels.provider.has_api_key = true;
@@ -663,14 +643,10 @@ fn saved_provider_switches_without_setup_and_adds_models_without_connection_fiel
     });
     ui.session(|s, _, cx| s.open_model_menu(cx));
     ui.step(|d, w, cx| {
-        d.key(&key("down"), w, cx);
-        d.key(&key("enter"), w, cx);
+        d.press_keys("down enter", w, cx);
         assert!(!d.in_settings() && !d.active_session().unwrap().model_menu);
-        assert!(matches!(rx.try_recv(), Ok(Command::Submit {
-            input: oven_app::Input::Slash { name, args },
-        }) if name == "model" && args == "gateway/local"));
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
+        fixture::assert_slash(&mut rx, "model", "gateway/local");
+        d.open_settings_section(Section::Models, cx);
         d.active_session_mut()
             .unwrap()
             .prepare_setup(ProviderName::from("gateway"), None, cx);
@@ -729,9 +705,7 @@ fn composer_opens_provider_management_without_changing_the_draft(cx: &mut TestAp
                 },
             );
         }
-        s.composer
-            .draft
-            .update(cx, |f, cx| f.set("unfinished".into(), cx));
+        s.set_draft("unfinished", cx);
     });
     click(&mut ui, "model");
     ui.advance_frame(160);
@@ -758,7 +732,7 @@ fn composer_opens_provider_management_without_changing_the_draft(cx: &mut TestAp
     ui.step(|d, _, cx| d.close_settings(cx));
     ui.session(|s, _, cx| {
         assert_eq!(s.active_model(), Some("volcengine/doubao"));
-        assert_eq!(s.composer.draft.read(cx).text, "unfinished");
+        assert_eq!(s.draft(cx).text, "unfinished");
     });
 }
 
@@ -766,9 +740,7 @@ fn composer_opens_provider_management_without_changing_the_draft(cx: &mut TestAp
 #[gpui::test]
 fn configured_providers_are_manageable_without_discovery(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|session, _, _| {
-        session.tx = tx;
+    let mut rx = ui.capture_commands(|session, _, _| {
         let levels = &mut session.frame.levels;
         levels.provider.name = Some("openai".into());
         levels.provider.has_api_key = true;
@@ -784,14 +756,11 @@ fn configured_providers_are_manageable_without_discovery(cx: &mut TestAppContext
         );
         assert!(levels.models.is_empty());
     });
-    ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
-    });
-    let active = ui.cx.debug_bounds("provider-group-openai").unwrap();
-    let offline = ui.cx.debug_bounds("provider-group-ollama").unwrap();
+    ui.show_settings(Section::Models);
+    let active = ui.bounds("provider-group-openai");
+    let offline = ui.bounds("provider-group-ollama");
     assert!(active.bottom() < offline.top());
-    assert!(ui.cx.debug_bounds("settings-model").is_none());
+    assert!(!ui.visible("settings-model"));
     click(&mut ui, "edit-provider-ollama");
     ui.session(|s, _, cx| {
         assert_eq!(s.setup.endpoint.read(cx).text, "http://127.0.0.1:11435");
@@ -812,9 +781,7 @@ fn configured_providers_are_manageable_without_discovery(cx: &mut TestAppContext
             .model
             .update(cx, |f, cx| f.set("qwen:9b".into(), cx));
         s.send(cx);
-        assert!(matches!(rx.try_recv(), Ok(Command::Submit {
-            input: oven_app::Input::Slash { name, args },
-        }) if name == "setup" && args == "name=ollama model=qwen:9b activate=false"));
+        fixture::assert_slash(&mut rx, "setup", "name=ollama model=qwen:9b activate=false");
     });
     ui.step(|d, _, cx| {
         let id = d.active.unwrap();
@@ -853,10 +820,7 @@ fn configured_providers_are_manageable_without_discovery(cx: &mut TestAppContext
 #[gpui::test]
 fn provider_settings_tab_opens_add_provider_without_switching(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
-    });
+    ui.show_settings(Section::Models);
     ui.cx.simulate_keystrokes("tab enter");
     ui.cx.update(|w, cx| {
         use gpui::{InputEvent, KeyUpEvent, Keystroke};
@@ -873,7 +837,7 @@ fn provider_settings_tab_opens_add_provider_without_switching(cx: &mut TestAppCo
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut TestAppContext) {
-    use crate::runtime::preferences::{Appearance, General};
+    use crate::runtime::preferences::Appearance;
     const ROW: &str = "edit-model-openai/a-very-long-model-id-that-should-be-truncated-without-hiding-the-settings-control-in-narrow-windows";
     let mut ui = Ui::new(cx);
     ui.session(|session, _, _| {
@@ -898,17 +862,9 @@ fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut T
             effort_support: Default::default(),
         }];
     });
-    ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
-    });
+    ui.show_settings(Section::Models);
     for appearance in [Appearance::Light, Appearance::Dark] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
             for lang in Locale::ALL {
@@ -917,11 +873,11 @@ fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut T
                     cx.set_global(lang);
                 });
                 ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-                let add = ui.cx.debug_bounds("add-model").unwrap();
-                let edit = ui.cx.debug_bounds("edit-provider-openai").unwrap();
-                let group = ui.cx.debug_bounds("provider-group-openai").unwrap();
-                let create = ui.cx.debug_bounds("settings-provider").unwrap();
-                let row = ui.cx.debug_bounds(ROW).unwrap();
+                let add = ui.bounds("add-model");
+                let edit = ui.bounds("edit-provider-openai");
+                let group = ui.bounds("provider-group-openai");
+                let create = ui.bounds("settings-provider");
+                let row = ui.bounds(ROW);
                 assert!(group.right() <= edit.left() && edit.right() <= size.width);
                 assert!(create.bottom() <= group.top() && create.right() <= size.width);
                 assert!(group.bottom() <= add.top() && add.bottom() <= row.top());
@@ -929,8 +885,7 @@ fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut T
             }
         }
     }
-    let add = ui.cx.debug_bounds("add-model").unwrap();
-    ui.cx.simulate_click(add.center(), Default::default());
+    ui.click("add-model");
     ui.session(|session, w, cx| {
         let form = &session.setup;
         assert_eq!(form.fields(), [&form.model]);
@@ -939,8 +894,7 @@ fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut T
         assert_eq!(form.arguments(cx).unwrap(), "name=openai model=next");
     });
     ui.step(|d, _, cx| d.navigate_back(cx));
-    let edit = ui.cx.debug_bounds("edit-provider-openai").unwrap();
-    ui.cx.simulate_click(edit.center(), Default::default());
+    ui.click("edit-provider-openai");
     ui.session(|session, w, cx| {
         let form = &session.setup;
         assert!(form.key.read(cx).focus.is_focused(w));
@@ -956,11 +910,7 @@ fn model_settings_open_the_active_group_and_separate_provider_actions(cx: &mut T
 #[cfg(debug_assertions)]
 fn click(ui: &mut Ui, id: &'static str) {
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let bounds = ui
-        .cx
-        .debug_bounds(id)
-        .unwrap_or_else(|| panic!("missing {id}"));
-    ui.cx.simulate_click(bounds.center(), Default::default());
+    ui.click(id);
 }
 
 #[cfg(debug_assertions)]
@@ -985,10 +935,7 @@ fn builtin_reasoning_settings_edit_deepseek_and_keep_its_protocol(cx: &mut TestA
             effort_support: oven_llm::model_support(&ProviderName::DeepSeek, "deepseek-v4-flash"),
         }];
     });
-    ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
-    });
+    ui.show_settings(Section::Models);
     click(&mut ui, "edit-model-deepseek/deepseek-v4-flash");
     ui.session(|s, _, cx| {
         assert!(s.setup.editing_model);
@@ -1061,10 +1008,7 @@ fn custom_reasoning_editor_reads_saved_overrides_and_resets_to_inherit(cx: &mut 
             },
         );
     });
-    ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Models, cx);
-    });
+    ui.show_settings(Section::Models);
     click(&mut ui, "edit-model-gateway/team/model");
     ui.session(|s, _, cx| {
         let form = &s.setup;

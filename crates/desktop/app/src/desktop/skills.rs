@@ -85,8 +85,7 @@ impl Desktop {
         } else {
             self.skills = None;
         }
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn activate_skill_control(&mut self, control: SkillControl, cx: &mut Context<Self>) {
@@ -100,8 +99,7 @@ impl Desktop {
             SkillControl::Create => {
                 page.form = Some(SKILL_FIELDS.map(|key| Field::new(key, false, cx)));
                 page.status = None;
-                self.refocus = true;
-                cx.notify();
+                self.request_refocus(cx);
             }
             SkillControl::Reload => self.update_skills(None, cx),
         }

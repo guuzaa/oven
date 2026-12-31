@@ -35,7 +35,7 @@ impl Desktop {
                         .items_center()
                         .justify_center()
                         .gap_3()
-                        .child(Icon::Oven.draw(60.).text_color(rgb(t.ink)))
+                        .child(Icon::Oven.tinted(60., t.ink))
                         .child(
                             heading(self.t(Key::WelcomeOven))
                                 .mt_3()
@@ -50,20 +50,18 @@ impl Desktop {
                                 .child(self.t(Key::GuideIntro)),
                         )
                         .child(
-                            t.button("guide-start", self.t(Key::BeginSetup), true)
-                                .debug_selector(|| "guide-start".into())
+                            self.button("guide-start", Key::BeginSetup, true)
                                 .mt_5()
                                 .h(px(40.))
                                 .px_6()
                                 .text_size(px(14.))
-                                .child(Icon::Forward.draw(15.).text_color(rgb(t.page)))
+                                .child(Icon::Forward.tinted(15., t.page))
                                 .on_click(
                                     cx.listener(|s, _, _, cx| s.guide_step(Step::Providers, cx)),
                                 ),
                         )
                         .child(
-                            t.button("guide-later", self.t(Key::Later), false)
-                                .debug_selector(|| "guide-later".into())
+                            self.button("guide-later", Key::Later, false)
                                 .when(guide.cursor == Some(1), |b| t.focused_row(b))
                                 .text_color(rgb(t.muted))
                                 .on_click(cx.listener(|s, _, _, cx| s.skip_guide(cx))),
@@ -78,16 +76,14 @@ impl Desktop {
             Step::Providers => self.guide_choices(w, guide, cx),
             Step::Setup => self
                 .provider_form(w, &guide.form, cx)
-                .when_some(guide.issue, |b, issue| {
-                    b.child(
-                        div()
-                            .px_6()
-                            .py_1()
-                            .text_color(rgb(t.bad))
-                            .text_size(px(ui::LABEL))
-                            .child(self.t(issue)),
-                    )
-                })
+                .children(guide.issue.map(|issue| {
+                    div()
+                        .px_6()
+                        .py_1()
+                        .text_color(rgb(t.bad))
+                        .text_size(px(ui::LABEL))
+                        .child(self.t(issue))
+                }))
                 .child(
                     bar()
                         .border_t_1()
@@ -96,8 +92,7 @@ impl Desktop {
                         .gap_3()
                         .child(t.muted(self.t(Key::GuideVerify)).flex_1().min_w_0())
                         .child(
-                            t.button("guide-verify", self.t(Key::VerifySave), true)
-                                .debug_selector(|| "guide-verify".into())
+                            self.button("guide-verify", Key::VerifySave, true)
                                 .h(px(36.))
                                 .on_click(cx.listener(|s, _, _, cx| s.guide_verify(cx))),
                         ),
@@ -113,12 +108,11 @@ impl Desktop {
         let trigger = t
             .control("guide-language")
             .occlude()
-            .debug_selector(|| "guide-language".into())
             .aria_label(format!("{} · {}", self.t(Key::Language), self.lang.name()))
             .aria_expanded(open)
             .px_3()
             .when(open || guide.cursor == Some(2), |b| t.focused_row(b))
-            .child(Icon::Language.draw(16.).text_color(rgb(t.muted)))
+            .child(Icon::Language.tinted(16., t.muted))
             .child(self.lang.name())
             .child(menu_arrow(t.muted, 14., open))
             .on_click(cx.listener(|s, _, _, cx| s.toggle_guide_language(cx)));
@@ -160,11 +154,10 @@ impl Desktop {
             } else {
                 div().child("1").into_any_element()
             })
-            .child(self.t(if guide.configured {
-                Key::ModelReady
-            } else {
-                Key::ConnectModel
-            }))
+            .child(
+                self.lang
+                    .choose(guide.configured, Key::ModelReady, Key::ConnectModel),
+            )
             .child(div().w(px(32.)).h(px(1.)).bg(rgb(t.line)))
             .child(
                 bar()
@@ -194,14 +187,13 @@ impl Desktop {
             .child(
                 t.button(
                     "guide-skip",
-                    self.t(if guide.configured && !workspace {
-                        Key::ChooseWorkspace
-                    } else {
-                        Key::Skip
-                    }),
+                    self.lang.choose(
+                        guide.configured && !workspace,
+                        Key::ChooseWorkspace,
+                        Key::Skip,
+                    ),
                     false,
                 )
-                .debug_selector(|| "guide-skip".into())
                 .text_color(rgb(t.muted))
                 .on_click(cx.listener(|s, _, _, cx| s.guide_next(cx))),
             )
@@ -218,28 +210,9 @@ impl Desktop {
         let mut custom_row = None;
         for (i, provider) in guide.providers(cx).into_iter().enumerate() {
             let custom = provider.slug().is_empty();
-            let title = if custom {
-                self.t(Key::CustomProvider).to_owned()
-            } else {
-                self.connection_label(&catalog, &provider, catalog.connection(&provider).endpoint)
-            };
-            let hint = if custom {
-                self.t(Key::CustomHint)
-            } else {
-                catalog.connection(&provider).model.unwrap_or_default()
-            };
-            let focused = guide.cursor == Some(i);
-            let row = t
-                .nav(
-                    ("guide-provider", i),
-                    Icon::provider(provider.slug()),
-                    title,
-                )
+            let row = self
+                .provider_row(None, &catalog, &provider, i, guide.cursor == Some(i))
                 .h(px(40.))
-                .aria_selected(focused)
-                .when(focused, |b| t.focused_row(b))
-                .child(t.muted_marquee(hint).truncate())
-                .child(Icon::Forward.draw(15.))
                 .on_click(cx.listener(move |s, _, _, cx| s.guide_provider(provider.clone(), cx)));
             if custom {
                 custom_row = Some(
@@ -296,12 +269,11 @@ impl Desktop {
                     .items_center()
                     .gap_3()
                     .py_4()
-                    .child(Icon::FolderOpen.draw(40.).text_color(rgb(t.ink)))
+                    .child(Icon::FolderOpen.tinted(40., t.ink))
                     .child(heading(self.t(Key::WorkspaceRequired)))
                     .child(t.muted(self.t(Key::ChooseHint)).text_center())
                     .child(
-                        t.button("guide-open", self.t(Key::Open), true)
-                            .debug_selector(|| "guide-open".into())
+                        self.button("guide-open", Key::Open, true)
                             .h(px(38.))
                             .px_6()
                             .mt_2()

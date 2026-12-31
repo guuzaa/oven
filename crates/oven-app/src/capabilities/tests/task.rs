@@ -13,10 +13,9 @@ use super::*;
 use crate::capabilities::report::TRUNCATION_MARK;
 
 use crate::runtime::scheduler::Scheduler;
+use crate::test_support::usage;
 use oven_agent::NodeHandle;
-use oven_llm::Usage;
 use oven_proto::{AgentId, NodeInfo, NodeStatus, TurnId};
-use serde_json::json;
 use std::sync::Mutex;
 use tokio::sync::oneshot;
 
@@ -27,15 +26,6 @@ fn role(name: &str, read_only: bool) -> RoleSpec {
         name: name.to_string(),
         description: format!("{name} things"),
         read_only,
-    }
-}
-
-fn usage(input: u32, output: u32) -> Usage {
-    Usage {
-        input_tokens: input,
-        output_tokens: output,
-        cache_read_tokens: None,
-        reasoning_tokens: 0,
     }
 }
 
@@ -211,13 +201,9 @@ async fn task_propagates_spawn_failure_and_lost_outcome() {
 #[tokio::test]
 async fn foreground_returns_the_report_with_a_tally() {
     let spawner = MockSpawner::new(completed());
-    let ToolOutcome { output: out, .. } = tool(spawner.clone())
-        .run(
-            &json!({"description": "find it", "prompt": "go"}),
-            &test_context(),
-        )
-        .await
-        .unwrap();
+    let out = tool(spawner.clone())
+        .output(&json!({"description": "find it", "prompt": "go"}))
+        .await;
     assert!(out.contains("explore#1"), "{out}");
     assert!(out.contains("3 steps, 6 tool calls"), "{out}");
     assert!(out.contains("8400 tokens"), "{out}");
@@ -256,13 +242,9 @@ async fn long_running_task_returns_a_name_while_the_turn_is_still_active() {
 #[tokio::test]
 async fn background_returns_without_waiting() {
     let spawner = MockSpawner::new(completed());
-    let ToolOutcome { output: out, .. } = tool(spawner.clone())
-        .run(
-            &json!({"description": "find it", "prompt": "go", "background": true}),
-            &test_context(),
-        )
-        .await
-        .unwrap();
+    let out = tool(spawner.clone())
+        .output(&json!({"description": "find it", "prompt": "go", "background": true}))
+        .await;
     assert!(out.contains("explore#1 started in the background"), "{out}");
     assert!(out.contains(REPORT_FOLLOWS), "{out}");
     assert!(spawner.seen.lock().unwrap()[0].background);
@@ -310,12 +292,10 @@ async fn a_subagent_that_finished_as_the_user_wrote_returns_its_report() {
 async fn a_model_argument_overrides_the_callers_model() {
     let spawner = MockSpawner::new(completed());
     tool(spawner.clone())
-        .run(
+        .run_ok(
             &json!({"description": "find it", "prompt": "go", "model": "deepseek/deepseek-v4-pro"}),
-            &test_context(),
         )
-        .await
-        .unwrap();
+        .await;
     assert_eq!(
         spawner.seen.lock().unwrap()[0].model.as_str(),
         "deepseek/deepseek-v4-pro"
@@ -360,10 +340,7 @@ async fn invalid_subagent_commands_never_spawn() {
         json!({"name":"explore#1","interrupt":true,"model":"another"}),
         json!({"name":"explore#1","interrupt":true,"model":"default","reasoning_effort":"default"}),
     ] {
-        tool(spawner.clone())
-            .run(&args, &test_context())
-            .await
-            .unwrap_err();
+        tool(spawner.clone()).run_err(&args).await;
     }
     assert!(spawner.seen.lock().unwrap().is_empty());
 }
@@ -371,12 +348,8 @@ async fn invalid_subagent_commands_never_spawn() {
 #[tokio::test]
 async fn an_unknown_role_lists_the_available_ones() {
     let err = tool(MockSpawner::new(completed()))
-        .run(
-            &json!({"description": "x", "prompt": "y", "role": "nope"}),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
+        .run_err(&json!({"description": "x", "prompt": "y", "role": "nope"}))
+        .await;
     assert!(
         err.message.contains("unknown role 'nope'"),
         "{}",
@@ -418,13 +391,9 @@ async fn a_failed_subagent_reports_its_error_instead_of_a_report() {
         },
         ..completed()
     };
-    let ToolOutcome { output: out, .. } = tool(MockSpawner::new(outcome))
-        .run(
-            &json!({"description": "find it", "prompt": "go"}),
-            &test_context(),
-        )
-        .await
-        .unwrap();
+    let out = tool(MockSpawner::new(outcome))
+        .output(&json!({"description": "find it", "prompt": "go"}))
+        .await;
     assert!(out.contains("failed"), "{out}");
     assert!(out.contains("provider exploded"), "{out}");
     assert!(!out.contains(REPORT), "{out}");
@@ -436,13 +405,9 @@ async fn a_long_report_is_clamped() {
         report: "x".repeat(MAX_REPORT_BYTES * 2),
         ..completed()
     };
-    let ToolOutcome { output: out, .. } = tool(MockSpawner::new(outcome))
-        .run(
-            &json!({"description": "find it", "prompt": "go"}),
-            &test_context(),
-        )
-        .await
-        .unwrap();
+    let out = tool(MockSpawner::new(outcome))
+        .output(&json!({"description": "find it", "prompt": "go"}))
+        .await;
     assert!(out.ends_with(TRUNCATION_MARK), "{}", out.len());
     assert!(out.len() < MAX_REPORT_BYTES + 200, "{}", out.len());
 }
@@ -450,9 +415,8 @@ async fn a_long_report_is_clamped() {
 #[tokio::test]
 async fn missing_arguments_are_refused() {
     let err = tool(MockSpawner::new(completed()))
-        .run(&json!({"description": "x"}), &test_context())
-        .await
-        .unwrap_err();
+        .run_err(&json!({"description": "x"}))
+        .await;
     assert!(err.message.contains("missing 'prompt'"), "{}", err.message);
 }
 
@@ -469,9 +433,8 @@ async fn task_output_lists_subagents() {
     }];
     let ToolOutcome { output: out, .. } =
         TaskOutputTool::new(MockSpawner::with_reports(completed(), reports))
-            .run(&json!({}), &test_context())
-            .await
-            .unwrap();
+            .run_ok(&json!({}))
+            .await;
     assert!(out.contains("explore#1 · running"), "{out}");
     assert!(out.contains("4 steps, 3 tool calls"), "{out}");
 }
@@ -489,26 +452,24 @@ async fn task_output_trims_finished_reports_and_omits_blank_ones() {
         },
     ];
     let tool = TaskOutputTool::new(MockSpawner::with_reports(completed(), reports));
-    let text = tool.run(&json!({}), &test_context()).await.unwrap().output;
+    let text = tool.output(&json!({})).await;
     assert_eq!(text.lines().count(), 3);
     assert!(text.ends_with("\n  result"), "{text}");
 }
 
 #[tokio::test]
 async fn task_output_says_so_when_nothing_ran() {
-    let ToolOutcome { output: out, .. } = TaskOutputTool::new(MockSpawner::new(completed()))
-        .run(&json!({"name": "explore#1"}), &test_context())
-        .await
-        .unwrap();
+    let out = TaskOutputTool::new(MockSpawner::new(completed()))
+        .output(&json!({"name": "explore#1"}))
+        .await;
     assert_eq!(out, NO_SUBAGENTS);
 }
 
 #[tokio::test]
 async fn task_output_names_itself_in_an_error() {
     let err = TaskOutputTool::new(MockSpawner::with_reports_error("unknown subagent 'nope'"))
-        .run(&json!({"name": "nope"}), &test_context())
-        .await
-        .unwrap_err();
+        .run_err(&json!({"name": "nope"}))
+        .await;
     assert_eq!(err.message, "task_output: unknown subagent 'nope'");
 }
 

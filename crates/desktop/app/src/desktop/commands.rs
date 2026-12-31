@@ -241,11 +241,7 @@ impl Bar {
                 recent_menu(self.lang, &self.recent),
                 Sep,
                 M::action(
-                    t(if cfg!(windows) {
-                        MenuExplorer
-                    } else {
-                        MenuFinder
-                    }),
+                    self.lang.choose(cfg!(windows), MenuExplorer, MenuFinder),
                     self::Reveal,
                 ),
                 M::action(t(MenuTerminal), self::Terminal),
@@ -255,11 +251,7 @@ impl Bar {
             Menu::new(t(MenuEdit)).items(edit),
             Menu::new(t(MenuView)).items([
                 M::action(
-                    t(if self.sidebar {
-                        HideSidebar
-                    } else {
-                        ShowSidebar
-                    }),
+                    self.lang.choose(self.sidebar, HideSidebar, ShowSidebar),
                     Sidebar,
                 ),
                 M::action(t(Workbench), ToggleWorkbench),
@@ -269,25 +261,14 @@ impl Bar {
                 appearance_menu(self.lang, self.appearance),
                 Sep,
                 M::action(
-                    t(if self.fullscreen {
-                        MenuExitFull
-                    } else {
-                        MenuFull
-                    }),
+                    self.lang.choose(self.fullscreen, MenuExitFull, MenuFull),
                     FullScreen,
                 ),
             ]),
             Menu::new(t(MenuSession)).items([
                 M::action(t(New), NewSession),
                 M::action(format!("{}…", t(RenameSession)), Rename),
-                M::action(
-                    t(if self.pinned {
-                        UnpinSession
-                    } else {
-                        PinSession
-                    }),
-                    Pin,
-                ),
+                M::action(self.lang.choose(self.pinned, UnpinSession, PinSession), Pin),
                 Sep,
                 M::action(format!("{}…", t(Models)), Model),
                 M::submenu(
@@ -471,8 +452,7 @@ impl Desktop {
                     }
                     if let Some(session) = s.active_session_mut() {
                         session.open_model_menu(cx);
-                        s.refocus = true;
-                        cx.notify();
+                        s.request_refocus(cx);
                     }
                 }))
                 .on_action(cx.listener(|s, a: &Mode, _, cx| {
@@ -482,8 +462,7 @@ impl Desktop {
                     {
                         session.close_pickers();
                         session.select_mode(a.0);
-                        s.refocus = true;
-                        cx.notify();
+                        s.request_refocus(cx);
                     }
                 }))
             })

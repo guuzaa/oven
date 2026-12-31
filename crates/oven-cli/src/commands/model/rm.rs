@@ -51,36 +51,30 @@ async fn remove(ctx: &Context, target: &Target) -> Result<String, AppError> {
     let mut config = AppConfig::load_file(path)
         .await?
         .unwrap_or_else(AppConfig::empty);
-    if !config.providers.contains_key(&target.provider) {
-        return Err(not_saved(ctx, &target.provider).await);
-    }
-    let was_active = config.active_provider.name == target.provider;
+    let slug = &target.provider;
+    let Some(saved) = config.providers.get(slug) else {
+        return Err(not_saved(ctx, slug).await);
+    };
+    let was_active = config.active_provider.name == *slug;
+    let file = oven_host::display_path(path);
     let mut text = match &target.model {
         None => {
-            let saved = &config.providers[&target.provider];
             let described = describe(saved);
-            config.remove_provider(&target.provider);
-            format!("removed {described} from {}", oven_host::display_path(path))
+            config.remove_provider(slug);
+            format!("removed {described} from {file}")
         }
         Some(id) => {
-            let Some(cleared) = config.remove_model(&target.provider, id) else {
+            let Some(cleared) = config.remove_model(slug, id) else {
                 return Err(AppError::Runtime(format!(
-                    "'{}/{id}' is not declared in {}; models oven ships or the endpoint serves cannot be removed",
-                    target.provider,
-                    oven_host::display_path(path)
+                    "'{slug}/{id}' is not declared in {file}; models oven ships or the endpoint serves cannot be removed"
                 )));
             };
-            let mut line = format!(
-                "removed {}/{id} from {}",
-                target.provider,
-                oven_host::display_path(path)
-            );
+            let mut line = format!("removed {slug}/{id} from {file}");
             if cleared {
-                let fallback = config.providers[&target.provider].effective_model();
+                let fallback = config.providers[slug].effective_model();
                 let _ = write!(
                     line,
-                    "\nit was the model in use; {} now uses {fallback}",
-                    target.provider
+                    "\nit was the model in use; {slug} now uses {fallback}"
                 );
             }
             line
@@ -134,29 +128,20 @@ async fn not_saved(ctx: &Context, slug: &str) -> AppError {
 }
 
 fn choose_target(p: &mut dyn Prompter, ctx: &Context) -> Result<Target, AppError> {
-    let mut labels: Vec<String> = Vec::new();
-    let mut targets: Vec<Target> = Vec::new();
+    let mut labels = Vec::new();
+    let mut targets = Vec::new();
     for (slug, provider) in &ctx.config.providers {
         labels.push(format!("{slug} (provider)"));
-        targets.push(Target {
-            provider: slug.clone(),
-            model: None,
-        });
+        targets.push((slug, None));
         for id in provider.models.keys() {
             labels.push(format!("{slug}/{id} (model)"));
-            targets.push(Target {
-                provider: slug.clone(),
-                model: Some(id.clone()),
-            });
+            targets.push((slug, Some(id)));
         }
-        if let Some(id) = provider.model.clone()
-            && !provider.models.contains_key(&id)
+        if let Some(id) = &provider.model
+            && !provider.models.contains_key(id)
         {
             labels.push(format!("{slug}/{id} (model in use)"));
-            targets.push(Target {
-                provider: slug.clone(),
-                model: Some(id),
-            });
+            targets.push((slug, Some(id)));
         }
     }
     if targets.is_empty() {
@@ -164,9 +149,13 @@ fn choose_target(p: &mut dyn Prompter, ctx: &Context) -> Result<Target, AppError
     }
     numbered(p, &labels);
     let answer = required_text(p, "remove (number or target)", None, "<provider>[/<model>]")?;
-    Ok(match picked_index(&answer, targets.len()) {
-        Some(index) => targets[index].clone(),
-        None => parse_target(&answer)?,
+    let Some(index) = picked_index(&answer, targets.len()) else {
+        return parse_target(&answer);
+    };
+    let (provider, model) = targets[index];
+    Ok(Target {
+        provider: provider.clone(),
+        model: model.cloned(),
     })
 }
 
@@ -200,10 +189,26 @@ mod tests {
         let ctx = Context {
             user_path: Some(user),
             project_path: tmp.path().join(".oven.toml"),
-            user_config: toml::from_str(config).unwrap(),
-            config: toml::from_str(config).unwrap(),
+            ..super::super::context(config)
         };
         (tmp, ctx)
+    }
+
+    #[test]
+    fn numbered_targets_keep_their_provider_and_model() {
+        use crate::commands::prompt::scripted::Scripted;
+        let ctx = super::super::context(SAVED);
+        for (number, raw) in [
+            ("1", "deepseek"),
+            ("2", "deepseek/deepseek-v4-flash"),
+            ("4", "xai/grok-4.6"),
+        ] {
+            let mut p = Scripted::new().texts([number]);
+            assert_eq!(
+                choose_target(&mut p, &ctx).unwrap(),
+                parse_target(raw).unwrap()
+            );
+        }
     }
 
     #[tokio::test]
@@ -212,10 +217,7 @@ mod tests {
         let text = remove(&ctx, &parse_target("xai").unwrap()).await.unwrap();
         assert!(text.contains("removed xai (api key, 1 model)"), "{text}");
         assert!(text.contains("active provider is now deepseek"), "{text}");
-        let written = AppConfig::load_file(ctx.user_path().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
+        let written = ctx.written().await;
         assert!(!written.providers.contains_key("xai"));
         assert_eq!(written.active_provider.name, "deepseek");
     }
@@ -228,10 +230,7 @@ mod tests {
             .unwrap();
         assert!(text.contains("removed xai/grok-4.6"), "{text}");
         assert!(text.contains("now uses"), "{text}");
-        let written = AppConfig::load_file(ctx.user_path().unwrap())
-            .await
-            .unwrap()
-            .unwrap();
+        let written = ctx.written().await;
         assert!(written.providers["xai"].model.is_none());
         assert!(written.providers["xai"].models.is_empty());
     }

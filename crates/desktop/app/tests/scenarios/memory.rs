@@ -7,8 +7,7 @@ fn restore_session_memory(cx: &mut TestAppContext) {
 
 fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     run.step("Given a saved format-2 session", |desktop, _, cx| {
-        let active = desktop.active?;
-        let session = desktop.sessions.get_mut(&active)?;
+        let session = desktop.active_session_mut()?;
         let root = session.root.clone();
         desktop.open(root, Some("upgrade-fixture".into()), cx);
         Some(())
@@ -16,8 +15,7 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
         "When the old messages open in the project",
         |desktop, _, cx| {
-            let active = desktop.active?;
-            let session = desktop.sessions.get_mut(&active)?;
+            let session = desktop.active_session_mut()?;
             let rows = &session.frame.history.blocks;
             assert!(
                 (session.frame.levels.session.id.as_deref() == Some("upgrade-fixture")
@@ -31,15 +29,12 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
                 session.frame.levels.permissions.settings.profile,
                 oven_app::PermissionProfile::Workspace
             );
-            desktop.show_settings(cx);
-
-            desktop.show_section(Section::Memory, cx);
+            desktop.open_settings_section(Section::Memory, cx);
             Some(())
         },
     )?;
     run.step("Workspace omits saved memory", |desktop, _, cx| {
-        let active = desktop.active?;
-        let session = desktop.sessions.get_mut(&active)?;
+        let session = desktop.active_session_mut()?;
         // Wait for the initial permissions update before substituting the
         // legacy permission profile used only by this editor fixture.
         if session.notes.busy || !session.frame.levels.permissions.sandbox_probed {
@@ -117,15 +112,13 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
                 desktop.sessions[&active].notes.results.cursor,
                 Some(expected - 1)
             );
-            desktop.key(&key("down"), w, cx);
-            desktop.key(&key("enter"), w, cx);
+            desktop.press_keys("down enter", w, cx);
             assert_eq!(desktop.sessions[&active].notes.selected, Some(0));
             Some(())
         },
     )?;
     run.step("Then the note opens in preview", |desktop, w, cx| {
-        let active = desktop.active?;
-        let session = desktop.sessions.get_mut(&active)?;
+        let session = desktop.active_session_mut()?;
         assert!(!session.notes.editing);
         assert!(session.notes.focus().is_none());
         assert!(session.notes.body.read(cx).text.is_empty());
@@ -135,8 +128,7 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
         "When editing a note and leaving Memory",
         |desktop, w, cx| {
-            let active = desktop.active?;
-            let session = desktop.sessions.get_mut(&active)?;
+            let session = desktop.sessions.get_mut(&desktop.active?)?;
             let body = session.notes.body.read(cx);
             assert!(desktop.preferences.open);
             assert_eq!(desktop.preferences.section, Some(Section::Memory));
@@ -155,23 +147,19 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
 
 fn restore_note_draft(run: &mut Scenario) -> anyhow::Result<()> {
     // A section change from the app menu can still interrupt a modal draft.
-    run.step(
+    run.perform(
         "When switching sections programmatically",
-        |desktop, _, cx| {
-            desktop.show_section(Section::General, cx);
-            Some(())
-        },
+        |desktop, _, cx| desktop.show_section(Section::General, cx),
     )?;
     run.step("When returning from General", |desktop, _, _| {
-        let active = desktop.active?;
-        let session = desktop.sessions.get_mut(&active)?;
+        let session = desktop.sessions.get_mut(&desktop.active?)?;
         assert!(desktop.preferences.open);
         assert_eq!(desktop.preferences.section, Some(Section::General));
         assert_eq!(session.panel(), Panel::Session);
         Some(())
     })?;
     #[cfg(debug_assertions)]
-    run.click_setting("settings-section-Memory");
+    run.click("settings-section-Memory");
     #[cfg(not(debug_assertions))]
     run.step("When selecting Memory", |desktop, _, cx| {
         let result = desktop

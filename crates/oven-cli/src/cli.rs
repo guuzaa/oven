@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use oven_app::{App, AppBuilder, AppError, dirs, log, session};
+use oven_app::{App, AppError, dirs, log, session};
 
 use crate::{
     commands::{self, environment},
@@ -105,41 +105,24 @@ impl Cli {
         }
     }
 
-    async fn load_memory(&self, builder: &mut AppBuilder) {
-        if !self.session_args.amnesia {
-            builder.load_memory().await;
-        }
-    }
-
     async fn query(&self, prompt: &str) -> Result<String, AppError> {
         let mut builder = App::builder(&self.dir);
         builder.load_config().await?;
-        self.load_memory(&mut builder).await;
+        if !self.session_args.amnesia {
+            builder.load_memory().await;
+        }
         builder.query(prompt).await
     }
 
     async fn headless(&self, prompt: &str) -> ExitCode {
-        match self.query(prompt).await {
-            Ok(resp) => {
-                println!("{resp}");
-                ExitCode::SUCCESS
-            }
-            Err(err) => {
-                tracing::error!(error = %err, "query failed");
-                eprintln!("error: {err}");
-                ExitCode::FAILURE
-            }
-        }
+        commands::report(self.query(prompt).await.inspect_err(|err| {
+            tracing::error!(error = %err, "query failed");
+        }))
     }
 
-    async fn interactive(&self) -> ExitCode {
-        let project = match environment::enter(&self.dir).await {
-            Ok(Some(project)) => project,
-            Ok(None) => return ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("error: {error}");
-                return ExitCode::FAILURE;
-            }
+    async fn interactive(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(project) = environment::enter(&self.dir).await? else {
+            return Ok(());
         };
         if matches!(project, environment::Opening::Saved(_)) {
             log::init();
@@ -150,37 +133,20 @@ impl Cli {
             "oven starting"
         );
         let session = self.resolve_session_id(project.path()).await;
-        let environment = match project.environment(&self.dir) {
-            Ok(environment) => environment,
-            Err(error) => {
-                eprintln!("error: {error}");
-                return ExitCode::FAILURE;
-            }
-        };
-        let app = match oven_client::open_interactive(
+        let environment = project.environment(&self.dir)?;
+        let app = oven_client::open_interactive(
             project.path(),
             session.as_deref(),
             self.session_args.amnesia,
             environment,
         )
         .await
-        {
-            Ok(app) => app,
-            Err(err) => {
-                tracing::error!(error = %err, "failed to open session");
-                eprintln!("error: {err}");
-                return ExitCode::FAILURE;
-            }
-        };
+        .inspect_err(|err| tracing::error!(error = %err, "failed to open session"))?;
 
-        match oven_tui::run(app).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                tracing::error!(error = %err, "tui failed");
-                eprintln!("error: {err}");
-                ExitCode::FAILURE
-            }
-        }
+        oven_tui::run(app)
+            .await
+            .inspect_err(|err| tracing::error!(error = %err, "tui failed"))?;
+        Ok(())
     }
 
     pub fn run(mut self) -> ExitCode {
@@ -242,7 +208,7 @@ impl Cli {
                     self.headless(prompt.trim()).await
                 }
                 None if io::stdin().is_terminal() && io::stdout().is_terminal() => {
-                    self.interactive().await
+                    commands::finish(self.interactive().await)
                 }
                 None => {
                     eprintln!(

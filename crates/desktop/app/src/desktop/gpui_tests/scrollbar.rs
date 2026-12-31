@@ -1,7 +1,14 @@
-use super::{Arc, Block, BlockKind, TestAppContext, Ui, point, px, questions::toggle_composer};
+use super::{Arc, Block, TestAppContext, Ui, point, px, questions::toggle_composer};
 use crate::desktop::sample_history;
 use crate::runtime::preferences::{Appearance, General};
-use gpui::{Bounds, MouseButton, Pixels, ScrollDelta, ScrollEvent, size};
+use gpui::{Bounds, MouseButton, Pixels, ScrollDelta, size};
+
+fn search_results(cx: &mut TestAppContext) -> (Ui, gpui::ScrollHandle) {
+    let mut ui = Ui::with_reduced_motion(cx, false);
+    ui.step(sample_history::search);
+    let handle = ui.step(|d, _, _| d.sidebar.result_scroll.0.borrow().base_handle.clone());
+    (ui, handle)
+}
 
 fn session_area(ui: &mut Ui, list: &gpui::ListState) -> Bounds<Pixels> {
     let mut area = list.viewport_bounds();
@@ -45,25 +52,16 @@ fn track_visible(ui: &mut Ui, area: Bounds<Pixels>) -> bool {
 }
 
 fn scroll(ui: &mut Ui, area: Bounds<Pixels>, dy: f32) {
-    ui.cx.simulate_event(ScrollEvent {
-        position: area.center(),
-        delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
-        ..Default::default()
-    });
+    ui.scroll(area.center(), ScrollDelta::Pixels(point(px(0.), px(dy))));
 }
 
 fn wheel(ui: &mut Ui, area: Bounds<Pixels>, lines: f32) {
-    ui.cx.simulate_event(ScrollEvent {
-        position: area.center(),
-        delta: ScrollDelta::Lines(point(0., lines)),
-        ..Default::default()
-    });
+    ui.scroll(area.center(), ScrollDelta::Lines(point(0., lines)));
 }
 
 #[gpui::test]
 fn outline_scrollbar_requires_real_overflow(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let mut ui = Ui::with_reduced_motion(cx, true);
     let rail = ui.step(|s, _, _| s.session_layout.scroll.0.borrow().base_handle.clone());
     for (n, height, expected) in [
         (24, 712., false),
@@ -74,17 +72,11 @@ fn outline_scrollbar_requires_real_overflow(cx: &mut TestAppContext) {
         (26, 697., true),
         (120, 700., true),
     ] {
-        ui.cx
-            .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+        ui.hover(point(px(1.), px(1.)));
         let list = ui.session(|session, _, cx| {
             let mut frame = session.frame.clone();
             Arc::make_mut(&mut frame.history).blocks = (0..n)
-                .flat_map(|i| {
-                    [
-                        Arc::new(Block::new(BlockKind::User, format!("turn {i}"))),
-                        Arc::new(Block::new(BlockKind::Assistant, "ok")),
-                    ]
-                })
+                .flat_map(|i| [Block::user(format!("turn {i}")), Block::assistant("ok")])
                 .collect();
             session.update(frame, cx);
             assert_eq!(session.activity.turns.len(), n);
@@ -95,12 +87,7 @@ fn outline_scrollbar_requires_real_overflow(cx: &mut TestAppContext) {
         ui.cx.simulate_resize(size(px(780.), px(height) + chrome));
         ui.advance_frame(16);
         let area = rail.bounds();
-        ui.cx.simulate_mouse_move(
-            point(area.right() - px(2.), area.center().y),
-            None,
-            Default::default(),
-        );
-        ui.advance_frame(1000);
+        ui.hover_for(point(area.right() - px(2.), area.center().y), 1000);
         let area = rail.bounds();
         let visible = scrollbar(&mut ui, area).is_some();
         let max = rail.max_offset().y;
@@ -119,21 +106,15 @@ fn outline_scrollbar_requires_real_overflow(cx: &mut TestAppContext) {
 fn wheel_preserves_direction_when_a_virtual_row_shrinks(cx: &mut TestAppContext) {
     const START: usize = 950;
     const DYNAMIC: usize = START + 5;
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    let mut ui = Ui::with_reduced_motion(cx, false);
     let (list, original) = ui.session(|c, _, cx| {
         sample_history::populate(c, cx);
         let original = c.frame.clone();
         let mut frame = original.clone();
-        Arc::make_mut(&mut frame.history).blocks[DYNAMIC] = Arc::new(Block::new(
-            BlockKind::Assistant,
-            format!("~~~\n{}~~~", "some code\n".repeat(12)),
-        ));
+        Arc::make_mut(&mut frame.history).blocks[DYNAMIC] =
+            Block::assistant(format!("~~~\n{}~~~", "some code\n".repeat(12)));
         c.update(frame, cx);
-        c.list.scroll_to(gpui::ListOffset {
-            item_ix: START,
-            offset_in_item: px(0.),
-        });
+        c.scroll_to(START, px(0.));
         (c.list.clone(), original)
     });
     let area = session_area(&mut ui, &list);
@@ -182,23 +163,18 @@ fn jump_to_latest_ignores_small_scrolls_and_stays_stable_near_the_threshold(
             scroll(&mut ui, area, delta);
             ui.advance_frame(16);
             assert!(!list.is_following_tail());
-            assert_eq!(
-                ui.cx.debug_bounds("jump-latest").is_some(),
-                visible,
-                "{delta}"
-            );
+            assert_eq!(ui.visible("jump-latest"), visible, "{delta}");
         }
         scroll(&mut ui, area, -40.);
         ui.advance_frame(16);
         assert!(list.is_following_tail());
-        assert!(ui.cx.debug_bounds("jump-latest").is_none());
+        assert!(!ui.visible("jump-latest"));
     }
 }
 
 #[gpui::test]
 fn wheel_returns_to_the_tail_of_a_tall_last_row(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    let mut ui = Ui::with_reduced_motion(cx, false);
     let list = ui.session(|c, _, cx| {
         sample_history::populate(c, cx);
         let mut frame = c.frame.clone();
@@ -216,12 +192,12 @@ fn wheel_returns_to_the_tail_of_a_tall_last_row(cx: &mut TestAppContext) {
     let at_tail = bottom();
     assert!(list.is_following_tail());
     assert!(list.is_scrolled_to_end().is_none());
-    assert!(at_tail <= ui.cx.debug_bounds("composer").unwrap().top());
+    assert!(at_tail <= ui.bounds("composer").top());
     wheel(&mut ui, area, 3.);
     ui.advance_frame(400);
     assert!(!list.is_following_tail());
     assert!((bottom() - at_tail - px(60.)).abs() < px(0.1));
-    assert!(ui.cx.debug_bounds("jump-latest").is_none());
+    assert!(!ui.visible("jump-latest"));
     wheel(&mut ui, area, -3.);
     ui.advance_frame(400);
     assert!(
@@ -230,12 +206,10 @@ fn wheel_returns_to_the_tail_of_a_tall_last_row(cx: &mut TestAppContext) {
         bottom()
     );
     assert!(list.is_following_tail());
-    ui.session(|c, _, cx| {
-        let mut frame = c.frame.clone();
+    ui.update_frame(|frame| {
         Arc::make_mut(&mut frame.live[0])
             .body
             .push_str("\n\n下一段");
-        c.update(frame, cx);
     });
     assert!((bottom() - at_tail).abs() < px(0.1));
     assert!(list.is_following_tail());
@@ -251,27 +225,22 @@ fn wheel_returns_to_the_tail_of_a_tall_last_row(cx: &mut TestAppContext) {
     assert!(bottom() > at_tail);
     ui.advance_frame(400);
     assert!((bottom() - at_tail - px(20.)).abs() < px(0.1));
-    assert!(ui.cx.debug_bounds("jump-latest").is_none());
+    assert!(!ui.visible("jump-latest"));
 
     let anchor = list.logical_scroll_top();
-    ui.session(|c, _, cx| {
-        let mut frame = c.frame.clone();
+    ui.update_frame(|frame| {
         Arc::make_mut(&mut frame.live[0])
             .body
             .push_str(&"\n\nMore output".repeat(8));
-        c.update(frame, cx);
     });
     ui.advance_frame(16);
     assert_eq!(list.logical_scroll_top(), anchor);
-    assert!(ui.cx.debug_bounds("jump-latest").is_some());
+    assert!(ui.visible("jump-latest"));
 }
 
 #[gpui::test]
 fn wheel_accumulates_reverses_and_yields_to_precise_input(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
-    ui.step(sample_history::search);
-    let handle = ui.step(|d, _, _| d.sidebar.result_scroll.0.borrow().base_handle.clone());
+    let (mut ui, handle) = search_results(cx);
     let area = handle.bounds();
     let offset = || -handle.offset().y;
     wheel(&mut ui, area, -3.);
@@ -305,10 +274,7 @@ fn wheel_accumulates_reverses_and_yields_to_precise_input(cx: &mut TestAppContex
 
 #[gpui::test]
 fn wheel_track_and_drag_take_over_from_each_other(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
-    ui.step(sample_history::search);
-    let handle = ui.step(|d, _, _| d.sidebar.result_scroll.0.borrow().base_handle.clone());
+    let (mut ui, handle) = search_results(cx);
     let area = handle.bounds();
     wheel(&mut ui, area, -6.);
     ui.advance_frame(32);
@@ -336,8 +302,7 @@ fn wheel_track_and_drag_take_over_from_each_other(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn wheel_moves_expanded_draft_without_moving_transcript_or_caret(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    let mut ui = Ui::with_reduced_motion(cx, false);
     ui.session(|c, _, cx| sample_history::populate(c, cx));
     let (list, draft) = ui.session(|c, _, _| (c.list.clone(), c.composer.draft.clone()));
     toggle_composer(&mut ui);
@@ -361,15 +326,11 @@ fn wheel_moves_expanded_draft_without_moving_transcript_or_caret(cx: &mut TestAp
 
 #[gpui::test]
 fn scrollbar_animates_and_reverses_without_moving_content(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
-    ui.step(sample_history::search);
-    let handle = ui.step(|d, _, _| d.sidebar.result_scroll.0.borrow().base_handle.clone());
+    let (mut ui, handle) = search_results(cx);
     let area = handle.bounds();
     let offset = handle.offset();
     let edge = point(area.right() - px(5.), area.center().y);
-    ui.cx.simulate_mouse_move(edge, None, Default::default());
-    ui.advance_frame(60);
+    ui.hover_for(edge, 60);
     let middle = scrollbar(&mut ui, area).unwrap();
     let alpha = track_opacity(&mut ui, area);
     assert_eq!(middle.size.width, px(6.));
@@ -380,19 +341,15 @@ fn scrollbar_animates_and_reverses_without_moving_content(cx: &mut TestAppContex
     assert_eq!(middle.center(), wide.center());
     assert!(track_opacity(&mut ui, area) > alpha);
 
-    ui.cx
-        .simulate_mouse_move(area.center(), None, Default::default());
-    ui.advance_frame(60);
+    ui.hover_for(area.center(), 60);
     assert_eq!(scrollbar(&mut ui, area), Some(middle));
     assert_eq!(track_opacity(&mut ui, area), alpha);
-    ui.cx.simulate_mouse_move(edge, None, Default::default());
+    ui.hover(edge);
     assert_eq!(scrollbar(&mut ui, area), Some(middle));
     assert_eq!(track_opacity(&mut ui, area), alpha);
     ui.advance_frame(120);
     assert_eq!(scrollbar(&mut ui, area), Some(wide));
-    ui.cx
-        .simulate_mouse_move(area.center(), None, Default::default());
-    ui.advance_frame(120);
+    ui.hover_for(area.center(), 120);
     assert!(!track_visible(&mut ui, area));
     assert!(scrollbar(&mut ui, area).is_none());
     assert_eq!(handle.offset(), offset);
@@ -400,8 +357,7 @@ fn scrollbar_animates_and_reverses_without_moving_content(cx: &mut TestAppContex
 
 #[gpui::test]
 fn transcript_and_expanded_draft_show_independent_scrollbars(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let mut ui = Ui::with_reduced_motion(cx, true);
     ui.session(|c, _, cx| sample_history::populate(c, cx));
     let list = ui.session(|c, _, _| c.list.clone());
     for (appearance, size) in [
@@ -422,7 +378,7 @@ fn transcript_and_expanded_draft_show_independent_scrollbars(cx: &mut TestAppCon
         scroll(&mut ui, viewport, -60.);
         let thumb = scrollbar(&mut ui, viewport).expect("transcript thumb");
         assert!(thumb.top() > viewport.top() + px(crate::ui::HEADER));
-        assert!(thumb.bottom() < ui.cx.debug_bounds("composer").unwrap().top());
+        assert!(thumb.bottom() < ui.bounds("composer").top());
         ui.advance_frame(1000);
         assert!(scrollbar(&mut ui, viewport).is_none());
         let top = list.logical_scroll_top();
@@ -445,14 +401,12 @@ fn transcript_and_expanded_draft_show_independent_scrollbars(cx: &mut TestAppCon
         assert!(second.top() > first.top());
         assert_eq!(second.size.width, px(4.));
         assert!(!track_visible(&mut ui, field));
-        ui.cx
-            .simulate_mouse_move(second.center(), None, Default::default());
+        ui.hover(second.center());
         let wide = scrollbar(&mut ui, field).unwrap();
         assert_eq!(wide.size.width, px(8.));
         assert_eq!(wide.center(), second.center());
         assert!(track_visible(&mut ui, field));
-        ui.cx
-            .simulate_mouse_move(field.center(), None, Default::default());
+        ui.hover(field.center());
         assert_eq!(scrollbar(&mut ui, field), Some(second));
         assert!(!track_visible(&mut ui, field));
         assert_eq!(list.logical_scroll_top(), top);
@@ -471,8 +425,7 @@ fn transcript_and_expanded_draft_show_independent_scrollbars(cx: &mut TestAppCon
 
 fn grab(ui: &mut Ui, area: Bounds<Pixels>) -> Bounds<Pixels> {
     let edge = point(area.right() - px(2.), area.center().y);
-    ui.cx.simulate_mouse_move(edge, None, Default::default());
-    ui.advance_frame(1000);
+    ui.hover_for(edge, 1000);
     let thumb = scrollbar(ui, area).expect("hovering at the edge reveals the scrollbar");
     assert_eq!(thumb.size.width, px(8.));
     ui.cx
@@ -482,8 +435,7 @@ fn grab(ui: &mut Ui, area: Bounds<Pixels>) -> Bounds<Pixels> {
 
 #[gpui::test]
 fn transcript_scrollbar_tracks_the_panel_edge_and_clears_the_divider(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let mut ui = Ui::with_reduced_motion(cx, true);
     ui.cx.simulate_resize(size(px(1600.), px(860.)));
     ui.session(|c, _, cx| sample_history::populate(c, cx));
     let list = ui.session(|c, _, _| c.list.clone());
@@ -494,9 +446,8 @@ fn transcript_scrollbar_tracks_the_panel_edge_and_clears_the_divider(cx: &mut Te
     ui.cx
         .simulate_mouse_up(thumb.center(), left, Default::default());
 
-    let toggle = ui.cx.debug_bounds("toggle-workbench").unwrap();
-    ui.cx.simulate_click(toggle.center(), Default::default());
-    let divider = ui.cx.debug_bounds("resize-workbench").unwrap();
+    ui.click("toggle-workbench");
+    let divider = ui.bounds("resize-workbench");
     let area = session_area(&mut ui, &list);
     let thumb = grab(&mut ui, area);
     assert_eq!(thumb.right(), divider.left() - px(1.));
@@ -511,7 +462,7 @@ fn transcript_scrollbar_tracks_the_panel_edge_and_clears_the_divider(cx: &mut Te
         .simulate_mouse_down(divider.center(), left, Default::default());
     ui.cx.simulate_mouse_move(end, left, Default::default());
     ui.cx.simulate_mouse_up(end, left, Default::default());
-    let resized = ui.cx.debug_bounds("resize-workbench").unwrap();
+    let resized = ui.bounds("resize-workbench");
     assert!(resized.left() < divider.left());
     let area = session_area(&mut ui, &list);
     let thumb = grab(&mut ui, area);
@@ -522,15 +473,13 @@ fn transcript_scrollbar_tracks_the_panel_edge_and_clears_the_divider(cx: &mut Te
 
 #[gpui::test]
 fn clicking_transcript_track_reaches_both_ends(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    let mut ui = Ui::with_reduced_motion(cx, false);
     ui.session(|c, _, cx| sample_history::populate(c, cx));
     let list = ui.session(|c, _, _| c.list.clone());
     let area = session_area(&mut ui, &list);
     let x = area.right() - px(5.);
     let top = area.top() + px(crate::ui::HEADER + 1.);
-    let bottom = ui.cx.debug_bounds("composer").unwrap().top()
-        - px(crate::desktop::view::TRANSCRIPT_GAP + 1.);
+    let bottom = ui.bounds("composer").top() - px(crate::desktop::view::TRANSCRIPT_GAP + 1.);
     let initial = list.logical_scroll_top().item_ix;
     ui.cx.simulate_click(point(x, top), Default::default());
     ui.advance_frame(90);
@@ -547,10 +496,7 @@ fn clicking_transcript_track_reaches_both_ends(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn track_click_retargets_and_yields_to_wheel_and_reduced_motion(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
-    ui.step(sample_history::search);
-    let handle = ui.step(|d, _, _| d.sidebar.result_scroll.0.borrow().base_handle.clone());
+    let (mut ui, handle) = search_results(cx);
     let area = handle.bounds();
     let x = area.right() - px(5.);
     let top = point(x, area.top() + px(1.));
@@ -578,8 +524,7 @@ fn track_click_retargets_and_yields_to_wheel_and_reduced_motion(cx: &mut TestApp
 
 #[gpui::test]
 fn dragging_expanded_draft_interrupts_track_animation(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    let mut ui = Ui::with_reduced_motion(cx, false);
     toggle_composer(&mut ui);
     ui.advance_frame(320);
     let draft = ui.session(|c, _, _| c.composer.draft.clone());
@@ -620,7 +565,7 @@ fn drag_across_unmeasured_turns_and_resume_following(cx: &mut TestAppContext) {
     ui.session(|c, _, cx| sample_history::populate(c, cx));
     let list = ui.session(|c, _, _| c.list.clone());
     let area = session_area(&mut ui, &list);
-    let resize = ui.cx.debug_bounds("session-right").unwrap();
+    let resize = ui.bounds("session-right");
     let thumb = grab(&mut ui, area);
     assert!(thumb.left() > resize.right());
     let left = MouseButton::Left;
@@ -637,7 +582,7 @@ fn drag_across_unmeasured_turns_and_resume_following(cx: &mut TestAppContext) {
     ui.cx.simulate_mouse_move(end, left, Default::default());
     ui.cx.simulate_mouse_up(end, left, Default::default());
     assert!(list.is_following_tail());
-    assert!(ui.cx.debug_bounds("jump-latest").is_none());
+    assert!(!ui.visible("jump-latest"));
     assert_eq!(ui.cx.debug_bounds("session-right"), Some(resize));
 }
 
@@ -673,9 +618,7 @@ fn dragging_draft_keeps_insertion_point_and_stops_on_release(cx: &mut TestAppCon
     ui.advance_frame(60);
     assert!(!track_visible(&mut ui, area));
     assert_eq!(scrollbar(&mut ui, area).unwrap().size.width, px(4.));
-    ui.cx
-        .simulate_mouse_move(area.origin, None, Default::default());
-    ui.advance_frame(1000);
+    ui.hover_for(area.origin, 1000);
     assert!(scrollbar(&mut ui, area).is_none());
     draft.read_with(&ui.cx, |f, _| {
         assert_eq!(f.caret(), Some(0));
@@ -706,9 +649,9 @@ fn drag_within_a_single_long_reply_accounts_for_the_composer(cx: &mut TestAppCon
     let mut ui = Ui::new(cx);
     let list = ui.session(|c, _, cx| {
         let mut frame = c.frame.clone();
-        Arc::make_mut(&mut frame.history).blocks = vec![Arc::new(Block::new(
-            BlockKind::Assistant,
-            format!("~~~\n{}~~~", "some code\n".repeat(64)),
+        Arc::make_mut(&mut frame.history).blocks = vec![Block::assistant(format!(
+            "~~~\n{}~~~",
+            "some code\n".repeat(64)
         ))];
         c.update(frame, cx);
         c.list.clone()

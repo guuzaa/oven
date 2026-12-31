@@ -364,7 +364,7 @@ impl Desktop {
         state.loading = true;
         state.request += 1;
         let request = state.request;
-        let restricted = c.frame.levels.permissions.settings.guard_context();
+        let restricted = c.frame.guard_context();
         let job = cx.background_spawn(async move {
             if !restricted {
                 return directory(&root, &dir);
@@ -491,7 +491,7 @@ impl Desktop {
         );
         cx.notify();
         let relative = path.clone();
-        let restricted = is_report(&path) || c.frame.levels.permissions.settings.guard_context();
+        let restricted = is_report(&path) || c.frame.guard_context();
         let job = cx.background_spawn(async move {
             if restricted {
                 return crate::runtime::files::read_handle(

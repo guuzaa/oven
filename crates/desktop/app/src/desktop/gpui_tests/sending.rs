@@ -34,17 +34,12 @@ fn local_send_is_not_replayed_after_switching_or_recycling_a_row(cx: &mut TestAp
             let b = fixture::add_session(d, cx);
             let other = d.sessions.get_mut(&b).unwrap();
             other.tx = other_tx;
-            other
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set("keep second chat".into(), cx));
+            other.set_draft("keep second chat", cx);
             d.activate(a, cx);
             (a, b)
         });
         ui.session(|s, _, cx| {
-            s.composer
-                .draft
-                .update(cx, |f, cx| f.set("identical".into(), cx));
+            s.set_draft("identical", cx);
             s.send(cx);
         });
         let Command::Submit {
@@ -67,7 +62,7 @@ fn local_send_is_not_replayed_after_switching_or_recycling_a_row(cx: &mut TestAp
         let anchor = reading.then(|| {
             ui.session(|s, _, _| s.list.scroll_to(Default::default()));
             ui.advance_frame(16);
-            ui.cx.debug_bounds("user-bubble-0").unwrap()
+            ui.bounds("user-bubble-0")
         });
         let queued = QueuedInput::new(Input::Chat(text));
         projection.applied(Ok(CommandResult::Submitted(queued)));
@@ -83,28 +78,28 @@ fn local_send_is_not_replayed_after_switching_or_recycling_a_row(cx: &mut TestAp
         if let Some(before) = anchor {
             assert!(!list.is_following_tail());
             assert_eq!(ui.cx.debug_bounds("user-bubble-0"), Some(before));
-            assert!(ui.cx.debug_bounds("user-bubble-40").is_none());
+            assert!(!ui.visible("user-bubble-40"));
             ui.session(|_, _, _| list.scroll_to_end());
             ui.advance_frame(16);
         }
-        assert!(ui.cx.debug_bounds("user-bubble-40").is_some());
+        assert!(ui.visible("user-bubble-40"));
         assert_eq!(
-            ui.cx.debug_bounds("sending-bubble-40").is_some(),
+            ui.visible("sending-bubble-40"),
             !switch_before_ack && !reading
         );
-        assert!(ui.cx.debug_bounds("sending-bubble-38").is_none());
+        assert!(!ui.visible("sending-bubble-38"));
         round_trip(&mut ui);
         ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
-        assert!(ui.cx.debug_bounds("sending-bubble-40").is_none());
+        assert!(!ui.visible("sending-bubble-40"));
         ui.advance_frame(240);
         ui.session(|_, _, _| list.scroll_to(Default::default()));
         ui.advance_frame(16);
-        assert!(ui.cx.debug_bounds("user-bubble-0").is_some());
-        assert!(ui.cx.debug_bounds("user-bubble-40").is_none());
+        assert!(ui.visible("user-bubble-0"));
+        assert!(!ui.visible("user-bubble-40"));
         ui.session(|_, _, _| list.scroll_to_end());
         ui.advance_frame(16);
-        assert!(ui.cx.debug_bounds("user-bubble-40").is_some());
-        assert!(ui.cx.debug_bounds("sending-bubble-40").is_none());
+        assert!(ui.visible("user-bubble-40"));
+        assert!(!ui.visible("sending-bubble-40"));
         assert!(commands.is_empty());
     }
 }

@@ -13,16 +13,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use secrecy::SecretString;
 use serde::Deserialize;
 
 use super::completions::CompletionsProvider;
-use super::completions::decoder::decode_response as decode_completions;
-use super::completions::types::ChatCompletionResponse;
 use super::responses::ResponsesProvider;
-use super::responses::decoder::decode_response as decode_responses;
-use super::responses::types::ResponseObject;
-use crate::domain::{CallOptions, Message, ReasoningEffort, Request};
+use super::transport::{HttpProvider, Protocol};
+use crate::domain::{CallOptions, Message, ReasoningEffort, Request, Response};
+use crate::provider::Provider;
 
 /// 一条录制：请求正文与响应正文。
 #[derive(Debug, Deserialize)]
@@ -44,94 +41,65 @@ fn load(name: &str) -> Recording {
         .unwrap_or_else(|err| panic!("failed to parse yakbak recording {path:?}: {err}"))
 }
 
-fn api_key(value: &str) -> SecretString {
-    SecretString::new(value.to_string().into())
-}
-
-fn user_request(prompt: &str) -> Request {
-    Request {
-        messages: vec![Arc::new(Message::user_text(prompt))],
+fn replay<P: Protocol>(file: &str, provider: HttpProvider<P>, options: CallOptions) -> Response {
+    let recording = load(file);
+    let request = Request {
+        messages: vec![Arc::new(Message::user_text("求 1+1。"))],
         ..Default::default()
-    }
+    };
+    let model = provider.resolve_model(&options.model);
+    let body = provider
+        .build_body(&request, &options, model, false)
+        .unwrap();
+    assert_eq!(body, recording.request);
+    let wire = serde_json::from_value(recording.response).unwrap();
+    P::decode(wire).unwrap()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::Provider;
 
     #[test]
     fn kimi_k3_takes_the_level_and_reads_the_thinking_back() {
-        let recording = load("kimi_k3.json");
-        let provider = CompletionsProvider::moonshot(api_key("k"));
-        let request = user_request("求 1+1。");
-        let options = CallOptions::new("kimi-k3").reasoning_effort(ReasoningEffort::High);
-
-        let model = provider.resolve_model(&options.model);
-        let body = provider
-            .build_body(&request, &options, model, false)
-            .unwrap();
-        assert_eq!(body, recording.request);
-
-        let wire: ChatCompletionResponse = serde_json::from_value(recording.response).unwrap();
-        let response = decode_completions(wire).unwrap();
+        let response = replay(
+            "kimi_k3.json",
+            CompletionsProvider::moonshot("k"),
+            CallOptions::new("kimi-k3").reasoning_effort(ReasoningEffort::High),
+        );
         assert_eq!(response.thinking(), "用户问的是加法，结果是 2。");
         assert_eq!(response.text(), "1+1=2。");
     }
 
     #[test]
     fn kimi_k2_6_takes_the_switch_and_thinks_nothing() {
-        let recording = load("kimi_k2_6.json");
-        let provider = CompletionsProvider::moonshot(api_key("k"));
-        let request = user_request("求 1+1。");
-        let options = CallOptions::new("kimi-k2.6").reasoning_effort(ReasoningEffort::Off);
-
-        let model = provider.resolve_model(&options.model);
-        let body = provider
-            .build_body(&request, &options, model, false)
-            .unwrap();
-        assert_eq!(body, recording.request);
-
-        let wire: ChatCompletionResponse = serde_json::from_value(recording.response).unwrap();
-        let response = decode_completions(wire).unwrap();
+        let response = replay(
+            "kimi_k2_6.json",
+            CompletionsProvider::moonshot("k"),
+            CallOptions::new("kimi-k2.6").reasoning_effort(ReasoningEffort::Off),
+        );
         assert_eq!(response.thinking(), "");
         assert_eq!(response.text(), "1+1=2。");
     }
 
     #[test]
     fn minimax_splits_the_thinking_out_and_reads_it_back() {
-        let recording = load("minimax_m3.json");
-        let provider = CompletionsProvider::minimax(api_key("k"));
-        let request = user_request("求 1+1。");
-        let options = CallOptions::new("MiniMax-M3").reasoning_effort(ReasoningEffort::High);
-
-        let model = provider.resolve_model(&options.model);
-        let body = provider
-            .build_body(&request, &options, model, false)
-            .unwrap();
-        assert_eq!(body, recording.request);
-
-        let wire: ChatCompletionResponse = serde_json::from_value(recording.response).unwrap();
-        let response = decode_completions(wire).unwrap();
+        let response = replay(
+            "minimax_m3.json",
+            CompletionsProvider::minimax("k"),
+            CallOptions::new("MiniMax-M3").reasoning_effort(ReasoningEffort::High),
+        );
         assert_eq!(response.thinking(), "用户问的是加法，结果是 2。");
         assert_eq!(response.text(), "1+1=2。");
     }
 
     #[test]
     fn grok_takes_the_level_and_reads_the_summary_back() {
-        let recording = load("grok_4_6.json");
-        let provider = ResponsesProvider::grok(api_key("k"));
-        let request = user_request("求 1+1。");
-        let options = CallOptions::new("grok-4.6").reasoning_effort(ReasoningEffort::XHigh);
-
-        let model = provider.resolve_model(&options.model);
-        let body = provider
-            .build_body(&request, &options, model, false)
-            .unwrap();
-        assert_eq!(body, recording.request);
-
-        let wire: ResponseObject = serde_json::from_value(recording.response).unwrap();
-        let response = decode_responses(wire).unwrap();
+        let response = replay(
+            "grok_4_6.json",
+            ResponsesProvider::grok("k"),
+            CallOptions::new("grok-4.6").reasoning_effort(ReasoningEffort::XHigh),
+        );
         assert_eq!(response.thinking(), "用户问的是加法，结果是 2。");
         assert_eq!(response.text(), "1+1=2。");
         assert_eq!(response.usage.map(|usage| usage.reasoning_tokens), Some(9));

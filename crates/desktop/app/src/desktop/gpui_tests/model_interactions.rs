@@ -1,4 +1,4 @@
-use super::{Command, TestAppContext, Ui, px};
+use super::{Command, TestAppContext, Ui, fixture, px};
 use crate::ui::input::inline::Item;
 use gpui::{MouseButton, size};
 use oven_app::{Input, ModelChoice};
@@ -30,7 +30,7 @@ fn with_image(ui: &mut Ui) -> (UnboundedReceiver<Command>, Input) {
             },
         ];
         s.composer.draft.update(cx, |f, cx| {
-            let image = oven_app::images::from_rgba(1, 1, vec![30; 4]).unwrap();
+            let image = fixture::image(1, 1, 30);
             f.set("keep attachment".into(), cx);
             f.insert_item(Item::Image(image), cx);
             f.fragment(0..f.text.len()).input(&s.root)
@@ -41,15 +41,13 @@ fn with_image(ui: &mut Ui) -> (UnboundedReceiver<Command>, Input) {
 }
 
 fn open(ui: &mut Ui) {
-    let button = ui.cx.debug_bounds("model").unwrap();
-    ui.cx.simulate_click(button.center(), Default::default());
-    ui.advance_frame(160);
-    assert!(ui.cx.debug_bounds("model-menu").is_some());
+    ui.click_and_wait("model", 160);
+    assert!(ui.visible("model-menu"));
 }
 
 fn assert_draft(ui: &mut Ui, draft: &Input) {
     ui.session(|s, _, cx| {
-        let f = s.composer.draft.read(cx);
+        let f = s.draft(cx);
         assert_eq!(&f.fragment(0..f.text.len()).input(&s.root), draft);
     });
 }
@@ -59,13 +57,12 @@ fn provider_search_keeps_the_image_and_qualified_choice_after_a_catalog_refresh(
     cx: &mut TestAppContext,
 ) {
     for viewport in [crate::minimum_size(), size(px(1080.), px(760.))] {
-        let mut ui = Ui::new(cx);
-        ui.cx.simulate_resize(viewport);
+        let mut ui = Ui::with_size(cx, viewport);
         let (mut commands, draft) = with_image(&mut ui);
         open(&mut ui);
         ui.cx.simulate_input("twin");
         ui.cx.simulate_keystrokes("enter");
-        assert!(ui.cx.debug_bounds("model-menu").is_some());
+        assert!(ui.visible("model-menu"));
         ui.cx.simulate_keystrokes("escape");
         assert!(commands.is_empty());
         assert_draft(&mut ui, &draft);
@@ -73,10 +70,8 @@ fn provider_search_keeps_the_image_and_qualified_choice_after_a_catalog_refresh(
         open(&mut ui);
         ui.cx.simulate_input("gateway");
         ui.cx.simulate_keystrokes("down right up");
-        ui.session(|s, _, cx| {
-            let mut frame = s.frame.clone();
+        ui.update_frame(|frame| {
             frame.levels.models.swap(0, 1);
-            s.update(frame, cx);
         });
         assert!(commands.is_empty());
         ui.cx.simulate_keystrokes("enter");
@@ -88,14 +83,12 @@ fn provider_search_keeps_the_image_and_qualified_choice_after_a_catalog_refresh(
         };
         assert_eq!(name, "model");
         assert_eq!(args, "gateway/twin on");
-        ui.session(|s, _, cx| {
-            let mut frame = s.frame.clone();
+        ui.update_frame(|frame| {
             frame.levels.model = "gateway/twin".into();
             frame.commands_processed += 1;
-            s.update(frame, cx);
         });
         assert_draft(&mut ui, &draft);
-        assert!(ui.cx.debug_bounds("draft-vision-warning").is_some());
+        assert!(ui.visible("draft-vision-warning"));
         assert!(commands.is_empty());
     }
 }
@@ -104,26 +97,22 @@ fn provider_search_keeps_the_image_and_qualified_choice_after_a_catalog_refresh(
 fn capability_change_during_pointer_press_cannot_submit_a_replacement_action(
     cx: &mut TestAppContext,
 ) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(size(px(1080.), px(760.)));
+    let mut ui = Ui::with_size(cx, size(px(1080.), px(760.)));
     let (commands, draft) = with_image(&mut ui);
     open(&mut ui);
-    let target = ui.cx.debug_bounds("model-choice-gateway/twin").unwrap();
-    ui.cx
-        .simulate_mouse_move(target.center(), None, Default::default());
-    assert!(ui.cx.debug_bounds("model-preview-gateway/twin").is_some());
-    assert!(ui.cx.debug_bounds("model-effort-high").is_none());
-    let action = ui.cx.debug_bounds("model-effort-none").unwrap().center();
+    let target = ui.bounds("model-choice-gateway/twin");
+    ui.hover(target.center());
+    assert!(ui.visible("model-preview-gateway/twin"));
+    assert!(!ui.visible("model-effort-high"));
+    let action = ui.bounds("model-effort-none").center();
     ui.cx
         .simulate_mouse_down(action, MouseButton::Left, Default::default());
-    ui.session(|s, _, cx| {
-        let mut frame = s.frame.clone();
+    ui.update_frame(|frame| {
         frame.levels.models[1].effort_support =
             EffortSupport::Levels(vec![ReasoningEffort::Low].into());
-        s.update(frame, cx);
     });
-    assert!(ui.cx.debug_bounds("model-effort-none").is_none());
-    assert!(ui.cx.debug_bounds("model-effort-low").is_some());
+    assert!(!ui.visible("model-effort-none"));
+    assert!(ui.visible("model-effort-low"));
     ui.cx
         .simulate_mouse_up(action, MouseButton::Left, Default::default());
     assert!(commands.is_empty());

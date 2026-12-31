@@ -30,6 +30,11 @@ pub fn store_root<'a>(dir: &'a Path, conventional: &str) -> &'a Path {
     }
 }
 
+pub(crate) fn project_path(root: &Path) -> Result<&str> {
+    root.to_str()
+        .ok_or_else(|| io::Error::other("non-UTF8 project path").into())
+}
+
 pub fn state_path(home: &Path) -> PathBuf {
     home.join("state.db")
 }
@@ -86,6 +91,14 @@ fn connect(path: &Path, flags: OpenFlags) -> Result<Connection> {
     )?)
 }
 
+fn schema_ready(db: &Connection) -> Result<bool> {
+    match db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? {
+        0 => Ok(false),
+        1 => Ok(true),
+        version => Err(Error::Version(version)),
+    }
+}
+
 // Optional desktop data must not create a database, migrate it, or wait for writers.
 pub(crate) fn state_snapshot<T: Default>(
     home: &Path,
@@ -99,12 +112,7 @@ pub(crate) fn state_snapshot<T: Default>(
     let mut db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::ZERO)?;
     let tx = db.transaction()?;
-    match tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? {
-        0 => return Ok(T::default()),
-        1 => (),
-        v => return Err(Error::Version(v)),
-    }
-    if imported(&tx, marker, "")? {
+    if schema_ready(&tx)? && imported(&tx, marker, "")? {
         read(&tx)
     } else {
         Ok(T::default())
@@ -132,24 +140,14 @@ fn initialize(path: &Path, schema: &str, timeout: Duration) -> Result<Connection
     let mut db = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     db.busy_timeout(timeout)?;
     db.pragma_update(None, "foreign_keys", true)?;
-    let version =
-        |db: &Connection| db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
-    match version(&db)? {
-        1 => (),
-        0 => {
-            db.pragma_update(None, "journal_mode", "WAL")?;
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            match version(&tx)? {
-                0 => {
-                    tx.execute_batch(schema)?;
-                    tx.pragma_update(None, "user_version", 1)?;
-                }
-                1 => (),
-                v => return Err(Error::Version(v)),
-            }
-            tx.commit()?;
+    if !schema_ready(&db)? {
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !schema_ready(&tx)? {
+            tx.execute_batch(schema)?;
+            tx.pragma_update(None, "user_version", 1)?;
         }
-        v => return Err(Error::Version(v)),
+        tx.commit()?;
     }
     Ok(db)
 }

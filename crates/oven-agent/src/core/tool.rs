@@ -202,84 +202,61 @@ mod tests {
         "web_fetch",
     ];
 
+    fn suggest_tool(name: &str) -> Option<&'static str> {
+        suggest(name, TOOLS.iter().copied())
+    }
+
     #[test]
     fn a_name_in_another_case_points_at_the_tool() {
-        assert_eq!(
-            suggest("File_Read", TOOLS.iter().copied()),
-            Some("file_read")
-        );
+        assert_eq!(suggest_tool("File_Read"), Some("file_read"));
     }
 
     #[test]
     fn the_same_words_in_another_order_point_at_the_tool() {
-        assert_eq!(
-            suggest("read_file", TOOLS.iter().copied()),
-            Some("file_read")
-        );
+        assert_eq!(suggest_tool("read_file"), Some("file_read"));
     }
 
     #[test]
     fn a_word_the_tool_carries_points_at_the_tool() {
-        assert_eq!(suggest("write", TOOLS.iter().copied()), Some("file_write"));
+        assert_eq!(suggest_tool("write"), Some("file_write"));
     }
 
     #[test]
     fn the_closest_tool_wins() {
-        assert_eq!(
-            suggest("file_writes", TOOLS.iter().copied()),
-            Some("file_write")
-        );
+        assert_eq!(suggest_tool("file_writes"), Some("file_write"));
     }
 
     #[test]
     fn a_word_misspelled_still_points_at_the_tool() {
-        assert_eq!(suggest("wirte", TOOLS.iter().copied()), Some("file_write"));
+        assert_eq!(suggest_tool("wirte"), Some("file_write"));
     }
 
     #[test]
     fn a_name_that_lost_its_separator_still_points_at_the_tool() {
-        assert_eq!(
-            suggest("readfiles", TOOLS.iter().copied()),
-            Some("file_read")
-        );
+        assert_eq!(suggest_tool("readfiles"), Some("file_read"));
     }
 
     #[test]
     fn a_tie_falls_to_the_first_name() {
-        assert_eq!(suggest("file", TOOLS.iter().copied()), Some("file_edit"));
+        assert_eq!(suggest_tool("file"), Some("file_edit"));
     }
 
     #[test]
     fn a_tie_does_not_depend_on_the_order_the_tools_are_mounted_in() {
-        const REVERSED: &[&str] = &[
-            "web_fetch",
-            "todo_write",
-            "task_output",
-            "task",
-            "skill_read",
-            "memory_write",
-            "memory_read",
-            "memory_forget",
-            "list_models",
-            "grep",
-            "glob",
-            "file_write",
-            "file_read",
-            "file_edit",
-            "bash",
-            "answer",
-        ];
-        assert_eq!(suggest("file", REVERSED.iter().copied()), Some("file_edit"));
+        assert_eq!(
+            suggest("file", TOOLS.iter().rev().copied()),
+            Some("file_edit")
+        );
     }
 
     #[test]
     fn a_name_nothing_resembles_is_left_alone() {
-        assert_eq!(suggest("browser", TOOLS.iter().copied()), None);
+        assert_eq!(suggest_tool("browser"), None);
     }
 
     #[test]
     fn a_name_without_a_word_points_at_nothing() {
-        assert_eq!(suggest("", TOOLS.iter().copied()), None);
-        assert_eq!(suggest("___", TOOLS.iter().copied()), None);
+        assert_eq!(suggest_tool(""), None);
+        assert_eq!(suggest_tool("___"), None);
     }
 }

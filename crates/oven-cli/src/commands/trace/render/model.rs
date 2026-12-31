@@ -202,6 +202,7 @@ struct OpenStep {
 /// The agent and the turn an event belongs to.
 type TurnKey = (u64, u64);
 
+#[derive(Default)]
 struct Builder {
     with_text: bool,
     slots: Vec<Option<Slot>>,
@@ -216,11 +217,7 @@ impl Builder {
     fn new(with_text: bool) -> Self {
         Self {
             with_text,
-            slots: Vec::new(),
-            roots: Vec::new(),
-            agents: HashMap::new(),
-            turns: HashMap::new(),
-            calls: HashMap::new(),
+            ..Self::default()
         }
     }
 
@@ -626,40 +623,27 @@ fn outcome_of(result: &ToolResult) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use oven_app::{AgentError, AgentId, ToolCallId, ToolOutputStream, ToolView, TurnId};
+    use oven_app::{AgentError, AgentId, ToolCallId};
     use oven_llm::{StopReason, Usage};
 
     use super::*;
 
-    fn at(agent: u64, turn: u64, elapsed_ms: u64, event: AgentEvent) -> AgentEventEnvelope {
-        AgentEventEnvelope {
-            agent_id: AgentId(agent),
-            turn_id: TurnId(turn),
-            at: 0,
-            elapsed_ms,
-            event,
-        }
-    }
+    use super::super::events::{at, output, step_finished, step_started, tool_started};
 
-    fn trace(events: Vec<AgentEventEnvelope>) -> Trace {
-        Trace {
-            run: None,
-            events,
-            damaged: 0,
-            base_elapsed_ms: 0,
-        }
+    fn build_trace(events: Vec<AgentEventEnvelope>, with_text: bool) -> Vec<Node> {
+        build(
+            &Trace {
+                run: None,
+                events,
+                damaged: 0,
+                base_elapsed_ms: 0,
+            },
+            with_text,
+        )
     }
 
     fn started(call: u64) -> AgentEvent {
-        AgentEvent::Tool(ToolEvent::Started {
-            call_id: ToolCallId(call),
-            name: "bash".to_owned(),
-            view: ToolView {
-                summary: "ls".to_owned(),
-                collapse: true,
-                detail: None,
-            },
-        })
+        tool_started(call, "bash", "ls")
     }
 
     fn finished(call: u64) -> AgentEvent {
@@ -676,32 +660,34 @@ mod tests {
 
     #[test]
     fn trace_child_failure_stays_under_its_call() {
-        let trace = trace(vec![
-            at(1, 1, 1, started(2)),
-            at(1, 1, 2, started(3)),
-            at(
-                2,
-                2,
-                3,
-                AgentEvent::Turn(TurnEvent::Context {
-                    session_id: None,
-                    model: "mock".into(),
-                    parent: Some((AgentId(1), ToolCallId(2))),
-                }),
-            ),
-            at(
-                2,
-                2,
-                4,
-                AgentEvent::Turn(TurnEvent::Failed {
-                    error: AgentError::from("failed"),
-                    duration_ms: 1,
-                }),
-            ),
-            at(1, 1, 5, finished(2)),
-            at(1, 1, 6, finished(3)),
-        ]);
-        let mut forest = build(&trace, false);
+        let mut forest = build_trace(
+            vec![
+                at(1, 1, 1, started(2)),
+                at(1, 1, 2, started(3)),
+                at(
+                    2,
+                    2,
+                    3,
+                    AgentEvent::Turn(TurnEvent::Context {
+                        session_id: None,
+                        model: "mock".into(),
+                        parent: Some((AgentId(1), ToolCallId(2))),
+                    }),
+                ),
+                at(
+                    2,
+                    2,
+                    4,
+                    AgentEvent::Turn(TurnEvent::Failed {
+                        error: AgentError::from("failed"),
+                        duration_ms: 1,
+                    }),
+                ),
+                at(1, 1, 5, finished(2)),
+                at(1, 1, 6, finished(3)),
+            ],
+            false,
+        );
         assert_eq!(forest.len(), 1);
         forest.retain_mut(retain_failures);
         let calls = &forest[0].children[0].children;
@@ -711,20 +697,12 @@ mod tests {
 
     #[test]
     fn a_tool_call_is_one_node_that_holds_its_end() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    0,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 1,
-                        model: None,
-                    }),
-                ),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 0, step_started(1)),
                 at(1, 1, 5, started(1)),
                 at(1, 1, 9, finished(1)),
-            ]),
+            ],
             false,
         );
 
@@ -738,29 +716,11 @@ mod tests {
 
     #[test]
     fn a_step_knows_how_long_it_lasted() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    100,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 1,
-                        model: None,
-                    }),
-                ),
-                at(
-                    1,
-                    1,
-                    700,
-                    AgentEvent::Turn(TurnEvent::StepFinished {
-                        index: 1,
-                        stop: StepStop::ToolUse,
-                        sources: Vec::new(),
-                        provider_ms: 300,
-                    }),
-                ),
-            ]),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 100, step_started(1)),
+                at(1, 1, 700, step_finished(1, StepStop::ToolUse, 300)),
+            ],
             false,
         );
 
@@ -772,18 +732,7 @@ mod tests {
 
     #[test]
     fn a_step_knows_when_it_started() {
-        let forest = build(
-            &trace(vec![at(
-                1,
-                1,
-                500,
-                AgentEvent::Turn(TurnEvent::StepStarted {
-                    index: 1,
-                    model: None,
-                }),
-            )]),
-            false,
-        );
+        let forest = build_trace(vec![at(1, 1, 500, step_started(1))], false);
 
         let Kind::Step { at_ms, .. } = &forest[0].children[0].children[0].kind else {
             panic!("a step");
@@ -793,49 +742,13 @@ mod tests {
 
     #[test]
     fn a_step_ends_by_the_index_it_was_started_with() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    0,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 1,
-                        model: None,
-                    }),
-                ),
-                at(
-                    1,
-                    1,
-                    10,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 2,
-                        model: None,
-                    }),
-                ),
-                at(
-                    1,
-                    1,
-                    30,
-                    AgentEvent::Turn(TurnEvent::StepFinished {
-                        index: 1,
-                        stop: StepStop::FinalAnswer,
-                        sources: Vec::new(),
-                        provider_ms: 100,
-                    }),
-                ),
-                at(
-                    1,
-                    1,
-                    50,
-                    AgentEvent::Turn(TurnEvent::StepFinished {
-                        index: 2,
-                        stop: StepStop::ToolUse,
-                        sources: Vec::new(),
-                        provider_ms: 200,
-                    }),
-                ),
-            ]),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 0, step_started(1)),
+                at(1, 1, 10, step_started(2)),
+                at(1, 1, 30, step_finished(1, StepStop::FinalAnswer, 100)),
+                at(1, 1, 50, step_finished(2, StepStop::ToolUse, 200)),
+            ],
             false,
         );
 
@@ -867,18 +780,8 @@ mod tests {
 
     #[test]
     fn a_step_that_never_started_says_nothing_about_when_it_began() {
-        let forest = build(
-            &trace(vec![at(
-                1,
-                1,
-                20,
-                AgentEvent::Turn(TurnEvent::StepFinished {
-                    index: 2,
-                    stop: StepStop::ToolUse,
-                    sources: Vec::new(),
-                    provider_ms: 100,
-                }),
-            )]),
+        let forest = build_trace(
+            vec![at(1, 1, 20, step_finished(2, StepStop::ToolUse, 100))],
             false,
         );
 
@@ -896,29 +799,12 @@ mod tests {
 
     #[test]
     fn the_output_of_a_call_sits_under_the_call() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    0,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 1,
-                        model: None,
-                    }),
-                ),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 0, step_started(1)),
                 at(1, 1, 5, started(1)),
-                at(
-                    1,
-                    1,
-                    9,
-                    AgentEvent::Tool(ToolEvent::OutputDelta {
-                        call_id: ToolCallId(1),
-                        stream: ToolOutputStream::Stdout,
-                        text: "a.txt".to_owned(),
-                    }),
-                ),
-            ]),
+                at(1, 1, 9, output(1, "a.txt")),
+            ],
             true,
         );
 
@@ -931,17 +817,9 @@ mod tests {
 
     #[test]
     fn a_rejected_reply_sits_under_the_step_it_rejected() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    0,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 1,
-                        model: None,
-                    }),
-                ),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 0, step_started(1)),
                 at(
                     1,
                     1,
@@ -960,7 +838,7 @@ mod tests {
                         provider_ms: 410,
                     }),
                 ),
-            ]),
+            ],
             false,
         );
 
@@ -981,29 +859,18 @@ mod tests {
         assert_eq!(*output_tokens, Some(653));
     }
 
+    fn prompt(text: &str) -> AgentEvent {
+        AgentEvent::Turn(TurnEvent::Prompt { text: text.into() })
+    }
+
     #[test]
     fn an_agent_that_comes_back_is_the_same_node() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    0,
-                    AgentEvent::Turn(TurnEvent::Prompt { text: "a".into() }),
-                ),
-                at(
-                    2,
-                    1,
-                    1,
-                    AgentEvent::Turn(TurnEvent::Prompt { text: "b".into() }),
-                ),
-                at(
-                    1,
-                    1,
-                    2,
-                    AgentEvent::Turn(TurnEvent::Prompt { text: "c".into() }),
-                ),
-            ]),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 0, prompt("a")),
+                at(2, 1, 1, prompt("b")),
+                at(1, 1, 2, prompt("c")),
+            ],
             false,
         );
 
@@ -1020,20 +887,12 @@ mod tests {
 
     #[test]
     fn what_was_said_is_one_line_and_not_one_line_per_piece() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    0,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 1,
-                        model: None,
-                    }),
-                ),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 0, step_started(1)),
                 at(1, 1, 5, said("It has a ")),
                 at(1, 1, 10, said("main function.")),
-            ]),
+            ],
             true,
         );
 
@@ -1047,17 +906,9 @@ mod tests {
 
     #[test]
     fn what_was_said_keeps_its_own_line_when_something_else_came_between() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    0,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 1,
-                        model: None,
-                    }),
-                ),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 0, step_started(1)),
                 at(1, 1, 5, said("It has a ")),
                 at(1, 1, 10, said("main function.")),
                 at(
@@ -1070,7 +921,7 @@ mod tests {
                     },
                 ),
                 at(1, 1, 20, said("And more.")),
-            ]),
+            ],
             true,
         );
 
@@ -1085,39 +936,13 @@ mod tests {
 
     #[test]
     fn the_output_of_a_call_is_one_line_and_not_one_line_per_piece() {
-        let forest = build(
-            &trace(vec![
-                at(
-                    1,
-                    1,
-                    0,
-                    AgentEvent::Turn(TurnEvent::StepStarted {
-                        index: 1,
-                        model: None,
-                    }),
-                ),
+        let forest = build_trace(
+            vec![
+                at(1, 1, 0, step_started(1)),
                 at(1, 1, 5, started(1)),
-                at(
-                    1,
-                    1,
-                    9,
-                    AgentEvent::Tool(ToolEvent::OutputDelta {
-                        call_id: ToolCallId(1),
-                        stream: ToolOutputStream::Stdout,
-                        text: "a".into(),
-                    }),
-                ),
-                at(
-                    1,
-                    1,
-                    10,
-                    AgentEvent::Tool(ToolEvent::OutputDelta {
-                        call_id: ToolCallId(1),
-                        stream: ToolOutputStream::Stdout,
-                        text: "b".into(),
-                    }),
-                ),
-            ]),
+                at(1, 1, 9, output(1, "a")),
+                at(1, 1, 10, output(1, "b")),
+            ],
             true,
         );
 

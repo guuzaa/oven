@@ -40,7 +40,7 @@ pub struct Change {
     pub selection: Range<usize>,
 }
 
-fn insert(at: usize, value: &str) -> Edit {
+fn insert(at: usize, value: impl Into<String>) -> Edit {
     Edit {
         range: at..at,
         insert: value.into(),
@@ -220,8 +220,8 @@ fn fence(text: &str, r: Range<usize>) -> Change {
     let n = marker.len();
     Change {
         edits: vec![
-            insert(r.end, &format!("\n{marker}")),
-            insert(r.start, &format!("{marker}\n")),
+            insert(r.end, format!("\n{marker}")),
+            insert(r.start, format!("{marker}\n")),
         ],
         selection: r.start + n + 1..r.end + n + 1,
     }

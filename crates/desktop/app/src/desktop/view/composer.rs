@@ -77,7 +77,7 @@ impl Desktop {
                     .aria_description(self.t(help))
                     .h_auto()
                     .py_1()
-                    .child(icon.draw(16.).text_color(rgb(t.muted)))
+                    .child(icon.tinted(16., t.muted))
                     .child(
                         column()
                             .flex_1()
@@ -91,8 +91,7 @@ impl Desktop {
                         }
                         let Some(i) = session else { return };
                         s.sessions.get_mut(&i).unwrap().select_mode(mode);
-                        s.refocus = true;
-                        cx.notify();
+                        s.request_refocus(cx);
                     })),
             );
         }
@@ -121,7 +120,7 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
-        let mut buttons = bar().gap_2().child(self.action(
+        let mut buttons = bar().child(self.action(
             "plugins-close",
             self.t(Key::Dismiss),
             false,
@@ -146,9 +145,7 @@ impl Desktop {
                 },
             ));
         }
-        let mut panel = column()
-            .id("plugin-inspector")
-            .debug_selector(|| "plugin-inspector".into())
+        let mut panel = ui::named(column(), "plugin-inspector")
             .max_h(px(240.))
             .scrollable()
             .gap_1()
@@ -250,7 +247,6 @@ impl Desktop {
             .aria_label(label.clone())
             .debug_selector(|| "jump-latest".into())
             .rounded_full()
-            .gap_2()
             .px_3()
             .occlude()
             .border_1()
@@ -314,9 +310,7 @@ impl Desktop {
             (t.selected, t.selected)
         };
         t.base_control(id, hover)
-            .debug_selector(move || id.into())
             .h(px(ACTION_SIZE))
-            .flex_shrink_0()
             .rounded_full()
             .aria_label(self.t(label))
             .bg(rgb(background))
@@ -387,9 +381,10 @@ impl Desktop {
 
     pub(super) fn message_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
         let side = self.side_id() == Some(c.transcript.read(cx).session);
-        bar().when_some(c.message_action(side, cx), |b, (label, enabled)| {
-            b.child(self.composer_action(c, label, enabled, cx))
-        })
+        bar().children(
+            c.message_action(side, cx)
+                .map(|(label, enabled)| self.composer_action(c, label, enabled, cx)),
+        )
     }
 
     fn editor_keys(&self, expanded: bool, cx: &App) -> String {
@@ -440,13 +435,7 @@ impl Desktop {
         } else {
             (Key::ExpandComposer, Icon::Maximize)
         };
-        self.theme
-            .icon_button(
-                "expand-composer",
-                self.t(label),
-                icon.draw(16.).text_color(rgb(self.theme.muted)),
-            )
-            .debug_selector(|| "expand-composer".into())
+        self.icon_button("expand-composer", label, icon.tinted(16., self.theme.muted))
             .aria_expanded(expanded)
             .size(px(ACTION_SIZE))
             .rounded_full()
@@ -456,8 +445,7 @@ impl Desktop {
                 {
                     session.switch_panel(Panel::Session);
                     session.composer.expanded = !expanded;
-                    s.refocus = true;
-                    cx.notify();
+                    s.request_refocus(cx);
                 }
             }))
     }
@@ -512,13 +500,12 @@ impl Desktop {
     fn edit_controls(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
-        let cancel = t
+        let cancel = self
             .icon_button(
                 "back-message-edit",
-                self.t(Key::CancelEdit),
-                Icon::Close.draw(14.).text_color(rgb(t.brand)),
+                Key::CancelEdit,
+                Icon::Close.tinted(14., t.brand),
             )
-            .debug_selector(|| "back-message-edit".into())
             .size(px(26.))
             .rounded_full()
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -536,7 +523,7 @@ impl Desktop {
             .bg(rgb(t.brand).opacity(0.09))
             .text_color(rgb(t.brand))
             .text_size(px(ui::LABEL))
-            .child(Icon::New.draw(15.).text_color(rgb(t.brand)))
+            .child(Icon::New.tinted(15., t.brand))
             .child(self.t(Key::EditingMessage))
             .child(cancel);
         let enabled = self.can_confirm_edit(c, cx);
@@ -714,9 +701,13 @@ impl Desktop {
                         card.on_drop(cx.listener(move |s, paths, w, cx| {
                             s.drop_attachments(session, paths, w, cx)
                         }))
-                        .when(c.composer.draft.read(cx).importing(), |card| {
-                            card.child(self.t(Key::Importing))
-                        })
+                        .children(
+                            c.composer
+                                .draft
+                                .read(cx)
+                                .importing()
+                                .then(|| self.t(Key::Importing)),
+                        )
                     })
                     .when(pending.is_none_or(|p| p.free), |card| {
                         // Keep the card's horizontal padding inside the draft hitbox.
@@ -772,32 +763,26 @@ impl Desktop {
                             card.child(field)
                         }
                     })
-                    .when(c.image_model_mismatch(cx), |card| {
-                        card.child(
-                            t.muted(self.t(Key::VisionUnavailable))
-                                .debug_selector(|| "draft-vision-warning".into())
-                                .text_color(rgb(t.bad))
-                                .flex_shrink_0(),
-                        )
-                    })
+                    .children(c.image_model_mismatch(cx).then(|| {
+                        t.muted(self.t(Key::VisionUnavailable))
+                            .debug_selector(|| "draft-vision-warning".into())
+                            .text_color(rgb(t.bad))
+                            .flex_shrink_0()
+                    }))
                     .child(controls)
-                    .when(pending.is_none(), |card| {
-                        card.child(
-                            self.expand_button(c, cx)
-                                .when(
-                                    !expanded && input.read(cx).compact_height() <= px(24.),
-                                    |b| b.opacity(0.).group_hover("composer", |b| b.opacity(1.)),
-                                )
-                                .absolute()
-                                .right_3()
-                                .top_2()
-                                .occlude(),
-                        )
-                    })
+                    .children(pending.is_none().then(|| {
+                        self.expand_button(c, cx)
+                            .when(
+                                !expanded && input.read(cx).compact_height() <= px(24.),
+                                |b| b.opacity(0.).group_hover("composer", |b| b.opacity(1.)),
+                            )
+                            .absolute()
+                            .right_3()
+                            .top_2()
+                            .occlude()
+                    }))
                     .children(suggestions)
-                    .when(c.picker_open(), |card| {
-                        card.child(self.composer_picker(w, c, cx))
-                    }),
+                    .children(c.picker_open().then(|| self.composer_picker(w, c, cx))),
             );
         self.composer_column(footer, c, input, w, cx)
     }
@@ -814,8 +799,7 @@ impl Desktop {
             .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
                 if s.active == Some(session) {
                     s.sessions.get_mut(&session).unwrap().close_pickers();
-                    s.refocus = true;
-                    cx.notify();
+                    s.request_refocus(cx);
                 }
             }));
         let (popup, animation) = if let Some(menu) = &c.permission_menu {
@@ -855,9 +839,9 @@ impl Desktop {
                 "mode-enter",
             )
         };
-        popup.when(!cx.reduce_motion(), |popup| {
-            popup.child(ui::fade_overlay(animation, t.page, ui::PANEL_RADIUS))
-        })
+        popup.children(
+            (!cx.reduce_motion()).then(|| ui::fade_overlay(animation, t.page, ui::PANEL_RADIUS)),
+        )
     }
 }
 

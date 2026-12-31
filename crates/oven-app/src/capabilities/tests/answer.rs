@@ -7,7 +7,6 @@ use super::*;
 
 use oven_agent::{NO_USER_TO_ANSWER, PendingRequest, UserRequest};
 use oven_proto::TurnId;
-use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
@@ -286,10 +285,7 @@ async fn a_pasted_answer_is_capped_before_it_reaches_the_model() {
 
 #[tokio::test]
 async fn without_a_frontend_the_tool_fails() {
-    let error = AnswerTool
-        .run(&json!({ "question": QUESTION }), &test_context())
-        .await
-        .unwrap_err();
+    let error = AnswerTool.run_err(&json!({ "question": QUESTION })).await;
     assert_eq!(error.message, NO_USER_TO_ANSWER);
 }
 

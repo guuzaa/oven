@@ -144,6 +144,10 @@ impl App {
                     .plugins
                     .iter()
                     .any(|p| p.commands.iter().any(|(cmd, _)| cmd == name))
+                || self
+                    .remote
+                    .as_ref()
+                    .is_some_and(|remote| remote.slash.iter().any(|(cmd, _)| cmd == name))
             {
                 return Input::Slash {
                     name: name.into(),
@@ -151,19 +155,10 @@ impl App {
                 };
             }
         }
-        if let Some(remote) = &self.remote {
-            if let Some(shell) = crate::ShellInput::parse(text) {
-                return Input::Shell(shell.command().unwrap_or_default().to_owned());
-            }
-            if let Some(body) = text.trim_start().strip_prefix('/') {
-                let (name, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
-                if remote.slash.iter().any(|(cmd, _)| cmd == name) {
-                    return Input::Slash {
-                        name: name.into(),
-                        args: args.trim().into(),
-                    };
-                }
-            }
+        if self.remote.is_some()
+            && let Some(shell) = crate::ShellInput::parse(text)
+        {
+            return Input::Shell(shell.command().unwrap_or_default().to_owned());
         }
         match &self.driver {
             Some(driver) => input::classify(text, &driver.shared.slash),
@@ -407,15 +402,11 @@ impl App {
     }
 
     pub(crate) async fn wait_until_idle(&self) {
-        let mut state = self.state.clone();
-        loop {
-            if state.borrow().levels.phase.is_idle() {
-                return;
-            }
-            if state.changed().await.is_err() {
-                return;
-            }
-        }
+        let _ = self
+            .state
+            .clone()
+            .wait_for(|state| state.levels.phase.is_idle())
+            .await;
     }
 
     /// Applies one protocol command. The single entry a frontend needs: a

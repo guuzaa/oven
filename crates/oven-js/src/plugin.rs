@@ -13,7 +13,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::{Budget, LIMIT, TIMEOUT, engine, envelope, err, initialize, package};
+use crate::{Budget, LIMIT, TIMEOUT, Vm, envelope, err, initialize, package};
 mod process;
 pub use process::init_plugin_processes;
 
@@ -241,6 +241,15 @@ fn register<'js>(
     Ok((entries, call))
 }
 
+impl Vm {
+    fn check_registration(&self) -> Result<()> {
+        if self.clock.borrow().rejected || self.runtime.is_job_pending() {
+            return Err("async initialization unsupported".into());
+        }
+        Ok(())
+    }
+}
+
 // Read the same registration as the turn worker without starting a thread
 // or granting access to the host.
 pub(crate) fn command_registration(name: &str, source: &str) -> Result<Registration> {
@@ -248,15 +257,12 @@ pub(crate) fn command_registration(name: &str, source: &str) -> Result<Registrat
     if m.id != name {
         return Err(format!("expected plugin ID {name}, got {}", m.id));
     }
-    let budget = Rc::new(RefCell::new(Budget::new(CancellationToken::new())));
-    let (rt, context) = engine(budget.clone())?;
-    let entries = context.with(|ctx| {
+    let vm = Vm::new(CancellationToken::new())?;
+    let entries = vm.context.with(|ctx| {
         let noop = Function::new(ctx.clone(), || ()).map_err(err)?;
         register(&ctx, source, &m, noop.clone(), noop).map(|(entries, _)| entries)
     })?;
-    if budget.borrow().rejected || rt.is_job_pending() {
-        return Err("async initialization unsupported".into());
-    }
+    vm.check_registration()?;
     let mut commands = entries.into_iter().filter(|r| r.kind == "command");
     match (commands.next(), commands.next()) {
         (Some(r), None) if r.name == name => Ok(r),
@@ -272,9 +278,8 @@ fn worker(
     mut rx: mpsc::Receiver<Call>,
     ready: oneshot::Sender<Result<Vec<Registration>>>,
 ) {
-    let budget = Rc::new(RefCell::new(Budget::new(stop.clone())));
-    let (rt, context) = match engine(budget.clone()) {
-        Ok(pair) => pair,
+    let vm = match Vm::new(stop.clone()) {
+        Ok(vm) => vm,
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
@@ -283,7 +288,7 @@ fn worker(
     let bridge = Rc::new(RefCell::new(None::<Bridge>));
     let count = Rc::new(Cell::new(0));
     let notices = Rc::new(Cell::new(0));
-    let setup = context.with(|ctx| {
+    let setup = vm.context.with(|ctx| {
         let tx = bridge.clone();
         let permit = m.clone();
         let n = count.clone();
@@ -323,12 +328,8 @@ fn worker(
         let (entries, call) = register(&ctx, &source, &m, send, notice)?;
         Ok((entries, rquickjs::Persistent::save(&ctx, call)))
     });
-    let (entries, call) = match setup {
-        Ok(v) if !budget.borrow().rejected && !rt.is_job_pending() => v,
-        Ok(_) => {
-            let _ = ready.send(Err("async initialization unsupported".into()));
-            return;
-        }
+    let (entries, call) = match setup.and_then(|result| vm.check_registration().map(|()| result)) {
+        Ok(result) => result,
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
@@ -344,11 +345,11 @@ fn worker(
         if job.cancel.is_cancelled() {
             continue;
         }
-        *budget.borrow_mut() = Budget::new(job.cancel);
+        *vm.clock.borrow_mut() = Budget::new(job.cancel);
         *bridge.borrow_mut() = job.bridge;
         notices.set(0);
         count.set(0);
-        let result = context.with(|ctx| {
+        let result = vm.context.with(|ctx| {
             let f = call.clone().restore(&ctx).map_err(err)?;
             let promise: Promise = f
                 .call((job.key.as_str(), job.input))
@@ -362,8 +363,8 @@ fn worker(
             Ok(value)
         });
         bridge.borrow_mut().take();
-        if budget.borrow().expired() || rt.is_job_pending() {
-            let error = if budget.borrow().expired() {
+        if vm.clock.borrow().expired() || vm.runtime.is_job_pending() {
+            let error = if vm.clock.borrow().expired() {
                 "plugin timed out or cancelled"
             } else {
                 "detached JS jobs disabled"

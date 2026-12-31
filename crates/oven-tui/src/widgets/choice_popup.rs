@@ -1,5 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
-use oven_app::{ApprovalDecision, ApprovalScope};
+use oven_app::{ApprovalDecision, ApprovalScope, LoopLimitDecision, UserResponse};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
@@ -21,6 +21,7 @@ const LOOP_LIMIT_ITEMS: [(&str, &str); 2] = [
     ("Exit", "stop this turn"),
 ];
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum ChoicePopupAction {
     Handled,
     Confirm(usize),
@@ -75,6 +76,16 @@ impl ChoicePopup {
             .unwrap_or(ApprovalDecision::Rejected)
     }
 
+    pub(crate) fn response(&self, row: usize) -> UserResponse {
+        if self.scope.is_some() {
+            UserResponse::Approval(self.decision(row))
+        } else if row == 0 {
+            UserResponse::LoopLimit(LoopLimitDecision::Continue)
+        } else {
+            UserResponse::LoopLimit(LoopLimitDecision::Exit)
+        }
+    }
+
     pub(crate) fn loop_limit(max_iters: usize) -> Self {
         Self {
             title: LOOP_LIMIT_TITLE.to_string(),
@@ -104,15 +115,13 @@ impl ChoicePopup {
             self.items.len() as u16,
             false,
         );
-        if choices.height > 0 {
-            list::draw_choice_list(
-                f,
-                choices,
-                NO_CHOICES,
-                self.items.iter().copied(),
-                self.selected,
-            );
-        }
+        list::draw_choice_list(
+            f,
+            choices,
+            NO_CHOICES,
+            self.items.iter().copied(),
+            self.selected,
+        );
     }
 
     /// Keys shown below the choices.
@@ -145,21 +154,19 @@ impl ChoicePopup {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 ChoicePopupAction::Cancel
             }
-            _ if list::cycle_key(key, &mut self.selected, self.items.len()) => {
+            _ => {
+                list::cycle_key(key, &mut self.selected, self.items.len());
                 ChoicePopupAction::Handled
             }
-            _ => ChoicePopupAction::Handled,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::ChoicePopupAction::{Cancel, Confirm, Handled};
     use super::*;
-
-    fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent::new(code, KeyModifiers::NONE)
-    }
+    use crate::widgets::test::{key, screen};
 
     #[test]
     fn approval_pages_the_command_without_moving_the_decisions() {
@@ -171,10 +178,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(52, 6)).unwrap();
         let mut draw = |popup: &mut ChoicePopup| {
             terminal.draw(|f| popup.draw(f, f.area())).unwrap();
-            let buf = terminal.backend().buffer();
-            (0..6)
-                .map(|y| (0..52).map(|x| buf[(x, y)].symbol()).collect::<String>())
-                .collect::<Vec<_>>()
+            screen(&terminal)
         };
         let top = draw(&mut popup);
         assert!(top[0].contains(APPROVAL_TITLE));
@@ -182,66 +186,41 @@ mod tests {
         assert!(top[4].contains("▸ Reject"));
         assert!(top[5].contains("Approve"));
         for _ in 0..4 {
-            assert!(matches!(
-                popup.handle_key(key(KeyCode::PageDown)),
-                ChoicePopupAction::Handled
-            ));
+            assert_eq!(popup.handle_key(key(KeyCode::PageDown)), Handled);
             let bottom = draw(&mut popup);
             assert_eq!(top[4..], bottom[4..]);
         }
         assert!(draw(&mut popup)[3].contains("last argument"));
-        assert!(matches!(
-            popup.handle_key(key(KeyCode::Char('n'))),
-            ChoicePopupAction::Confirm(0)
-        ));
+        assert_eq!(popup.handle_key(key(KeyCode::Char('n'))), Confirm(0));
     }
 
     #[test]
     fn enter_confirms_selected_row() {
         let mut popup = ChoicePopup::loop_limit(100);
-        assert!(matches!(
-            popup.handle_key(key(KeyCode::Enter)),
-            ChoicePopupAction::Confirm(0)
-        ));
+        assert_eq!(popup.handle_key(key(KeyCode::Enter)), Confirm(0));
         let mut popup = ChoicePopup::loop_limit(100);
         popup.handle_key(key(KeyCode::Down));
-        assert!(matches!(
-            popup.handle_key(key(KeyCode::Enter)),
-            ChoicePopupAction::Confirm(1)
-        ));
+        assert_eq!(popup.handle_key(key(KeyCode::Enter)), Confirm(1));
     }
 
     #[test]
     fn y_continues_n_and_esc_exit() {
-        let mut popup = ChoicePopup::loop_limit(2);
-        assert!(matches!(
-            popup.handle_key(key(KeyCode::Char('y'))),
-            ChoicePopupAction::Confirm(0)
-        ));
-        let mut popup = ChoicePopup::loop_limit(2);
-        assert!(matches!(
-            popup.handle_key(key(KeyCode::Char('n'))),
-            ChoicePopupAction::Confirm(1)
-        ));
-        let mut popup = ChoicePopup::loop_limit(2);
-        assert!(matches!(
-            popup.handle_key(key(KeyCode::Esc)),
-            ChoicePopupAction::Confirm(1)
-        ));
+        for (code, row) in [
+            (KeyCode::Char('y'), 0),
+            (KeyCode::Char('n'), 1),
+            (KeyCode::Esc, 1),
+        ] {
+            let mut popup = ChoicePopup::loop_limit(2);
+            assert_eq!(popup.handle_key(key(code)), Confirm(row));
+        }
     }
 
     #[test]
     fn host_requires_an_explicit_choice_and_session_is_separate() {
         let mut host = ChoicePopup::scoped("bash", "command", ApprovalScope::HostOnce);
-        assert!(matches!(
-            host.handle_key(key(KeyCode::Enter)),
-            ChoicePopupAction::Confirm(0)
-        ));
+        assert_eq!(host.handle_key(key(KeyCode::Enter)), Confirm(0));
         assert_eq!(host.decision(0), ApprovalDecision::Rejected);
-        assert!(matches!(
-            host.handle_key(key(KeyCode::Char('y'))),
-            ChoicePopupAction::Handled
-        ));
+        assert_eq!(host.handle_key(key(KeyCode::Char('y'))), Handled);
         assert_eq!(host.decision(1), ApprovalDecision::ConfirmHostOnce);
         let web = ChoicePopup::scoped(
             "web_fetch",
@@ -258,7 +237,7 @@ mod tests {
     fn ctrl_c_cancels() {
         let mut popup = ChoicePopup::approval("bash", "run ls");
         let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert!(matches!(popup.handle_key(key), ChoicePopupAction::Cancel));
+        assert_eq!(popup.handle_key(key), Cancel);
     }
 
     #[test]

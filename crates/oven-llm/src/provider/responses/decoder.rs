@@ -53,10 +53,8 @@ pub(crate) fn decode_usage(usage: WireUsage) -> Usage {
     }
 }
 
-fn error_message(error: Option<&WireError>) -> String {
-    error
-        .and_then(|error| error.message.clone())
-        .unwrap_or_default()
+fn error_message(error: Option<WireError>) -> String {
+    error.and_then(|error| error.message).unwrap_or_default()
 }
 
 /// 计算 domain 层的 `StopReason`：
@@ -94,7 +92,7 @@ fn map_stop_reason(
 pub(crate) fn decode_response(wire: ResponseObject) -> Result<Response, DecodeError> {
     if wire.status.as_deref() == Some("failed") {
         return Err(DecodeError::Failed {
-            message: error_message(wire.error.as_ref()),
+            message: error_message(wire.error),
         });
     }
 
@@ -113,7 +111,7 @@ pub(crate) fn decode_response(wire: ResponseObject) -> Result<Response, DecodeEr
                 }
             }
             ResponseOutputItem::Reasoning { summary, .. } => {
-                let thinking: String = summary.iter().map(|summary| summary.text.clone()).collect();
+                let thinking: String = summary.into_iter().map(|summary| summary.text).collect();
                 if !thinking.is_empty() {
                     content.push(ContentBlock::Thinking { thinking });
                 }
@@ -272,22 +270,19 @@ impl StreamDecoder {
                     });
                 }
             }
-            ResponseEvent::ResponseCompleted { response } => {
-                if response.status.as_deref() == Some("failed") {
-                    self.phase = StreamPhase::Stopped;
-                    return Err(DecodeError::Failed {
-                        message: error_message(response.error.as_ref()),
-                    });
-                }
+            ResponseEvent::ResponseCompleted { response }
+                if response.status.as_deref() != Some("failed") =>
+            {
                 self.push_terminal(response, "completed", &mut events);
             }
             ResponseEvent::ResponseIncomplete { response } => {
                 self.push_terminal(response, "incomplete", &mut events);
             }
-            ResponseEvent::ResponseFailed { response } => {
+            ResponseEvent::ResponseCompleted { response }
+            | ResponseEvent::ResponseFailed { response } => {
                 self.phase = StreamPhase::Stopped;
                 return Err(DecodeError::Failed {
-                    message: error_message(response.error.as_ref()),
+                    message: error_message(response.error),
                 });
             }
             ResponseEvent::Other => {}
@@ -368,7 +363,7 @@ impl StreamDecoder {
                 self.ensure_thinking_block(output_index, events);
             }
             ResponseOutputItem::FunctionCall { call_id, name, .. } => {
-                self.ensure_tool_block(output_index, Some(&call_id), Some(&name), events);
+                self.ensure_tool_block(output_index, Some(call_id), Some(name), events);
                 self.saw_tool_call = true;
             }
             ResponseOutputItem::WebSearchCall { .. } | ResponseOutputItem::Other => {}
@@ -378,25 +373,13 @@ impl StreamDecoder {
     /// 查找或分配 `output_index` 对应的文本块；首次分配时产出
     /// `ContentBlockStart` 事件。
     fn ensure_text_block(&mut self, output_index: u64, events: &mut Vec<StreamEvent>) -> usize {
-        self.ensure_block(
-            output_index,
-            ContentBlock::Text {
-                text: String::new(),
-            },
-            events,
-        )
+        self.ensure_block(output_index, ContentBlock::text(""), events)
     }
 
     /// 查找或分配 `output_index` 对应的思维块；首次分配时产出
     /// `ContentBlockStart` 事件。
     fn ensure_thinking_block(&mut self, output_index: u64, events: &mut Vec<StreamEvent>) -> usize {
-        self.ensure_block(
-            output_index,
-            ContentBlock::Thinking {
-                thinking: String::new(),
-            },
-            events,
-        )
+        self.ensure_block(output_index, ContentBlock::thinking(""), events)
     }
 
     /// 查找或分配 `output_index` 对应的工具调用块；首次分配时产出
@@ -409,8 +392,8 @@ impl StreamDecoder {
     fn ensure_tool_block(
         &mut self,
         output_index: u64,
-        id: Option<&str>,
-        name: Option<&str>,
+        id: Option<String>,
+        name: Option<String>,
         events: &mut Vec<StreamEvent>,
     ) -> usize {
         let block = ContentBlock::ToolUse(ToolUse::new(
@@ -429,26 +412,23 @@ impl StreamDecoder {
         block: ContentBlock,
         events: &mut Vec<StreamEvent>,
     ) -> usize {
-        if let Some(&index) = self.item_block_map.get(&output_index) {
-            return index;
-        }
-
-        let index = self.blocks.allocate();
-        self.item_block_map.insert(output_index, index);
-        events.push(StreamEvent::ContentBlockStart { index, block });
-        index
+        *self
+            .item_block_map
+            .entry(output_index)
+            .or_insert_with(|| self.blocks.start(block, events))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::testdata::{deepseek_sse, grok_sse};
+    use super::super::testdata::{assert_deepseek_response, deepseek_sse, grok_sse};
     use super::*;
     use crate::domain::stream::StreamCollector;
+    use serde_json::{Value, json};
 
     fn wire_response(
         status: &str,
-        output: serde_json::Value,
+        output: Value,
         usage: Option<WireUsage>,
         incomplete_reason: Option<&str>,
     ) -> ResponseObject {
@@ -510,8 +490,7 @@ mod tests {
             .iter()
             .filter_map(|block| {
                 let data = block.lines().find(|line| line.starts_with("data: "))?;
-                let json: serde_json::Value =
-                    serde_json::from_str(data.trim_start_matches("data: ")).ok()?;
+                let json: Value = serde_json::from_str(data.trim_start_matches("data: ")).ok()?;
                 serde_json::from_value(json).ok()
             })
             .collect()
@@ -523,7 +502,7 @@ mod tests {
     fn decode_response_with_reasoning_message_and_usage() {
         let wire = wire_response(
             "completed",
-            serde_json::json!([
+            json!([
                 {
                     "type": "reasoning",
                     "id": "rs_1",
@@ -551,46 +530,30 @@ mod tests {
             &response.content[0],
             ContentBlock::Thinking { thinking } if thinking == "let me think carefully"
         ));
-        assert!(matches!(
-            &response.content[1],
-            ContentBlock::Text { text } if text == "the answer"
-        ));
+        assert_eq!(response.expect_text(1), "the answer");
         assert_eq!(response.stop_reason, Some(StopReason::EndTurn));
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 268,
-                output_tokens: 41,
-                cache_read_tokens: Some(256),
-                reasoning_tokens: 0,
-            })
-        );
+        assert_eq!(response.usage, Some(Usage::counts(268, 41, Some(256), 0)));
+    }
+
+    fn weather_response(arguments: &str) -> Response {
+        let output = json!([{
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "get_weather",
+            "arguments": arguments
+        }]);
+        decode_response(wire_response("completed", output, None, None)).unwrap()
     }
 
     #[test]
     fn decode_response_function_call_parses_arguments() {
-        let wire = wire_response(
-            "completed",
-            serde_json::json!([{
-                "type": "function_call",
-                "id": "fc_1",
-                "call_id": "call_1",
-                "name": "get_weather",
-                "arguments": "{\"city\":\"Hangzhou\"}"
-            }]),
-            None,
-            None,
-        );
-        let response = decode_response(wire).unwrap();
+        let response = weather_response("{\"city\":\"Hangzhou\"}");
         assert_eq!(response.content.len(), 1);
-        match &response.content[0] {
-            ContentBlock::ToolUse(call) => {
-                assert_eq!(call.id(), "call_1");
-                assert_eq!(call.name(), "get_weather");
-                assert_eq!(call.input(), &serde_json::json!({"city": "Hangzhou"}));
-            }
-            other => panic!("expected ToolUse block, got {other:?}"),
-        }
+        let call = response.expect_tool(0);
+        assert_eq!(call.id(), "call_1");
+        assert_eq!(call.name(), "get_weather");
+        assert_eq!(call.input(), &json!({"city": "Hangzhou"}));
         assert_eq!(response.stop_reason, Some(StopReason::ToolUse));
     }
 
@@ -598,57 +561,25 @@ mod tests {
     #[test]
     fn decode_response_keeps_raw_function_call_arguments() {
         let raw = r#"{ "city": "Hangzhou" }"#;
-        let wire = wire_response(
-            "completed",
-            serde_json::json!([{
-                "type": "function_call",
-                "id": "fc_1",
-                "call_id": "call_1",
-                "name": "get_weather",
-                "arguments": raw
-            }]),
-            None,
-            None,
-        );
-        let response = decode_response(wire).unwrap();
-        match &response.content[0] {
-            ContentBlock::ToolUse(call) => {
-                assert_eq!(call.raw_arguments(), Some(raw));
-            }
-            other => panic!("expected ToolUse block, got {other:?}"),
-        }
+        let response = weather_response(raw);
+        let call = response.expect_tool(0);
+        assert_eq!(call.raw_arguments(), Some(raw));
     }
 
     #[test]
     fn decode_response_invalid_arguments_keeps_the_tool_call() {
-        let wire = wire_response(
-            "completed",
-            serde_json::json!([{
-                "type": "function_call",
-                "id": "fc_1",
-                "call_id": "call_1",
-                "name": "get_weather",
-                "arguments": "{"
-            }]),
-            None,
-            None,
-        );
-        let response = decode_response(wire).unwrap();
-        match &response.content[0] {
-            ContentBlock::ToolUse(call) => {
-                assert_eq!(call.id(), "call_1");
-                assert_eq!(call.input(), &serde_json::json!({}));
-                assert_eq!(call.raw_arguments(), Some("{"));
-            }
-            other => panic!("expected ToolUse block, got {other:?}"),
-        }
+        let response = weather_response("{");
+        let call = response.expect_tool(0);
+        assert_eq!(call.id(), "call_1");
+        assert_eq!(call.input(), &json!({}));
+        assert_eq!(call.raw_arguments(), Some("{"));
     }
 
     #[test]
     fn decode_response_incomplete_max_output_tokens_maps_to_max_tokens() {
         let wire = wire_response(
             "incomplete",
-            serde_json::json!([
+            json!([
                 {
                     "type": "message",
                     "id": "msg_1",
@@ -665,36 +596,36 @@ mod tests {
 
     #[test]
     fn decode_response_incomplete_content_filter_maps_to_none() {
-        let wire = wire_response(
-            "incomplete",
-            serde_json::json!([]),
-            None,
-            Some("content_filter"),
-        );
+        let wire = wire_response("incomplete", json!([]), None, Some("content_filter"));
         let response = decode_response(wire).unwrap();
         assert_eq!(response.stop_reason, None);
     }
 
+    #[track_caller]
+    fn assert_failed(err: DecodeError) {
+        let DecodeError::Failed { message } = err else {
+            panic!("expected Failed, got {err:?}");
+        };
+        assert_eq!(message, "boom");
+    }
+
     #[test]
     fn decode_response_failed_errors() {
-        let mut wire = wire_response("failed", serde_json::json!([]), None, None);
+        let mut wire = wire_response("failed", json!([]), None, None);
         wire.error = Some(crate::provider::responses::types::WireError {
             code: Some("server_error".to_string()),
             message: Some("boom".to_string()),
             param: None,
         });
         let err = decode_response(wire).unwrap_err();
-        match err {
-            DecodeError::Failed { message } => assert_eq!(message, "boom"),
-            other => panic!("expected Failed, got {other:?}"),
-        }
+        assert_failed(err);
     }
 
     #[test]
     fn decode_response_skips_web_search_call_and_unknown_items() {
         let wire = wire_response(
             "completed",
-            serde_json::json!([
+            json!([
                 {"type": "web_search_call", "id": "ws_1"},
                 {"type": "message", "id": "msg_1", "role": "assistant",
                  "content": [{"type": "output_text", "text": "hi"}]},
@@ -705,7 +636,7 @@ mod tests {
         );
         let response = decode_response(wire).unwrap();
         assert_eq!(response.content.len(), 1);
-        assert!(matches!(&response.content[0], ContentBlock::Text { text } if text == "hi"));
+        assert_eq!(response.expect_text(0), "hi");
     }
 
     // --- 流式：deepseek 日志重放 ---
@@ -716,135 +647,79 @@ mod tests {
         assert!(!events.is_empty());
         assert!(matches!(events[0], ResponseEvent::ResponseCreated { .. }));
 
+        let decoded = decode_events(events);
+
+        // MessageStart from response.created
+        // 文本块：ContentBlockStart(0, Text) → 14 × TextDelta → ContentBlockStop(0)
+        // 工具块：ContentBlockStart(1, ToolUse{call_id, name}) →
+        // InputJsonDelta("{}") → ContentBlockStop(1)
+        // 终止：MessageDelta{stop_reason: ToolUse, usage} + MessageStop
+        let [
+            StreamEvent::MessageStart { id, model },
+            StreamEvent::ContentBlockStart {
+                index: 0,
+                block: ContentBlock::Text { .. },
+            },
+            deltas @ ..,
+            StreamEvent::ContentBlockStop { index: 0 },
+            StreamEvent::ContentBlockStart {
+                index: 1,
+                block: ContentBlock::ToolUse(call),
+            },
+            StreamEvent::ContentBlockDelta {
+                index: 1,
+                delta: Delta::InputJsonDelta { partial_json },
+            },
+            StreamEvent::ContentBlockStop { index: 1 },
+            StreamEvent::MessageDelta { stop_reason, usage },
+            StreamEvent::MessageStop,
+        ] = decoded.as_slice()
+        else {
+            panic!("unexpected event sequence: {decoded:?}");
+        };
+        assert_eq!(id, "be91d05d-ff00-4efb-b63a-a1a96d13c7a8");
+        assert_eq!(model, "deepseek-v4-flash");
+        assert_eq!(deltas.len(), 14);
+        assert!(
+            deltas.iter().all(|event| matches!(
+                event,
+                StreamEvent::ContentBlockDelta {
+                    index: 0,
+                    delta: Delta::TextDelta { .. }
+                }
+            )),
+            "{deltas:?}"
+        );
+        assert_eq!(call.id(), "call_00_C3qv97zqcLotY0gqaJxB7908");
+        assert_eq!(call.name(), "get_weather");
+        assert_eq!(partial_json, "{}");
+        assert_eq!(*stop_reason, Some(StopReason::ToolUse));
+        assert_eq!(*usage, Some(Usage::counts(268, 41, Some(256), 0)));
+    }
+
+    fn decode_events(events: impl IntoIterator<Item = ResponseEvent>) -> Vec<StreamEvent> {
         let mut decoder = StreamDecoder::default();
         let mut decoded = Vec::new();
         for event in events {
             decoded.extend(decoder.decode_event(event).unwrap());
         }
-        let mut tail = decoder.finish().unwrap();
-        decoded.append(&mut tail);
+        decoded.extend(decoder.finish().unwrap());
+        decoded
+    }
 
-        // MessageStart from response.created
-        match &decoded[0] {
-            StreamEvent::MessageStart { id, model } => {
-                assert_eq!(id, "be91d05d-ff00-4efb-b63a-a1a96d13c7a8");
-                assert_eq!(model, "deepseek-v4-flash");
-            }
-            other => panic!("expected MessageStart first, got {other:?}"),
+    fn collect(events: impl IntoIterator<Item = ResponseEvent>) -> Response {
+        let mut collector = StreamCollector::new();
+        for decoded in decode_events(events) {
+            collector.push(&decoded);
         }
-
-        // 文本块：ContentBlockStart(0, Text) → 14 × TextDelta → ContentBlockStop(0)
-        assert!(matches!(
-            decoded[1],
-            StreamEvent::ContentBlockStart {
-                index: 0,
-                block: ContentBlock::Text { .. }
-            }
-        ));
-        let text_delta_count = decoded
-            .iter()
-            .filter(|event| {
-                matches!(
-                    event,
-                    StreamEvent::ContentBlockDelta {
-                        index: 0,
-                        delta: Delta::TextDelta { .. }
-                    }
-                )
-            })
-            .count();
-        assert_eq!(text_delta_count, 14);
-        assert!(matches!(
-            decoded[2],
-            StreamEvent::ContentBlockDelta {
-                index: 0,
-                delta: Delta::TextDelta { .. }
-            }
-        ));
-
-        // 工具块：ContentBlockStart(1, ToolUse{call_id, name}) →
-        // InputJsonDelta("{}") → ContentBlockStop(1)
-        match &decoded[1 + 1 + 14 + 1] {
-            StreamEvent::ContentBlockStart { index, block } => {
-                assert_eq!(*index, 1);
-                match block {
-                    ContentBlock::ToolUse(call) => {
-                        assert_eq!(call.id(), "call_00_C3qv97zqcLotY0gqaJxB7908");
-                        assert_eq!(call.name(), "get_weather");
-                    }
-                    other => panic!("expected ToolUse block, got {other:?}"),
-                }
-            }
-            other => panic!("expected tool ContentBlockStart, got {other:?}"),
-        }
-        assert!(decoded.iter().any(|event| {
-            matches!(
-                event,
-                StreamEvent::ContentBlockDelta {
-                    index: 1,
-                    delta: Delta::InputJsonDelta { partial_json }
-                } if partial_json == "{}"
-            )
-        }));
-
-        // 终止：MessageDelta{stop_reason: ToolUse, usage} + MessageStop
-        match decoded.last().unwrap() {
-            StreamEvent::MessageStop => {}
-            other => panic!("expected MessageStop last, got {other:?}"),
-        }
-        match &decoded[decoded.len() - 2] {
-            StreamEvent::MessageDelta { stop_reason, usage } => {
-                assert_eq!(*stop_reason, Some(StopReason::ToolUse));
-                let usage = usage.unwrap();
-                assert_eq!(usage.input_tokens, 268);
-                assert_eq!(usage.output_tokens, 41);
-                assert_eq!(usage.cache_read_tokens, Some(256));
-                assert_eq!(usage.reasoning_tokens, 0);
-            }
-            other => panic!("expected MessageDelta, got {other:?}"),
-        }
+        collector.finish().unwrap()
     }
 
     #[test]
     fn deepseek_log_replay_collects_into_response() {
         let events = log_events_from_sse(&deepseek_sse());
-        let mut decoder = StreamDecoder::default();
-        let mut collector = StreamCollector::new();
-        for event in events {
-            for stream_event in decoder.decode_event(event).unwrap() {
-                collector.push(&stream_event);
-            }
-        }
-        for stream_event in decoder.finish().unwrap() {
-            collector.push(&stream_event);
-        }
-
-        let response = collector.finish().unwrap();
-        assert_eq!(response.id, "be91d05d-ff00-4efb-b63a-a1a96d13c7a8");
-        assert_eq!(response.model, "deepseek-v4-flash");
-        assert_eq!(response.stop_reason, Some(StopReason::ToolUse));
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 268,
-                output_tokens: 41,
-                cache_read_tokens: Some(256),
-                reasoning_tokens: 0,
-            })
-        );
-        assert_eq!(response.content.len(), 2);
-        assert!(matches!(
-            &response.content[0],
-            ContentBlock::Text { text } if text == "I'll check the weather in Hangzhou, Zhejiang for you."
-        ));
-        match &response.content[1] {
-            ContentBlock::ToolUse(call) => {
-                assert_eq!(call.id(), "call_00_C3qv97zqcLotY0gqaJxB7908");
-                assert_eq!(call.name(), "get_weather");
-                assert_eq!(call.input(), &serde_json::json!({}));
-            }
-            other => panic!("expected ToolUse block, got {other:?}"),
-        }
+        let response = collect(events);
+        assert_deepseek_response(&response);
     }
 
     // --- 流式：grok 日志重放 ---
@@ -854,75 +729,61 @@ mod tests {
         let events = log_events_from_sse(&grok_sse());
         assert!(!events.is_empty());
 
-        let mut decoder = StreamDecoder::default();
-        let mut collector = StreamCollector::new();
-        for event in events {
-            for stream_event in decoder.decode_event(event).unwrap() {
-                collector.push(&stream_event);
-            }
-        }
-        for stream_event in decoder.finish().unwrap() {
-            collector.push(&stream_event);
-        }
-
-        let response = collector.finish().unwrap();
+        let response = collect(events);
         assert_eq!(response.model, "grok-build-0.1");
         assert_eq!(response.stop_reason, Some(StopReason::ToolUse));
         assert_eq!(
             response.usage,
-            Some(Usage {
-                input_tokens: 304,
-                output_tokens: 149,
-                cache_read_tokens: Some(256),
-                reasoning_tokens: 137,
-            })
+            Some(Usage::counts(304, 149, Some(256), 137))
         );
         assert_eq!(response.content.len(), 2);
         assert!(matches!(
             &response.content[0],
             ContentBlock::Thinking { thinking } if thinking == "The question is: \"What is the temperature in San Francisco?\"\n"
         ));
-        match &response.content[1] {
-            ContentBlock::ToolUse(call) => {
-                assert_eq!(call.id(), "call-b9f824e6-aba8-4c03-865d-e9c485976c0f-0");
-                assert_eq!(call.name(), "get_temperature");
-                assert_eq!(
-                    call.input(),
-                    &serde_json::json!({"location": "San Francisco"})
-                );
-            }
-            other => panic!("expected ToolUse block, got {other:?}"),
-        }
+        let call = response.expect_tool(1);
+        assert_eq!(call.id(), "call-b9f824e6-aba8-4c03-865d-e9c485976c0f-0");
+        assert_eq!(call.name(), "get_temperature");
+        assert_eq!(call.input(), &json!({"location": "San Francisco"}));
     }
 
     // --- 流式：终止与状态机 ---
 
-    #[test]
-    fn streaming_incomplete_terminates_with_max_tokens() {
+    fn response_event(kind: &str, mut response: Value) -> ResponseEvent {
+        response["id"] = "r1".into();
+        response["model"] = "m1".into();
+        response["output"] = json!([]);
+        serde_json::from_value(json!({ "type": kind, "response": response })).unwrap()
+    }
+
+    fn text_delta(text: &str) -> ResponseEvent {
+        serde_json::from_value(json!({
+            "type": "response.output_text.delta",
+            "output_index": 0,
+            "delta": text
+        }))
+        .unwrap()
+    }
+
+    fn started_decoder() -> StreamDecoder {
         let mut decoder = StreamDecoder::default();
         decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.created",
-                    "response": {"id": "r1", "model": "m1", "output": []}
-                }))
-                .unwrap(),
-            )
+            .decode_event(response_event("response.created", json!({})))
             .unwrap();
+        decoder
+    }
+
+    #[test]
+    fn streaming_incomplete_terminates_with_max_tokens() {
+        let mut decoder = started_decoder();
         let events = decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.incomplete",
-                    "response": {
-                        "id": "r1",
-                        "model": "m1",
-                        "status": "incomplete",
-                        "incomplete_details": {"reason": "max_output_tokens"},
-                        "output": []
-                    }
-                }))
-                .unwrap(),
-            )
+            .decode_event(response_event(
+                "response.incomplete",
+                json!({
+                    "status": "incomplete",
+                    "incomplete_details": {"reason": "max_output_tokens"}
+                }),
+            ))
             .unwrap();
         assert_eq!(events.len(), 1);
         match &events[0] {
@@ -940,94 +801,39 @@ mod tests {
 
     #[test]
     fn streaming_failed_returns_failed_error() {
-        let mut decoder = StreamDecoder::default();
-        decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.created",
-                    "response": {"id": "r1", "model": "m1", "output": []}
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+        let mut decoder = started_decoder();
         let err = decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.failed",
-                    "response": {
-                        "id": "r1",
-                        "model": "m1",
-                        "status": "failed",
-                        "error": {"code": "server_error", "message": "boom", "param": null},
-                        "output": []
-                    }
-                }))
-                .unwrap(),
-            )
+            .decode_event(response_event(
+                "response.failed",
+                json!({
+                    "status": "failed",
+                    "error": {"code": "server_error", "message": "boom", "param": null}
+                }),
+            ))
             .unwrap_err();
-        match err {
-            DecodeError::Failed { message } => assert_eq!(message, "boom"),
-            other => panic!("expected Failed, got {other:?}"),
-        }
+        assert_failed(err);
         // 失败后状态机处于 Stopped，后续事件报 DataAfterStop。
-        let err = decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.output_text.delta",
-                    "output_index": 0,
-                    "delta": "x"
-                }))
-                .unwrap(),
-            )
-            .unwrap_err();
+        let err = decoder.decode_event(text_delta("x")).unwrap_err();
         assert!(matches!(err, DecodeError::DataAfterStop));
     }
 
     #[test]
     fn streaming_data_after_finish_errors() {
-        let mut decoder = StreamDecoder::default();
+        let mut decoder = started_decoder();
         decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.created",
-                    "response": {"id": "r1", "model": "m1", "output": []}
-                }))
-                .unwrap(),
-            )
+            .decode_event(response_event(
+                "response.completed",
+                json!({"status": "completed"}),
+            ))
             .unwrap();
-        decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.completed",
-                    "response": {"id": "r1", "model": "m1", "status": "completed", "output": []}
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-        let err = decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.output_text.delta",
-                    "output_index": 0,
-                    "delta": "x"
-                }))
-                .unwrap(),
-            )
-            .unwrap_err();
+        let err = decoder.decode_event(text_delta("x")).unwrap_err();
         assert!(matches!(err, DecodeError::DataAfterFinish));
     }
 
     #[test]
     fn finish_closes_open_text_without_inventing_usage_or_stop_reason() {
-        let mut decoder = StreamDecoder::default();
-        for event in [
-            serde_json::json!({"type":"response.created","response":{"id":"r","model":"m","output":[]}}),
-            serde_json::json!({"type":"response.output_text.delta","output_index":0,"delta":"partial"}),
-        ] {
-            decoder
-                .decode_event(serde_json::from_value(event).unwrap())
-                .unwrap();
-        }
+        let mut decoder = started_decoder();
+        decoder.decode_event(text_delta("partial")).unwrap();
         assert!(matches!(
             decoder.finish().unwrap().as_slice(),
             [
@@ -1051,87 +857,36 @@ mod tests {
 
     #[test]
     fn completed_with_partial_usage_still_terminates() {
-        let mut decoder = StreamDecoder::default();
-        let mut collector = StreamCollector::new();
-        for value in [
-            serde_json::json!({
-                "type": "response.created",
-                "response": {"id": "r1", "model": "m1", "output": []}
-            }),
-            serde_json::json!({
-                "type": "response.output_text.delta",
-                "output_index": 0,
-                "delta": "hi"
-            }),
-            serde_json::json!({
-                "type": "response.completed",
-                "response": {
-                    "id": "r1",
-                    "model": "m1",
+        let response = collect([
+            response_event("response.created", json!({})),
+            text_delta("hi"),
+            response_event(
+                "response.completed",
+                json!({
                     "status": "completed",
-                    "output": [],
                     "usage": {"output_tokens": 5}
-                }
-            }),
-        ] {
-            let event: ResponseEvent = serde_json::from_value(value).unwrap();
-            for stream_event in decoder.decode_event(event).unwrap() {
-                collector.push(&stream_event);
-            }
-        }
-        for stream_event in decoder.finish().unwrap() {
-            collector.push(&stream_event);
-        }
-
-        let response = collector.finish().unwrap();
+                }),
+            ),
+        ]);
         assert_eq!(response.stop_reason, Some(StopReason::EndTurn));
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 0,
-                output_tokens: 5,
-                cache_read_tokens: None,
-                reasoning_tokens: 0,
-            })
-        );
-        assert!(matches!(
-            &response.content[0],
-            ContentBlock::Text { text } if text == "hi"
-        ));
+        assert_eq!(response.usage, Some(Usage::counts(0, 5, None, 0)));
+        assert_eq!(response.expect_text(0), "hi");
     }
 
     #[test]
     fn completed_with_failed_status_returns_failed_error() {
-        let mut decoder = StreamDecoder::default();
-        decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.created",
-                    "response": {"id": "r1", "model": "m1", "output": []}
-                }))
-                .unwrap(),
-            )
-            .unwrap();
+        let mut decoder = started_decoder();
         let err = decoder
-            .decode_event(
-                serde_json::from_value(serde_json::json!({
-                    "type": "response.completed",
-                    "response": {
-                        "id": "r1",
-                        "model": "m1",
-                        "status": "failed",
-                        "error": {"message": "boom"},
-                        "output": [],
-                        "usage": {"input_tokens": 3, "output_tokens": 1}
-                    }
-                }))
-                .unwrap(),
-            )
+            .decode_event(response_event(
+                "response.completed",
+                json!({
+                    "status": "failed",
+                    "error": {"message": "boom"},
+                    "usage": {"input_tokens": 3, "output_tokens": 1}
+                }),
+            ))
             .unwrap_err();
-        match err {
-            DecodeError::Failed { message } => assert_eq!(message, "boom"),
-            other => panic!("expected Failed, got {other:?}"),
-        }
+        assert_failed(err);
         let err = decoder.finish().unwrap_err();
         assert!(matches!(err, DecodeError::DataAfterStop));
     }

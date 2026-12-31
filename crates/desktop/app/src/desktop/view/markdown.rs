@@ -420,14 +420,17 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<RenderBlock> {
 
 #[cfg(test)]
 mod tests {
+    use super::RenderBlock::{Code, Heading, Image, Table, Text};
     use super::*;
+
+    fn parse(source: &str) -> Vec<RenderBlock> {
+        markdown(source, Theme::new(gpui::WindowAppearance::Light))
+    }
+
     #[test]
     fn inline_breaks_wrap_quotes_and_cells_but_leave_code_literal() {
-        let blocks = markdown(
-            "> 甲<br>乙\n\n|状态|\n|---|\n|一<BR />**二**<br/>`<br>`|",
-            Theme::new(gpui::WindowAppearance::Light),
-        );
-        let [RenderBlock::Text(quote), RenderBlock::Table(table)] = blocks.as_slice() else {
+        let blocks = parse("> 甲<br>乙\n\n|状态|\n|---|\n|一<BR />**二**<br/>`<br>`|");
+        let [Text(quote), Table(table)] = blocks.as_slice() else {
             panic!("expected quote and table")
         };
         assert_eq!(quote.text, "│ 甲\n│ 乙");
@@ -438,11 +441,8 @@ mod tests {
 
     #[test]
     fn hanging_indent_keeps_code_and_file_link_offsets_local() {
-        let mut blocks = markdown(
-            "- [x] **中文** [`src/lib.rs`](src/lib.rs)\n- 另一个",
-            Theme::new(gpui::WindowAppearance::Light),
-        );
-        let RenderBlock::Text(first) = &mut blocks[0] else {
+        let mut blocks = parse("- [x] **中文** [`src/lib.rs`](src/lib.rs)\n- 另一个");
+        let Text(first) = &mut blocks[0] else {
             panic!()
         };
         assert_eq!(first.take_marker().as_deref(), Some("☑  "));
@@ -453,11 +453,8 @@ mod tests {
 
     #[test]
     fn numbered_list_resumes_after_code_without_blank_line() {
-        let blocks = markdown(
-            "1. 运行\n\n   ```sh\n   echo ok\n   ```\n\n2. 查看",
-            Theme::new(gpui::WindowAppearance::Light),
-        );
-        let [_, RenderBlock::Code(_, _), RenderBlock::Text(next)] = blocks.as_slice() else {
+        let blocks = parse("1. 运行\n\n   ```sh\n   echo ok\n   ```\n\n2. 查看");
+        let [_, Code(_, _), Text(next)] = blocks.as_slice() else {
             panic!("expected list interrupted by code")
         };
         assert_eq!(next.text, "2.  查看");
@@ -481,11 +478,8 @@ mod tests {
             Path::new("中 a.md")
         );
         assert_eq!(local_path("lib.rs:17").unwrap(), Path::new("lib.rs"));
-        let blocks = markdown(
-            "见 [说明](docs/notes.md) 和 `src/main.rs`。$x^2$",
-            Theme::new(gpui::WindowAppearance::Light),
-        );
-        let [RenderBlock::Text(body)] = blocks.as_slice() else {
+        let blocks = parse("见 [说明](docs/notes.md) 和 `src/main.rs`。$x^2$");
+        let [Text(body)] = blocks.as_slice() else {
             panic!()
         };
         assert_eq!(body.text, "见 说明 和 src/main.rs。x²");
@@ -496,16 +490,10 @@ mod tests {
 
     #[test]
     fn only_explicit_file_links_are_clickable() {
-        let blocks = markdown(
+        let blocks = parse(
             "std.mem src/main.rs `std.mem` `src/main.rs`\n\n```zig\nstd.mem src/main.rs\n```\n\n| 代码 | 文件 |\n|---|---|\n| `std.mem` | [入口](src/main.rs) |",
-            Theme::new(gpui::WindowAppearance::Light),
         );
-        let [
-            RenderBlock::Text(text),
-            RenderBlock::Code(_, code),
-            RenderBlock::Table(table),
-        ] = blocks.as_slice()
-        else {
+        let [Text(text), Code(_, code), Table(table)] = blocks.as_slice() else {
             panic!("expected text, code and table")
         };
         assert_eq!(text.inline.len(), 2);
@@ -519,25 +507,24 @@ mod tests {
 
     #[test]
     fn inline_image_keeps_its_alt_text() {
-        let t = Theme::new(gpui::WindowAppearance::Light);
-        let blocks = markdown("left![**alt** label](pic.png)right", t);
+        let blocks = parse("left![**alt** label](pic.png)right");
         assert!(
-            matches!(blocks.as_slice(),[RenderBlock::Text(_),RenderBlock::Image(src,alt),RenderBlock::Text(_)] if src=="pic.png" && alt.text=="alt label")
+            matches!(blocks.as_slice(), [Text(_), Image(src, alt), Text(_)]
+            if src == "pic.png" && alt.text == "alt label")
         );
     }
     #[test]
     fn prose_blocks_keep_local_ranges_and_compact_lists() {
-        let blocks = markdown(
+        let blocks = parse(
             "## 見出し\n\n**본문**\n줄 바꿈\n\n- 一\n- 二\n\n[文档](https://example.com)\n\n<https://example.com>",
-            Theme::new(gpui::WindowAppearance::Light),
         );
         let [
-            RenderBlock::Heading(HeadingLevel::H2, title),
-            RenderBlock::Text(body),
-            RenderBlock::Text(list),
-            RenderBlock::Text(second),
-            RenderBlock::Text(link),
-            RenderBlock::Text(url),
+            Heading(HeadingLevel::H2, title),
+            Text(body),
+            Text(list),
+            Text(second),
+            Text(link),
+            Text(url),
         ] = blocks.as_slice()
         else {
             panic!("expected heading, paragraph, list and links")
@@ -554,14 +541,14 @@ mod tests {
     #[test]
     fn checklist_and_strikethrough_render_in_replies_with_local_ranges() {
         let text = "- [ ] 未完成\n- [x] ~~已完成~~\n- 普通\n\n1. [X] 编号\n\n> 引用\n> 下一行\n\n```\n- [x] raw\n```";
-        let blocks = markdown(text, Theme::new(gpui::WindowAppearance::Light));
+        let blocks = parse(text);
         let [
-            RenderBlock::Text(first),
-            RenderBlock::Text(tasks),
-            RenderBlock::Text(last),
-            RenderBlock::Text(ordered),
-            RenderBlock::Text(quote),
-            RenderBlock::Code(_, code),
+            Text(first),
+            Text(tasks),
+            Text(last),
+            Text(ordered),
+            Text(quote),
+            Code(_, code),
         ] = blocks.as_slice()
         else {
             panic!("expected checklist, ordered task, quote and literal code")
@@ -582,18 +569,16 @@ mod tests {
 
     #[test]
     fn code_keeps_whitespace_and_ranges_restart_after_fence() {
-        let t = Theme::new(gpui::WindowAppearance::Light);
-        let blocks = markdown(
+        let blocks = parse(
             "3. **开始**\n4. 第二项\n\n```rust ignore\n  let x = 1;\n```\n**结束**\n\n```\n还在生成",
-            t,
         );
         assert_eq!(blocks.len(), 5);
         let [
-            RenderBlock::Text(start),
-            RenderBlock::Text(second),
-            RenderBlock::Code(language, code),
-            RenderBlock::Text(end),
-            RenderBlock::Code(_, partial),
+            Text(start),
+            Text(second),
+            Code(language, code),
+            Text(end),
+            Code(_, partial),
         ] = blocks.as_slice()
         else {
             panic!("unexpected block sequence")
@@ -608,16 +593,10 @@ mod tests {
 
     #[test]
     fn tables_preserve_cell_styles_alignment_and_surrounding_text() {
-        let blocks = markdown(
+        let blocks = parse(
             "前文\n\n|名称|状态|数量|\n|:---|:---:|---:|\n|**中文**|a\\|b|`12`|\n|空||0|\n\n**后文**",
-            Theme::new(gpui::WindowAppearance::Light),
         );
-        let [
-            RenderBlock::Text(before),
-            RenderBlock::Table(table),
-            RenderBlock::Text(after),
-        ] = blocks.as_slice()
-        else {
+        let [Text(before), Table(table), Text(after)] = blocks.as_slice() else {
             panic!("expected a table between paragraphs")
         };
         assert_eq!(before.text.trim(), "前文");
@@ -638,11 +617,10 @@ mod tests {
 
     #[test]
     fn table_images_keep_cell_text_file_ranges_and_source_order() {
-        let blocks = markdown(
+        let blocks = parse(
             "|![示例](head.png)|图片|\n|---|---|\n|[源码](app.rs)|前 `字` ![浅](a.png)![](asset:abc) 后 [代码](src.rs)|\n|[查看](pic.JPG)|\t`![说明](skip.png)`|\n\n![外](outside.png)",
-            Theme::new(gpui::WindowAppearance::Light),
         );
-        let [RenderBlock::Table(table), RenderBlock::Image(url, alt)] = blocks.as_slice() else {
+        let [Table(table), Image(url, alt)] = blocks.as_slice() else {
             panic!("expected a table followed by one image");
         };
         assert_eq!(url, "outside.png");
@@ -669,7 +647,7 @@ mod tests {
             "```\nx|y\n---|---\n```\n\nx|y\n---|---\n|生成中",
             Theme::new(gpui::WindowAppearance::Dark),
         );
-        let [RenderBlock::Code(_, code), RenderBlock::Table(table)] = blocks.as_slice() else {
+        let [Code(_, code), Table(table)] = blocks.as_slice() else {
             panic!("expected code then a table")
         };
         assert_eq!(code.text, "x|y\n---|---\n");

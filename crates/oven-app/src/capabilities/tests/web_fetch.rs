@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -44,10 +43,7 @@ fn view_names_the_url() {
 async fn returns_html_as_markdown() {
     let server = serve(200, CONTENT_TYPE_HTML, PAGE_HTML).await;
     let tool = WebFetchTool::default();
-    let ToolOutcome { output: out, .. } = tool
-        .run(&json!({ "url": page_url(&server) }), &test_context())
-        .await
-        .unwrap();
+    let out = tool.output(&json!({ "url": page_url(&server) })).await;
     assert_eq!(out, MARKDOWN_PAGE);
     assert!(!out.contains(SCRIPT_BODY));
     assert!(!out.contains("<h1>"));
@@ -58,10 +54,7 @@ async fn fetch_failure_returns_an_error() {
     let server = serve(404, CONTENT_TYPE_HTML, "missing").await;
     let tool = WebFetchTool::new();
     let url = page_url(&server);
-    let err = tool
-        .run(&json!({ "url": url }), &test_context())
-        .await
-        .unwrap_err();
+    let err = tool.run_err(&json!({ "url": url })).await;
     assert_eq!(
         err.message,
         format!("web_fetch: {url} returned {NOT_FOUND}")
@@ -71,9 +64,6 @@ async fn fetch_failure_returns_an_error() {
 #[tokio::test]
 async fn rejects_non_http_url() {
     let tool = WebFetchTool::new();
-    let err = tool
-        .run(&json!({ "url": "file:///etc/passwd" }), &test_context())
-        .await
-        .unwrap_err();
+    let err = tool.run_err(&json!({ "url": "file:///etc/passwd" })).await;
     assert_eq!(err.message, UNSUPPORTED_SCHEME);
 }

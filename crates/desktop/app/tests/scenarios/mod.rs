@@ -1,10 +1,9 @@
 //! Worker scenarios run with a temporary HOME. In-memory scenarios use the GPUI fixture.
 //! Only retry while awaiting a worker or layout.
+use super::gpui_tests::key;
 use super::{Desktop, LocalSessionId, Panel, Section};
 use crate::{i18n::Key, model::BlockKind};
-use gpui::{
-    Context, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext, Window, WindowHandle, px,
-};
+use gpui::{Context, TestAppContext, VisualTestContext, Window, WindowHandle, px};
 use oven_app::AgentMode;
 use std::time::{Duration, Instant};
 
@@ -220,10 +219,31 @@ struct Scenario {
 
 impl Scenario {
     #[cfg(debug_assertions)]
-    fn click_setting(&mut self, selector: &'static str) {
+    fn click(&mut self, selector: &'static str) {
         self.app.update(|w, cx| w.simulate_next_frame(cx));
         let position = self.app.debug_bounds(selector).expect(selector).center();
         self.app.simulate_click(position, Default::default());
+    }
+
+    /// Run one action when the project is ready. Only the outer readiness
+    /// checks can retry, so a mutating action cannot be applied twice.
+    fn perform(
+        &mut self,
+        name: &str,
+        mut action: impl FnMut(&mut Desktop, &mut Window, &mut Context<Desktop>),
+    ) -> anyhow::Result<()> {
+        self.step(name, |d, w, cx| {
+            action(d, w, cx);
+            Some(())
+        })
+    }
+
+    fn session<T>(
+        &mut self,
+        name: &str,
+        mut action: impl FnMut(&mut super::Session, &mut Window, &mut Context<Desktop>) -> Option<T>,
+    ) -> anyhow::Result<T> {
+        self.step(name, |d, w, cx| action(d.active_session_mut()?, w, cx))
     }
 
     fn step<T>(
@@ -272,13 +292,5 @@ impl Scenario {
             // Tokio and the loopback server run outside the virtual clock.
             std::thread::sleep(Duration::from_millis(5));
         }
-    }
-}
-
-fn key(name: &'static str) -> KeyDownEvent {
-    KeyDownEvent {
-        keystroke: Keystroke::parse(name).unwrap(),
-        is_held: false,
-        prefer_character_input: false,
     }
 }

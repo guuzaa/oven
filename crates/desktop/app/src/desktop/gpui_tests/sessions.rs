@@ -9,8 +9,7 @@ use tokio::sync::{mpsc, watch};
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn panel_dividers_fade_and_keep_the_indicator_centered_while_dragging(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1600.), px(860.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1600.), px(860.)));
     ui.session(|c, _, cx| {
         cx.set_reduce_motion(true);
         c.dock.set_open(true);
@@ -20,11 +19,10 @@ fn panel_dividers_fade_and_keep_the_indicator_centered_while_dragging(cx: &mut T
         ("resize-sidebar", "sidebar-width-indicator"),
         ("resize-workbench", "workbench-width-indicator"),
     ] {
-        let start = ui.cx.debug_bounds(handle).unwrap().center();
-        assert!(ui.cx.debug_bounds(indicator).is_none());
-        ui.cx.simulate_mouse_move(start, None, Default::default());
-        ui.advance_frame(120);
-        let mark = ui.cx.debug_bounds(indicator).unwrap();
+        let start = ui.bounds(handle).center();
+        assert!(!ui.visible(indicator));
+        ui.hover_for(start, 120);
+        let mark = ui.bounds(indicator);
         assert_eq!(mark.size, gpui::size(px(2.), px(56.)));
         assert_eq!(mark.center(), start);
         let end = start + point(px(32.), px(0.));
@@ -32,16 +30,14 @@ fn panel_dividers_fade_and_keep_the_indicator_centered_while_dragging(cx: &mut T
         ui.cx.simulate_mouse_down(start, button, Default::default());
         ui.cx.simulate_mouse_move(end, button, Default::default());
         ui.advance_frame(200);
-        assert_eq!(ui.cx.debug_bounds(indicator).unwrap().center(), end);
+        assert_eq!(ui.bounds(indicator).center(), end);
         ui.cx.simulate_mouse_up(end, button, Default::default());
         ui.advance_frame(200);
-        assert_eq!(ui.cx.debug_bounds(indicator).unwrap().center(), end);
-        ui.cx
-            .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+        assert_eq!(ui.bounds(indicator).center(), end);
+        ui.hover_for(point(px(1.), px(1.)), 60);
+        assert!(ui.visible(indicator));
         ui.advance_frame(60);
-        assert!(ui.cx.debug_bounds(indicator).is_some());
-        ui.advance_frame(60);
-        assert!(ui.cx.debug_bounds(indicator).is_none());
+        assert!(!ui.visible(indicator));
     }
 }
 
@@ -56,38 +52,28 @@ fn touching_sidebar_and_workbench_edges_can_resize_independently(cx: &mut TestAp
         cx.notify();
     });
     for offset in [-3., 3.] {
-        let sidebar = ui.cx.debug_bounds("sidebar").unwrap();
-        let dock = ui.cx.debug_bounds("workbench").unwrap();
+        let sidebar = ui.bounds("sidebar");
+        let dock = ui.bounds("workbench");
         assert_eq!(sidebar.right(), dock.left());
         let start = point(sidebar.right() + px(offset), sidebar.center().y);
         let end = start + point(px(32.), px(0.));
-        let button = gpui::MouseButton::Left;
-        ui.cx.simulate_mouse_down(start, button, Default::default());
-        ui.cx.simulate_mouse_move(end, button, Default::default());
-        ui.cx.simulate_mouse_up(end, button, Default::default());
+        ui.drag(start, end);
         let delta = if offset < 0. { px(32.) } else { px(0.) };
-        assert_eq!(
-            ui.cx.debug_bounds("sidebar").unwrap().right(),
-            sidebar.right() + delta
-        );
-        assert_eq!(
-            ui.cx.debug_bounds("workbench").unwrap().left(),
-            dock.left() + px(32.)
-        );
+        assert_eq!(ui.bounds("sidebar").right(), sidebar.right() + delta);
+        assert_eq!(ui.bounds("workbench").left(), dock.left() + px(32.));
     }
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn sidebar_divider_tracks_the_pointer_and_keeps_the_preferred_width(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let mut ui = Ui::with_reduced_motion(cx, true);
     let wide = gpui::size(px(1440.), px(860.));
     ui.cx.simulate_resize(wide);
     let width = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar").unwrap().size.width;
     assert_eq!(width(&mut ui.cx), px(260.));
     for (offset, delta, expected) in [(-3., -120., 208.), (3., 144., 352.)] {
-        let handle = ui.cx.debug_bounds("resize-sidebar").unwrap();
+        let handle = ui.bounds("resize-sidebar");
         assert_eq!(handle.center().x, width(&mut ui.cx));
         let start = handle.center() + point(px(offset), px(0.));
         let end = start + point(px(delta), px(0.));
@@ -99,7 +85,7 @@ fn sidebar_divider_tracks_the_pointer_and_keeps_the_preferred_width(cx: &mut Tes
         assert_eq!(width(&mut ui.cx), px(expected));
     }
     ui.cx.simulate_keystrokes("secondary-b");
-    assert!(ui.cx.debug_bounds("resize-sidebar").is_none());
+    assert!(!ui.visible("resize-sidebar"));
     ui.cx.simulate_keystrokes("secondary-b");
     assert_eq!(width(&mut ui.cx), px(352.));
     ui.cx.simulate_resize(crate::minimum_size());
@@ -112,10 +98,8 @@ fn sidebar_divider_tracks_the_pointer_and_keeps_the_preferred_width(cx: &mut Tes
 fn workspace_order_uses_latest_session_even_when_collapsed_or_filtered(cx: &mut TestAppContext) {
     let (desktop, mut cx) = desktop(cx);
     desktop.update(&mut cx, |d, cx| {
-        let row = |title: &str, seconds| runtime::SavedSession {
-            title: title.into(),
-            custom_title: None,
-            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        let row = |title: &str, seconds| {
+            fixture::saved(title, SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
         };
         let mut sidebar = super::super::sidebar::Sidebar::new(Default::default(), cx);
         sidebar.merge_recent(vec!["empty".into(), "b".into(), "c".into(), "a".into()]);
@@ -176,26 +160,21 @@ fn workspace_moves_on_new_messages_but_not_drafts_or_resume(cx: &mut TestAppCont
         d.sidebar.remember(
             other.clone(),
             "newer".into(),
-            runtime::SavedSession {
-                title: "newer".into(),
-                custom_title: None,
-                modified: SystemTime::UNIX_EPOCH + Duration::from_secs(2),
-            },
+            fixture::saved("newer", SystemTime::UNIX_EPOCH + Duration::from_secs(2)),
         );
         d.sessions.get_mut(&id).unwrap().modified = Some(SystemTime::now());
         d.sidebar.activate(&root);
         assert_eq!(d.groups(cx)[0].root, other);
 
         let session = d.sessions.get_mut(&id).unwrap();
-        session.frame.levels.session.id = Some("older".into());
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved("older");
         session.modified = Some(SystemTime::UNIX_EPOCH);
         let mut frame = session.frame.clone();
         d.sidebar.activate(&root);
         assert_eq!(d.groups(cx)[0].root, other);
         Arc::make_mut(&mut frame.history)
             .blocks
-            .push(Arc::new(Block::new(BlockKind::User, "hello")));
+            .push(Block::user("hello"));
         d.apply_frame(id, frame, cx);
         assert_eq!(d.groups(cx)[0].root, root);
     });
@@ -206,8 +185,7 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
     let mut ui = Ui::new(cx);
     ui.step(|d, _, _| {
         let session = d.sessions.get_mut(&d.active.unwrap()).unwrap();
-        session.frame.levels.session.id = Some("saved".into());
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved("saved");
         d.sidebar.activate(&session.root);
     });
     let (selected, scale, quads, tree) = ui.step(|d, w, _| {
@@ -220,7 +198,7 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
     });
     let mut highlighted = |selector, row: f32| {
         let center = if cfg!(debug_assertions) {
-            ui.cx.debug_bounds(selector).unwrap().center()
+            ui.bounds(selector).center()
         } else {
             point(tree.center().x, tree.top() + px(16. + 32. * row))
         }
@@ -232,8 +210,8 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
     assert!(highlighted("session-row-0", 1.));
     assert!(!highlighted("workspace-row-0", 0.));
     if cfg!(debug_assertions) {
-        assert!(ui.cx.debug_bounds("session-branch-0").is_some());
-        assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
+        assert!(ui.visible("session-branch-0"));
+        assert!(!ui.visible("toggle-side-chats-0"));
     }
 }
 
@@ -260,23 +238,20 @@ fn regular_session_tree_ends_at_the_last_visible_session_after_loading_more(
     });
     let check_end = |ui: &mut Ui, selector| {
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-        let row = ui.cx.debug_bounds(selector).unwrap();
+        let row = ui.bounds(selector);
         assert_eq!(row.size.height, px(32.));
-        let end = ui.cx.debug_bounds("session-tree-end").unwrap();
+        let end = ui.bounds("session-tree-end");
         assert_eq!(end.top(), row.top());
         assert_eq!(end.bottom(), row.center().y);
-        assert_eq!(
-            end.left(),
-            ui.cx.debug_bounds("session-branch-0").unwrap().left()
-        );
-        assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
-        assert!(ui.cx.debug_bounds("new-chat").is_some());
+        assert_eq!(end.left(), ui.bounds("session-branch-0").left());
+        assert!(!ui.visible("toggle-side-chats-0"));
+        assert!(ui.visible("new-chat"));
     };
     check_end(&mut ui, "session-row-5");
-    let more = ui.cx.debug_bounds("more-sessions").unwrap();
+    let more = ui.bounds("more-sessions");
     ui.cx.simulate_click(more.center(), Default::default());
     check_end(&mut ui, "session-row-6");
-    assert!(ui.cx.debug_bounds("more-sessions").is_none());
+    assert!(!ui.visible("more-sessions"));
     ui.step(|d, _, _| {
         let root = d.active_session().unwrap().root.clone();
         assert!(!d.sidebar.toggle_folder(&root));
@@ -291,8 +266,7 @@ fn pinned_session_tree_continues_past_side_chats_but_search_stays_flat(cx: &mut 
     let mut ui = Ui::new(cx);
     ui.step(|d, _, _| {
         let c = d.active_session_mut().unwrap();
-        c.frame.levels.session.id = Some("aside".into());
-        c.frame.levels.session.persisted = true;
+        c.frame.mark_saved("aside");
         c.modified = Some(SystemTime::now());
         c.frame.levels.subagents = Arc::new(vec![tree_node(c.frame.levels.agent_id)]);
         let root = c.root.clone();
@@ -300,11 +274,7 @@ fn pinned_session_tree_continues_past_side_chats_but_search_stays_flat(cx: &mut 
             d.sidebar.remember(
                 root.clone(),
                 id.into(),
-                runtime::SavedSession {
-                    title: id.into(),
-                    custom_title: None,
-                    modified: SystemTime::UNIX_EPOCH,
-                },
+                fixture::saved(id, SystemTime::UNIX_EPOCH),
             );
         }
         d.sidebar.parents.insert("aside".into(), "parent".into());
@@ -312,43 +282,36 @@ fn pinned_session_tree_continues_past_side_chats_but_search_stays_flat(cx: &mut 
             .toggle_pin(&Target::Saved(root.clone(), "parent".into()), &d.sessions);
         d.sidebar.activate(&root);
     });
-    let parent = ui.cx.debug_bounds("session-branch-0").unwrap();
-    let trunk = ui.cx.debug_bounds("session-trunk-1").unwrap();
-    let side = ui.cx.debug_bounds("side-tree-end").unwrap();
-    let toggle = ui.cx.debug_bounds("toggle-side-chats-0").unwrap();
-    let end = ui.cx.debug_bounds("session-tree-end").unwrap();
+    let parent = ui.bounds("session-branch-0");
+    let trunk = ui.bounds("session-trunk-1");
+    let side = ui.bounds("side-tree-end");
+    let toggle = ui.bounds("toggle-side-chats-0");
+    let end = ui.bounds("session-tree-end");
     assert_eq!(parent.left(), trunk.left());
     assert_eq!(trunk.left(), end.left());
     assert!(parent.left() < side.left());
     assert_eq!(side.left(), toggle.center().x);
     assert_eq!(parent.bottom(), trunk.top());
     assert_eq!(trunk.bottom(), end.top());
-    assert!(ui.cx.debug_bounds("subagent-row-42").is_none());
-    assert!(ui.cx.debug_bounds("toggle-side-chats-1").is_none());
+    ui.assert_hidden(&["subagent-row-42", "toggle-side-chats-1"]);
     ui.cx.simulate_click(toggle.center(), Default::default());
-    assert!(ui.cx.debug_bounds("side-chat-count-0").is_some());
-    assert!(ui.cx.debug_bounds("side-chat-row-1").is_none());
-    assert_eq!(
-        ui.cx.debug_bounds("session-tree-end").unwrap().top(),
-        parent.bottom()
-    );
+    assert!(ui.visible("side-chat-count-0"));
+    assert!(!ui.visible("side-chat-row-1"));
+    assert_eq!(ui.bounds("session-tree-end").top(), parent.bottom());
     ui.step(|d, _, _| {
         let root = d.active_session().unwrap().root.clone();
         assert!(!d.sidebar.toggle_folder(&root));
     });
     ui.cx.simulate_keystrokes("secondary-f");
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("session-row-1").is_some());
-    assert!(ui.cx.debug_bounds("session-branch-1").is_none());
-    assert!(ui.cx.debug_bounds("side-tree-end").is_none());
-    assert!(ui.cx.debug_bounds("toggle-side-chats-0").is_none());
+    assert!(ui.visible("session-row-1"));
+    ui.assert_hidden(&["session-branch-1", "side-tree-end", "toggle-side-chats-0"]);
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn side_chats_share_their_parent_page_and_remain_searchable_when_folded(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1080.), px(760.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1080.), px(760.)));
     ui.step(|d, _, _| {
         let root = d.active_session().unwrap().root.clone();
         d.sidebar.activate(&root);
@@ -371,27 +334,20 @@ fn side_chats_share_their_parent_page_and_remain_searchable_when_folded(cx: &mut
             d.sidebar.remember(
                 root.clone(),
                 id.into(),
-                runtime::SavedSession {
-                    title: id.into(),
-                    custom_title: None,
-                    modified: SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64),
-                },
+                fixture::saved(id, SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64)),
             );
         }
     });
-    assert!(ui.cx.debug_bounds("side-chat-row-0").is_some());
-    assert!(ui.cx.debug_bounds("side-chat-row-8").is_some());
-    assert!(ui.cx.debug_bounds("session-row-6").is_some());
-    assert!(ui.cx.debug_bounds("session-row-7").is_none());
-    let toggle = ui.cx.debug_bounds("toggle-side-chats-1").unwrap();
+    ui.assert_visible(&["side-chat-row-0", "side-chat-row-8", "session-row-6"]);
+    assert!(!ui.visible("session-row-7"));
+    let toggle = ui.bounds("toggle-side-chats-1");
     ui.cx.simulate_click(toggle.center(), Default::default());
-    assert!(ui.cx.debug_bounds("side-chat-count-1").is_some());
-    assert!(ui.cx.debug_bounds("side-chat-row-0").is_none());
-    let more = ui.cx.debug_bounds("more-sessions").unwrap();
+    assert!(ui.visible("side-chat-count-1"));
+    assert!(!ui.visible("side-chat-row-0"));
+    let more = ui.bounds("more-sessions");
     ui.cx.simulate_click(more.center(), Default::default());
-    assert!(ui.cx.debug_bounds("session-row-8").is_some());
-    assert!(ui.cx.debug_bounds("side-chat-row-9").is_none());
-    assert!(ui.cx.debug_bounds("more-sessions").is_none());
+    assert!(ui.visible("session-row-8"));
+    ui.assert_hidden(&["side-chat-row-9", "more-sessions"]);
 
     ui.cx.simulate_keystrokes("secondary-f a s i d e");
     ui.step(|d, _, cx| {
@@ -404,10 +360,9 @@ fn side_chats_share_their_parent_page_and_remain_searchable_when_folded(cx: &mut
         assert_eq!(titles, ["aside-new", "aside-old"]);
     });
     ui.cx.simulate_keystrokes("escape");
-    let toggle = ui.cx.debug_bounds("toggle-side-chats-1").unwrap();
-    ui.cx.simulate_click(toggle.center(), Default::default());
-    assert!(ui.cx.debug_bounds("side-chat-row-9").is_some());
-    assert!(ui.cx.debug_bounds("side-chat-count-1").is_none());
+    ui.click("toggle-side-chats-1");
+    assert!(ui.visible("side-chat-row-9"));
+    assert!(!ui.visible("side-chat-count-1"));
 }
 
 #[cfg(debug_assertions)]
@@ -446,8 +401,7 @@ fn session_search_matches_titles_across_pages_and_returns_from_rename(cx: &mut T
     assert_eq!(count(&mut ui), 14);
     ui.cx.simulate_keystrokes("f i x");
     assert_eq!(count(&mut ui), 14);
-    let scope = ui.cx.debug_bounds("search-scope-1").unwrap();
-    ui.cx.simulate_click(scope.center(), Default::default());
+    ui.click("search-scope-1");
     assert_eq!(count(&mut ui), 1);
     ui.cx.simulate_keystrokes("down");
     ui.step(|d, w, cx| d.open_editor("0".into(), "Fixture notes".into(), w, cx));
@@ -468,12 +422,11 @@ fn resuming_an_older_session_preserves_order_until_a_message_arrives(cx: &mut Te
         let newer = fixture::add_session(d, cx);
         for (id, name, seconds) in [(older, "older", 1), (newer, "newer", 2)] {
             let session = d.sessions.get_mut(&id).unwrap();
-            session.frame.levels.session.id = Some(name.into());
-            session.frame.levels.session.persisted = true;
+            session.frame.mark_saved(name);
             let mut frame = session.frame.clone();
             Arc::make_mut(&mut frame.history)
                 .blocks
-                .push(Arc::new(Block::new(BlockKind::User, name)));
+                .push(Block::user(name));
             d.apply_frame(id, frame, cx);
             d.sessions.get_mut(&id).unwrap().modified =
                 Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
@@ -483,8 +436,7 @@ fn resuming_an_older_session_preserves_order_until_a_message_arrives(cx: &mut Te
         d.activate(older, cx);
         let mut frame = d.sessions[&older].frame.clone();
         // Resuming rebuilds both the history and its rows from the same messages.
-        Arc::make_mut(&mut frame.history).blocks[0] =
-            Arc::new(Block::new(BlockKind::User, "older"));
+        Arc::make_mut(&mut frame.history).blocks[0] = Block::user("older");
         let modified = d.sessions[&older].modified;
         d.apply_frame(older, frame.clone(), cx);
         assert_eq!(d.sessions[&older].modified, modified);
@@ -493,7 +445,7 @@ fn resuming_an_older_session_preserves_order_until_a_message_arrives(cx: &mut Te
 
         Arc::make_mut(&mut frame.history)
             .blocks
-            .push(Arc::new(Block::new(BlockKind::Assistant, "reply")));
+            .push(Block::assistant("reply"));
         d.apply_frame(older, frame, cx);
         assert!(d.sessions[&older].modified > modified);
         let rows = &d.sidebar.groups(&d.sessions, d.lang, cx)[0].sessions;
@@ -525,8 +477,7 @@ fn cached_session(cx: &mut TestAppContext) -> (Ui, LocalSessionId, std::path::Pa
         let id = d.active.unwrap();
         let session = d.sessions.get_mut(&id).unwrap();
         session.root = root;
-        session.frame.levels.session.id = Some("saved".into());
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved("saved");
         session.frame.levels.session.title = Some("original".into());
         session.visible = Some(watch::channel(false).0);
         fixture::add_session(d, cx);
@@ -602,10 +553,7 @@ fn reopening_closed_session_retries_after_failure_without_losing_draft(cx: &mut 
         let session = d.sessions.get_mut(&id).unwrap();
         session.root = root.join("missing");
         session.frame.levels.session.read_only = true;
-        session
-            .composer
-            .draft
-            .update(cx, |field, cx| field.set("keep me".into(), cx));
+        session.set_draft("keep me", cx);
         d.activate(id, cx);
     });
     wait_for(&mut ui, |d| d.sessions[&id].error().is_some());
@@ -629,10 +577,19 @@ fn reopening_closed_session_retries_after_failure_without_losing_draft(cx: &mut 
         assert_eq!(session.error(), None);
         assert!(!session.read_only());
         assert_eq!(session.frame.levels.session.id.as_deref(), Some("saved"));
-        assert_eq!(session.composer.draft.read(cx).text, "keep me");
+        assert_eq!(session.draft(cx).text, "keep me");
         assert_eq!(d.active, Some(id));
         assert_eq!(d.sessions.len(), 2);
     });
+}
+
+fn live_item(id: LocalSessionId, title: &str) -> Rc<SessionItem> {
+    Rc::new(SessionItem {
+        target: Target::Live(id),
+        title: title.into(),
+        pinned: false,
+        modified: None,
+    })
 }
 
 #[gpui::test]
@@ -650,35 +607,15 @@ fn hidden_session_can_be_deleted_after_remote_completion(cx: &mut TestAppContext
         let c = d.sessions.get_mut(&id).unwrap();
         c.tx = tx;
         c.visible = Some(visible);
-        c.frame.levels.phase = AppPhase::Running {
-            turn_id: TurnId::next(),
-        };
-        oven_client::Summary {
-            end: None,
-            message_count: 0,
-            root: c.root.clone(),
-            id: "saved".into(),
-            title: None,
-            active: true,
-            waiting: false,
-            persisted: true,
-        }
+        c.frame.start_turn();
+        fixture::summary(c.root.clone(), "saved")
     });
     for active in [true, false] {
         summary.active = active;
         ui.step(|d, w, cx| {
             d.apply_directory(vec![summary.clone()], cx);
             assert_eq!(d.sidebar.can_evict(&d.sessions[&id], cx), !active);
-            d.confirm_delete(
-                Rc::new(SessionItem {
-                    target: Target::Live(id),
-                    title: "original".into(),
-                    pinned: false,
-                    modified: None,
-                }),
-                w,
-                cx,
-            );
+            d.confirm_delete(live_item(id, "original"), w, cx);
         });
         ui.cx
             .simulate_prompt_answer(Locale::En.get(Key::DeleteSession));
@@ -698,16 +635,7 @@ fn hidden_session_can_be_deleted_after_remote_completion(cx: &mut TestAppContext
 fn deleting_the_only_session_skips_the_welcome_screen_while_opening(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, w, cx| {
-        d.confirm_delete(
-            Rc::new(SessionItem {
-                target: Target::Live(d.active.unwrap()),
-                title: "draft".into(),
-                pinned: false,
-                modified: None,
-            }),
-            w,
-            cx,
-        );
+        d.confirm_delete(live_item(d.active.unwrap(), "draft"), w, cx);
     });
     ui.cx
         .simulate_prompt_answer(Locale::En.get(Key::DeleteSession));
@@ -716,7 +644,7 @@ fn deleting_the_only_session_skips_the_welcome_screen_while_opening(cx: &mut Tes
         assert!(d.active.is_none());
         assert!(d.navigation.loading());
     });
-    assert!(ui.cx.debug_bounds("open-workspace").is_none());
+    assert!(!ui.visible("open-workspace"));
 }
 
 #[gpui::test]
@@ -764,11 +692,8 @@ fn workspace_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
         assert_eq!(d.active, Some(id));
         assert!(!d.navigation.loading());
         let session = &d.sessions[&id];
-        assert_eq!(session.composer.draft.read(cx).text, "unsent\u{fffc}");
-        assert_eq!(
-            session.composer.draft.read(cx).images().next().unwrap().id,
-            "screenshot"
-        );
+        assert_eq!(session.draft(cx).text, "unsent\u{fffc}");
+        assert_eq!(session.draft(cx).images().next().unwrap().id, "screenshot");
         assert!(d.groups(cx).iter().all(|group| group.sessions.is_empty()));
     });
 }
@@ -807,8 +732,7 @@ fn hidden_session_waits_for_local_receipts_and_remote_work(cx: &mut TestAppConte
         let (visible, _visibility) = watch::channel(true);
         c.tx = tx;
         c.visible = Some(visible);
-        c.frame.levels.session.id = Some("shared".into());
-        c.frame.levels.session.persisted = true;
+        c.frame.mark_saved("shared");
         assert!(c.command(Command::Rewind));
         let root = c.root.clone();
         d.set_active(None, cx);
@@ -820,14 +744,8 @@ fn hidden_session_waits_for_local_receipts_and_remote_work(cx: &mut TestAppConte
         assert!(d.sessions[&id].detached());
         d.apply_directory(
             vec![oven_client::Summary {
-                end: None,
-                message_count: 0,
-                root,
-                id: "shared".into(),
-                title: None,
-                persisted: true,
-                active: true,
                 waiting: true,
+                ..fixture::summary(root, "shared")
             }],
             cx,
         );
@@ -846,26 +764,11 @@ fn hiding_a_busy_reader_yields_control_but_preserves_remote_work(cx: &mut TestAp
         let (visible, _visibility) = watch::channel(true);
         session.tx = tx;
         session.visible = Some(visible);
-        session.frame.levels.session.id = Some("terminal".into());
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved("terminal");
         session.frame.levels.session.read_only = true;
-        session.frame.levels.phase = AppPhase::Running {
-            turn_id: TurnId::next(),
-        };
+        session.frame.start_turn();
         let root = session.root.clone();
-        d.apply_directory(
-            vec![oven_client::Summary {
-                end: None,
-                message_count: 0,
-                root,
-                id: "terminal".into(),
-                title: None,
-                persisted: true,
-                active: true,
-                waiting: false,
-            }],
-            cx,
-        );
+        d.apply_directory(vec![fixture::summary(root, "terminal")], cx);
         assert!(!d.sidebar.can_evict(&d.sessions[&id], cx));
         d.set_active(None, cx);
         assert!(d.sessions[&id].detached());
@@ -877,7 +780,7 @@ fn hiding_a_busy_reader_yields_control_but_preserves_remote_work(cx: &mut TestAp
 
 #[gpui::test]
 fn switching_workspaces_keeps_pending_and_running_turns_attached(cx: &mut TestAppContext) {
-    use oven_app::{InputId, QueuedInputView};
+    use oven_app::InputId;
     let mut ui = Ui::new(cx);
     let (visible, watch) = watch::channel(true);
     let (tx, mut commands) = mpsc::unbounded_channel();
@@ -888,20 +791,14 @@ fn switching_workspaces_keeps_pending_and_running_turns_attached(cx: &mut TestAp
         session.root = "other".into();
         session.tx = tx;
         session.visible = Some(visible);
-        session.frame.levels.session.id = Some("working".into());
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved("working");
         let mut frame = session.frame.clone();
         frame.awaiting_turn = true;
         d.apply_frame(a, frame.clone(), cx);
         d.activate(b, cx);
         assert!(!d.sessions[&a].detached());
         frame.awaiting_turn = false;
-        frame.queued_inputs = Arc::new(vec![QueuedInputView {
-            id: InputId::next(),
-            label: "next".into(),
-            deferred: true,
-            delivery: None,
-        }]);
+        frame.queued_inputs = Arc::new(vec![fixture::deferred(InputId::next(), "next", None)]);
         d.apply_frame(a, frame.clone(), cx);
         assert!(!d.sessions[&a].detached());
         frame.queued_inputs = Arc::default();
@@ -958,14 +855,8 @@ fn draft_pin_migrates_on_first_save_even_after_detach(cx: &mut TestAppContext) {
         d.set_active(None, cx);
         fixture::add_session(d, cx);
         let mut summary = oven_client::Summary {
-            end: None,
-            message_count: 0,
-            root,
-            id: "first".into(),
-            title: None,
             persisted: false,
-            active: true,
-            waiting: false,
+            ..fixture::summary(root, "first")
         };
         d.apply_directory(vec![summary.clone()], cx);
         d.sync_saved_sessions(cx);
@@ -1015,11 +906,7 @@ fn draft_pins_follow_saved_frames_and_history_after_a_short_turn(cx: &mut TestAp
         d.sidebar.remember(
             root,
             "fast".into(),
-            runtime::SavedSession {
-                modified: SystemTime::now(),
-                title: "done".into(),
-                custom_title: None,
-            },
+            fixture::saved("done", SystemTime::now()),
         );
         d.sync_saved_sessions(cx);
         assert!(!d.sidebar.draft_pinned(second));
@@ -1038,8 +925,7 @@ fn new_session_title_uses_the_first_free_workspace_suffix(cx: &mut TestAppContex
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         session.rename = Some(tx);
         let mut frame = session.frame.clone();
-        frame.levels.session.id = Some("current".into());
-        frame.levels.session.persisted = true;
+        frame.mark_saved("current");
         session.composer.last = "Review".into();
         d.sidebar.update_history(
             [(
@@ -1049,11 +935,7 @@ fn new_session_title_uses_the_first_free_workspace_suffix(cx: &mut TestAppContex
                     .map(|title| {
                         (
                             title.to_string(),
-                            runtime::SavedSession {
-                                title: title.into(),
-                                custom_title: None,
-                                modified: std::time::SystemTime::UNIX_EPOCH,
-                            },
+                            fixture::saved(title, std::time::SystemTime::UNIX_EPOCH),
                         )
                     })
                     .collect(),
@@ -1067,6 +949,35 @@ fn new_session_title_uses_the_first_free_workspace_suffix(cx: &mut TestAppContex
     });
 }
 
+fn open_notification(cx: &mut TestAppContext, tag: gpui::SharedString) {
+    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+        tag,
+        action_id: None,
+    });
+}
+
+fn live_badge(d: &Desktop, id: LocalSessionId) -> Option<Key> {
+    d.sidebar.unread(&Target::Live(id), &d.sessions)
+}
+
+fn finish_covered_reply(
+    ui: &mut Ui,
+    saved: &str,
+    cover: impl FnOnce(&mut Desktop, &mut Window, &mut Context<Desktop>),
+) -> LocalSessionId {
+    ui.step(|d, w, cx| {
+        w.activate_window();
+        let id = d.active.unwrap();
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.frame.mark_saved(saved);
+        let mut frame = session.frame.clone();
+        cover(d, w, cx);
+        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
+        d.apply_frame(id, frame, cx);
+        id
+    })
+}
+
 #[gpui::test]
 fn manual_watches_notify_once_in_the_background_without_previewing_paths(cx: &mut TestAppContext) {
     use oven_app::{WatchEvent, WatchInfo};
@@ -1078,8 +989,7 @@ fn manual_watches_notify_once_in_the_background_without_previewing_paths(cx: &mu
         let id = d.active.unwrap();
         let session = d.sessions.get_mut(&id).unwrap();
         session.tx = send;
-        session.frame.levels.session.id = Some("watch-session".into());
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved("watch-session");
         let mut frame = session.frame.clone();
         frame.levels.watches = Arc::new(vec![WatchInfo {
             id: 4,
@@ -1118,13 +1028,10 @@ fn manual_watches_notify_once_in_the_background_without_previewing_paths(cx: &mu
     assert_eq!(notifications.len(), 1);
     assert_eq!(notifications[0].title, Locale::En.get(Key::WatchFinished));
     assert!(!notifications[0].body.contains(path));
-    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
-        tag: notifications[0].tag.clone(),
-        action_id: None,
-    });
+    open_notification(cx, notifications[0].tag.clone());
     ui.step(|d, _, _| {
         assert_eq!(d.active, Some(id));
-        assert!(d.sidebar.unread(&Target::Live(id), &d.sessions).is_none());
+        assert!(live_badge(d, id).is_none());
         let session = d.sessions.get_mut(&id).unwrap();
         assert_eq!(session.notice(), Some(message.as_str()));
         session.dismiss_notice();
@@ -1142,8 +1049,7 @@ fn reply_notifications_follow_window_focus_and_open_the_finished_session(cx: &mu
         let id = d.active.unwrap();
         let session = d.sessions.get_mut(&id).unwrap();
         session.tx = send;
-        session.frame.levels.session.id = Some("test-session".into());
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved("test-session");
         let mut frame = session.frame.clone();
         frame.end = Some(TurnEnd::Completed(TurnId::next()));
         d.apply_frame(id, frame, cx);
@@ -1155,28 +1061,22 @@ fn reply_notifications_follow_window_focus_and_open_the_finished_session(cx: &mu
         let mut frame = d.sessions[&id].frame.clone();
         frame.end = Some(TurnEnd::Cancelled(TurnId::next()));
         d.apply_frame(id, frame.clone(), cx);
-        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
+        assert_eq!(live_badge(d, id), None);
         frame.end = Some(TurnEnd::Completed(TurnId::next()));
         d.apply_frame(id, frame.clone(), cx);
         d.apply_frame(id, frame, cx);
-        assert_eq!(
-            d.sidebar.unread(&Target::Live(id), &d.sessions),
-            Some(Key::Unread)
-        );
+        assert_eq!(live_badge(d, id), Some(Key::Unread));
         fixture::add_session(d, cx);
     });
     let notifications = cx.shown_system_notifications();
     assert_eq!(notifications.len(), 1);
     assert_eq!(notifications[0].title, Locale::En.get(Key::ReplyFinished));
     ui.step(|d, _, cx| d.show_schedules(cx));
-    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
-        tag: notifications[0].tag.clone(),
-        action_id: None,
-    });
+    open_notification(cx, notifications[0].tag.clone());
     ui.step(|d, _, _| {
         assert_eq!(d.active, Some(id));
         assert!(d.schedules.is_none(), "task list still covers the reply");
-        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
+        assert_eq!(live_badge(d, id), None);
     });
     assert!(cx.delivered_system_notifications().is_empty());
 }
@@ -1190,11 +1090,7 @@ fn missed_scheduled_runs_restore_only_saved_background_badges(cx: &mut TestAppCo
             .map(|id| {
                 (
                     id.to_owned(),
-                    runtime::SavedSession {
-                        title: id.to_owned(),
-                        custom_title: None,
-                        modified: SystemTime::UNIX_EPOCH,
-                    },
+                    fixture::saved(id.to_owned(), SystemTime::UNIX_EPOCH),
                 )
             })
             .collect();
@@ -1225,57 +1121,29 @@ fn missed_scheduled_runs_restore_only_saved_background_badges(cx: &mut TestAppCo
 #[gpui::test]
 fn skills_keeps_a_background_reply_unread_until_returning_to_chat(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let id = ui.step(|d, w, cx| {
-        w.activate_window();
-        let id = d.active.unwrap();
-        let session = d.sessions.get_mut(&id).unwrap();
-        session.frame.levels.session.id = Some("behind-skills".into());
-        session.frame.levels.session.persisted = true;
-        let mut frame = session.frame.clone();
-        d.show_skills(cx);
-        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
-        d.apply_frame(id, frame, cx);
-        id
-    });
+    let id = finish_covered_reply(&mut ui, "behind-skills", |d, _, cx| d.show_skills(cx));
     ui.step(|d, _, _| {
         assert!(d.skills.is_some());
-        assert_eq!(
-            d.sidebar.unread(&Target::Live(id), &d.sessions),
-            Some(Key::Unread)
-        );
+        assert_eq!(live_badge(d, id), Some(Key::Unread));
     });
     assert_eq!(cx.delivered_system_notifications().len(), 1);
     ui.cx.simulate_keystrokes("escape");
     ui.step(|d, _, _| {
         assert!(d.skills.is_none());
-        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
+        assert_eq!(live_badge(d, id), None);
     });
 }
 
 #[gpui::test]
 fn usage_keeps_covered_reply_unread_until_notification_opens_it(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let id = ui.step(|d, w, cx| {
-        w.activate_window();
-        let id = d.active.unwrap();
-        let session = d.sessions.get_mut(&id).unwrap();
-        session.frame.levels.session.id = Some("behind-usage".into());
-        session.frame.levels.session.persisted = true;
-        let mut frame = session.frame.clone();
-        d.show_usage(cx);
-        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
-        d.apply_frame(id, frame, cx);
-        id
-    });
+    let id = finish_covered_reply(&mut ui, "behind-usage", |d, _, cx| d.show_usage(cx));
     assert_eq!(cx.delivered_system_notifications().len(), 1);
-    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
-        tag: "behind-usage".into(),
-        action_id: None,
-    });
+    open_notification(cx, "behind-usage".into());
     ui.step(|d, _, _| {
         assert_eq!(d.active, Some(id));
         assert!(d.usage.is_none());
-        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
+        assert_eq!(live_badge(d, id), None);
     });
     assert!(cx.delivered_system_notifications().is_empty());
 }
@@ -1283,33 +1151,18 @@ fn usage_keeps_covered_reply_unread_until_notification_opens_it(cx: &mut TestApp
 #[gpui::test]
 fn notification_preserves_rename_draft_and_focus(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let id = ui.step(|d, w, cx| {
-        w.activate_window();
-        let id = d.active.unwrap();
-        let session = d.sessions.get_mut(&id).unwrap();
-        session.frame.levels.session.id = Some("reply".into());
-        session.frame.levels.session.persisted = true;
-        let mut frame = session.frame.clone();
+    let id = finish_covered_reply(&mut ui, "reply", |d, w, cx| {
         fixture::add_session(d, cx);
         d.open_editor("other".into(), "Draft title".into(), w, cx);
-        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
-        d.apply_frame(id, frame, cx);
-        id
     });
-    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
-        tag: "reply".into(),
-        action_id: None,
-    });
+    open_notification(cx, "reply".into());
     ui.step(|d, w, cx| {
         assert_eq!(d.active, Some(id));
         let editor = d.editor.as_ref().unwrap();
         assert_eq!(editor.id, "other");
         assert_eq!(editor.field.read(cx).text, "Draft title");
         assert!(editor.field.read(cx).focus.is_focused(w));
-        assert_eq!(
-            d.sidebar.unread(&Target::Live(id), &d.sessions),
-            Some(Key::Unread)
-        );
+        assert_eq!(live_badge(d, id), Some(Key::Unread));
     });
     ui.cx.simulate_keystrokes("escape");
     assert!(cx.delivered_system_notifications().is_empty());
@@ -1318,40 +1171,22 @@ fn notification_preserves_rename_draft_and_focus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn schedule_editor_keeps_covered_reply_unread_and_preserves_draft(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let id = ui.step(|d, w, cx| {
-        w.activate_window();
-        let id = d.active.unwrap();
-        let session = d.sessions.get_mut(&id).unwrap();
-        session.frame.levels.session.id = Some("covered".into());
-        session.frame.levels.session.persisted = true;
-        let mut frame = session.frame.clone();
+    let id = finish_covered_reply(&mut ui, "covered", |d, _, cx| {
         d.show_schedules(cx);
         d.edit_schedule(None, cx);
         let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
         form.prompt.update(cx, |f, cx| f.set("Draft".into(), cx));
-        frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
-        d.apply_frame(id, frame, cx);
-        id
     });
     ui.step(|d, _, _| {
-        assert_eq!(
-            d.sidebar.unread(&Target::Live(id), &d.sessions),
-            Some(Key::Unread)
-        );
+        assert_eq!(live_badge(d, id), Some(Key::Unread));
     });
     let notifications = cx.shown_system_notifications();
     assert_eq!(notifications.len(), 1);
-    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
-        tag: notifications[0].tag.clone(),
-        action_id: None,
-    });
+    open_notification(cx, notifications[0].tag.clone());
     ui.step(|d, _, cx| {
         let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
         assert_eq!(form.prompt.read(cx).text, "Draft");
-        assert_eq!(
-            d.sidebar.unread(&Target::Live(id), &d.sessions),
-            Some(Key::Unread)
-        );
+        assert_eq!(live_badge(d, id), Some(Key::Unread));
     });
 }
 
@@ -1361,27 +1196,14 @@ fn waiting_notification_and_collapsed_workspace_track_background_session(cx: &mu
     let mut ui = Ui::new(cx);
     let root = std::path::PathBuf::from("parallel");
     let mut entry = Summary {
-        id: "session-9".into(),
-        root: root.clone(),
-        title: None,
-        active: true,
-        waiting: false,
-        persisted: true,
-        end: None,
         message_count: 1,
+        ..fixture::summary(root.clone(), "session-9")
     };
     ui.step(|d, _, cx| {
         let history = (0..10)
             .map(|i| {
                 let title = format!("session-{i}");
-                (
-                    title.clone(),
-                    runtime::SavedSession {
-                        title,
-                        custom_title: None,
-                        modified: SystemTime::UNIX_EPOCH,
-                    },
-                )
+                (title.clone(), fixture::saved(title, SystemTime::UNIX_EPOCH))
             })
             .collect();
         d.sidebar
@@ -1441,18 +1263,11 @@ fn late_directory_outcome_does_not_notify_after_viewing_reply(cx: &mut TestAppCo
         w.activate_window();
         let id = d.active.unwrap();
         let session = d.sessions.get_mut(&id).unwrap();
-        session.frame.levels.session.id = Some("seen".into());
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved("seen");
         let mut frame = session.frame.clone();
         let mut entry = oven_client::Summary {
-            id: "seen".into(),
-            root: session.root.clone(),
-            title: None,
-            active: true,
-            waiting: false,
-            persisted: true,
-            end: None,
             message_count: 1,
+            ..fixture::summary(session.root.clone(), "seen")
         };
         d.apply_directory(vec![entry.clone()], cx);
         frame.end = Some(oven_client::TurnEnd::Completed(TurnId::next()));
@@ -1461,7 +1276,7 @@ fn late_directory_outcome_does_not_notify_after_viewing_reply(cx: &mut TestAppCo
         fixture::add_session(d, cx);
         entry.active = false;
         d.apply_directory(vec![entry], cx);
-        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
+        assert_eq!(live_badge(d, id), None);
     });
     assert!(cx.shown_system_notifications().is_empty());
 }
@@ -1472,14 +1287,10 @@ fn background_commands_do_not_repeat_the_previous_turn_notification(cx: &mut Tes
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| {
         let mut entry = Summary {
-            id: "background".into(),
-            root: "fixture".into(),
-            title: None,
             active: false,
-            waiting: false,
-            persisted: true,
             end: Some(TurnEnd::Failed(TurnId::next())),
             message_count: 2,
+            ..fixture::summary("fixture".into(), "background")
         };
         let target = Target::Saved(entry.root.clone(), entry.id.clone());
         for active in [false, true, false] {
@@ -1505,14 +1316,8 @@ fn hidden_session_failure_and_unexpected_removal_stay_unread(cx: &mut TestAppCon
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| {
         let mut entry = Summary {
-            id: "background".into(),
-            root: "fixture".into(),
-            title: None,
             active: false,
-            waiting: false,
-            persisted: true,
-            end: None,
-            message_count: 0,
+            ..fixture::summary("fixture".into(), "background")
         };
         let target = Target::Saved(entry.root.clone(), entry.id.clone());
         d.apply_directory(vec![entry.clone()], cx);
@@ -1566,10 +1371,7 @@ fn page_replacement_anchors_markdown_and_preserves_live_prompt(cx: &mut TestAppC
     let original = projection.snapshot();
     ui.session(|session, _, cx| {
         session.update(original.clone(), cx);
-        session.list.scroll_to(gpui::ListOffset {
-            item_ix: 10,
-            offset_in_item: px(5.),
-        });
+        session.scroll_to(10, px(5.));
     });
     let body = "这是完整的回答，分成许多段。\n\n".repeat(120);
     Arc::make_mut(&mut state.history)[1].message = Arc::new(Message::assistant_text(&body));
@@ -1632,28 +1434,22 @@ fn subagent_workbench_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut 
         cx.set_reduce_motion(true);
         let c = d.active_session_mut().unwrap();
         c.tx = sender;
-        c.frame.levels.session.id = Some("parent".into());
-        c.frame.levels.session.persisted = true;
-        c.composer
-            .draft
-            .update(cx, |f, cx| f.set("driver draft".into(), cx));
+        c.frame.mark_saved("parent");
+        c.set_draft("driver draft", cx);
         c.frame.levels.subagents = Arc::new(vec![tree_node(c.frame.levels.agent_id)]);
         let root = c.root.clone();
         d.sidebar.activate(&root);
     });
     let click = |ui: &mut Ui, selector| {
         ui.step(|_, _, _| {});
-        let bounds = ui
-            .cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("missing {selector}"));
+        let bounds = ui.bounds(selector);
         ui.cx.simulate_click(bounds.center(), Default::default());
     };
-    assert!(ui.cx.debug_bounds("toggle-subagents-0").is_none());
+    assert!(!ui.visible("toggle-subagents-0"));
     click(&mut ui, "open-subagents");
     click(&mut ui, "toggle-completed-subagents");
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("subagent-row-42").is_none());
+    assert!(!ui.visible("subagent-row-42"));
     click(&mut ui, "toggle-completed-subagents");
     click(&mut ui, "subagent-row-42");
     ui.session(|c, w, cx| {
@@ -1664,19 +1460,14 @@ fn subagent_workbench_routes_follow_ups_and_preserves_the_driver_draft(cx: &mut 
         assert!(field.read(cx).focus.is_focused(w));
         field.update(cx, |f, cx| f.set("one more".into(), cx));
     });
-    use crate::runtime::preferences::{Appearance, General};
+    use crate::runtime::preferences::Appearance;
     for appearance in [Appearance::Light, Appearance::Dark] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-            let messages = ui.cx.debug_bounds("child-conversation").unwrap();
-            let send = ui.cx.debug_bounds("child-send").unwrap();
+            let messages = ui.bounds("child-conversation");
+            let send = ui.bounds("child-send");
             assert!(
                 messages.size.height > px(0.)
                     && messages.bottom() <= send.top()
@@ -1714,9 +1505,7 @@ fn subagent_panel_shares_the_minimum_window_and_restores_the_sidebar(cx: &mut Te
         let c = d.active_session_mut().unwrap();
         c.frame.levels.provider.has_api_key = true;
         c.tx = tx;
-        c.composer
-            .draft
-            .update(cx, |f, cx| f.set("main".into(), cx));
+        c.set_draft("main", cx);
         let done = tree_node(c.frame.levels.agent_id);
         let mut failed = done.clone();
         failed.id = AgentId(43);
@@ -1732,11 +1521,7 @@ fn subagent_panel_shares_the_minimum_window_and_restores_the_sidebar(cx: &mut Te
     });
     ui.cx.simulate_keystrokes("secondary-shift-b a");
     ui.session(|c, _, _| assert_eq!(c.dock.agents.selected, Some(AgentId(44))));
-    let get = |ui: &mut Ui, selector| {
-        ui.cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("missing {selector}"))
-    };
+    let get = |ui: &mut Ui, selector| ui.bounds(selector);
     let dock = get(&mut ui, "workbench");
     assert_eq!(dock.left(), px(480.));
     assert!(get(&mut ui, "open-subagents").right() <= dock.left());
@@ -1744,7 +1529,7 @@ fn subagent_panel_shares_the_minimum_window_and_restores_the_sidebar(cx: &mut Te
     assert!(send.right() <= dock.left());
     assert!(get(&mut ui, "subagent-row-44").top() < get(&mut ui, "subagent-row-43").top());
     assert!(get(&mut ui, "subagent-row-43").top() < get(&mut ui, "subagent-row-42").top());
-    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    assert!(!ui.visible("sidebar"));
     ui.cx.simulate_keystrokes("tab t shift-enter s");
     ui.step(|d, w, cx| {
         assert!(d.sidebar.open);
@@ -1766,7 +1551,7 @@ fn subagent_panel_shares_the_minimum_window_and_restores_the_sidebar(cx: &mut Te
         assert!(d.sidebar.open);
         assert!(!d.active_session().unwrap().dock.open);
     });
-    assert!(ui.cx.debug_bounds("sidebar").is_some());
+    assert!(ui.visible("sidebar"));
     assert!(rx.try_recv().is_err());
 }
 
@@ -1778,27 +1563,16 @@ fn attention_shows_waiting_and_failed_sessions_across_collapsed_projects(cx: &mu
     let root = std::path::PathBuf::from("parallel");
     let other = std::path::PathBuf::from("second");
     let summary = |root: &std::path::Path, id: &str, waiting| Summary {
-        id: id.into(),
-        root: root.into(),
         title: Some(id.into()),
-        active: true,
         waiting,
-        persisted: true,
-        end: None,
         message_count: 1,
+        ..fixture::summary(root.into(), id)
     };
     ui.step(|d, _, cx| {
         let history = (0..14)
             .map(|i| {
                 let title = format!("session-{i}");
-                (
-                    title.clone(),
-                    runtime::SavedSession {
-                        title,
-                        custom_title: None,
-                        modified: SystemTime::UNIX_EPOCH,
-                    },
-                )
+                (title.clone(), fixture::saved(title, SystemTime::UNIX_EPOCH))
             })
             .collect();
         d.sidebar
@@ -1825,18 +1599,18 @@ fn attention_shows_waiting_and_failed_sessions_across_collapsed_projects(cx: &mu
         );
         assert_eq!(tasks.iter().map(|g| g.sessions.len()).sum::<usize>(), 3);
     });
-    assert!(ui.cx.debug_bounds("status-waiting").is_some());
-    let button = ui.cx.debug_bounds("attention-nav").unwrap();
-    let skills = ui.cx.debug_bounds("skills-nav").unwrap();
+    assert!(ui.visible("status-waiting"));
+    let button = ui.bounds("attention-nav");
+    let skills = ui.bounds("skills-nav");
     assert!(button.bottom() <= skills.top());
-    assert!(skills.bottom() <= ui.cx.debug_bounds("workspaces-title").unwrap().top());
+    assert!(skills.bottom() <= ui.bounds("workspaces-title").top());
     ui.cx.simulate_click(button.center(), Default::default());
     ui.step(|d, w, cx| {
         assert_eq!(d.sidebar.scope, Key::Attention);
         assert!(d.sidebar.search.read(cx).focus.is_focused(w));
         assert!(d.search_actions(cx).is_empty());
     });
-    assert!(ui.cx.debug_bounds("status-failed").is_some());
+    assert!(ui.visible("status-failed"));
     ui.cx.simulate_keystrokes("p a r a");
     ui.step(|d, _, cx| {
         let groups = d.sidebar.results(&d.sessions, d.lang, cx);
@@ -1868,8 +1642,7 @@ fn attention_updates_without_selecting_a_replacement_or_sending_an_answer(cx: &m
         let ask = |d: &mut Desktop, name: &str, cx: &mut Context<Desktop>| {
             let c = d.active_session_mut().unwrap();
             c.tx = tx.clone();
-            c.frame.levels.session.id = Some(name.into());
-            c.frame.levels.session.persisted = true;
+            c.frame.mark_saved(name);
             c.frame.levels.session.title = Some(format!("review {name}"));
             super::questions::ask_question(d, cx);
         };
@@ -1880,14 +1653,9 @@ fn attention_updates_without_selecting_a_replacement_or_sending_an_answer(cx: &m
         let c = &d.sessions[&first];
         d.apply_directory(
             vec![oven_client::Summary {
-                root: c.root.clone(),
-                id: c.saved_id().unwrap().into(),
-                title: None,
-                active: true,
                 waiting: true,
-                persisted: true,
-                end: None,
                 message_count: 1,
+                ..fixture::summary(c.root.clone(), c.saved_id().unwrap())
             }],
             cx,
         );
@@ -1898,8 +1666,7 @@ fn attention_updates_without_selecting_a_replacement_or_sending_an_answer(cx: &m
         (first, second)
     });
     ui.cx.simulate_keystrokes("secondary-f");
-    let scope = ui.cx.debug_bounds("search-scope-3").unwrap();
-    ui.cx.simulate_click(scope.center(), Default::default());
+    ui.click("search-scope-3");
     ui.cx.simulate_keystrokes("r e v down");
     let remaining = ui.step(|d, _, cx| {
         let Some(crate::desktop::sidebar::SearchTarget::Session(Target::Live(selected))) =
@@ -1909,9 +1676,7 @@ fn attention_updates_without_selecting_a_replacement_or_sending_an_answer(cx: &m
         };
         let mut frame = d.sessions[&selected].frame.clone();
         frame.pending = None;
-        frame.levels.phase = AppPhase::Running {
-            turn_id: TurnId::next(),
-        };
+        frame.start_turn();
         d.apply_frame(selected, frame, cx);
         assert_eq!(
             d.sidebar.results(&d.sessions, d.lang, cx)[0].sessions.len(),
@@ -1946,5 +1711,5 @@ fn attention_updates_without_selecting_a_replacement_or_sending_an_answer(cx: &m
             Some(Key::Running)
         );
     });
-    assert!(ui.cx.debug_bounds("attention-nav").is_none());
+    assert!(!ui.visible("attention-nav"));
 }

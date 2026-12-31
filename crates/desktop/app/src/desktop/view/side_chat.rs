@@ -31,15 +31,13 @@ impl Desktop {
             .replace(['\n', '\r'], " ");
         let excerpt = t
             .control("side-excerpt")
-            .debug_selector(|| "side-excerpt".into())
             .aria_label(self.t(Key::Quote))
             .flex_1()
             .min_w_0()
             .justify_start()
-            .gap_2()
             .px_2()
             .bg(rgb(t.faint))
-            .child(Icon::Quote.draw(14.).flex_shrink_0())
+            .child(Icon::Quote.draw(14.))
             .child(div().min_w_0().truncate().child(snippet))
             .on_click(
                 cx.listener(move |s, _, _, cx| s.show_text_preview(id, text.clone(), None, cx)),
@@ -48,7 +46,6 @@ impl Desktop {
             bar()
                 .debug_selector(|| "side-chat-source".into())
                 .min_w_0()
-                .flex_shrink_0()
                 .gap_1()
                 .text_size(px(ui::LABEL))
                 .text_color(rgb(t.muted))
@@ -57,9 +54,7 @@ impl Desktop {
                     let anchor = anchor.clone();
                     row.child(
                         t.control("parent-chat")
-                            .debug_selector(|| "parent-chat".into())
                             .aria_label(self.t(Key::ParentChat))
-                            .flex_shrink_0()
                             .gap_1()
                             .px_1()
                             .child(Icon::Back.draw(15.))
@@ -92,43 +87,29 @@ impl Desktop {
             (if above { y } else { size.height - y } - gap * 2.).min(px(440.))
         };
         let title = bar()
-            .flex_shrink_0()
             .px_3()
             .py_1()
             .gap_1()
-            .child(Icon::Chat.draw(16.).text_color(rgb(t.muted)))
+            .child(Icon::Chat.tinted(16., t.muted))
             .child(self.t(Key::SideChat))
             .child(div().flex_1())
-            .when(self.escape_stops_draft(id, cx), |title| {
-                title.child(
-                    t.muted(self.t(Key::EscapeStop))
-                        .debug_selector(|| "side-queue-stop-hint".into()),
-                )
-            })
-            .when(session.is_some(), |row| {
-                row.child(
-                    t.icon_button(
-                        "side-expand",
-                        self.t(Key::OpenSidePage),
-                        Icon::External.draw(16.),
-                    )
-                    .debug_selector(|| "side-expand".into())
+            .children(self.escape_stops_draft(id, cx).then(|| {
+                t.muted(self.t(Key::EscapeStop))
+                    .debug_selector(|| "side-queue-stop-hint".into())
+            }))
+            .children(session.is_some().then(|| {
+                self.icon_button("side-expand", Key::OpenSidePage, Icon::External.draw(16.))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.side_id() == Some(id) {
                             s.activate(id, cx);
                         }
-                    })),
-                )
-            })
+                    }))
+            }))
             .child(
-                t.icon_button("side-close", self.t(Key::Dismiss), Icon::Close.draw(16.))
-                    .debug_selector(|| "side-close".into())
+                self.icon_button("side-close", Key::Dismiss, Icon::Close.draw(16.))
                     .on_click(cx.listener(|s, _, _, cx| s.close_side(cx))),
             );
-        let card = t
-            .modal_surface()
-            .id("side-popup")
-            .debug_selector(|| "side-popup".into())
+        let card = ui::named(t.modal_surface(), "side-popup")
             .absolute()
             .left(left)
             .w(width(w))
@@ -162,7 +143,6 @@ impl Desktop {
                 b.h(height).child(
                     column()
                         .flex_1()
-                        .min_h_0()
                         .overflow_hidden()
                         .child(self.messages(c, cx)),
                 )
@@ -200,24 +180,22 @@ impl Desktop {
             .children(self.side_source(c, id, cx))
             .children(self.command_hint(c, cx))
             .when_some(pending, |b, p| b.child(self.request(c, p, w, cx)))
-            .when(pending.is_none_or(|p| p.free), |b| {
-                b.child(
-                    bar()
-                        .items_end()
-                        .gap_1()
-                        .child(div().flex_1().min_w_0().child(Field::composer_input(
-                            input,
-                            c.draft_placeholder(),
-                            None,
-                            false,
-                            0.,
-                            w,
-                            cx,
-                        )))
-                        .when_some(pending, |b, p| b.child(self.answer_controls(c, p.id, cx)))
-                        .child(self.message_controls(c, cx)),
-                )
-            });
+            .children(pending.is_none_or(|p| p.free).then(|| {
+                bar()
+                    .items_end()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().child(Field::composer_input(
+                        input,
+                        c.draft_placeholder(),
+                        None,
+                        false,
+                        0.,
+                        w,
+                        cx,
+                    )))
+                    .when_some(pending, |b, p| b.child(self.answer_controls(c, p.id, cx)))
+                    .child(self.message_controls(c, cx))
+            }));
         column()
             .flex_shrink_0()
             .p_2()
@@ -230,17 +208,13 @@ impl Desktop {
             )
             .when(c.access_changed, |b| b.child(self.changed_project()))
             .children(self.composer_activity(c, cx))
-            .when(c.read_only(), |b| {
-                b.child(t.muted(self.t(Key::ReadOnlySession)))
-            })
-            .when_some(c.error(), |b, error| {
-                b.child(
-                    div().id("side-error").max_h(px(40.)).scrollable().child(
-                        self.inline_error(error, cx)
-                            .children(self.draft_retry(id, c, cx)),
-                    ),
+            .children(c.read_only().then(|| t.muted(self.t(Key::ReadOnlySession))))
+            .children(c.error().map(|error| {
+                div().id("side-error").max_h(px(40.)).scrollable().child(
+                    self.inline_error(error, cx)
+                        .children(self.draft_retry(id, c, cx)),
                 )
-            })
+            }))
             .child(card)
     }
 }

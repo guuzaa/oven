@@ -1,24 +1,14 @@
-use super::{Arc, Command, Locale, Section, TestAppContext, Ui, key, px};
+use super::{Arc, Locale, Section, TestAppContext, Ui, fixture, key, px};
 use crate::desktop::Tool;
 use crate::runtime::preferences::{Appearance, General};
 use gpui::size;
-use oven_app::{AppPhase, Input, PluginProgress, TurnId, WatchEvent, WatchInfo};
+use oven_app::{AppPhase, PluginProgress, TurnId, WatchEvent, WatchInfo};
 use tokio::sync::mpsc;
 
-fn click(ui: &mut Ui, selector: &'static str) {
-    let bounds = ui
-        .cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("missing {selector}"));
-    ui.cx.simulate_click(bounds.center(), Default::default());
-}
-
 fn set_draft(ui: &mut Ui, text: &str) {
-    ui.session(|s, w, cx| {
-        s.composer.draft.update(cx, |field, cx| {
-            field.set(text.to_owned(), cx);
-            field.focus.focus(w, cx);
-        });
+    ui.edit_draft(|field, w, cx| {
+        field.set(text.to_owned(), cx);
+        field.focus.focus(w, cx);
     });
     ui.advance_frame(16);
 }
@@ -30,15 +20,15 @@ fn command_picker_opens_native_destinations_without_sending_text(cx: &mut TestAp
         let (tx, mut rx) = mpsc::unbounded_channel();
         ui.session(|s, _, _| s.tx = tx);
         set_draft(&mut ui, &format!("/{command}"));
-        assert!(ui.cx.debug_bounds("command-list").is_some(), "{command}");
+        assert!(ui.visible("command-list"), "{command}");
         if command == "plugins" {
-            click(&mut ui, "command-0");
+            ui.click("command-0");
         } else {
             ui.step(|d, w, cx| d.mention_key(&key("enter"), w, cx));
         }
         ui.step(|d, _, cx| {
             let s = &d.sessions[&d.active.unwrap()];
-            assert_eq!(s.composer.draft.read(cx).text, "", "{command}");
+            assert_eq!(s.draft(cx).text, "", "{command}");
             match command {
                 "model" => assert!(s.model_menu),
                 "mode" => assert!(s.mode_cursor.is_some()),
@@ -58,23 +48,21 @@ fn command_picker_opens_native_destinations_without_sending_text(cx: &mut TestAp
 #[gpui::test]
 fn removing_a_command_keeps_the_goal_and_supports_undo(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    ui.session(|s, _, _| {
-        s.tx = tx;
+    let mut rx = ui.capture_commands(|s, _, _| {
         s.frame.bundled_commands = Arc::new(vec![("loop".into(), "Cycle".into())]);
     });
     set_draft(&mut ui, "/lo");
-    click(&mut ui, "command-0");
-    ui.session(|s, _, cx| assert_eq!(s.composer.draft.read(cx).text, "/loop "));
+    ui.click("command-0");
+    ui.session(|s, _, cx| assert_eq!(s.draft(cx).text, "/loop "));
     ui.cx.simulate_input("修复退出提示");
     ui.advance_frame(16);
-    click(&mut ui, "remove-command");
+    ui.click("remove-command");
     ui.session(|s, w, cx| {
-        assert_eq!(s.composer.draft.read(cx).text, "修复退出提示");
+        assert_eq!(s.draft(cx).text, "修复退出提示");
         s.composer
             .draft
             .update(cx, |f, cx| f.key(&key(super::UNDO), w, cx));
-        assert_eq!(s.composer.draft.read(cx).text, "/loop 修复退出提示");
+        assert_eq!(s.draft(cx).text, "/loop 修复退出提示");
     });
     assert!(rx.try_recv().is_err());
 }
@@ -120,21 +108,19 @@ fn watches_and_workflow_progress_are_bounded_and_stop_preserves_the_draft(cx: &m
                     cx.set_global(lang);
                 });
                 ui.advance_frame(16);
-                let stop = ui.cx.debug_bounds("watch-stop-42").unwrap();
-                let meter = ui.cx.debug_bounds("workflow-meter-0").unwrap();
-                assert!(ui.cx.debug_bounds("loop-active").is_none());
-                let editor = ui.cx.debug_bounds("composer").unwrap();
+                let stop = ui.bounds("watch-stop-42");
+                let meter = ui.bounds("workflow-meter-0");
+                assert!(!ui.visible("loop-active"));
+                let editor = ui.bounds("composer");
                 assert!(stop.top() >= px(0.) && stop.right() <= window.width);
                 assert!(meter.size.width > px(0.) && meter.right() <= window.width);
                 assert!(stop.bottom() <= meter.top() && meter.bottom() <= editor.top());
                 assert!(editor.bottom() <= window.height);
             }
-            click(&mut ui, "watch-stop-42");
-            assert!(
-                matches!(rx.try_recv(), Ok(Command::Submit { input: Input::Slash { name, args } }) if name == "watch" && args == "stop 42")
-            );
+            ui.click("watch-stop-42");
+            fixture::assert_slash(&mut rx, "watch", "stop 42");
             ui.session(|s, _, cx| {
-                assert_eq!(s.composer.draft.read(cx).text, "unfinished draft");
+                assert_eq!(s.draft(cx).text, "unfinished draft");
                 let mut frame = s.frame.clone();
                 frame.plugin_status = Default::default();
                 frame.plugin_progress = Default::default();
@@ -142,8 +128,7 @@ fn watches_and_workflow_progress_are_bounded_and_stop_preserves_the_draft(cx: &m
                 s.update(frame, cx);
             });
             ui.advance_frame(16);
-            assert!(ui.cx.debug_bounds("watch-stop-42").is_none());
-            assert!(ui.cx.debug_bounds("workflow-meter-0").is_none());
+            ui.assert_hidden(&["watch-stop-42", "workflow-meter-0"]);
         }
     }
 }
@@ -159,8 +144,7 @@ fn loop_stages_follow_the_current_round_and_reset_on_retry(cx: &mut TestAppConte
         ("Review 1", "loop-round-1", 2),
         ("Implement 2", "loop-round-2", 1),
     ] {
-        ui.session(|s, _, cx| {
-            let mut frame = s.frame.clone();
+        ui.update_frame(|frame| {
             frame.levels.phase = AppPhase::Running { turn_id };
             frame.plugin_status = Arc::new([("loop".into(), status.into())].into());
             frame.plugin_progress = Arc::new(
@@ -174,39 +158,28 @@ fn loop_stages_follow_the_current_round_and_reset_on_retry(cx: &mut TestAppConte
                 )]
                 .into(),
             );
-            s.update(frame, cx);
         });
         for reduced in [false, true] {
             ui.step(|_, _, cx| cx.set_reduce_motion(reduced));
             ui.advance_frame(16);
-            let row = ui.cx.debug_bounds("workflow-0").unwrap();
-            let cycle = ui.cx.debug_bounds(cycle_id).unwrap();
-            let implement = ui.cx.debug_bounds("loop-implement").unwrap();
-            let review = ui.cx.debug_bounds("loop-review").unwrap();
-            let active = ui.cx.debug_bounds("loop-active").unwrap();
-            let editor = ui.cx.debug_bounds("composer").unwrap();
+            let row = ui.bounds("workflow-0");
+            let cycle = ui.bounds(cycle_id);
+            let implement = ui.bounds("loop-implement");
+            let review = ui.bounds("loop-review");
+            let active = ui.bounds("loop-active");
+            let editor = ui.bounds("composer");
             assert_eq!(*layout.get_or_insert((row, editor)), (row, editor));
-            assert!(ui.cx.debug_bounds("workflow-meter-0").is_none());
+            assert!(!ui.visible("workflow-meter-0"));
             assert!(cycle.right() <= implement.left() && implement.right() < review.left());
             assert!(review.is_contained_within(&row) && row.bottom() <= editor.top());
             if current == 1 {
                 assert!(active.is_contained_within(&implement));
-                assert!(
-                    ui.cx
-                        .debug_bounds("loop-pending")
-                        .unwrap()
-                        .is_contained_within(&review)
-                );
-                assert!(ui.cx.debug_bounds("loop-done").is_none());
+                assert!(ui.bounds("loop-pending").is_contained_within(&review));
+                assert!(!ui.visible("loop-done"));
             } else {
                 assert!(active.is_contained_within(&review));
-                assert!(
-                    ui.cx
-                        .debug_bounds("loop-done")
-                        .unwrap()
-                        .is_contained_within(&implement)
-                );
-                assert!(ui.cx.debug_bounds("loop-pending").is_none());
+                assert!(ui.bounds("loop-done").is_contained_within(&implement));
+                assert!(!ui.visible("loop-pending"));
             }
             ui.advance_frame(800);
             assert_eq!(ui.cx.debug_bounds("loop-active"), Some(active));
@@ -219,8 +192,8 @@ fn loop_stages_follow_the_current_round_and_reset_on_retry(cx: &mut TestAppConte
         frame.plugin_status = Default::default();
         frame.plugin_progress = Default::default();
         s.update(frame, cx);
-        assert_eq!(s.composer.draft.read(cx).text, "unfinished draft");
+        assert_eq!(s.draft(cx).text, "unfinished draft");
     });
     ui.advance_frame(16);
-    assert!(ui.cx.debug_bounds("workflow-0").is_none());
+    assert!(!ui.visible("workflow-0"));
 }

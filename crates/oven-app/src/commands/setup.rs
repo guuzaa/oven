@@ -120,13 +120,10 @@ impl Setup {
 }
 
 impl SlashCommand for Setup {
-    fn name(&self) -> &'static str {
-        "setup"
-    }
-
-    fn description(&self) -> &'static str {
+    command_metadata!(
+        "setup",
         "Configure provider: /setup name=... [model=...] [api_key=...]"
-    }
+    );
 
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError> {
         if args.trim().is_empty() {

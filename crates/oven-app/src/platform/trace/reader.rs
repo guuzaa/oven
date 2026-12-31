@@ -9,6 +9,26 @@ use tokio::{
     io::{AsyncBufReadExt, BufReader},
 };
 
+pub(super) async fn next_line(
+    path: &Path,
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+) -> Result<bool, TraceError> {
+    line.clear();
+    Ok(reader
+        .read_until(b'\n', line)
+        .await
+        .map_err(|e| io(path, e))?
+        != 0)
+}
+
+fn trace_id(path: &Path) -> Option<&str> {
+    if path.extension()? != "jsonl" {
+        return None;
+    }
+    path.file_stem()?.to_str()
+}
+
 /// Metadata for a run or a stored trace file.
 #[derive(Debug, Clone)]
 pub struct TraceSummary {
@@ -26,19 +46,15 @@ pub struct TraceSummary {
 
 /// List files in a trace directory, newest first.
 pub async fn list_traces(root: &Path) -> Result<Vec<TraceSummary>, TraceError> {
-    let dir = root.to_path_buf();
-    let mut entries = match fs::read_dir(&dir).await {
+    let mut entries = match fs::read_dir(root).await {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(io(&dir, error)),
+        Err(error) => return Err(io(root, error)),
     };
     let mut traces = Vec::new();
-    while let Some(entry) = entries.next_entry().await.map_err(|e| io(&dir, e))? {
+    while let Some(entry) = entries.next_entry().await.map_err(|e| io(root, e))? {
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
-            continue;
-        }
-        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        let Some(id) = trace_id(&path) else {
             continue;
         };
         let metadata = match entry.metadata().await {
@@ -83,16 +99,7 @@ pub async fn traces_of_session(
         let mut reader = BufReader::new(file);
         let mut line = Vec::new();
         let mut sessions = std::collections::BTreeSet::new();
-        loop {
-            line.clear();
-            if reader
-                .read_until(b'\n', &mut line)
-                .await
-                .map_err(|e| io(&path, e))?
-                == 0
-            {
-                break;
-            }
+        while next_line(&path, &mut reader, &mut line).await? {
             // Avoid decoding large tool results and text deltas while listing.
             if std::str::from_utf8(&line).is_ok_and(|s| s.contains(r#""context""#))
                 && let Ok(AgentEventEnvelope {
@@ -197,24 +204,17 @@ pub(super) async fn find_trace(root: &Path, id: &str) -> Result<PathBuf, TraceEr
     if fs::try_exists(&exact).await.map_err(|e| io(&exact, e))? {
         return Ok(exact);
     }
-    let dir = root.to_path_buf();
-    let mut entries = match fs::read_dir(&dir).await {
+    let mut entries = match fs::read_dir(root).await {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(TraceError::NoSuchTrace { id: id.to_owned() });
         }
-        Err(error) => return Err(io(&dir, error)),
+        Err(error) => return Err(io(root, error)),
     };
     let mut found: Vec<PathBuf> = Vec::new();
-    while let Some(entry) = entries.next_entry().await.map_err(|e| io(&dir, e))? {
+    while let Some(entry) = entries.next_entry().await.map_err(|e| io(root, e))? {
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
-        };
-        if stem.starts_with(id) {
+        if trace_id(&path).is_some_and(|stem| stem.starts_with(id)) {
             found.push(path);
         }
     }
@@ -224,8 +224,7 @@ pub(super) async fn find_trace(root: &Path, id: &str) -> Result<PathBuf, TraceEr
         _ => {
             let candidates = found
                 .iter()
-                .filter_map(|path| path.file_stem())
-                .filter_map(|stem| stem.to_str())
+                .filter_map(|path| trace_id(path))
                 .collect::<Vec<_>>()
                 .join(", ");
             Err(TraceError::AmbiguousTrace {
@@ -256,16 +255,7 @@ async fn read_file(
     let mut first_damage: Option<(usize, serde_json::Error)> = None;
     let mut base: Option<u64> = None;
     let mut number = 0usize;
-    loop {
-        line.clear();
-        if lines
-            .read_until(b'\n', &mut line)
-            .await
-            .map_err(|e| io(path, e))?
-            == 0
-        {
-            break;
-        }
+    while next_line(path, &mut lines, &mut line).await? {
         number += 1;
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;

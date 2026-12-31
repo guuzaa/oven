@@ -1,5 +1,5 @@
 use super::{AppPhase, Arc, Context, Desktop, TestAppContext, TurnId, Ui, fixture, questions};
-use oven_app::{AgentId, NodeInfo, NodeStatus};
+use oven_app::NodeStatus;
 use tokio::sync::{mpsc, watch};
 
 #[gpui::test]
@@ -13,8 +13,7 @@ fn live_cache_evicts_only_settled_chats_and_keeps_approvals_local(cx: &mut TestA
         let id = fixture::add_session(d, cx);
         let session = d.sessions.get_mut(&id).unwrap();
         session.tx = tx.clone();
-        session.frame.levels.session.id = Some(format!("saved-{id:?}"));
-        session.frame.levels.session.persisted = true;
+        session.frame.mark_saved(format!("saved-{id:?}"));
         // Undo the fixture's direct selection to exercise the real switch.
         d.active = previous;
         d.activate(id, cx);
@@ -26,26 +25,14 @@ fn live_cache_evicts_only_settled_chats_and_keeps_approvals_local(cx: &mut TestA
         session.tx = tx.clone();
         session.visible = Some(worker_visible);
         let mut frame = session.frame.clone();
-        frame.levels.session.id = Some("worker".into());
-        frame.levels.session.persisted = true;
+        frame.mark_saved("worker");
         assert!(frame.levels.phase.is_idle());
-        frame.levels.subagents = Arc::new(vec![NodeInfo {
-            id: AgentId(42),
-            dialog: Default::default(),
-            name: "explore#1".into(),
-            role: "explore".into(),
-            label: "review".into(),
-            background: true,
-            parent: frame.levels.agent_id,
-            status: NodeStatus::Running {
+        frame.set_background_agent(
+            "review",
+            NodeStatus::Running {
                 turn_id: TurnId::next(),
             },
-            usage: Default::default(),
-            tool_calls: 0,
-            steps: 0,
-            started_at: 0,
-            finished_at: None,
-        }]);
+        );
         d.apply_frame(worker, frame, cx);
         let approver = saved(d, cx);
         d.sessions.get_mut(&approver).unwrap().visible = Some(approver_visible);
@@ -54,10 +41,7 @@ fn live_cache_evicts_only_settled_chats_and_keeps_approvals_local(cx: &mut TestA
     let request = questions::request_approval(&mut ui, approver);
     ui.step(|d, _, cx| {
         let draft = saved(d, cx);
-        d.sessions[&draft]
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("private draft".into(), cx));
+        d.sessions[&draft].set_draft("private draft", cx);
         let oldest_idle = saved(d, cx);
         for _ in 0..5 {
             saved(d, cx);
@@ -70,20 +54,10 @@ fn live_cache_evicts_only_settled_chats_and_keeps_approvals_local(cx: &mut TestA
         }
         d.activate(approver, cx);
         assert_eq!(d.sessions[&approver].pending().unwrap().id, request);
-        assert!(
-            d.sessions[&approver]
-                .composer
-                .draft
-                .read(cx)
-                .text
-                .is_empty()
-        );
+        assert!(d.sessions[&approver].draft(cx).text.is_empty());
         d.activate(draft, cx);
         assert!(d.sessions[&draft].pending().is_none());
-        assert_eq!(
-            d.sessions[&draft].composer.draft.read(cx).text,
-            "private draft"
-        );
+        assert_eq!(d.sessions[&draft].draft(cx).text, "private draft");
         assert!(commands.is_empty());
 
         let mut done = d.sessions[&worker].frame.clone();
@@ -99,10 +73,7 @@ fn live_cache_evicts_only_settled_chats_and_keeps_approvals_local(cx: &mut TestA
         assert_eq!(d.sessions.len(), 5);
         assert!(!d.sessions.contains_key(&worker));
         assert!(!d.sessions.contains_key(&approver));
-        assert_eq!(
-            d.sessions[&draft].composer.draft.read(cx).text,
-            "private draft"
-        );
+        assert_eq!(d.sessions[&draft].draft(cx).text, "private draft");
         assert!(commands.is_empty());
     });
 }

@@ -1,6 +1,7 @@
 use super::markdown::{self, RenderBlock, Styles, Table, markdown};
 use super::{
-    Activity, Block, BlockKind, Icon, Key, Session, Theme, TranscriptContext, bar, column,
+    Activity, Block, BlockKind, Icon, Key, Session, Theme, TranscriptContext, TranscriptView, bar,
+    column,
 };
 use super::{branch_arrow, hover::HoverGroup, menu_arrow};
 use crate::{
@@ -88,42 +89,36 @@ fn message_time(index: usize, row: &Block, t: Theme, lang: Locale) -> Option<Sta
     let label = message_time_label(date, chrono::Local::now(), lang);
     let exact = date.format("%Y-%m-%d %H:%M:%S").to_string();
     Some(
-        t.muted(label)
-            .id(("message-time", index))
-            .debug_selector(move || format!("message-time-{index}"))
+        ui::named(t.muted(label), ("message-time", index))
             .min_w_0()
             .truncate()
             .tooltip(ui::hint(t, exact)),
     )
 }
 
-fn message_menu(
-    index: usize,
-    row: &Block,
-    target: WeakEntity<crate::Desktop>,
-    style: TranscriptContext,
-) -> Stateful<Div> {
-    let TranscriptContext { theme: t, lang, .. } = style;
+fn message_menu(index: usize, row: &Block, pane: &TranscriptView) -> Stateful<Div> {
+    let TranscriptContext {
+        theme: t,
+        lang,
+        target,
+    } = pane.style;
     let mut label = lang.get(Key::MessageActions).to_string();
     if let Some(model) = row.model.as_deref() {
         label.push_str(&format!(" · {model}"));
     }
 
     t.icon_button(("message-more", index), label, "⋯")
-        .debug_selector(move || format!("message-more-{index}"))
         .w(px(28.))
         .text_color(rgb(t.muted))
-        .on_click(move |_, w, cx| {
-            let _ = target.update(cx, |app, cx| {
-                if style.current(app).is_some() {
-                    app.show_menu(
-                        w.mouse_position(),
-                        crate::desktop::menu::Subject::MessageMore(index),
-                    );
-                    cx.notify();
-                }
-            });
-        })
+        .on_click(pane.click(move |app, w, cx| {
+            if target.current(app).is_some() {
+                app.show_menu(
+                    w.mouse_position(),
+                    crate::desktop::menu::Subject::MessageMore(index),
+                );
+                cx.notify();
+            }
+        }))
 }
 
 fn activity_label(row: &Block, lang: crate::i18n::Locale) -> String {
@@ -167,13 +162,12 @@ pub(super) fn activity_preview() -> Div {
         .overflow_hidden()
 }
 
-pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyElement {
+pub(super) fn thinking_preview(text: &str, style: &TranscriptContext) -> AnyElement {
     let t = style.theme;
     activity_preview()
         .child(
             Icon::Brain
-                .draw(15.)
-                .text_color(rgb(t.accent))
+                .tinted(15., t.accent)
                 .debug_selector(|| "thought-icon".into()),
         )
         .child(t.muted(style.lang.get(Key::Thinking)).flex_shrink_0())
@@ -246,29 +240,25 @@ impl Reading {
 }
 
 impl Session {
-    fn branch_button(
-        index: usize,
-        key: Key,
-        target: WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
-    ) -> Stateful<Div> {
-        let TranscriptContext { theme: t, lang, .. } = style;
+    fn branch_button(index: usize, key: Key, pane: &TranscriptView) -> Stateful<Div> {
+        let TranscriptContext {
+            theme: t,
+            lang,
+            target,
+        } = pane.style;
         let (id, icon) = if key == Key::Edit {
             ("edit", Icon::New)
         } else {
             ("branch", Icon::Fork)
         };
         let label = lang.get(if key == Key::Edit { Key::EditSend } else { key });
-        t.icon_button((id, index), label, icon.draw(15.).text_color(rgb(t.muted)))
-            .debug_selector(move || format!("{id}-{index}"))
+        t.icon_button((id, index), label, icon.tinted(15., t.muted))
             .w(px(28.))
-            .on_click(move |_, w, cx| {
-                let _ = target.update(cx, |s, cx| {
-                    if style.current(s).is_some() {
-                        s.message_action(index, key, w, cx);
-                    }
-                });
-            })
+            .on_click(pane.click(move |s, w, cx| {
+                if target.current(s).is_some() {
+                    s.message_action(index, key, w, cx);
+                }
+            }))
     }
 
     pub(super) fn transcript_row(
@@ -276,17 +266,20 @@ impl Session {
         index: usize,
         row: &Block,
         (position, slice): (usize, RenderSlice),
-        view: WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
+        pane: &TranscriptView,
         can_branch: bool,
     ) -> AnyElement {
-        let TranscriptContext { theme: t, lang, .. } = style;
+        let TranscriptContext {
+            theme: t,
+            lang,
+            target,
+        } = pane.style;
         if matches!(row.kind, BlockKind::Assistant | BlockKind::Stopped)
             && (slice.end < row.body.len() || row.running || !self.activity.is_final_reply(index))
         {
             return self
                 .reading
-                .assistant_message(index, row, slice, view, style, None)
+                .assistant_message(index, row, slice, pane, None)
                 .into_any_element();
         }
         let hover = HoverGroup::default();
@@ -295,30 +288,27 @@ impl Session {
             && let Some(key) = row.branch_action()
             && (key != Key::Edit || self.idle())
         {
-            actions = actions.child(Self::branch_button(index, key, view.clone(), style));
+            actions = actions.child(Self::branch_button(index, key, pane));
         }
-        let copy_view = view.clone();
         let copy = t
             .icon_button(
                 ("copy", index),
                 lang.get(Key::Copy),
-                Icon::Copy.draw(15.).text_color(rgb(t.muted)),
+                Icon::Copy.tinted(15., t.muted),
             )
             .debug_selector(move || format!("message-copy-{index}"))
             .w(px(30.))
-            .on_click(move |_, _, cx| {
-                let _ = copy_view.update(cx, |s, cx| {
-                    if style.current(s).is_some() {
-                        s.copy_message(index, false, cx);
-                    }
-                });
-            });
+            .on_click(pane.click(move |s, _, cx| {
+                if target.current(s).is_some() {
+                    s.copy_message(index, false, cx);
+                }
+            }));
         let message = match &row.kind {
             BlockKind::Watch(id, key) => bar()
                 .debug_selector(move || format!("watch-notice-{index}"))
                 .px_6()
                 .py_2()
-                .child(Icon::Clock.draw(14.).text_color(rgb(t.muted)))
+                .child(Icon::Clock.tinted(14., t.muted))
                 .child(
                     t.muted(crate::model::watch::label(lang, *id, *key))
                         .min_w_0()
@@ -333,7 +323,7 @@ impl Session {
                         .py_2()
                         .child(t.muted(lang.get(Key::Skipped)))
                 } else {
-                    self.user_message((index, position), row, slice, view, style, controls)
+                    self.user_message((index, position), row, slice, pane, controls)
                 };
                 message.when_some(message_time(index, row, t, lang), |b, time| {
                     let time = div().line_height(px(16.)).child(time.flex_shrink_0());
@@ -348,29 +338,25 @@ impl Session {
                     .min_w_0()
                     .flex_shrink(1.)
                     .when(final_reply, |b| {
-                        b.when_some(message_time(index, row, t, lang), |b, time| {
-                            b.child(time.mr_2())
-                        })
+                        b.children(message_time(index, row, t, lang).map(|time| time.mr_2()))
                     })
                     .child(copy)
                     .child(actions)
-                    .when(final_reply, |b| {
-                        b.child(message_menu(index, row, view.clone(), style))
-                    });
+                    .children(final_reply.then(|| message_menu(index, row, pane)));
                 let actions = bar()
                     .gap_0()
                     .min_w_0()
-                    .children(self.retry_stopped(index, can_branch, style, view.clone()))
+                    .children(self.retry_stopped(index, can_branch, pane))
                     .child(hover.controls(actions));
                 let actions = column()
                     .gap_1()
-                    .children(self.results((index, position), &view, style))
+                    .children(self.results((index, position), pane))
                     .child(actions);
                 self.reading
-                    .assistant_message(index, row, slice, view, style, Some(actions))
+                    .assistant_message(index, row, slice, pane, Some(actions))
             }
             BlockKind::Thinking(_) | BlockKind::Tool(_) => {
-                self.activity_row((index, position), row, view, style, copy, &hover)
+                self.activity_row((index, position), row, pane, copy, &hover)
             }
         };
         hover
@@ -380,20 +366,13 @@ impl Session {
 }
 
 impl Reading {
-    pub(super) fn question_body(
-        &self,
-        index: usize,
-        text: String,
-        style: TranscriptContext,
-        view: WeakEntity<crate::Desktop>,
-    ) -> Div {
+    pub(super) fn question_body(&self, index: usize, text: String, pane: &TranscriptView) -> Div {
         let row = Block::new(BlockKind::Question(Vec::new()), text);
         column().gap_2().w_full().children(self.answer_blocks(
             index,
             RenderSlice::whole(&row),
-            markdown(&row.body, style.theme),
-            style,
-            view,
+            markdown(&row.body, pane.style.theme),
+            pane,
         ))
     }
 
@@ -402,13 +381,11 @@ impl Reading {
         id: BlockId,
         language: String,
         mut code: markdown::RichText,
-        style: TranscriptContext,
-        view: WeakEntity<crate::Desktop>,
+        pane: &TranscriptView,
     ) -> Stateful<Div> {
-        let TranscriptContext { theme: t, lang, .. } = style;
+        let TranscriptContext { theme: t, lang, .. } = pane.style;
         let (index, _, part) = id;
         let source = code.text.clone();
-        let copy_view = view.clone();
         // Keep the final newline for copying without laying out an extra line.
         if code.text.ends_with('\n') {
             code.text.pop();
@@ -423,9 +400,7 @@ impl Reading {
             .text_size(px(12.))
             .text_color(rgb(t.muted))
             .child(Icon::Copy.draw(13.))
-            .on_click(move |_, _, cx| {
-                let _ = copy_view.update(cx, |s, cx| s.copy_text(source.clone(), cx));
-            });
+            .on_click(pane.click(move |s, _, cx| s.copy_text(source.clone(), cx)));
         let header = bar()
             .h(px(28.))
             .line_height(px(16.))
@@ -444,7 +419,7 @@ impl Reading {
             .child(copy);
         let code_size = (t.session_size - 1.).max(12.);
         let body = self
-            .selectable(id, code, (style, true), div(), view)
+            .selectable(id, code, pane, true, div())
             .text_size(px(code_size))
             .line_height(px(code_size + 8.))
             .pt_1()
@@ -463,10 +438,9 @@ impl Reading {
         index: usize,
         slice: RenderSlice,
         blocks: impl IntoIterator<Item = RenderBlock>,
-        style: TranscriptContext,
-        view: WeakEntity<crate::Desktop>,
+        pane: &TranscriptView,
     ) -> Vec<AnyElement> {
-        let t = style.theme;
+        let t = pane.style.theme;
         let mut elements = Vec::new();
         // Allocate one selection ID per text block or table cell.
         let mut part = 0;
@@ -494,27 +468,18 @@ impl Reading {
                     text
                 }
                 RenderBlock::Image(url, alt) => {
-                    elements.push(
-                        self.media_view(id, url, alt, style, view.clone())
-                            .into_any_element(),
-                    );
+                    elements.push(self.media_view(id, url, alt, pane).into_any_element());
                     part += 1;
                     continue;
                 }
                 RenderBlock::Code(language, text) => {
-                    elements.push(
-                        self.code_block(id, language, text, style, view.clone())
-                            .into_any_element(),
-                    );
+                    elements.push(self.code_block(id, language, text, pane).into_any_element());
                     part += 1;
                     continue;
                 }
                 RenderBlock::Table(table) => {
                     let count = table.rows.len() * table.columns.len();
-                    elements.push(
-                        self.table(id, slice, table, style, view.clone())
-                            .into_any_element(),
-                    );
+                    elements.push(self.table(id, slice, table, pane).into_any_element());
                     part += count;
                     continue;
                 }
@@ -527,13 +492,7 @@ impl Reading {
                 } else {
                     t.muted
                 };
-                let text = self.selectable(
-                    id,
-                    block,
-                    (style, false),
-                    container.flex_1().min_w_0(),
-                    view.clone(),
-                );
+                let text = self.selectable(id, block, pane, false, container.flex_1().min_w_0());
                 elements.push(
                     div()
                         .flex()
@@ -550,7 +509,7 @@ impl Reading {
                 );
             } else {
                 elements.push(
-                    self.selectable(id, block, (style, false), container, view.clone())
+                    self.selectable(id, block, pane, false, container)
                         .into_any_element(),
                 );
             }
@@ -564,11 +523,14 @@ impl Reading {
         index: usize,
         row: &Block,
         slice: RenderSlice,
-        view: WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
+        pane: &TranscriptView,
         actions: Option<Div>,
     ) -> Div {
-        let TranscriptContext { theme: t, lang, .. } = style;
+        let TranscriptContext {
+            theme: t,
+            lang,
+            target,
+        } = pane.style;
         let first = slice.start == 0;
         let last = slice.end == row.body.len();
         let mut message = column()
@@ -590,20 +552,20 @@ impl Reading {
         {
             text.streaming = true;
         }
-        let reports = if !row.running && style.panel == crate::desktop::Panel::Session {
-            media::report_links(index, slice, &blocks, style, &view)
+        let reports = if !row.running && target.panel == crate::desktop::Panel::Session {
+            media::report_links(index, slice, &blocks, pane)
         } else {
             vec![]
         };
         message = message
-            .children(self.answer_blocks(index, slice, blocks, style, view))
+            .children(self.answer_blocks(index, slice, blocks, pane))
             .children(reports);
         if last && row.kind == BlockKind::Stopped {
             message = message.child(
                 bar()
                     .debug_selector(move || format!("reply-stopped-{index}"))
                     .gap_1()
-                    .child(Icon::Stop.draw(11.).text_color(rgb(t.muted)))
+                    .child(Icon::Stop.tinted(11., t.muted))
                     .child(t.muted(lang.get(Key::Stopped))),
             );
         }
@@ -665,14 +627,14 @@ impl Session {
         &self,
         index: usize,
         row: &Block,
-        style: TranscriptContext,
-        view: &WeakEntity<crate::Desktop>,
+        pane: &TranscriptView,
     ) -> Option<Stateful<Div>> {
+        let style = &pane.style;
+        let target = style.target;
         let node = self.task_agent(row)?;
         let source = row.outcome.clone()?;
         let id = node.id;
         let call = node.dialog.spawn_call;
-        let view = view.clone();
         let t = style.theme;
         let title = format!(
             "{} · {} · {}",
@@ -691,24 +653,22 @@ impl Session {
                 .text_color(rgb(t.muted))
                 .child(Icon::Bot.draw(15.))
                 .child(t.muted_marquee(node.name.clone()).max_w(px(110.)))
-                .on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |desktop, cx| {
-                        let Some(session) = style.current(desktop) else {
-                            return;
-                        };
-                        if let Some(current) = Activity::block(&session.frame, index)
-                            && current
-                                .outcome
-                                .as_ref()
-                                .is_some_and(|outcome| Arc::ptr_eq(outcome, &source))
-                            && session.task_agent(current).is_some_and(|agent| {
-                                agent.id == id && agent.dialog.spawn_call == call
-                            })
-                        {
-                            desktop.open_child(style.session, id, cx);
-                        }
-                    });
-                }),
+                .on_click(pane.click(move |desktop, _, cx| {
+                    let Some(session) = target.current(desktop) else {
+                        return;
+                    };
+                    if let Some(current) = Activity::block(&session.frame, index)
+                        && current
+                            .outcome
+                            .as_ref()
+                            .is_some_and(|outcome| Arc::ptr_eq(outcome, &source))
+                        && session
+                            .task_agent(current)
+                            .is_some_and(|agent| agent.id == id && agent.dialog.spawn_call == call)
+                    {
+                        desktop.open_child(target.session, id, cx);
+                    }
+                })),
         )
     }
 
@@ -716,25 +676,24 @@ impl Session {
         &self,
         (index, position): (usize, usize),
         row: &Block,
-        view: WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
+        pane: &TranscriptView,
         copy: Stateful<Div>,
         hover: &HoverGroup,
     ) -> Div {
-        let TranscriptContext { theme: t, lang, .. } = style;
+        let TranscriptContext {
+            theme: t,
+            lang,
+            target,
+        } = pane.style;
         let thinking = matches!(row.kind, BlockKind::Thinking(_));
         let expanded = self.reading.expanded.contains(&index);
         let (icon, status) = activity_state(row);
-        let toggle = view.clone();
         let label = activity_label(row, lang);
-        let inspect = view.clone();
-        let inspect_tool = move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
-            let _ = inspect.update(cx, |app, cx| {
-                if style.current(app).is_some() {
-                    app.inspect_tool(style.session, index, w, cx);
-                }
-            });
-        };
+        let inspect_tool = pane.click(move |app, w, cx| {
+            if target.current(app).is_some() {
+                app.inspect_tool(target.session, index, w, cx);
+            }
+        });
         let button = bar()
             .id(("expand", index))
             .debug_selector(|| "activity-toggle".into())
@@ -746,44 +705,35 @@ impl Session {
             .flex_1()
             .min_w_0()
             .px_2()
-            .on_click(move |_, _, cx| {
-                let _ = toggle.update(cx, |app, cx| {
-                    let Some(session) = style.current(app) else {
-                        return;
-                    };
-                    session.reading.revision += 1;
-                    if !session.reading.expanded.remove(&index) {
-                        session.list.pause_following_tail();
-                        session.reading.expanded.insert(index);
-                    }
-                    session.list.remeasure_items(position..position + 1);
-                    cx.notify()
-                });
-            });
+            .on_click(pane.session_click(move |session, _, cx| {
+                session.reading.revision += 1;
+                if !session.reading.expanded.remove(&index) {
+                    session.list.pause_following_tail();
+                    session.reading.expanded.insert(index);
+                }
+                session.list.remeasure_items(position..position + 1);
+                cx.notify()
+            }));
         let title = bar()
             .min_w_0()
             .flex_1()
-            .when_some(status, |b, status| {
-                b.child(
-                    div()
-                        .debug_selector(|| "activity-status".into())
-                        .child(lang.get(status)),
-                )
-            })
-            .child(div().min_w_0().truncate().child(t.marquee(label)));
+            .children(status.map(|status| {
+                div()
+                    .debug_selector(|| "activity-status".into())
+                    .child(lang.get(status))
+            }))
+            .child(t.row_label(label));
         let tools = bar()
             .gap_1()
-            .when(!thinking && !row.running, |b| {
-                b.child(
-                    t.icon_button(
-                        ("inspect-tool", index),
-                        lang.get(Key::Workbench),
-                        Icon::RightPanel.draw(15.),
-                    )
-                    .w(px(26.))
-                    .on_click(inspect_tool),
+            .children((!thinking && !row.running).then(|| {
+                t.icon_button(
+                    ("inspect-tool", index),
+                    lang.get(Key::Workbench),
+                    Icon::RightPanel.draw(15.),
                 )
-            })
+                .w(px(26.))
+                .on_click(inspect_tool)
+            }))
             .child(copy);
         let header = bar()
             .gap_1()
@@ -795,8 +745,8 @@ impl Session {
                 expanded,
                 theme: t,
             })
-            .children(self.task_button(index, row, style, &view))
-            .children(media::tool_images(index, &row.images, style, &view))
+            .children(self.task_button(index, row, pane))
+            .children(media::tool_images(index, &row.images, pane))
             .child(hover.controls(tools));
         let block = column()
             .w_full()
@@ -804,13 +754,11 @@ impl Session {
             .pr_6()
             .child(header);
         if !expanded {
-            return block.when(row.failed && row.tool_status.is_none(), |b| {
-                b.child(
-                    t.muted_marquee(row.body.lines().next().unwrap_or_default().to_owned())
-                        .px_2()
-                        .truncate(),
-                )
-            });
+            return block.children((row.failed && row.tool_status.is_none()).then(|| {
+                t.muted_marquee(row.body.lines().next().unwrap_or_default().to_owned())
+                    .px_2()
+                    .truncate()
+            }));
         }
         let mut content = block;
         if thinking {
@@ -825,14 +773,14 @@ impl Session {
                             ..Default::default()
                         },
                     )],
-                    (style, false),
+                    pane,
+                    false,
                     div()
                         .w_full()
                         .ml_2()
                         .pl_3()
                         .border_l_2()
                         .border_color(rgb(t.line)),
-                    view,
                 ),
             );
         }
@@ -846,9 +794,9 @@ impl Session {
                 (index, 0, 1),
                 detail.clone(),
                 diff(detail, t),
-                (style, true),
+                pane,
+                true,
                 div().w_full(),
-                view.clone(),
             ));
         }
         if !row.body.is_empty() {
@@ -858,9 +806,9 @@ impl Session {
                     (index, 0, 0),
                     row.body.clone(),
                     vec![],
-                    (style, true),
+                    pane,
+                    true,
                     div().w_full(),
-                    view,
                 ));
         }
         content
@@ -872,12 +820,11 @@ impl Reading {
         (index, offset, first): BlockId,
         slice: RenderSlice,
         mut table: Table,
-        style: TranscriptContext,
-        view: WeakEntity<crate::Desktop>,
+        pane: &TranscriptView,
     ) -> Stateful<Div> {
         use pulldown_cmark::Alignment;
 
-        let t = style.theme;
+        let t = pane.style.theme;
         let columns = table.columns.len();
         let header = !slice.continuation();
         let last = slice.table.is_none_or(|t| t.last);
@@ -915,13 +862,11 @@ impl Reading {
                 let id = (index, offset, first + r * columns + c);
                 let button = pictures
                     .as_mut()
-                    .and_then(|row| row.button(c, &cell.text, id, style, view.clone()));
+                    .and_then(|row| row.button(c, &cell.text, id, pane));
                 let mut cell = match &button {
                     Some((_, true)) => slot,
-                    Some((_, false)) => {
-                        slot.child(self.selectable(id, cell, (style, false), div(), view.clone()))
-                    }
-                    None => self.selectable(id, cell, (style, false), slot, view.clone()),
+                    Some((_, false)) => slot.child(self.selectable(id, cell, pane, false, div())),
+                    None => self.selectable(id, cell, pane, false, slot),
                 };
                 if let Some((button, _)) = button {
                     let line = bar().child(button);

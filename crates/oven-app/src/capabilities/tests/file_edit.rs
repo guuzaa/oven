@@ -1,9 +1,11 @@
 use super::*;
+use std::path::PathBuf;
 
-use serde_json::json;
-
-fn tmp_dir() -> tempdir::TempDir {
-    tempdir::TempDir::new("oven-test").unwrap()
+fn edit_fixture(contents: &str) -> (tempdir::TempDir, PathBuf, FileEditTool) {
+    let tmp = with_files(&[("a.txt", contents)]);
+    let path = tmp.path().join("a.txt");
+    let edit = FileEditTool::new(tmp.path());
+    (tmp, path, edit)
 }
 
 #[tokio::test]
@@ -20,9 +22,8 @@ async fn large_dependent_batch_fails_without_writing() {
         .map(|key| json!({"old_string":key,"new_string":""}))
         .collect();
     let error = FileEditTool::new(tmp.path())
-        .run(&json!({"path":"a.txt","edit":edits}), &test_context())
-        .await
-        .unwrap_err();
+        .run_err(&json!({"path":"a.txt","edit":edits}))
+        .await;
     assert!(
         error
             .message
@@ -66,16 +67,10 @@ fn view_falls_back_to_the_verb() {
 
 #[tokio::test]
 async fn the_landed_diff_names_the_line_the_edit_landed_on() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("a.txt"), "one\ntwo\nthree\n").unwrap();
-    let edit = FileEditTool::new(tmp.path());
+    let (_tmp, _, edit) = edit_fixture("one\ntwo\nthree\n");
     let outcome = edit
-        .run(
-            &json!({"path": "a.txt", "edit": [{ "old_string": "two", "new_string": "2" }]}),
-            &test_context(),
-        )
-        .await
-        .unwrap();
+        .run_ok(&json!({"path": "a.txt", "edit": [{ "old_string": "two", "new_string": "2" }]}))
+        .await;
     assert_eq!(outcome.detail.as_deref(), Some("- 2:two\n+ 2:2"));
 }
 
@@ -89,15 +84,11 @@ async fn the_landed_diff_numbers_every_line_it_moves() {
     std::fs::write(tmp.path().join("a.txt"), format!("{head}\nb\nc\nd\n")).unwrap();
     let edit = FileEditTool::new(tmp.path());
     let outcome = edit
-        .run(
-            &json!({
-                "path": "a.txt",
-                "edit": [{ "old_string": "b\nc", "new_string": "B\nC\nD" }]
-            }),
-            &test_context(),
-        )
-        .await
-        .unwrap();
+        .run_ok(&json!({
+            "path": "a.txt",
+            "edit": [{ "old_string": "b\nc", "new_string": "B\nC\nD" }]
+        }))
+        .await;
     assert_eq!(
         outcome.detail.as_deref(),
         Some("- 9:b\n- 10:c\n+ 9:B\n+ 10:C\n+ 11:D")
@@ -106,22 +97,16 @@ async fn the_landed_diff_numbers_every_line_it_moves() {
 
 #[tokio::test]
 async fn every_edit_of_a_call_reports_where_it_landed() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("a.txt"), "x\ny\n").unwrap();
-    let edit = FileEditTool::new(tmp.path());
+    let (_tmp, _, edit) = edit_fixture("x\ny\n");
     let outcome = edit
-        .run(
-            &json!({
-                "path": "a.txt",
-                "edit": [
-                    { "old_string": "x", "new_string": "X" },
-                    { "old_string": "y", "new_string": "Y" },
-                ]
-            }),
-            &test_context(),
-        )
-        .await
-        .unwrap();
+        .run_ok(&json!({
+            "path": "a.txt",
+            "edit": [
+                { "old_string": "x", "new_string": "X" },
+                { "old_string": "y", "new_string": "Y" },
+            ]
+        }))
+        .await;
     assert_eq!(
         outcome.detail.as_deref(),
         Some("- 1:x\n+ 1:X\n- 2:y\n+ 2:Y")
@@ -135,84 +120,57 @@ async fn missing_match_leaves_the_file_and_its_line_ending_unchanged() {
     let edit = FileEditTool::new(tmp.path());
     for original in ["hello", "hello\n"] {
         std::fs::write(&path, original).unwrap();
-        let err = edit
-            .run(
-                &json!({"path": "a.txt", "edit": [{"old_string":"zzz","new_string":"x"}]}),
-                &test_context(),
-            )
-            .await
-            .unwrap_err();
-        assert!(err.message.contains("not found"), "{}", err.message);
+        edit.assert_error(
+            &json!({"path": "a.txt", "edit": [{"old_string":"zzz","new_string":"x"}]}),
+            "not found",
+        )
+        .await;
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     }
 }
 
 #[tokio::test]
 async fn replaces_single_occurrence() {
-    let tmp = tmp_dir();
-    let path = tmp.path().join("a.txt");
-    std::fs::write(&path, "one two three").unwrap();
-    let edit = FileEditTool::new(tmp.path());
-    edit.run(
-        &json!({"path": "a.txt", "edit": [{ "old_string": "two", "new_string": "2" }]}),
-        &test_context(),
-    )
-    .await
-    .unwrap();
+    let (_tmp, path, edit) = edit_fixture("one two three");
+    edit.run_ok(&json!({"path": "a.txt", "edit": [{ "old_string": "two", "new_string": "2" }]}))
+        .await;
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one 2 three");
 }
 
 #[tokio::test]
 async fn rejects_ambiguous_match() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("a.txt"), "a a").unwrap();
-    let edit = FileEditTool::new(tmp.path());
-    let err = edit
-        .run(
-            &json!({"path": "a.txt", "edit": [{ "old_string": "a", "new_string": "b" }]}),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.message.contains("matched 2 times"), "{}", err.message);
+    let (_tmp, _, edit) = edit_fixture("a a");
+    edit.assert_error(
+        &json!({"path": "a.txt", "edit": [{ "old_string": "a", "new_string": "b" }]}),
+        "matched 2 times",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn each_repeated_site_needs_its_own_edit() {
-    let tmp = tmp_dir();
-    let path = tmp.path().join("a.txt");
-    std::fs::write(&path, "a a").unwrap();
-    let edit = FileEditTool::new(tmp.path());
+    let (_tmp, path, edit) = edit_fixture("a a");
     let err = edit
-        .run(
-            &json!({
-                "path": "a.txt",
-                "edit": [
-                    { "old_string": "a", "new_string": "b" },
-                    { "old_string": "a", "new_string": "c" },
-                ]
-            }),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
+        .run_err(&json!({
+            "path": "a.txt",
+            "edit": [
+                { "old_string": "a", "new_string": "b" },
+                { "old_string": "a", "new_string": "c" },
+            ]
+        }))
+        .await;
     assert!(err.message.contains("edit[0]"), "{}", err.message);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "a a");
 }
 
 #[tokio::test]
 async fn rejects_path_escape() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("a.txt"), "hello").unwrap();
-    let edit = FileEditTool::new(tmp.path());
-    let err = edit
-        .run(
-            &json!({"path": "../a.txt", "edit": [{ "old_string": "a", "new_string": "b" }]}),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.message.contains("escapes root"), "{}", err.message);
+    let (_tmp, _, edit) = edit_fixture("hello");
+    edit.assert_error(
+        &json!({"path": "../a.txt", "edit": [{ "old_string": "a", "new_string": "b" }]}),
+        "escapes root",
+    )
+    .await;
 }
 
 #[test]
@@ -229,66 +187,45 @@ fn view_stacks_diffs_of_every_edit() {
 
 #[tokio::test]
 async fn edit_array_applies_every_edit_in_order() {
-    let tmp = tmp_dir();
-    let path = tmp.path().join("a.txt");
-    std::fs::write(&path, "alpha beta gamma").unwrap();
-    let edit = FileEditTool::new(tmp.path());
-    edit.run(
-        &json!({
-            "path": "a.txt",
-            "edit": [
-                { "old_string": "alpha", "new_string": "one" },
-                { "old_string": "beta", "new_string": "two" },
-                { "old_string": "gamma", "new_string": "three" },
-            ]
-        }),
-        &test_context(),
-    )
-    .await
-    .unwrap();
+    let (_tmp, path, edit) = edit_fixture("alpha beta gamma");
+    edit.run_ok(&json!({
+        "path": "a.txt",
+        "edit": [
+            { "old_string": "alpha", "new_string": "one" },
+            { "old_string": "beta", "new_string": "two" },
+            { "old_string": "gamma", "new_string": "three" },
+        ]
+    }))
+    .await;
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one two three");
 }
 
 #[tokio::test]
 async fn edit_array_sees_earlier_edits() {
-    let tmp = tmp_dir();
-    let path = tmp.path().join("a.txt");
-    std::fs::write(&path, "a b").unwrap();
-    let edit = FileEditTool::new(tmp.path());
-    edit.run(
-        &json!({
-            "path": "a.txt",
-            "edit": [
-                { "old_string": "a", "new_string": "b" },
-                { "old_string": "b b", "new_string": "c" },
-            ]
-        }),
-        &test_context(),
-    )
-    .await
-    .unwrap();
+    let (_tmp, path, edit) = edit_fixture("a b");
+    edit.run_ok(&json!({
+        "path": "a.txt",
+        "edit": [
+            { "old_string": "a", "new_string": "b" },
+            { "old_string": "b b", "new_string": "c" },
+        ]
+    }))
+    .await;
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "c");
 }
 
 #[tokio::test]
 async fn edit_array_writes_nothing_when_one_edit_fails() {
-    let tmp = tmp_dir();
-    let path = tmp.path().join("a.txt");
-    std::fs::write(&path, "alpha").unwrap();
-    let edit = FileEditTool::new(tmp.path());
+    let (_tmp, path, edit) = edit_fixture("alpha");
     let err = edit
-        .run(
-            &json!({
-                "path": "a.txt",
-                "edit": [
-                    { "old_string": "alpha", "new_string": "beta" },
-                    { "old_string": "zzz", "new_string": "x" },
-                ]
-            }),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
+        .run_err(&json!({
+            "path": "a.txt",
+            "edit": [
+                { "old_string": "alpha", "new_string": "beta" },
+                { "old_string": "zzz", "new_string": "x" },
+            ]
+        }))
+        .await;
     assert!(
         err.message.contains("edit[1]: old_string not found"),
         "{}",
@@ -299,15 +236,13 @@ async fn edit_array_writes_nothing_when_one_edit_fails() {
 
 #[tokio::test]
 async fn edit_array_rejects_empty_and_malformed_entries() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("a.txt"), "alpha").unwrap();
-    let edit = FileEditTool::new(tmp.path());
+    let (_tmp, _, edit) = edit_fixture("alpha");
     for args in [
         json!({"path": "a.txt", "edit": []}),
         json!({"path": "a.txt", "edit": "alpha"}),
         json!({"path": "a.txt", "edit": [{"old_string": "alpha"}]}),
     ] {
-        let err = edit.run(&args, &test_context()).await.unwrap_err();
+        let err = edit.run_err(&args).await;
         assert!(
             err.message.contains("edit"),
             "unexpected message for {args}: {}",

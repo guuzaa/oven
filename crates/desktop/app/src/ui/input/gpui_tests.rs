@@ -1,5 +1,6 @@
 use super::{Field, Key, Locale, Path, Theme};
 use crate::runtime::preferences::General;
+use crate::ui::assert_clipboard;
 use gpui::{
     Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowAppearance, point, px,
 };
@@ -44,10 +45,7 @@ async fn file_highlights_track_edits_selection_and_undo(cx: &mut TestAppContext)
     };
     check(&mut cx, "return");
     cx.simulate_keystrokes("secondary-a secondary-c");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some(source)
-    );
+    assert_clipboard(&cx, source);
     cx.simulate_input("7");
     check(&mut cx, "7");
     cx.simulate_keystrokes("secondary-z");
@@ -169,10 +167,7 @@ async fn dragging_to_the_far_half_of_a_character_includes_it(cx: &mut TestAppCon
         cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         cx.simulate_keystrokes("secondary-c");
-        assert_eq!(
-            cx.read_from_clipboard().unwrap().text().as_deref(),
-            Some("甲乙")
-        );
+        assert_clipboard(&cx, "甲乙");
     }
 }
 
@@ -383,10 +378,7 @@ async fn credential_shortcuts_keep_secrets_off_the_clipboard(cx: &mut TestAppCon
         assert_eq!(f.text, "secret");
         assert_eq!(f.selection(), 0..6);
     });
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("original")
-    );
+    assert_clipboard(&cx, "original");
     cx.simulate_keystrokes("secondary-v");
     field.read_with(&cx, |f, _| assert_eq!(f.text, "original"));
 }
@@ -420,10 +412,7 @@ async fn clicking_rendered_markdown_edits_the_matching_source_byte(cx: &mut Test
         assert_eq!(f.visual(f.cursor), "A🦀".len());
     });
     cx.simulate_keystrokes("secondary-a secondary-c");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("## **A🦀中文**\nend")
-    );
+    assert_clipboard(&cx, "## **A🦀中文**\nend");
 }
 
 #[gpui::test]
@@ -460,10 +449,7 @@ async fn selecting_rendered_markdown_does_not_reflow_it(cx: &mut TestAppContext)
     assert_eq!(points(&cx), [start, mid, end]);
     cx.simulate_keystrokes("secondary-a secondary-c");
     assert_eq!(points(&cx), [start, mid, end]);
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some(raw)
-    );
+    assert_clipboard(&cx, raw);
 }
 
 #[gpui::test]
@@ -567,10 +553,7 @@ async fn rich_checkbox_click_toggles_source_without_touching_the_margin(cx: &mut
     cx.simulate_click(pos, Default::default());
     field.read_with(&cx, |f, _| assert_eq!(f.text, "- **一**\n- [x] 二🦀"));
     cx.simulate_keystrokes("secondary-a secondary-c");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("- **一**\n- [x] 二🦀")
-    );
+    assert_clipboard(&cx, "- **一**\n- [x] 二🦀");
     cx.simulate_keystrokes("secondary-z");
     field.read_with(&cx, |f, _| assert_eq!(f.text, source));
 }
@@ -608,10 +591,7 @@ async fn nested_task_click_undo_redo_and_copy_keep_markdown(cx: &mut TestAppCont
     ] {
         cx.simulate_keystrokes(keys);
         field.read_with(&cx, |f, _| assert_eq!(f.text, expected, "{keys}"));
-        assert_eq!(
-            cx.read_from_clipboard().unwrap().text().as_deref(),
-            Some(expected)
-        );
+        assert_clipboard(&cx, expected);
     }
 }
 
@@ -625,10 +605,7 @@ async fn draft_keeps_pipe_and_math_syntax_editable_as_text(cx: &mut TestAppConte
         assert_eq!(f.text, raw);
     });
     cx.simulate_keystrokes("backspace secondary-z secondary-a secondary-c");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some(raw)
-    );
+    assert_clipboard(&cx, raw);
 }
 
 #[gpui::test]

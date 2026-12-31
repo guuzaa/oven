@@ -44,23 +44,19 @@ mod tests {
 
     #[test]
     fn tool_choice_unit_variants_serialize_lowercase() {
-        assert_eq!(
-            serde_json::to_string(&ToolChoice::Auto).unwrap(),
-            "\"auto\""
-        );
-        assert_eq!(serde_json::to_string(&ToolChoice::Any).unwrap(), "\"any\"");
-        assert_eq!(
-            serde_json::to_string(&ToolChoice::None).unwrap(),
-            "\"none\""
-        );
+        for (choice, expected) in [
+            (ToolChoice::Auto, r#""auto""#),
+            (ToolChoice::Any, r#""any""#),
+            (ToolChoice::None, r#""none""#),
+        ] {
+            assert_eq!(serde_json::to_string(&choice).unwrap(), expected);
+        }
     }
 
     #[test]
     fn tool_choice_tool_variant_round_trips() {
         let choice = ToolChoice::Tool("get_weather".to_string());
-        let json = serde_json::to_string(&choice).unwrap();
-        let decoded: ToolChoice = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, choice);
+        crate::assert_json_roundtrip(&choice);
     }
 
     #[test]
@@ -74,9 +70,7 @@ mod tests {
                 "required": ["city"]
             })),
         };
-        let json = serde_json::to_string(&tool).unwrap();
-        let decoded: Tool = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, tool);
+        crate::assert_json_roundtrip(&tool);
     }
 
     #[test]

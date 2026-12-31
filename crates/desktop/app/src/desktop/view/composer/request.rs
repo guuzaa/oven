@@ -1,7 +1,4 @@
-use super::{
-    Desktop, Icon, Key, Session, Shortcut, TranscriptContext, bar, bindings, column,
-    panel_body_height, ui,
-};
+use super::{Desktop, Icon, Key, Session, Shortcut, bar, bindings, column, panel_body_height, ui};
 use crate::{
     desktop::{LocalSessionId, Panel},
     model::Prompt,
@@ -55,9 +52,7 @@ impl Desktop {
         let count = format!("{len} / {limit}");
         let warning = self.t(Key::AnswerTooLong);
         let over = len > limit;
-        div()
-            .id("answer-count")
-            .debug_selector(|| "answer-count".into())
+        ui::named(div(), "answer-count")
             .role(Role::Status)
             .aria_label(if over {
                 format!("{warning} · {count}")
@@ -68,14 +63,12 @@ impl Desktop {
             .min_w_0()
             .items_center()
             .gap_1()
-            .when(over, |b| {
-                b.child(
-                    t.muted_marquee(warning)
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(t.bad)),
-                )
-            })
+            .children(over.then(|| {
+                t.muted_marquee(warning)
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(t.bad))
+            }))
             .child(
                 t.muted(count)
                     .flex_shrink_0()
@@ -170,22 +163,17 @@ impl Desktop {
                         .truncate(),
                 ),
             })
-            .when(p.free, |b| {
-                b.child(
-                    t.icon_button("copy-question", self.t(Key::Copy), Icon::Copy.draw(14.))
-                        .debug_selector(|| "copy-question".into())
-                        .size(px(HEADER_ACTION))
-                        .text_color(rgb(t.muted))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(p) = s.current_request(session, id) {
-                                s.copy_text(p.text.render(s.lang), cx);
-                            }
-                        })),
-                )
-            })
-            .when(p.free && !side, |b| {
-                b.child(self.expand_button(c, cx).size(px(HEADER_ACTION)))
-            })
+            .children(p.free.then(|| {
+                self.icon_button("copy-question", Key::Copy, Icon::Copy.draw(14.))
+                    .size(px(HEADER_ACTION))
+                    .text_color(rgb(t.muted))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(p) = s.current_request(session, id) {
+                            s.copy_text(p.text.render(s.lang), cx);
+                        }
+                    }))
+            }))
+            .children((p.free && !side).then(|| self.expand_button(c, cx).size(px(HEADER_ACTION))))
     }
 
     pub(in crate::desktop::view) fn request(
@@ -223,9 +211,7 @@ impl Desktop {
         let review = (compact - px(40.)) * 0.5;
         let total = p.options.len();
         let range = visible_options(&c.prompt.options, total);
-        let card = column()
-            .id("request-card")
-            .debug_selector(|| "request-card".into())
+        let card = ui::named(column(), "request-card")
             .role(Role::Group)
             .when(w.is_a11y_active(), |b| b.aria_label(text.clone()))
             .when(!p.free, |b| b.track_focus(&c.prompt.answer.read(cx).focus))
@@ -255,17 +241,11 @@ impl Desktop {
         if p.free {
             let index =
                 c.frame.history.blocks.len() + c.frame.live.len() + c.frame.outbox.waiting.len();
-            let style = TranscriptContext {
-                session,
-                panel: Panel::Session,
-                lang: self.lang,
-                theme: t,
-            };
+            let style = self.transcript_context(session, Panel::Session);
             content = content.child(question.max_h(cap).child(c.reading.question_body(
                 index,
                 text,
-                style,
-                cx.weak_entity(),
+                &style.bind(cx.weak_entity()),
             )));
         } else {
             content = content.child(question.max_h(review.min(px(86.))).child(text));
@@ -283,7 +263,6 @@ impl Desktop {
             let label: SharedString = label.render(self.lang).into();
             choices = choices.child(
                 t.menu_item(("option", j), selected, false)
-                    .debug_selector(move || format!("option-{j}"))
                     .aria_label(label.clone())
                     .aria_position_in_set(j + 1)
                     .aria_size_of_set(p.options.len())
@@ -324,9 +303,8 @@ impl Desktop {
         let t = self.theme;
         let session = c.transcript.read(cx).session;
         let side = self.side_id() == Some(session);
-        let skip = t
-            .button("skip-question", self.t(Key::Skip), false)
-            .debug_selector(|| "skip-question".into())
+        let skip = self
+            .button("skip-question", Key::Skip, false)
             .text_color(rgb(t.muted))
             .track_focus(&c.prompt.skip)
             .focus(move |b| {
@@ -348,8 +326,7 @@ impl Desktop {
             self.send_button("side-send", Key::Answer, enabled)
                 .tooltip(ui::hint(t, self.t(Key::Answer)))
         } else {
-            t.button("answer", self.t(Key::Answer), enabled)
-                .debug_selector(|| "answer".into())
+            self.button("answer", Key::Answer, enabled)
                 .when(!enabled, |b| b.bg(rgb(t.selected)).text_color(rgb(t.muted)))
                 .child(Icon::Send.draw(16.))
         };

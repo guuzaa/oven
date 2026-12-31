@@ -18,12 +18,19 @@ use super::markdown::{LineCopy, MdLine, layout_table, render_markdown};
 use crate::core::shell;
 use crate::core::theme;
 
-pub(super) struct Buf<'a> {
-    pub lines: &'a mut Vec<Line<'static>>,
-    pub copies: &'a mut Vec<LineCopy>,
+/// Visual lines and their clipboard data always grow and shrink together.
+#[derive(Default)]
+pub(super) struct Layout {
+    pub(super) lines: Vec<Line<'static>>,
+    pub(super) copies: Vec<LineCopy>,
 }
 
-impl Buf<'_> {
+impl Layout {
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.lines.truncate(len);
+        self.copies.truncate(len);
+    }
+
     pub(super) fn push_visual(&mut self, line: Line<'static>) {
         self.lines.push(line);
         self.copies.push(LineCopy::Visual);
@@ -47,7 +54,8 @@ impl Buf<'_> {
         )));
     }
 
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
+        debug_assert_eq!(self.lines.len(), self.copies.len());
         self.lines.len()
     }
 }
@@ -261,7 +269,7 @@ pub(super) fn tail_lines(text: &str, max: usize) -> String {
 }
 
 pub(super) fn wrap_row_into(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     kind: LineKind,
     text: &str,
     width: usize,
@@ -288,7 +296,7 @@ pub(super) fn wrap_row_into(
     0
 }
 
-pub(super) fn wrap_body_into(buf: &mut Buf<'_>, kind: LineKind, text: &str, width: usize) {
+pub(super) fn wrap_body_into(buf: &mut Layout, kind: LineKind, text: &str, width: usize) {
     if kind == LineKind::Text {
         wrap_markdown_into(buf, &render_markdown(text), width, 0);
         return;
@@ -328,7 +336,7 @@ impl PromptFrame {
 /// the marker stays on the first visible line. Returns how many body lines the
 /// text wrapped to, including the ones the window scrolled off.
 fn wrap_prompt_frame_into(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     frame: &PromptFrame,
     text: &str,
     width: usize,
@@ -526,7 +534,7 @@ pub(super) fn shows_whole(
 /// Wraps a collapsible row and returns its markers: the row's own header
 /// first, then one per nested item that is currently rendered.
 pub(super) fn wrap_collapsible_into(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     kind: LineKind,
     title: &str,
     collapsible: &Collapsible,
@@ -545,7 +553,7 @@ pub(super) fn wrap_collapsible_into(
 }
 
 pub(super) fn wrap_title(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     kind: LineKind,
     title: &str,
     collapsible: &Collapsible,
@@ -567,7 +575,7 @@ pub(super) fn wrap_title(
 }
 
 pub(super) fn wrap_open_body(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     collapsible: &Collapsible,
     kind: LineKind,
     width: usize,
@@ -579,7 +587,7 @@ pub(super) fn wrap_open_body(
 /// The text of a section of a growing row: a thought shows the line it is
 /// on, a call shows its label and the failure under it, one row each.
 fn wrap_live_text_into(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     live: Live,
     text: &str,
     kind: LineKind,
@@ -601,7 +609,7 @@ fn wrap_live_text_into(
 
 /// The body of a live item: one row of its text, the words it wrote last.
 fn wrap_live_detail(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     detail: &Collapsible,
     kind: LineKind,
     width: usize,
@@ -626,47 +634,42 @@ fn live_line(text: &str) -> &str {
         .unwrap_or_default()
 }
 
+/// Reserve one column for the ellipsis, then count complete UTF-8 characters
+/// from the end we want to keep.
+fn clipped_bytes(chars: impl Iterator<Item = char>, columns: usize) -> usize {
+    let mut room = columns - 1;
+    let mut bytes = 0;
+    for ch in chars {
+        let width = ch.width().unwrap_or(0);
+        if width > room {
+            break;
+        }
+        room -= width;
+        bytes += ch.len_utf8();
+    }
+    bytes
+}
+
 /// The tail of `text` that fits in `columns`, with an ellipsis where text was
 /// cut: a stream shows its newest words.
 fn clip_tail(text: &str, columns: usize) -> String {
-    if columns == 0 || text.is_empty() {
+    if columns == 0 {
         return text.to_string();
     }
-    let budget = columns - 1;
-    let mut width = 0;
-    let mut tail = None;
-    for (idx, ch) in text.char_indices().rev() {
-        let char_width = ch.width().unwrap_or(0);
-        if width + char_width > budget {
-            break;
-        }
-        width += char_width;
-        tail = Some(idx);
+    let start = text.len() - clipped_bytes(text.chars().rev(), columns);
+    if start == 0 {
+        return text.to_string();
     }
-    match tail {
-        None => ELLIPSIS.to_string(),
-        Some(0) => text.to_string(),
-        Some(start) => format!("{ELLIPSIS}{}", &text[start..]),
-    }
+    format!("{ELLIPSIS}{}", &text[start..])
 }
 
 /// The head of `text` that fits in `columns`, with an ellipsis where text was
 /// cut: a label shows the action it names, which sits at its front.
 fn clip_head(text: &str, columns: usize) -> String {
-    if columns == 0 || text.is_empty() {
+    if columns == 0 {
         return text.to_string();
     }
-    let budget = columns - 1;
-    let mut width = 0;
-    let mut end = 0;
-    for (idx, ch) in text.char_indices() {
-        let char_width = ch.width().unwrap_or(0);
-        if width + char_width > budget {
-            break;
-        }
-        width += char_width;
-        end = idx + ch.len_utf8();
-    }
+    let end = clipped_bytes(text.chars(), columns);
     if end == text.len() {
         return text.to_string();
     }
@@ -683,7 +686,7 @@ fn body_columns(width: usize, depth: usize) -> usize {
 }
 
 fn wrap_text_into<'a>(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     parts: impl Iterator<Item = &'a str>,
     kind: LineKind,
     depth: usize,
@@ -706,7 +709,7 @@ fn wrap_text_into<'a>(
 
 /// Keep the sign and landed line number on the first row. Continuations
 /// align with the source text and keep the original addition/removal style.
-fn wrap_diff_line(buf: &mut Buf<'_>, prefix: &str, part: &str, width: usize, end: usize) -> bool {
+fn wrap_diff_line(buf: &mut Layout, prefix: &str, part: &str, width: usize, end: usize) -> bool {
     let style = LineKind::Diff.style();
     let highlight = diff_line_style(part, style, LineKind::Diff);
     let columns = if width == 0 {
@@ -755,7 +758,7 @@ fn wrap_diff_line(buf: &mut Buf<'_>, prefix: &str, part: &str, width: usize, end
 }
 
 /// Bound previews by screen rows, including wrapped source lines.
-fn wrap_preview(buf: &mut Buf<'_>, detail: &Collapsible, depth: usize, width: usize) {
+fn wrap_preview(buf: &mut Layout, detail: &Collapsible, depth: usize, width: usize) {
     const PREVIEW_ROWS: usize = 8;
     let text = detail
         .single_text()
@@ -776,7 +779,7 @@ fn wrap_preview(buf: &mut Buf<'_>, detail: &Collapsible, depth: usize, width: us
 }
 
 fn wrap_sections_into(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     collapsible: &Collapsible,
     kind: LineKind,
     width: usize,
@@ -939,7 +942,7 @@ fn failure_spans(text: &str) -> Vec<Span<'static>> {
 
 /// Most headers fit on one row. Transfer their spans directly instead of
 /// allocating a second gutter and copying the title during line breaking.
-fn wrap_marker(buf: &mut Buf<'_>, marker: Line<'static>, width: usize, kind: LineKind) {
+fn wrap_marker(buf: &mut Layout, marker: Line<'static>, width: usize, kind: LineKind) {
     if width == 0 || line_display_width(&marker) <= width {
         buf.push_visual(marker);
     } else {
@@ -947,7 +950,7 @@ fn wrap_marker(buf: &mut Buf<'_>, marker: Line<'static>, width: usize, kind: Lin
     }
 }
 
-fn wrap_line_into(buf: &mut Buf<'_>, line: &Line<'static>, width: usize, kind: LineKind) {
+fn wrap_line_into(buf: &mut Layout, line: &Line<'static>, width: usize, kind: LineKind) {
     if width == 0 {
         buf.push_visual(line.clone());
         return;
@@ -992,7 +995,7 @@ fn wrap_line_into(buf: &mut Buf<'_>, line: &Line<'static>, width: usize, kind: L
 }
 
 pub(super) fn wrap_markdown_into(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     md_lines: &[MdLine],
     width: usize,
     offset: usize,
@@ -1013,7 +1016,7 @@ pub(super) fn wrap_markdown_into(
     }
 }
 
-fn wrap_md_line(buf: &mut Buf<'_>, gutter: &str, gutter_style: Style, md: &MdLine, width: usize) {
+fn wrap_md_line(buf: &mut Layout, gutter: &str, gutter_style: Style, md: &MdLine, width: usize) {
     let gutter_w = gutter.width();
     let avail = markdown_body_budget(width, gutter_w, md);
     if let Some(lines) = layout_table(md, avail) {
@@ -1032,7 +1035,7 @@ fn wrap_md_line(buf: &mut Buf<'_>, gutter: &str, gutter_style: Style, md: &MdLin
 }
 
 fn wrap_md_plain(
-    buf: &mut Buf<'_>,
+    buf: &mut Layout,
     gutter: &str,
     gutter_style: Style,
     md: &MdLine,
@@ -1257,12 +1260,7 @@ mod tests {
             detail: outer,
         }]);
         for (growing, expanded) in [(false, true), (false, false), (true, true), (true, false)] {
-            let mut lines = Vec::new();
-            let mut copies = Vec::new();
-            let mut buf = Buf {
-                lines: &mut lines,
-                copies: &mut copies,
-            };
+            let mut buf = Layout::default();
             let headers = wrap_open_body(
                 &mut buf,
                 &root,
@@ -1302,12 +1300,7 @@ mod tests {
         thought: bool,
         pinned: bool,
     ) -> Vec<String> {
-        let mut lines = Vec::new();
-        let mut copies = Vec::new();
-        let mut buf = Buf {
-            lines: &mut lines,
-            copies: &mut copies,
-        };
+        let mut buf = Layout::default();
         let mut collapsible = Collapsible::from_sections(sections);
         if pinned {
             collapsible.toggle_pinned();
@@ -1320,7 +1313,7 @@ mod tests {
             thought,
         };
         wrap_open_body(&mut buf, &collapsible, LineKind::Thinking, width, live);
-        lines.iter().map(ToString::to_string).collect()
+        buf.lines.iter().map(ToString::to_string).collect()
     }
 
     fn thought(title: &str, text: &str) -> Section {
@@ -1332,14 +1325,9 @@ mod tests {
     }
 
     fn wrapped_markdown(text: &str, width: usize) -> Vec<String> {
-        let mut lines = Vec::new();
-        let mut copies = Vec::new();
-        let mut buf = Buf {
-            lines: &mut lines,
-            copies: &mut copies,
-        };
+        let mut buf = Layout::default();
         wrap_markdown_into(&mut buf, &render_markdown(text), width, 0);
-        lines.iter().map(ToString::to_string).collect()
+        buf.lines.iter().map(ToString::to_string).collect()
     }
 
     #[test]

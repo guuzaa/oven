@@ -113,12 +113,7 @@ impl Desktop {
         ));
         cx.notify();
         let source = path.clone();
-        let restricted = self.sessions[&id]
-            .frame
-            .levels
-            .permissions
-            .settings
-            .guard_context();
+        let restricted = self.sessions[&id].frame.guard_context();
         let job = cx.background_spawn(async move {
             if restricted {
                 let relative = oven_host::project_relative(&source, &root)
@@ -205,12 +200,9 @@ impl Desktop {
                 "paste",
                 "remove-paste",
                 bar().gap(px(2.)).child(Icon::Copy.draw(12.)).child(
-                    self.t(if lines == 1 {
-                        Key::PasteLine
-                    } else {
-                        Key::PasteLines
-                    })
-                    .replace("{n}", &lines.to_string()),
+                    self.lang
+                        .choose(lines == 1, Key::PasteLine, Key::PasteLines)
+                        .replace("{n}", &lines.to_string()),
                 ),
                 text,
             ),
@@ -230,9 +222,7 @@ impl Desktop {
             .take(6)
             .collect::<Vec<_>>()
             .join("\n");
-        let tile = bar()
-            .id((key, i))
-            .debug_selector(move || format!("{key}-{i}"))
+        let tile = ui::named(bar(), (key, i))
             .gap_1()
             .cursor_pointer()
             .child(
@@ -242,7 +232,7 @@ impl Desktop {
                     .tooltip(ui::hint(t, hint))
                     .child(icon),
             )
-            .child(div().min_w_0().flex_1().truncate().child(t.marquee(label)))
+            .child(t.row_label(label).flex_1())
             .on_click(move |_, _, cx| {
                 let _ = owner.update(cx, |s, cx| {
                     if (s.active == Some(id) || s.side_id() == Some(id))
@@ -303,14 +293,12 @@ impl Desktop {
                 if let Some(n) = bytes {
                     hint.push_str(&format!(" · {n} B"));
                 }
-                let tile = bar()
-                    .id(("attachment-file", i))
-                    .debug_selector(move || format!("attachment-file-{i}"))
+                let tile = ui::named(bar(), ("attachment-file", i))
                     .gap_1()
                     .cursor_pointer()
                     .tooltip(ui::hint(t, hint))
                     .child(Icon::Files.draw(13.))
-                    .child(div().min_w_0().flex_1().truncate().child(t.marquee(name)))
+                    .child(t.row_label(name).flex_1())
                     .on_click(move |_, w, cx| {
                         let _ = owner.update(cx, |s, cx| s.open_inline_file(id, &path, w, cx));
                     });
@@ -318,15 +306,9 @@ impl Desktop {
             }
             Item::Quote(_) | Item::Paste { .. } => self.text_chip(entry.item, at, i, id, owner),
         };
-        let remove = t
-            .icon_button(
-                (key, i),
-                self.t(Key::RemoveAttachment),
-                Icon::Close.draw(11.),
-            )
-            .debug_selector(move || format!("{key}-{i}"))
+        let remove = self
+            .icon_button((key, i), Key::RemoveAttachment, Icon::Close.draw(11.))
             .size(px(16.))
-            .flex_shrink_0()
             .on_click(move |_, w, cx| {
                 field.update(cx, |f, cx| {
                     if !f.composing() && f.items.iter().any(|a| a.at == at) {

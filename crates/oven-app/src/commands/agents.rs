@@ -17,13 +17,7 @@ const USAGE: &str = "usage: /agents [<name> | stop <name|all> | forget <name>]";
 pub struct Agents;
 
 impl SlashCommand for Agents {
-    fn name(&self) -> &str {
-        "agents"
-    }
-
-    fn description(&self) -> &str {
-        "list, inspect or stop subagents"
-    }
+    command_metadata!("agents", "list, inspect or stop subagents");
 
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError> {
         let subagents = cx.subagents;

@@ -17,6 +17,7 @@ const OTHER_DESCRIPTION: &str = "type your own answer";
 #[cfg(test)]
 const TITLE_ROWS: u16 = 1;
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum QuestionPromptAction {
     /// The prompt consumed the key.
     Handled,
@@ -30,6 +31,7 @@ pub(crate) enum QuestionPromptAction {
 
 /// A question from the agent, answered either by picking one of the offered
 /// options or by typing a reply into the input box.
+#[derive(Default)]
 pub(crate) struct QuestionPrompt {
     question: String,
     options: Vec<QuestionOption>,
@@ -47,11 +49,7 @@ impl QuestionPrompt {
         Self {
             question,
             options,
-            selected: 0,
-            typing: false,
-            answer: None,
-            body: ScrollableText::default(),
-            marquee: Marquee::default(),
+            ..Default::default()
         }
     }
 
@@ -177,9 +175,9 @@ impl QuestionPrompt {
 
 #[cfg(test)]
 mod tests {
+    use super::QuestionPromptAction::{Cancelled, Declined, Handled};
     use super::*;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use crate::widgets::test::{key, render as render_widget, screen};
 
     const WIDTH: u16 = 40;
     const NARROW: u16 = 20;
@@ -214,26 +212,13 @@ mod tests {
         "context ".repeat(WORD_COUNT)
     }
 
-    fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent::new(code, KeyModifiers::NONE)
-    }
-
     /// The prompt drawn at `WIDTH`, one string per rendered row.
     fn drawn(prompt: &mut QuestionPrompt) -> Vec<String> {
         render(prompt, prompt.height(WIDTH))
     }
 
     fn render(prompt: &mut QuestionPrompt, height: u16) -> Vec<String> {
-        let mut terminal = Terminal::new(TestBackend::new(WIDTH, height)).unwrap();
-        terminal.draw(|f| prompt.draw(f, f.area())).unwrap();
-        let buf = terminal.backend().buffer();
-        (0..height)
-            .map(|y| {
-                (0..WIDTH)
-                    .map(|x| buf[(x, y)].symbol().to_string())
-                    .collect()
-            })
-            .collect()
+        screen(&render_widget(WIDTH, height, |f| prompt.draw(f, f.area())))
     }
 
     #[test]
@@ -245,10 +230,7 @@ mod tests {
         prompt.handle_key(key(KeyCode::Char(' ')));
         assert!(render(&mut prompt, 6)[0].contains("space pause"));
         prompt.handle_key(key(KeyCode::Enter));
-        assert!(matches!(
-            prompt.handle_key(key(KeyCode::Char(' '))),
-            QuestionPromptAction::Handled
-        ));
+        assert_eq!(prompt.handle_key(key(KeyCode::Char(' '))), Handled);
         prompt.handle_key(key(KeyCode::PageDown));
         let rows = render(&mut prompt, 6);
         assert!(rows[4].contains("B. 123"));
@@ -320,15 +302,9 @@ mod tests {
         prompt.handle_key(key(KeyCode::Down));
         prompt.handle_key(key(KeyCode::Down));
         assert!(!prompt.awaits_typed_answer());
-        assert!(matches!(
-            prompt.handle_key(key(KeyCode::Enter)),
-            QuestionPromptAction::Handled
-        ));
+        assert_eq!(prompt.handle_key(key(KeyCode::Enter)), Handled);
         assert!(prompt.awaits_typed_answer());
-        assert!(matches!(
-            prompt.handle_key(key(KeyCode::Char('d'))),
-            QuestionPromptAction::Handled
-        ));
+        assert_eq!(prompt.handle_key(key(KeyCode::Char('d'))), Handled);
     }
 
     #[test]
@@ -337,47 +313,32 @@ mod tests {
         prompt.handle_key(key(KeyCode::Down));
         prompt.handle_key(key(KeyCode::Down));
         prompt.handle_key(key(KeyCode::Enter));
-        assert!(matches!(
-            prompt.handle_key(key(KeyCode::Esc)),
-            QuestionPromptAction::Handled
-        ));
+        assert_eq!(prompt.handle_key(key(KeyCode::Esc)), Handled);
         assert!(!prompt.awaits_typed_answer());
     }
 
     #[test]
     fn escape_skips_the_question() {
         let mut prompt = with_options("which database?");
-        assert!(matches!(
-            prompt.handle_key(key(KeyCode::Esc)),
-            QuestionPromptAction::Declined
-        ));
+        assert_eq!(prompt.handle_key(key(KeyCode::Esc)), Declined);
     }
 
     #[test]
     fn ctrl_c_cancels_the_turn_in_either_mode() {
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         let mut prompt = with_options("which database?");
-        assert!(matches!(
-            prompt.handle_key(ctrl_c),
-            QuestionPromptAction::Cancelled
-        ));
+        assert_eq!(prompt.handle_key(ctrl_c), Cancelled);
         let mut prompt = with_options("which database?");
         prompt.handle_key(key(KeyCode::Down));
         prompt.handle_key(key(KeyCode::Down));
         prompt.handle_key(key(KeyCode::Enter));
-        assert!(matches!(
-            prompt.handle_key(ctrl_c),
-            QuestionPromptAction::Cancelled
-        ));
+        assert_eq!(prompt.handle_key(ctrl_c), Cancelled);
     }
 
     #[test]
     fn a_question_without_options_starts_with_other_selected() {
         let mut prompt = without_options("what should I name it?");
-        assert!(matches!(
-            prompt.handle_key(key(KeyCode::Enter)),
-            QuestionPromptAction::Handled
-        ));
+        assert_eq!(prompt.handle_key(key(KeyCode::Enter)), Handled);
         assert!(prompt.awaits_typed_answer());
     }
 

@@ -148,14 +148,10 @@ mod tests {
     #[test]
     fn an_app_event_survives_the_wire() {
         let event = AppEvent::notification("model switched");
-        let json = serde_json::to_string(&event.kind).unwrap();
+        let json = crate::assert_wire_round_trip(&event.kind);
         assert_eq!(
             json,
             r#"{"kind":"notification","data":{"text":"model switched"}}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<AppEventKind>(&json).unwrap(),
-            event.kind
         );
     }
 }

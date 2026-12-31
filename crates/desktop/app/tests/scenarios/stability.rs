@@ -7,7 +7,7 @@ use crate::{
         gpui_tests::fixture::{self, Ui},
         sessions::Target,
     },
-    model::{Block, BlockKind},
+    model::Block,
     runtime::preferences::{Appearance, General},
 };
 use gpui::{App, Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
@@ -18,7 +18,7 @@ mod streaming;
 pub(super) fn conversation(session: &mut Session, title: &str, cx: &mut App) {
     let mut frame = session.frame.clone();
     frame.levels.provider.has_api_key = true;
-    Arc::make_mut(&mut frame.history).blocks = vec![Arc::new(Block::new(BlockKind::User, title))];
+    Arc::make_mut(&mut frame.history).blocks = vec![Block::user(title)];
     session.update(frame, cx);
 }
 
@@ -88,19 +88,12 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
             size(px(1080.), px(760.)),
             size(px(1920.), px(1080.)),
         ] {
-            let mut ui = Ui::new(cx);
-            ui.cx.simulate_resize(window);
-            ui.step(|_, _, cx| {
-                cx.set_global(General {
-                    appearance,
-                    ..Default::default()
-                })
-            });
+            let mut ui = Ui::with_size(cx, window);
+            ui.step(|_, _, cx| fixture::set_appearance(cx, appearance));
             ui.session(|session, _, _| session.root = "long-workspace-name-".repeat(10).into());
             let intro = bounds(&mut ui.cx, "intro");
             let card = bounds(&mut ui.cx, "composer");
-            assert!(ui.cx.debug_bounds("session-left").is_none());
-            assert!(ui.cx.debug_bounds("session-right").is_none());
+            ui.assert_hidden(&["session-left", "session-right"]);
             let sidebar = bounds(&mut ui.cx, "sidebar");
             assert!(sidebar.size.width <= px(260.));
             assert!(intro.bottom() < card.top());
@@ -108,15 +101,12 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
             assert!(window.height - card.bottom() <= px(44.));
             assert!(card.size.width <= px(crate::ui::READING_WIDTH));
             ui.session(|session, _, cx| conversation(session, "Review", cx));
-            assert!(ui.cx.debug_bounds("intro").is_none());
+            assert!(!ui.visible("intro"));
             assert_eq!(bounds(&mut ui.cx, "composer"), card);
             if window.width > px(1600.) {
                 let start = bounds(&mut ui.cx, "session-right").center();
                 let end = start + gpui::point(px(150.), px(0.));
-                let button = gpui::MouseButton::Left;
-                ui.cx.simulate_mouse_down(start, button, Default::default());
-                ui.cx.simulate_mouse_move(end, button, Default::default());
-                ui.cx.simulate_mouse_up(end, button, Default::default());
+                ui.drag(start, end);
                 ui.step(|_, _, _| {});
                 assert!(bounds(&mut ui.cx, "session-right").center().x > start.x);
                 assert_eq!(
@@ -125,8 +115,7 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
                 );
                 ui.step(|d, _, cx| fixture::add_session(d, cx));
                 assert_eq!(bounds(&mut ui.cx, "composer"), card);
-                assert!(ui.cx.debug_bounds("session-left").is_none());
-                assert!(ui.cx.debug_bounds("session-right").is_none());
+                ui.assert_hidden(&["session-left", "session-right"]);
                 ui.session(|session, _, cx| conversation(session, "Hello", cx));
                 assert_eq!(bounds(&mut ui.cx, "session-right").center().x, end.x);
             }
@@ -139,7 +128,7 @@ fn multiline_grows_up_and_clears(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     let (recording, baseline) = observe(&mut ui);
     for text in ["a\nb\nc", ""] {
-        ui.session(|c, _, cx| c.composer.draft.update(cx, |f, cx| f.set(text.into(), cx)));
+        ui.session(|c, _, cx| c.set_draft(text, cx));
         toolbar(&mut ui.cx, "send");
     }
     // Positive control: a final-state-only check misses this displacement.
@@ -184,8 +173,8 @@ fn check_picker(mut ui: Ui) {
     assert!(bounds(&mut ui.cx, "model-menu").bottom() <= bounds(&mut ui.cx, "composer").top());
     recording.stable("open model picker", baseline);
     ui.cx.simulate_keystrokes("escape");
-    assert!(ui.cx.debug_bounds("model-menu").is_none());
-    ui.session(|session, w, cx| assert!(session.composer.draft.read(cx).focus.is_focused(w)));
+    assert!(!ui.visible("model-menu"));
+    ui.session(|session, w, cx| assert!(session.draft(cx).focus.is_focused(w)));
     recording.stable("close model picker", baseline);
 }
 
@@ -203,9 +192,9 @@ fn slash_commands(cx: &mut TestAppContext) {
     ui.session(|c, _, _| assert_eq!(c.list.viewport_bounds(), transcript));
     recording.stable("show suggestions", baseline);
     ui.cx.simulate_keystrokes("escape");
-    assert!(ui.cx.debug_bounds(menu).is_none());
+    assert!(!ui.visible(menu));
     ui.session(|c, w, cx| {
-        let draft = c.composer.draft.read(cx);
+        let draft = c.draft(cx);
         assert_eq!(draft.text, text);
         assert!(draft.focus.is_focused(w));
     });
@@ -216,13 +205,9 @@ fn slash_commands(cx: &mut TestAppContext) {
 fn slash_commands_scroll_and_complete(cx: &mut TestAppContext) {
     for appearance in [Appearance::Light, Appearance::Dark] {
         for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
-            let mut ui = Ui::new(cx);
-            ui.cx.simulate_resize(window);
+            let mut ui = Ui::with_size(cx, window);
             ui.step(|d, _, cx| {
-                cx.set_global(General {
-                    appearance,
-                    ..Default::default()
-                });
+                fixture::set_appearance(cx, appearance);
                 d.observe_composer(d.active.unwrap(), cx);
             });
             ui.session(|c, _, _| {
@@ -261,11 +246,11 @@ fn slash_commands_scroll_and_complete(cx: &mut TestAppContext) {
             assert!(last.is_contained_within(&bounds(&mut ui.cx, "command-list")));
             ui.cx.simulate_click(last.center(), Default::default());
             ui.session(|c, w, cx| {
-                let draft = c.composer.draft.read(cx);
+                let draft = c.draft(cx);
                 assert_eq!(draft.text, "/example-command-12 ");
                 assert!(draft.focus.is_focused(w));
             });
-            assert!(ui.cx.debug_bounds("command-list").is_none());
+            assert!(!ui.visible("command-list"));
             assert_eq!(bounds(&mut ui.cx, "composer"), card);
         }
     }
@@ -277,9 +262,7 @@ fn file_mentions(cx: &mut TestAppContext) {
         std::fs::write("example.rs", "fn main() {}")?;
         run.step("focus draft", |d, w, cx| {
             d.sessions[&d.active?]
-                .composer
-                .draft
-                .read(cx)
+                .draft(cx)
                 .focus
                 .is_focused(w)
                 .then_some(())
@@ -313,8 +296,7 @@ fn settings_page(cx: &mut TestAppContext) {
     ui.cx.simulate_click(settings.center(), Default::default());
     let dialog = bounds(&mut ui.cx, "settings-page");
     assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
-    assert!(ui.cx.debug_bounds("settings-nav").is_none());
-    assert!(ui.cx.debug_bounds("composer").is_none());
+    ui.assert_hidden(&["settings-nav", "composer"]);
     assert_eq!(
         dialog.size.width,
         ui.cx.update(|w, _| w.viewport_size().width)
@@ -326,12 +308,12 @@ fn settings_page(cx: &mut TestAppContext) {
     let back = bounds(&mut ui.cx, "settings-back");
     assert!(back.center().x < dialog.center().x && back.center().y < dialog.center().y);
     ui.cx.simulate_click(back.center(), Default::default());
-    assert!(ui.cx.debug_bounds("settings-page").is_none());
+    assert!(!ui.visible("settings-page"));
     ui.cx.simulate_click(settings.center(), Default::default());
     ui.step(|d, _, cx| d.show_section(Section::About, cx));
     assert_eq!(bounds(&mut ui.cx, "settings-back"), back);
     ui.cx.simulate_click(back.center(), Default::default());
-    assert!(ui.cx.debug_bounds("settings-page").is_none());
+    assert!(!ui.visible("settings-page"));
     assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
     assert!(
         recording
@@ -369,7 +351,7 @@ fn general_dropdowns_align_and_open_clear_of_the_trigger(cx: &mut TestAppContext
             assert!(first.top() >= trigger.bottom() || last.bottom() <= trigger.top());
             let option = if enabled { last } else { first };
             ui.cx.simulate_click(option.center(), Default::default());
-            assert!(ui.cx.debug_bounds("settings-choice-0").is_none());
+            assert!(!ui.visible("settings-choice-0"));
         }
         ui.step(|_, _, cx| {
             let general = cx.global::<General>();
@@ -387,10 +369,7 @@ fn rapid_session_switch(cx: &mut TestAppContext) {
         let second = fixture::add_session(d, cx);
         conversation(d.sessions.get_mut(&second).unwrap(), "Second", cx);
         for (id, text) in [(first, "a"), (second, "b")] {
-            d.sessions[&id]
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set(text.into(), cx));
+            d.sessions[&id].set_draft(text, cx);
         }
         [first, second]
     });
@@ -401,7 +380,7 @@ fn rapid_session_switch(cx: &mut TestAppContext) {
         assert_eq!(bounds(&mut ui.cx, "session-header"), header);
         ui.step(|d, w, cx| {
             assert_eq!(d.active, Some(id));
-            let draft = d.sessions[&id].composer.draft.read(cx);
+            let draft = d.sessions[&id].draft(cx);
             assert_eq!(draft.text, if id == ids[0] { "a" } else { "b" });
             assert!(draft.focus.is_focused(w));
         });
@@ -419,12 +398,7 @@ fn settings_keeps_navigation_aligned_and_restores_the_workspace(cx: &mut TestApp
             size(px(1920.), px(1080.)),
         ] {
             ui.cx.simulate_resize(window);
-            ui.step(|_, _, cx| {
-                cx.set_global(General {
-                    appearance,
-                    ..Default::default()
-                })
-            });
+            ui.step(|_, _, cx| fixture::set_appearance(cx, appearance));
             ui.advance_frame(0);
             let sidebar = bounds(&mut ui.cx, "sidebar");
             let toggle = bounds(&mut ui.cx, "toggle-sidebar");
@@ -437,7 +411,7 @@ fn settings_keeps_navigation_aligned_and_restores_the_workspace(cx: &mut TestApp
             assert!(back.bottom() < bounds(&mut ui.cx, "settings-search").top());
             assert!(nav.right() < header.left());
             assert!((header.center().x - (window.width + nav.right()) / 2.).abs() <= px(1.));
-            assert!(ui.cx.debug_bounds("toggle-sidebar").is_none());
+            assert!(!ui.visible("toggle-sidebar"));
             let about = bounds(&mut ui.cx, "settings-section-About");
             assert_eq!(nav.intersect(&about), about);
             ui.cx.simulate_click(about.center(), Default::default());
@@ -450,7 +424,7 @@ fn settings_keeps_navigation_aligned_and_restores_the_workspace(cx: &mut TestApp
             ui.cx.simulate_click(back.center(), Default::default());
             assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
             assert_eq!(bounds(&mut ui.cx, "toggle-sidebar"), toggle);
-            assert!(ui.cx.debug_bounds("settings-back").is_none());
+            assert!(!ui.visible("settings-back"));
         }
     }
 }
@@ -471,7 +445,7 @@ fn sidebar_and_session_move_together_and_reverse(cx: &mut TestAppContext) {
         ui.cx.simulate_click(toggle.center(), Default::default());
         frame(&mut ui, 0);
         frame(&mut ui, 48);
-        let sliding = ui.cx.debug_bounds("sidebar").unwrap();
+        let sliding = ui.bounds("sidebar");
         let moving = bounds(&mut ui.cx, "composer");
         assert_eq!(sliding.size.width, side.size.width);
         assert!(sliding.left() < px(0.) && sliding.right() > px(0.));
@@ -491,7 +465,7 @@ fn sidebar_and_session_move_together_and_reverse(cx: &mut TestAppContext) {
         assert_eq!(bounds(&mut ui.cx, "sidebar"), side);
         ui.cx.simulate_keystrokes("secondary-b");
         frame(&mut ui, 300);
-        assert!(ui.cx.debug_bounds("sidebar").is_none());
+        assert!(!ui.visible("sidebar"));
         assert_eq!(bounds(&mut ui.cx, "composer").center().x, window.width / 2.);
         let button = bounds(&mut ui.cx, "toggle-sidebar");
         ui.cx.simulate_click(button.center(), Default::default());
@@ -508,7 +482,7 @@ fn sidebar_respects_reduced_motion_and_search_focus(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.cx.simulate_keystrokes("secondary-b");
-    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    assert!(!ui.visible("sidebar"));
     assert_eq!(bounds(&mut ui.cx, "session-header").left(), px(0.));
     let button = bounds(&mut ui.cx, "toggle-sidebar");
     let title = bounds(&mut ui.cx, "session-title");
@@ -517,7 +491,7 @@ fn sidebar_respects_reduced_motion_and_search_focus(cx: &mut TestAppContext) {
     assert_eq!(bounds(&mut ui.cx, "sidebar").left(), px(0.));
     ui.step(|d, w, cx| assert!(d.sidebar.search.read(cx).focus.is_focused(w)));
     ui.cx.simulate_keystrokes("secondary-b");
-    ui.session(|c, w, cx| assert!(c.composer.draft.read(cx).focus.is_focused(w)));
+    ui.session(|c, w, cx| assert!(c.draft(cx).focus.is_focused(w)));
 }
 
 #[gpui::test]
@@ -533,10 +507,7 @@ fn resize_and_long_labels(cx: &mut TestAppContext) {
             ui.step(|d, _, cx| {
                 d.lang = lang;
                 cx.set_global(lang);
-                cx.set_global(General {
-                    appearance,
-                    ..Default::default()
-                });
+                fixture::set_appearance(cx, appearance);
             });
             for window in [
                 size(px(1440.), px(900.)),
@@ -575,9 +546,7 @@ fn composer_pickers_dismiss_on_outside_click_and_switch_in_place(cx: &mut TestAp
     let mut ui = Ui::new(cx);
     ui.session(|c, _, cx| {
         c.frame.levels.provider.has_api_key = true;
-        c.composer
-            .draft
-            .update(cx, |f, cx| f.set("draft".into(), cx));
+        c.set_draft("draft", cx);
     });
     let (recording, baseline) = observe(&mut ui);
     for name in ["mode", "model", "mode", "mode", "model", "model"] {
@@ -602,7 +571,7 @@ fn composer_pickers_dismiss_on_outside_click_and_switch_in_place(cx: &mut TestAp
             .simulate_click(gpui::point(px(250.), px(80.)), Default::default());
         ui.session(|c, w, cx| {
             assert!(!c.model_menu && c.mode_cursor.is_none() && c.permission_menu.is_none());
-            let draft = c.composer.draft.read(cx);
+            let draft = c.draft(cx);
             assert!(draft.focus.is_focused(w));
             assert_eq!(draft.text, "draft");
         });
@@ -617,20 +586,16 @@ fn model_menu_clears_multiline_draft_and_attachments(cx: &mut TestAppContext) {
         c.frame.levels.mode = oven_app::AgentMode::try_from("m".repeat(32)).unwrap();
         c.frame.levels.model = "provider/long-name".repeat(12);
         c.frame.levels.provider.has_api_key = true;
-        c.composer
-            .draft
-            .update(cx, |f, cx| f.set("line\n".repeat(8), cx));
+        c.set_draft("line\n".repeat(8), cx);
         c.composer.draft.update(cx, |f, cx| {
             f.insert_item(
-                crate::ui::input::inline::Item::Image(
-                    oven_app::images::from_bytes(include_bytes!("button.png")).unwrap(),
-                ),
+                crate::ui::input::inline::Item::Image(fixture::button_image()),
                 cx,
             )
         });
     });
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("session-title").is_none());
+    assert!(!ui.visible("session-title"));
     composer_controls(&mut ui.cx, "send");
     let model = bounds(&mut ui.cx, "model");
     ui.cx.simulate_click(model.center(), Default::default());
@@ -652,16 +617,11 @@ fn model_menu_clears_multiline_draft_and_attachments(cx: &mut TestAppContext) {
 fn single_turn_outline_only_appears_when_there_is_room_to_scroll(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("turn-marker-0").is_none());
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    assert!(!ui.visible("turn-marker-0"));
+    ui.update_frame(|frame| {
         Arc::make_mut(&mut frame.history)
             .blocks
-            .push(Arc::new(Block::new(
-                BlockKind::Assistant,
-                "Long reply.\n\n".repeat(80),
-            )));
-        session.update(frame, cx);
+            .push(Block::assistant("Long reply.\n\n".repeat(80)));
     });
     ui.step(|_, _, _| {});
     ui.step(|_, _, _| {});
@@ -680,21 +640,14 @@ fn attachment_cards_fit_and_file_only_messages_restore_after_failure(cx: &mut Te
     let png = dir.path().join("button.png");
     std::fs::write(&pdf, b"%PDF-1.7").unwrap();
     std::fs::write(&png, include_bytes!("button.png")).unwrap();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|session, _, _| {
-        session.tx = tx;
+    let mut rx = ui.capture_commands(|session, _, _| {
         session.root = dir.path().to_owned();
         session.frame.levels.provider.has_api_key = true;
     });
     ui.step(|d, _, cx| d.attach_paths(vec![pdf.clone(), png], cx));
     ui.cx.run_until_parked();
     for appearance in [Appearance::Dark, Appearance::Light] {
-        ui.step(|_, _, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.step(|_, _, cx| fixture::set_appearance(cx, appearance));
         for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(window);
             ui.step(|_, _, _| {});
@@ -722,20 +675,20 @@ fn attachment_cards_fit_and_file_only_messages_restore_after_failure(cx: &mut Te
         assert!(!session.can_drop_local_state(cx));
         assert!(session.can_submit_message(cx));
         session.send(cx);
-        assert!(session.composer.draft.read(cx).items.is_empty());
+        assert!(session.draft(cx).items.is_empty());
         assert!(matches!(rx.try_recv(), Ok(Command::Submit {input: Input::Chat(text)}) if text == format!("@\"{name}\"")));
         let mut frame = session.frame.clone();
         frame.commands_processed += 1;
         frame.error = Some(Arc::new("refused".to_owned().into()));
         session.update(frame, cx);
-        assert_eq!(session.composer.draft.read(cx).items.len(), 1);
-        assert_eq!(session.composer.draft.read(cx).text,crate::ui::input::inline::OBJECT);
+        assert_eq!(session.draft(cx).items.len(), 1);
+        assert_eq!(session.draft(cx).text,crate::ui::input::inline::OBJECT);
     });
     ui.step(|_, _, _| {});
     let remove = bounds(&mut ui.cx, "remove-file-0");
     ui.cx.simulate_click(remove.center(), Default::default());
     ui.session(|session, _, cx| {
-        assert!(session.composer.draft.read(cx).items.is_empty());
+        assert!(session.draft(cx).items.is_empty());
         assert!(!session.can_submit_message(cx));
     });
 }
@@ -776,14 +729,14 @@ fn loading_surfaces_follow_navigation_and_do_not_delay_ready_sessions(cx: &mut T
         d.navigation.begin(Some("next")).unwrap()
     });
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("startup-logo").is_none());
+    assert!(!ui.visible("startup-logo"));
     bounds(&mut ui.cx, "session-skeleton");
     let placeholder = bounds(&mut ui.cx, "loading-title");
     assert_eq!(placeholder.left(), title.left());
     assert!((placeholder.center().y - title.center().y).abs() <= px(1.));
     ui.step(|d, _, _| assert!(d.navigation.finish(next, Some("next"))));
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("session-skeleton").is_none());
+    assert!(!ui.visible("session-skeleton"));
     bounds(&mut ui.cx, "composer");
 }
 
@@ -802,7 +755,7 @@ fn expanded_composer_reverses_in_place_with_resized_session_and_workbench(cx: &m
     ui.cx.simulate_mouse_down(handle, left, Default::default());
     ui.cx.simulate_mouse_move(end, left, Default::default());
     ui.cx.simulate_mouse_up(end, left, Default::default());
-    ui.session(|c, w, cx| c.composer.draft.read(cx).focus.clone().focus(w, cx));
+    ui.session(|c, w, cx| c.draft(cx).focus.clone().focus(w, cx));
     ui.cx.simulate_input("需求\n第一行\n第二行");
     let compact = bounds(&mut ui.cx, "composer");
     assert!(compact.size.width < initial.size.width);

@@ -128,7 +128,7 @@ pub use attachments::{read_action, send_update};
 #[cfg(test)]
 mod tests {
     //! Transport tests exercise the real frame and attachment paths.
-    use super::{HEADER, HistorySync, LIMIT, read_update, send, send_update};
+    use super::{HEADER, HistorySync, HistoryWindow, LIMIT, read_update, send, send_update};
     use oven_app::images;
     use oven_llm::{ContentBlock, Message, Usage};
     use oven_proto::{
@@ -177,22 +177,65 @@ mod tests {
         Box::new(state)
     }
 
+    fn snapshot(state: Box<AppState>, supports_browser: bool, seq: u64) -> Update {
+        Update::Ready {
+            capabilities: None,
+            supports_browser,
+            state,
+            live: vec![],
+            notice: None,
+            slash: vec![],
+            seq,
+        }
+    }
+
+    fn changed(state: Box<AppState>) -> Update {
+        Update::State {
+            state,
+            same_history: false,
+        }
+    }
+
+    fn appended(full: &AppState, added: &AppState) -> Box<AppState> {
+        let mut next = full.clone();
+        next.history = full
+            .history
+            .iter()
+            .chain(added.history.iter())
+            .cloned()
+            .collect();
+        Box::new(next)
+    }
+
+    async fn read_before_delta(mut bytes: Vec<u8>) -> Update {
+        send_update(&mut bytes, text()).await.unwrap();
+        let mut reader = bytes.as_slice();
+        let first = read_update(&mut reader).await.unwrap();
+        assert_eq!(
+            to_value(read_update(&mut reader).await.unwrap()).unwrap(),
+            to_value(text()).unwrap()
+        );
+        assert!(reader.is_empty());
+        first
+    }
+
+    fn project(window: &mut HistoryWindow, state: Box<AppState>) -> Box<AppState> {
+        let mut update = changed(state);
+        window.project(&mut update);
+        let Update::State { state, .. } = update else {
+            panic!("expected projected state")
+        };
+        state
+    }
+
     #[tokio::test]
     async fn paged_reader_replaces_only_requested_bodies_and_keeps_append_prefix() {
         let body = "流水🦀".repeat(400);
         let full = state((0..600).map(|i| Message::user_text(format!("{i} {body}"))));
-        let mut window = super::HistoryWindow::default();
+        let mut window = HistoryWindow::default();
         let mut sender = HistorySync::default();
         let mut reader = HistorySync::default();
-        let mut ready = Update::Ready {
-            capabilities: None,
-            supports_browser: false,
-            state: full.clone(),
-            live: vec![],
-            notice: None,
-            slash: vec![],
-            seq: 0,
-        };
+        let mut ready = snapshot(full.clone(), false, 0);
         window.project(&mut ready);
         let mut bytes = vec![];
         sender.send_update(&mut bytes, ready).await.unwrap();
@@ -237,17 +280,8 @@ mod tests {
                 assert_eq!(history[0].message.text().chars().count(), 220);
             }
         }
-        let mut next = full.clone();
-        next.history = full
-            .history
-            .iter()
-            .chain(&state([Message::assistant_text("done")]).history[..])
-            .cloned()
-            .collect();
-        let mut append = Update::State {
-            state: next,
-            same_history: false,
-        };
+        let next = appended(&full, &state([Message::assistant_text("done")]));
+        let mut append = changed(next);
         window.project(&mut append);
         bytes.clear();
         sender.send_update(&mut bytes, append).await.unwrap();
@@ -264,15 +298,8 @@ mod tests {
             full.history[0].message.text()
         );
         assert_eq!(appended.history[600].message.text(), "done");
-        let mut rewind = Update::State {
-            state: state([Message::user_text("replacement")]),
-            same_history: false,
-        };
-        window.project(&mut rewind);
+        let new = project(&mut window, state([Message::user_text("replacement")]));
         assert!(window.reveal(303).is_none());
-        let Update::State { state: new, .. } = rewind else {
-            panic!()
-        };
         assert!(new.deferred_history.is_empty());
         assert_eq!(new.history[0].message.text(), "replacement");
     }
@@ -288,15 +315,8 @@ mod tests {
             state((0..129).map(|_| Message::assistant_text(&recent))),
             state([Message::assistant_text("长回复".repeat(480_000))]),
         ] {
-            let mut window = super::HistoryWindow::default();
-            let mut update = Update::State {
-                state: full.clone(),
-                same_history: false,
-            };
-            window.project(&mut update);
-            let Update::State { state: before, .. } = update else {
-                panic!()
-            };
+            let mut window = HistoryWindow::default();
+            let before = project(&mut window, full.clone());
             assert_eq!(before.history[1].message.text().chars().count(), 220);
             assert!(!before.deferred_history.contains(&256));
             let Some(Update::HistoryPage {
@@ -307,21 +327,7 @@ mod tests {
             };
             assert_eq!(indices, [1]);
             assert_eq!(history[0].message.text(), earlier);
-            let mut next = full.clone();
-            next.history = full
-                .history
-                .iter()
-                .chain(added.history.iter())
-                .cloned()
-                .collect();
-            let mut update = Update::State {
-                state: next,
-                same_history: false,
-            };
-            window.project(&mut update);
-            let Update::State { state: after, .. } = update else {
-                panic!()
-            };
+            let after = project(&mut window, appended(&full, &added));
             assert!(after.deferred_history.contains(&256));
             assert!(!after.deferred_history.contains(&1));
             assert!(Arc::ptr_eq(
@@ -341,15 +347,8 @@ mod tests {
             segments: 1,
             first_prompt: "original".into(),
         });
-        let mut window = super::HistoryWindow::default();
-        let mut update = Update::State {
-            state: full.clone(),
-            same_history: false,
-        };
-        window.project(&mut update);
-        let Update::State { state: initial, .. } = update else {
-            panic!()
-        };
+        let mut window = HistoryWindow::default();
+        let initial = project(&mut window, full.clone());
         assert_eq!(
             initial.history[0].message.text(),
             full.history[0].message.text()
@@ -373,15 +372,8 @@ mod tests {
             Message::assistant_text("old answer"),
             Message::user_text("follow-up"),
         ]);
-        let mut window = super::HistoryWindow::default();
-        let mut snapshot = Update::State {
-            state: original.clone(),
-            same_history: false,
-        };
-        window.project(&mut snapshot);
-        let Update::State { state, .. } = snapshot else {
-            panic!()
-        };
+        let mut window = HistoryWindow::default();
+        let state = project(&mut window, original.clone());
         assert_eq!(state.deferred_history.as_ref(), &[0]);
         let Some(Update::HistoryPage { history, .. }) = window.reveal(0) else {
             panic!()
@@ -412,9 +404,7 @@ mod tests {
         send_update(&mut bytes, ready.clone()).await.unwrap();
         let payload_len = u32::from_be_bytes(bytes[..HEADER].try_into().unwrap()) as usize;
         assert_eq!(bytes.len(), HEADER + payload_len + image.bytes);
-        send_update(&mut bytes, text()).await.unwrap();
-        let mut reader = bytes.as_slice();
-        let got = read_update(&mut reader).await.unwrap();
+        let got = read_before_delta(bytes).await;
         assert_eq!(to_value(&got).unwrap(), to_value(&ready).unwrap());
         let Update::Ready { live, .. } = got else {
             panic!()
@@ -423,11 +413,6 @@ mod tests {
             panic!()
         };
         assert_eq!(images[0].read().unwrap(), image.read().unwrap());
-        assert_eq!(
-            to_value(read_update(&mut reader).await.unwrap()).unwrap(),
-            to_value(text()).unwrap()
-        );
-        assert!(reader.is_empty());
     }
 
     #[tokio::test]
@@ -435,10 +420,7 @@ mod tests {
         let mut sender = HistorySync::default();
         let mut receiver = HistorySync::default();
         let original = state([Message::user_text("x".repeat(8192))]);
-        let mut grown = original.clone();
-        let mut rows = original.history.to_vec();
-        rows.push(state([Message::user_text("next")]).history[0].clone());
-        grown.history = rows.into();
+        let grown = appended(&original, &state([Message::user_text("next")]));
         let mut edited = grown.clone();
         Arc::make_mut(&mut edited.history)[0].timestamp += 1;
         for (source, append) in [
@@ -447,10 +429,7 @@ mod tests {
             (original.clone(), false),
             (edited, false),
         ] {
-            let update = Update::State {
-                state: source,
-                same_history: false,
-            };
+            let update = changed(source);
             let mut bytes = Vec::new();
             sender
                 .send_update(&mut bytes, update.clone())
@@ -475,20 +454,9 @@ mod tests {
         let message = |size| {
             let state = state([Message::user_text("x".repeat(size))]);
             if ready {
-                Update::Ready {
-                    capabilities: None,
-                    supports_browser: true,
-                    state,
-                    live: vec![],
-                    notice: None,
-                    slash: vec![],
-                    seq: 0,
-                }
+                snapshot(state, true, 0)
             } else {
-                Update::State {
-                    state,
-                    same_history: false,
-                }
+                changed(state)
             }
         };
         let mut sample = Vec::new();
@@ -502,9 +470,7 @@ mod tests {
             let first = u32::from_be_bytes(bytes[..HEADER].try_into().unwrap()) as usize;
             assert!(first <= LIMIT);
             assert_eq!(first == size, size <= LIMIT);
-            send_update(&mut bytes, text()).await.unwrap();
-            let mut reader = bytes.as_slice();
-            let got = read_update(&mut reader).await.unwrap();
+            let got = read_before_delta(bytes).await;
             assert_eq!(matches!(got, Update::Ready { .. }), ready);
             let (Update::Ready { state, .. } | Update::State { state, .. }) = got else {
                 panic!()
@@ -515,11 +481,6 @@ mod tests {
             };
             assert_eq!(body.len(), size - overhead);
             assert!(body.bytes().all(|b| b == b'x'));
-            assert_eq!(
-                to_value(read_update(&mut reader).await.unwrap()).unwrap(),
-                to_value(text()).unwrap()
-            );
-            assert!(reader.is_empty());
         }
     }
 
@@ -527,28 +488,21 @@ mod tests {
     #[tokio::test]
     #[ignore = "see docs/session-wire.md for the release benchmark"]
     async fn measure_update_round_trip() {
-        let snapshot = Update::Ready {
-            capabilities: None,
-            supports_browser: false,
-            state: state((0..1000).map(|i| match i % 4 {
-                0 => Message::user_text(format!("请检查第 {i} 项的执行结果。")),
-                1 => Message::assistant(vec![ContentBlock::tool_use(
-                    format!("call-{i}"),
-                    "file_read",
-                    json!({"path":"src/main.rs","limit":100}),
-                )]),
-                2 => Message::tool_result(
-                    format!("call-{}", i - 1),
-                    "fn main() { println!(\"hello\"); }\n".repeat(30),
-                    false,
-                ),
-                _ => Message::assistant_text("The file defines a main function.\n".repeat(8)),
-            })),
-            live: vec![],
-            notice: None,
-            slash: vec![],
-            seq: 12344,
-        };
+        let history = state((0..1000).map(|i| match i % 4 {
+            0 => Message::user_text(format!("请检查第 {i} 项的执行结果。")),
+            1 => Message::assistant(vec![ContentBlock::tool_use(
+                format!("call-{i}"),
+                "file_read",
+                json!({"path":"src/main.rs","limit":100}),
+            )]),
+            2 => Message::tool_result(
+                format!("call-{}", i - 1),
+                "fn main() { println!(\"hello\"); }\n".repeat(30),
+                false,
+            ),
+            _ => Message::assistant_text("The file defines a main function.\n".repeat(8)),
+        }));
+        let snapshot = snapshot(history, false, 12344);
         let delta = text();
         for binary in [false, true] {
             measure("delta", &delta, 10_000, binary).await;

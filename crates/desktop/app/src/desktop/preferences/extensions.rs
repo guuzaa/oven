@@ -103,8 +103,7 @@ impl Desktop {
                 )
             });
         }
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
     pub(in crate::desktop) fn save_extension(&mut self, cx: &mut Context<Self>) {
         self.extension_task(true, None, cx);
@@ -193,7 +192,7 @@ impl Desktop {
                         ext.fields = vec![Field::new(Key::McpToml, false, cx)];
                     }
                     for field in &ext.fields {
-                        field.update(cx, |f, cx| f.set(String::new(), cx));
+                        field.update(cx, Field::clear);
                     }
                     ext.status = save.then_some(Key::ConfigSaved);
                 }

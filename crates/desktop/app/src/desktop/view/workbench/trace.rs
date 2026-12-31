@@ -21,9 +21,7 @@ impl Desktop {
         let layout = TraceLayout::new(width, w.viewport_size().height);
         let extra = state.extra_ms();
         let head = bar()
-            .when(session.panel() != Panel::Session, |b| {
-                b.child(heading(self.t(Key::Trace)))
-            })
+            .children((session.panel() != Panel::Session).then(|| heading(self.t(Key::Trace))))
             .when_some(run, |b, r| b.child(self.run_selector(state, r, cx)))
             .child(div().flex_1())
             .when_some(run, |b, r| {
@@ -50,31 +48,27 @@ impl Desktop {
                         .when(status == Key::Failed, |d| d.text_color(rgb(t.bad))),
                 )
             })
-            .when(
-                session.frame.levels.session.id.is_some()
+            .children(
+                (session.frame.levels.session.id.is_some()
                     && (run.is_some()
                         || state.error.is_some()
-                        || !session.frame.history.blocks.is_empty()),
-                |b| {
-                    b.child(
-                        t.icon_button(
-                            "reload-trace",
-                            self.t(Key::Reload),
-                            Icon::Refresh.draw(15.).text_color(rgb(t.muted)),
-                        )
-                        .size(px(28.))
-                        .debug_selector(|| "reload-trace".into())
-                        .when(state.loading, |d| d.opacity(0.5))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.load_trace(id, cx);
-                            cx.notify();
-                        })),
+                        || !session.frame.history.blocks.is_empty()))
+                .then(|| {
+                    self.icon_button(
+                        "reload-trace",
+                        Key::Reload,
+                        Icon::Refresh.tinted(15., t.muted),
                     )
-                },
+                    .size(px(28.))
+                    .when(state.loading, |d| d.opacity(0.5))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.load_trace(id, cx);
+                        cx.notify();
+                    }))
+                }),
             );
         let mut panel = column()
             .flex_1()
-            .min_h_0()
             .px_3()
             .py_2()
             .relative()
@@ -115,18 +109,20 @@ impl Desktop {
                     ),
             )
             .child(breakdown(run, extra, lang, t))
-            .when(run.damaged > 0, |p| {
-                p.child(t.muted(self.t(Key::TracePartial)).text_color(rgb(t.bad)))
-            });
+            .children(
+                (run.damaged > 0)
+                    .then(|| t.muted(self.t(Key::TracePartial)).text_color(rgb(t.bad))),
+            );
         panel
             .child(self.trace_content(state, run, layout, cx))
-            .when_some(
-                state.picker.as_ref().filter(|_| state.runs.len() > 1),
-                |p, scroll| p.child(self.run_picker(state, scroll, width, cx)),
+            .children(
+                state
+                    .picker
+                    .as_ref()
+                    .filter(|_| state.runs.len() > 1)
+                    .map(|scroll| self.run_picker(state, scroll, width, cx)),
             )
-            .when(state.drag.is_some(), |p| {
-                p.child(self.trace_drag(layout, cx))
-            })
+            .children(state.drag.is_some().then(|| self.trace_drag(layout, cx)))
     }
 
     fn trace_content(
@@ -167,11 +163,7 @@ impl Desktop {
             return panel
                 .child(tabs.child(self.action(
                     "by-model",
-                    self.t(if state.by_model {
-                        Key::ByTurn
-                    } else {
-                        Key::ByModel
-                    }),
+                    self.lang.choose(state.by_model, Key::ByTurn, Key::ByModel),
                     false,
                     cx,
                     |c, _| c.trace.by_model = !c.trace.by_model,
@@ -217,17 +209,20 @@ impl Desktop {
         }
 
         if state.rows.is_empty() {
-            return panel.child(t.muted(self.t(if state.failures {
-                Key::TraceClean
-            } else {
-                Key::TracePending
-            })));
+            return panel.child(t.muted(self.lang.choose(
+                state.failures,
+                Key::TraceClean,
+                Key::TracePending,
+            )));
         }
         panel
             .child(self.trace_waterfall(state, run, layout, cx))
-            .when_some(state.detail.as_ref(), |p, detail| {
-                p.child(self.trace_inspector(state, run, detail, layout, cx))
-            })
+            .children(
+                state
+                    .detail
+                    .as_ref()
+                    .map(|detail| self.trace_inspector(state, run, detail, layout, cx)),
+            )
     }
 }
 
@@ -276,7 +271,6 @@ fn metric(t: Theme, lang: Locale, key: Key, value: String) -> Stateful<Div> {
     column()
         .id(("trace-metric", key as usize))
         .flex_1()
-        .min_w_0()
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -373,13 +367,12 @@ fn usage(run: &Run, state: &TracePanel, lang: Locale, t: Theme) -> Div {
     let count = if by_model { models.len() } else { tasks.len() };
     column()
         .flex_1()
-        .min_h_0()
         .gap_2()
         .child(
             line()
                 .gap_1()
                 .child(
-                    t.muted(lang.get(if by_model { Key::ByModel } else { Key::ByTurn }))
+                    t.muted(lang.choose(by_model, Key::ByModel, Key::ByTurn))
                         .flex_1(),
                 )
                 .children(
@@ -444,20 +437,17 @@ fn usage_row(i: usize, name: String, u: &Totals, lang: Locale, t: Theme) -> Div 
         .child(
             column()
                 .flex_1()
-                .min_w_0()
                 .child(
                     div()
                         .truncate()
                         .id(("usage-name", i))
                         .child(t.marquee(name)),
                 )
-                .when(u.retries > 0, |c| {
-                    c.child(
-                        t.muted_marquee(format!("↻ {} · {}", u.retries, duration(u.waited_ms)))
-                            .id(("usage-retries", i))
-                            .truncate(),
-                    )
-                }),
+                .children((u.retries > 0).then(|| {
+                    t.muted_marquee(format!("↻ {} · {}", u.retries, duration(u.waited_ms)))
+                        .id(("usage-retries", i))
+                        .truncate()
+                })),
         )
         .children([u.input, u.output].map(|n| {
             div()

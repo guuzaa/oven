@@ -54,6 +54,7 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::envelope;
     use crate::{
         i18n::Key,
         model::timeline::{Kind, describe},
@@ -66,13 +67,7 @@ mod tests {
         let turn_id = TurnId::next();
         let call_id = ToolCallId::next();
         let mut live = Live::default();
-        let event = |at, event| AgentEventEnvelope {
-            agent_id,
-            turn_id,
-            at,
-            elapsed_ms: at,
-            event,
-        };
+        let event = |at, event| envelope(agent_id, turn_id, at, at, event);
         for (ms, event_type) in [
             (0, AgentEvent::Turn(TurnEvent::Started)),
             (

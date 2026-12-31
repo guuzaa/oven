@@ -1,7 +1,7 @@
 use super::Baseline;
 use crate::session::{Session, changes};
 use oven_llm::{ContentBlock, Message};
-use oven_proto::{ChangeKind, Record, TurnChanges};
+use oven_proto::{ChangeKind, ChangedFile, Record, TurnChanges};
 use std::{fs, path::Path, process::Command, sync::Arc};
 use tempfile::TempDir;
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -12,6 +12,15 @@ async fn repository() -> (SemaphorePermit<'static>, TempDir) {
     static SLOTS: Semaphore = Semaphore::const_new(1);
     let slot = SLOTS.acquire().await.unwrap();
     (slot, tempfile::tempdir().unwrap())
+}
+
+async fn git_repo(settings: &[(&str, &str)]) -> (SemaphorePermit<'static>, TempDir) {
+    let (slot, repo) = repository().await;
+    git(repo.path(), &["init", "-q"]);
+    for (key, value) in settings {
+        git(repo.path(), &["config", key, value]);
+    }
+    (slot, repo)
 }
 
 fn git(root: &Path, args: &[&str]) -> Vec<u8> {
@@ -43,6 +52,43 @@ fn save(root: &Path) {
     git(root, &["commit", "-qm", "fixture"]);
 }
 
+async fn saved_baseline(root: &Path) -> Baseline {
+    save(root);
+    Baseline::start(root, None).await.unwrap()
+}
+
+fn edit_messages(id: &str, path: &str, old: &str, new: &str) -> [Message; 2] {
+    [
+        Message::assistant(vec![ContentBlock::tool_use(
+            id,
+            "file_edit",
+            serde_json::json!({"path":path,"edit":[{"old_string":old,"new_string":new}]}),
+        )]),
+        Message::tool_result(id, "ok", false),
+    ]
+}
+
+fn assert_rename(files: &[ChangedFile], old: &str, new: &str) {
+    for (path, kind) in [(old, ChangeKind::Deleted), (new, ChangeKind::Added)] {
+        assert!(
+            files.iter().any(|f| f.path == path && f.kind == kind),
+            "{path}: {files:?}"
+        );
+    }
+}
+
+fn assert_ordered_rename(files: &[ChangedFile], old: &str, new: &str) {
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        (files[0].path.as_str(), files[0].kind),
+        (new, ChangeKind::Added)
+    );
+    assert_eq!(
+        (files[1].path.as_str(), files[1].kind),
+        (old, ChangeKind::Deleted)
+    );
+}
+
 async fn finish(root: &Path, before: Baseline) -> TurnChanges {
     let changes = before.complete(root, None, std::iter::empty()).await;
     assert_eq!(changes.incomplete, None);
@@ -51,14 +97,12 @@ async fn finish(root: &Path, before: Baseline) -> TurnChanges {
 
 #[tokio::test]
 async fn batch_evidence_only_covers_published_paths() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
     for path in ["a", "b"] {
         fs::write(root.join(path), "old\n").unwrap();
     }
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     for path in ["a", "b"] {
         fs::write(root.join(path), "new\n").unwrap();
     }
@@ -80,9 +124,8 @@ async fn batch_evidence_only_covers_published_paths() {
 
 #[tokio::test]
 async fn net_edits_ignore_existing_changes_and_index_only_operations() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
     for name in [
         "both",
         "untouched",
@@ -247,9 +290,8 @@ async fn previews_require_successful_tool_evidence_and_survive_replay() {
 #[cfg(unix)]
 #[tokio::test]
 async fn symlinks_never_expose_their_target() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
     let before = Baseline::start(root, None).await.unwrap();
     std::os::unix::fs::symlink("/etc/hosts", root.join("link")).unwrap();
     let result = before.complete(root, None, std::iter::empty()).await;
@@ -259,10 +301,8 @@ async fn symlinks_never_expose_their_target() {
 
 #[cfg(unix)]
 async fn check_replaced_directory(link_before_turn: bool) {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.ignorecase", "true")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.ignorecase", "true"]);
     fs::create_dir(root.join("lib")).unwrap();
     fs::write(root.join("lib/file"), "tracked\n").unwrap();
     fs::write(root.join("other"), "old\n").unwrap();
@@ -309,13 +349,11 @@ async fn symlinked_tracked_directory_does_not_drop_other_changes() {
 
 #[tokio::test]
 async fn compare_clean_git_text_in_checkout_line_endings() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
+    let (_slot, repo) = git_repo(&[]).await;
+    let root = repo.path();
     fs::write(root.join(".gitattributes"), "note text eol=crlf\n").unwrap();
     fs::write(root.join("note"), "unchanged\r\nold\r\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::write(root.join("note"), "unchanged\r\nnew\r\n").unwrap();
     let changes = finish(root, before).await;
     assert_eq!((changes.added, changes.removed), (1, 1));
@@ -323,13 +361,11 @@ async fn compare_clean_git_text_in_checkout_line_endings() {
 
 #[tokio::test]
 async fn newly_visible_ignored_files_are_not_claimed_as_additions() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
+    let (_slot, repo) = git_repo(&[]).await;
+    let root = repo.path();
     fs::write(root.join(".gitignore"), "local\n").unwrap();
     fs::write(root.join("local"), "already here").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::write(root.join(".gitignore"), "").unwrap();
     let changes = before.complete(root, None, std::iter::empty()).await;
     assert_eq!(changes.files, 1);
@@ -403,9 +439,8 @@ async fn bench_turn_changes() {
 
 #[tokio::test]
 async fn ignore_changes_only_hide_paths_already_ignored_at_start() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
+    let (_slot, repo) = git_repo(&[]).await;
+    let root = repo.path();
     let before = Baseline::start(root, None).await.unwrap();
     fs::write(root.join(".gitignore"), "target/\nlocal\n").unwrap();
     fs::write(root.join("lib.rs"), "first\n").unwrap();
@@ -433,9 +468,8 @@ async fn ignore_changes_only_hide_paths_already_ignored_at_start() {
 
 #[tokio::test]
 async fn sparse_checkout_uses_the_effective_setting() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
+    let (_slot, repo) = git_repo(&[]).await;
+    let root = repo.path();
     fs::write(root.join("a"), "first\n").unwrap();
     save(root);
     git(root, &["sparse-checkout", "init", "--cone"]);
@@ -449,16 +483,12 @@ async fn sparse_checkout_uses_the_effective_setting() {
 
 #[tokio::test]
 async fn clean_text_may_still_have_lf_before_the_first_checkout() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.autocrlf", "false"]);
-    git(root, &["config", "core.filemode", "true"]);
+    let (_slot, repo) = git_repo(&[("core.autocrlf", "false"), ("core.filemode", "true")]).await;
+    let root = repo.path();
     fs::write(root.join(".gitattributes"), "a text eol=crlf\nb -text\n").unwrap();
     fs::write(root.join("a"), "one\ntwo\nthree\n").unwrap();
     fs::write(root.join("b"), "raw\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::write(root.join("a"), "one\nTWO\nthree\n").unwrap();
     fs::write(root.join("b"), "raw\r\n").unwrap();
     let files = finish(root, before).await.inline.unwrap();
@@ -476,13 +506,11 @@ async fn clean_text_may_still_have_lf_before_the_first_checkout() {
 
 #[tokio::test]
 async fn changing_attributes_does_not_reinterpret_the_starting_tree() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
+    let (_slot, repo) = git_repo(&[]).await;
+    let root = repo.path();
     fs::write(root.join(".gitattributes"), "a text eol=crlf\n").unwrap();
     fs::write(root.join("a"), "one\r\ntwo\r\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::write(root.join(".gitattributes"), "a -text\n").unwrap();
     fs::write(root.join("a"), "one\r\nTWO\r\n").unwrap();
     save(root);
@@ -493,13 +521,10 @@ async fn changing_attributes_does_not_reinterpret_the_starting_tree() {
 
 #[tokio::test]
 async fn clean_text_uses_autocrlf_from_the_start_of_the_turn() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.autocrlf", "True"]);
+    let (_slot, repo) = git_repo(&[("core.autocrlf", "True")]).await;
+    let root = repo.path();
     fs::write(root.join("note"), "unchanged\nold\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     git(root, &["config", "core.autocrlf", "false"]);
     fs::write(root.join("note"), "unchanged\r\nnew\r\n").unwrap();
     let changes = finish(root, before).await;
@@ -508,11 +533,8 @@ async fn clean_text_uses_autocrlf_from_the_start_of_the_turn() {
 
 #[tokio::test]
 async fn uncommitted_attributes_apply_even_if_removed_mid_turn() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.autocrlf", "false"]);
-    git(root, &["config", "core.filemode", "true"]);
+    let (_slot, repo) = git_repo(&[("core.autocrlf", "false"), ("core.filemode", "true")]).await;
+    let root = repo.path();
     let project = root.join("project");
     fs::create_dir(&project).unwrap();
     let note = project.join("note");
@@ -570,9 +592,8 @@ async fn index_flags_cannot_hide_edits_or_reveal_preexisting_changes() {
 
 #[tokio::test]
 async fn case_only_renames_count_both_paths_even_after_commit() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
+    let (_slot, repo) = git_repo(&[]).await;
+    let root = repo.path();
     fs::create_dir(root.join("lib")).unwrap();
     fs::write(root.join("lib/name"), "one\ntwo\n").unwrap();
     save(root);
@@ -598,20 +619,17 @@ async fn case_only_renames_count_both_paths_even_after_commit() {
 
 #[tokio::test]
 async fn file_directory_swaps_count_regular_files_on_both_sides() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
+    let (_slot, repo) = git_repo(&[]).await;
+    let root = repo.path();
     let item = root.join("item");
     fs::write(&item, "one\ntwo\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::remove_file(&item).unwrap();
     fs::create_dir(&item).unwrap();
     fs::write(item.join("child"), "new\n").unwrap();
     let changes = finish(root, before).await;
     assert_eq!((changes.files, changes.added, changes.removed), (2, 1, 2));
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::remove_file(item.join("child")).unwrap();
     fs::remove_dir(&item).unwrap();
     fs::write(&item, "one\ntwo\n").unwrap();
@@ -622,9 +640,8 @@ async fn file_directory_swaps_count_regular_files_on_both_sides() {
 
 #[tokio::test]
 async fn ignored_names_do_not_use_the_candidate_budget() {
-    let (_slot, dir) = repository().await;
-    let root = dir.path();
-    git(root, &["init", "-q"]);
+    let (_slot, repo) = git_repo(&[]).await;
+    let root = repo.path();
     fs::write(root.join(".gitignore"), "*.log\n").unwrap();
     fs::write(root.join("note"), "old\n").unwrap();
     save(root);
@@ -645,16 +662,14 @@ async fn ignored_names_do_not_use_the_candidate_budget() {
 
 #[tokio::test]
 async fn undo_requires_the_entire_original_file_and_preserves_checkout_bytes() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
     fs::write(root.join(".gitattributes"), "*.txt text eol=crlf\n").unwrap();
     let original = "let x = 1;\r\nlet y = 3;\r\n";
     let modified = "let x = 2;\r\nlet y = 4;\r\n";
     fs::write(root.join("ok.txt"), original).unwrap();
     fs::write(root.join("mixed.txt"), "a=1\r\nb=2\r\nc=0\r\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::write(root.join("ok.txt"), modified).unwrap();
     // A script restored a and changed c. Reversing the only surviving "2"
     // would silently rewrite b even though it was never touched.
@@ -665,12 +680,7 @@ async fn undo_requires_the_entire_original_file_and_preserves_checkout_bytes() {
         ("b", "ok.txt", "1", "2"),
         ("c", "./ok.txt", "3", "4"),
     ] {
-        messages.push(Message::assistant(vec![ContentBlock::tool_use(
-            id,
-            "file_edit",
-            serde_json::json!({"path":path,"edit":[{"old_string":old,"new_string":new}]}),
-        )]));
-        messages.push(Message::tool_result(id, "ok", false));
+        messages.extend(edit_messages(id, path, old, new));
     }
     let result = before.complete(root, None, messages.iter()).await;
     assert_eq!(result.incomplete, None);
@@ -688,9 +698,8 @@ async fn undo_requires_the_entire_original_file_and_preserves_checkout_bytes() {
 
 #[tokio::test]
 async fn ignored_workspace_root_cannot_turn_existing_files_into_additions() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "project/\n").unwrap();
     save(root);
     let project = root.join("project");
@@ -705,10 +714,8 @@ async fn ignored_workspace_root_cannot_turn_existing_files_into_additions() {
 
 #[tokio::test]
 async fn unstaged_case_only_renames_detect_actual_names_at_both_ends() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.ignorecase", "true")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.ignorecase", "true"]);
     fs::create_dir(root.join("lib")).unwrap();
     fs::write(root.join("lib/name"), "one\ntwo\n").unwrap();
     fs::write(root.join(".gitignore"), "*.LOG\n").unwrap();
@@ -725,16 +732,7 @@ async fn unstaged_case_only_renames_detect_actual_names_at_both_ends() {
         let changes = finish(root, before).await;
         assert_eq!((changes.files, changes.added, changes.removed), (2, 2, 2));
         let files = changes.inline.unwrap();
-        assert!(
-            files
-                .iter()
-                .any(|f| f.path == old && f.kind == ChangeKind::Deleted)
-        );
-        assert!(
-            files
-                .iter()
-                .any(|f| f.path == new && f.kind == ChangeKind::Added)
-        );
+        assert_rename(&files, old, new);
         let before = Baseline::start(root, None).await.unwrap();
         assert_eq!(finish(root, before).await.files, 0);
     }
@@ -742,28 +740,17 @@ async fn unstaged_case_only_renames_detect_actual_names_at_both_ends() {
 
 #[tokio::test]
 async fn tracked_case_rename_survives_ignore_rules_and_index_only_updates() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.ignorecase", "true")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.ignorecase", "true"]);
     fs::write(root.join("a.txt"), "one\n").unwrap();
     save(root);
     fs::write(root.join(".gitignore"), "*.txt\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::rename(root.join("a.txt"), root.join("A.txt")).unwrap();
     fs::write(root.join("untracked.txt"), "ignored\n").unwrap();
     let changes = finish(root, before).await;
     let files = changes.inline.as_deref().unwrap_or_default();
-    assert_eq!(files.len(), 2);
-    assert_eq!(
-        (&*files[0].path, files[0].kind),
-        ("A.txt", ChangeKind::Added)
-    );
-    assert_eq!(
-        (&*files[1].path, files[1].kind),
-        ("a.txt", ChangeKind::Deleted)
-    );
+    assert_ordered_rename(files, "a.txt", "A.txt");
 
     let before = Baseline::start(root, None).await.unwrap();
     // Use an intermediate name to update the index on case-insensitive disks.
@@ -780,80 +767,49 @@ async fn tracked_case_rename_survives_ignore_rules_and_index_only_updates() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn case_renames_compare_directory_entries_using_git_precomposition() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.precomposeunicode", "true")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.precomposeunicode", "true"]);
     fs::write(root.join("e\u{301}a"), "one\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::rename(root.join("e\u{301}a"), root.join("e\u{301}A")).unwrap();
     let changes = finish(root, before).await;
     let files = changes.inline.unwrap();
-    assert_eq!(files.len(), 2);
-    assert_eq!((&*files[0].path, files[0].kind), ("éA", ChangeKind::Added));
-    assert_eq!(
-        (&*files[1].path, files[1].kind),
-        ("éa", ChangeKind::Deleted)
-    );
+    assert_ordered_rename(&files, "éa", "éA");
     let before = Baseline::start(root, None).await.unwrap();
     assert_eq!(finish(root, before).await.files, 0);
 }
 
 #[tokio::test]
 async fn negated_ignore_rule_cannot_hide_the_new_spelling_of_a_tracked_file() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.ignorecase", "true")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.ignorecase", "true"]);
     fs::write(root.join(".gitignore"), "*.txt\n!a.txt\n").unwrap();
     fs::write(root.join("a.txt"), "one\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::rename(root.join("a.txt"), root.join("A.txt")).unwrap();
     fs::write(root.join("ignored.txt"), "untracked\n").unwrap();
     let files = finish(root, before).await.inline.unwrap();
-    assert_eq!(files.len(), 2);
-    assert_eq!(
-        (files[0].path.as_str(), files[0].kind),
-        ("A.txt", ChangeKind::Added)
-    );
-    assert_eq!(
-        (files[1].path.as_str(), files[1].kind),
-        ("a.txt", ChangeKind::Deleted)
-    );
+    assert_ordered_rename(&files, "a.txt", "A.txt");
     let before = Baseline::start(root, None).await.unwrap();
     assert_eq!(finish(root, before).await.files, 0);
 }
 
 #[tokio::test]
 async fn unicode_case_renames_use_case_folding_and_keep_exact_spellings() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.ignorecase", "true")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.ignorecase", "true"]);
     let pairs = [("AΣ", "Aσ"), ("Σ", "ς"), ("ſ", "S"), ("É", "é")];
     for (from, _) in pairs {
         fs::write(root.join(from), "one\n").unwrap();
     }
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     for (from, to) in pairs {
         fs::rename(root.join(from), root.join(to)).unwrap();
     }
     let files = finish(root, before).await.inline.unwrap();
     assert_eq!(files.len(), 2 * pairs.len());
     for (from, to) in pairs {
-        assert!(
-            files
-                .iter()
-                .any(|f| f.path == from && f.kind == ChangeKind::Deleted)
-        );
-        assert!(
-            files
-                .iter()
-                .any(|f| f.path == to && f.kind == ChangeKind::Added)
-        );
+        assert_rename(&files, from, to);
     }
     let before = Baseline::start(root, None).await.unwrap();
     assert_eq!(finish(root, before).await.files, 0);
@@ -861,16 +817,13 @@ async fn unicode_case_renames_use_case_folding_and_keep_exact_spellings() {
 
 #[tokio::test]
 async fn tracked_case_rename_inside_an_ignored_directory_excludes_untracked_siblings() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.ignorecase", "true")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.ignorecase", "true"]);
     fs::create_dir_all(root.join("lib/sub")).unwrap();
     fs::write(root.join("lib/sub/tracked"), "one\n").unwrap();
     save(root);
     fs::write(root.join(".gitignore"), "[Ll]ib/\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::rename(root.join("lib"), root.join("Lib")).unwrap();
     fs::rename(root.join("Lib/sub/tracked"), root.join("Lib/sub/TRACKED")).unwrap();
     fs::write(root.join("Lib/sub/ignored"), "untracked\n").unwrap();
@@ -882,9 +835,8 @@ async fn tracked_case_rename_inside_an_ignored_directory_excludes_untracked_sibl
 
 #[tokio::test]
 async fn case_only_directory_rename_with_thousands_of_ignored_siblings() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
     fs::write(root.join(".gitignore"), "*.log\n").unwrap();
     let lib = root.join("lib");
     fs::create_dir(&lib).unwrap();
@@ -909,17 +861,14 @@ async fn case_only_directory_rename_with_thousands_of_ignored_siblings() {
 
 #[tokio::test]
 async fn undo_rechecks_auto_conversion_on_the_draft_itself() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.autocrlf", "false")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.autocrlf", "false"]);
     fs::write(root.join(".gitattributes"), "* text=auto\nforced text\n").unwrap();
     for name in ["auto", "forced"] {
         fs::write(root.join(name), "x\ry\nz\n").unwrap();
     }
     fs::write(root.join("reverse"), "xy\nz\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     let mut messages = Vec::new();
     let current = "xy\r\nz\r\n";
     let draft = "x\ry\r\nz\r\n";
@@ -929,12 +878,7 @@ async fn undo_rechecks_auto_conversion_on_the_draft_itself() {
         // The checkout is binary here, but the reverse edit restores text.
         ("reverse", "xy", "x\ry", draft),
     ] {
-        messages.push(Message::assistant(vec![ContentBlock::tool_use(
-            path,
-            "file_edit",
-            serde_json::json!({"path":path,"edit":[{"old_string":old,"new_string":new}]}),
-        )]));
-        messages.push(Message::tool_result(path, "ok", false));
+        messages.extend(edit_messages(path, path, old, new));
         fs::write(root.join(path), content).unwrap();
     }
     let result = before.complete(root, None, messages.iter()).await;
@@ -959,23 +903,13 @@ async fn undo_rechecks_auto_conversion_on_the_draft_itself() {
 
 #[tokio::test]
 async fn lone_cr_stays_in_one_line_for_counts_and_preview_evidence() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.autocrlf", "false")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.autocrlf", "false"]);
     fs::write(root.join(".gitattributes"), "note text=auto\n").unwrap();
     fs::write(root.join("note"), "x\ry\nz\n").unwrap();
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     fs::write(root.join("note"), "xy\r\nz\r\n").unwrap();
-    let messages = [
-        Message::assistant(vec![ContentBlock::tool_use(
-            "e",
-            "file_edit",
-            serde_json::json!({"path":"note","edit":[{"old_string":"x\ry","new_string":"xy"}]}),
-        )]),
-        Message::tool_result("e", "ok", false),
-    ];
+    let messages = edit_messages("e", "note", "x\ry", "xy");
     let result = before.complete(root, None, messages.iter()).await;
     assert_eq!(git(root, &["diff", "--numstat"]), b"1\t1\tnote\n");
     assert_eq!((result.files, result.added, result.removed), (1, 1, 1));
@@ -987,20 +921,12 @@ async fn lone_cr_stays_in_one_line_for_counts_and_preview_evidence() {
 
 #[tokio::test]
 async fn final_lone_cr_does_not_join_two_preview_records() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
     fs::write(root.join("note"), "old\r").unwrap();
     let before = Baseline::start(root, None).await.unwrap();
     fs::write(root.join("note"), "new").unwrap();
-    let messages = [
-        Message::assistant(vec![ContentBlock::tool_use(
-            "e",
-            "file_edit",
-            serde_json::json!({"path":"note","edit":[{"old_string":"old\r","new_string":"new"}]}),
-        )]),
-        Message::tool_result("e", "ok", false),
-    ];
+    let messages = edit_messages("e", "note", "old\r", "new");
     let result = before.complete(root, None, messages.iter()).await;
     assert_eq!((result.files, result.added, result.removed), (1, 1, 1));
     let files = result.inline.unwrap();
@@ -1014,10 +940,8 @@ async fn final_lone_cr_does_not_join_two_preview_records() {
 
 #[tokio::test]
 async fn automatic_eol_conversion_respects_binary_content_unlike_forced_text() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.autocrlf", "input")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.autocrlf", "input"]);
     fs::write(
         root.join(".gitattributes"),
         "a text=auto\nb text\nc crlf=auto\n",
@@ -1026,8 +950,7 @@ async fn automatic_eol_conversion_respects_binary_content_unlike_forced_text() {
     for name in ["a", "b", "c", "d"] {
         fs::write(root.join(name), b"one\rtwo\nthree\n").unwrap();
     }
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     for name in ["a", "b", "c", "d"] {
         fs::write(root.join(name), b"one\rtwo\r\nthree\r\n").unwrap();
     }
@@ -1046,10 +969,8 @@ async fn automatic_eol_conversion_respects_binary_content_unlike_forced_text() {
 
 #[tokio::test]
 async fn automatic_conversion_checks_the_entire_file_across_crlf_boundaries() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.autocrlf", "false")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.autocrlf", "false"]);
     fs::write(root.join(".gitattributes"), "* text=auto\n").unwrap();
     let prefix = "x".repeat(32767);
     let cases = [
@@ -1062,8 +983,7 @@ async fn automatic_conversion_checks_the_entire_file_across_crlf_boundaries() {
         let body = if name == "control" { "short" } else { &prefix };
         fs::write(root.join(name), format!("{body}\n{suffix}")).unwrap();
     }
-    save(root);
-    let before = Baseline::start(root, None).await.unwrap();
+    let before = saved_baseline(root).await;
     for (name, suffix) in cases {
         let body = if name == "control" { "short" } else { &prefix };
         fs::write(root.join(name), format!("{body}\r\n{suffix}")).unwrap();
@@ -1077,11 +997,8 @@ async fn automatic_conversion_checks_the_entire_file_across_crlf_boundaries() {
 
 #[tokio::test]
 async fn legacy_crlf_attributes_respect_text_precedence_and_raw_bytes() {
-    let (_slot, repo) = repository().await;
+    let (_slot, repo) = git_repo(&[("core.filemode", "true"), ("core.autocrlf", "false")]).await;
     let root = repo.path();
-    git(root, &["init", "-q"]);
-    git(root, &["config", "core.filemode", "true"]);
-    git(root, &["config", "core.autocrlf", "false"]);
     fs::write(
         root.join(".gitattributes"),
         "a crlf\nb crlf=input\nc -crlf\nd crlf -text\ne text -crlf\n",

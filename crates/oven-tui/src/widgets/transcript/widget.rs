@@ -30,7 +30,7 @@ use super::kinds::{Header, LineKind, Outcome, Row};
 use super::markdown::{CopyBuf, LineCopy, MarkdownStream};
 use super::selection::{SelPos, highlight_line};
 use super::wrap::{
-    Buf, Live, MAX_SHELL_DISPLAY_LINES, PROMPT_BODY_SLOTS, RESULT_LABEL, THINKING_LABEL,
+    Layout, Live, MAX_SHELL_DISPLAY_LINES, PROMPT_BODY_SLOTS, RESULT_LABEL, THINKING_LABEL,
     THOUGHT_LABEL, apply_hover, apply_shimmer, fits_stream_caret, format_elapsed, format_outcome,
     format_thought, line_display_width, line_has_glyph, paint_rows, paint_visible, shimmer_phase,
     shows_whole, sticky_prompt_window, sticky_row_index, stream_caret_line, tail_lines,
@@ -74,11 +74,6 @@ enum Click {
 const CACHE_MARGIN: usize = 128;
 
 #[derive(Default)]
-struct Layout {
-    lines: Vec<Line<'static>>,
-    copies: Vec<LineCopy>,
-}
-
 pub struct Transcript {
     pub(super) rows: Vec<Row>,
     archive_rows: usize,
@@ -100,8 +95,7 @@ pub struct Transcript {
     /// The streaming body, parsed once per line instead of once per frame.
     markdown: MarkdownStream,
     stream_prefix: StreamPrefix,
-    pub(super) wrapped_stream: Vec<Line<'static>>,
-    stream_copies: Vec<LineCopy>,
+    pub(super) stream_layout: Layout,
     /// None follows newest content; Some is an anchored wrapped-line index.
     pub(super) top: Option<usize>,
     pub(crate) area: Rect,
@@ -129,40 +123,7 @@ pub struct Transcript {
 
 impl Transcript {
     pub fn new() -> Self {
-        Self {
-            rows: Vec::new(),
-            archive_rows: 0,
-            archive_images: Vec::new(),
-            history_lines: 0,
-            layouts: Vec::new(),
-            resident: RefCell::default(),
-            row_offsets: Vec::new(),
-            prompt_rows: Vec::new(),
-            pending_folds: BTreeSet::new(),
-            streaming: String::new(),
-            stream_kind: LineKind::Text,
-            stream_dirty: false,
-            markdown: MarkdownStream::new(),
-            stream_prefix: StreamPrefix::default(),
-            wrapped_stream: Vec::new(),
-            stream_copies: Vec::new(),
-            top: None,
-            area: Rect::default(),
-            select_anchor: None,
-            select_head: None,
-            dragging: false,
-            hovered_collapsible: None,
-            last_click: None,
-            word_anchor: None,
-            activity: Activity::default(),
-            activity_row: None,
-            pending_questions: BTreeMap::new(),
-            changes: None,
-            reading_diff: false,
-            follow_hint: None,
-            sticky_prompt: None,
-            render_start: 0,
-        }
+        Self::default()
     }
 
     /// Appends a row the user submitted: their prompt or a shell command.
@@ -400,7 +361,7 @@ impl Transcript {
     }
 
     pub(super) fn total_lines(&self) -> usize {
-        self.history_lines + self.wrapped_stream.len()
+        self.history_lines + self.stream_layout.len()
     }
 
     fn width(&self) -> usize {
@@ -889,7 +850,7 @@ impl Transcript {
     /// Wraps one row into `buf`, asking for `separator`: the blank line that
     /// keeps rows apart, which every row after the first one leads with.
     fn wrap_row_into(
-        buf: &mut Buf<'_>,
+        buf: &mut Layout,
         row: &Row,
         width: usize,
         live: Live,
@@ -988,8 +949,7 @@ impl Transcript {
 
     fn take_stream(&mut self) -> (LineKind, String) {
         self.stream_dirty = false;
-        self.wrapped_stream.clear();
-        self.stream_copies.clear();
+        self.stream_layout.truncate(0);
         self.markdown.reset();
         self.stream_prefix = StreamPrefix::default();
         (
@@ -1027,10 +987,7 @@ impl Transcript {
             return (layout, Vec::new(), 0);
         }
         let (mut headers, body) = Self::wrap_row_into(
-            &mut Buf {
-                lines: &mut layout.lines,
-                copies: &mut layout.copies,
-            },
+            &mut layout,
             &self.rows[idx],
             self.width(),
             self.live_body(idx),
@@ -1047,7 +1004,7 @@ impl Transcript {
         let (layout, headers, body) = self.build_layout(idx);
         self.rows[idx].headers = headers;
         self.finish_prompt_window(idx, body);
-        self.history_lines += layout.lines.len();
+        self.history_lines += layout.len();
         self.layouts.push(OnceCell::from(layout));
         self.resident.get_mut().push(idx);
         // Seeding and resizing can lay out the entire history before a draw.
@@ -1131,12 +1088,7 @@ impl Transcript {
         live.newest_only = true;
         let start = header.line + header.height + header.body_lines;
         let end = self.row_span(idx).expect("activity row").1;
-        let mut lines = Vec::new();
-        let mut copies = Vec::new();
-        let mut buf = Buf {
-            lines: &mut lines,
-            copies: &mut copies,
-        };
+        let mut buf = Layout::default();
         if retitle {
             let title = &row.headers[0];
             let updated = wrap_title(&mut buf, row.kind, &row.text, body, self.width());
@@ -1146,9 +1098,8 @@ impl Transcript {
             }
             let offset = title.line - self.row_offsets[idx];
             self.layouts[idx].get_mut().unwrap().lines[offset..offset + title.height]
-                .swap_with_slice(buf.lines);
-            buf.lines.clear();
-            buf.copies.clear();
+                .swap_with_slice(&mut buf.lines);
+            buf.truncate(0);
         }
         let headers = wrap_open_body(&mut buf, body, row.kind, self.width(), live);
         let retained = &mut self.rows[idx].headers;
@@ -1160,11 +1111,10 @@ impl Transcript {
         }));
         let layout = self.layouts[idx].get_mut().unwrap();
         let offset = start - self.row_offsets[idx];
-        layout.lines.truncate(offset);
-        layout.copies.truncate(offset);
-        let delta = shift_of(end - start, lines.len());
-        layout.lines.extend(lines);
-        layout.copies.extend(copies);
+        layout.truncate(offset);
+        let delta = shift_of(end - start, buf.len());
+        layout.lines.extend(buf.lines);
+        layout.copies.extend(buf.copies);
         self.shift_after_row(idx, end, delta);
     }
 
@@ -1179,7 +1129,7 @@ impl Transcript {
         let (layout, headers, body) = self.build_layout(idx);
         self.rows[idx].headers = headers;
         self.finish_prompt_window(idx, body);
-        let delta = shift_of(end - start, layout.lines.len());
+        let delta = shift_of(end - start, layout.len());
         if self.layouts[idx].get().is_none() {
             self.resident.get_mut().push(idx);
         }
@@ -1234,8 +1184,7 @@ impl Transcript {
     pub(super) fn rewrap_stream(&mut self) {
         self.stream_dirty = false;
         let width = self.width();
-        self.wrapped_stream.truncate(self.stream_prefix.visual_rows);
-        self.stream_copies.truncate(self.stream_prefix.visual_rows);
+        self.stream_layout.truncate(self.stream_prefix.visual_rows);
         if width == 0 || self.streaming.is_empty() {
             return;
         }
@@ -1249,10 +1198,7 @@ impl Transcript {
         if body.is_empty() {
             return;
         }
-        let mut buf = Buf {
-            lines: &mut self.wrapped_stream,
-            copies: &mut self.stream_copies,
-        };
+        let buf = &mut self.stream_layout;
         let separator = self.history_lines != 0;
         if separator && buf.lines.is_empty() {
             buf.push_visual(Line::from(""));
@@ -1260,29 +1206,28 @@ impl Transcript {
         if self.stream_kind == LineKind::Text {
             let (settled, tail) = self.markdown.render_parts(body);
             let offset = self.stream_prefix.markdown_lines;
-            wrap_markdown_into(&mut buf, &settled[offset..], width, offset);
-            let boundary = buf.lines.len();
-            wrap_markdown_into(&mut buf, tail, width, settled.len());
+            wrap_markdown_into(buf, &settled[offset..], width, offset);
+            let boundary = buf.len();
+            wrap_markdown_into(buf, tail, width, settled.len());
             while buf.lines.last().is_some_and(|line| !line_has_glyph(line)) {
                 buf.lines.pop();
                 buf.copies.pop();
             }
             // A blank line hidden at the caret may become visible later.
             // Only advance past rows that survived the trim.
-            if boundary <= buf.lines.len() {
+            if boundary <= buf.len() {
                 self.stream_prefix = StreamPrefix {
                     markdown_lines: settled.len(),
                     visual_rows: boundary,
                 };
             }
         } else {
-            wrap_body_into(&mut buf, self.stream_kind, body, width);
-            if separator && buf.lines.len() == 1 {
-                buf.lines.clear();
-                buf.copies.clear();
+            wrap_body_into(buf, self.stream_kind, body, width);
+            if separator && buf.len() == 1 {
+                buf.truncate(0);
             }
         }
-        debug_assert_eq!(self.wrapped_stream.len(), self.stream_copies.len());
+        debug_assert_eq!(buf.lines.len(), buf.copies.len());
     }
 
     pub(super) fn rewrap_all(&mut self) {
@@ -1553,6 +1498,22 @@ impl Transcript {
         Some((first_content, end))
     }
 
+    // One lookup for a whole viewport or selection. The live reply follows
+    // the historical layouts and has no row index.
+    fn layout_starts(&self, start: usize) -> impl Iterator<Item = (usize, Option<usize>)> {
+        let first = self.row_at_line(start).unwrap_or(self.layouts.len());
+        (first..self.layouts.len())
+            .map(|row| (self.row_offsets[row], Some(row)))
+            .chain(std::iter::once((self.history_lines, None)))
+    }
+
+    fn lines_from(&self, start: usize) -> impl Iterator<Item = &Line<'static>> {
+        self.layout_starts(start).flat_map(move |(base, row)| {
+            let layout = row.map_or(&self.stream_layout, |row| self.layout(row));
+            layout.lines.iter().skip(start.saturating_sub(base))
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn wrapped(&self) -> Vec<Line<'static>> {
         (0..self.history_lines)
@@ -1560,13 +1521,18 @@ impl Transcript {
             .collect()
     }
 
-    pub(super) fn line_at(&self, idx: usize) -> Option<&Line<'static>> {
+    fn layout_at(&self, idx: usize) -> Option<(&Layout, usize)> {
         if idx < self.history_lines {
             let row = self.row_at_line(idx)?;
-            self.layout(row).lines.get(idx - self.row_offsets[row])
+            Some((self.layout(row), idx - self.row_offsets[row]))
         } else {
-            self.wrapped_stream.get(idx - self.history_lines)
+            Some((&self.stream_layout, idx - self.history_lines))
         }
+    }
+
+    pub(super) fn line_at(&self, idx: usize) -> Option<&Line<'static>> {
+        let (layout, offset) = self.layout_at(idx)?;
+        layout.lines.get(offset)
     }
 
     fn normalized_sel(&self) -> Option<(SelPos, SelPos)> {
@@ -1753,56 +1719,43 @@ impl Transcript {
     }
 
     pub(super) fn copy_at(&self, idx: usize) -> LineCopy {
-        if idx < self.history_lines {
-            self.row_at_line(idx)
-                .and_then(|row| self.layout(row).copies.get(idx - self.row_offsets[row]))
-                .cloned()
-                .unwrap_or(LineCopy::Visual)
-        } else {
-            self.stream_copies
-                .get(idx - self.history_lines)
-                .cloned()
-                .unwrap_or(LineCopy::Visual)
-        }
+        self.layout_at(idx)
+            .and_then(|(layout, offset)| layout.copies.get(offset))
+            .cloned()
+            .unwrap_or(LineCopy::Visual)
     }
 
     pub(super) fn selected_text(&self) -> Option<String> {
         let (start, end) = self.normalized_sel()?;
         let mut buf = CopyBuf::new();
-        let mut idx = start.line;
-        while idx <= end.line {
+        for (base, row) in self.layout_starts(start.line) {
+            if base > end.line {
+                break;
+            }
             // A selection may cover the whole session. Rebuild cold rows one
             // at a time without bringing them all back into the display cache.
             let temporary;
-            let (layout_start, lines, copies) = if let Some(row) = self.row_at_line(idx) {
-                let layout = if let Some(cached) = self.layouts[row].get() {
-                    cached
-                } else {
-                    temporary = self.build_layout(row).0;
-                    &temporary
-                };
-                (self.row_offsets[row], &layout.lines, &layout.copies)
-            } else {
-                (
-                    self.history_lines,
-                    &self.wrapped_stream,
-                    &self.stream_copies,
-                )
+            let layout = match row {
+                None => &self.stream_layout,
+                Some(row) => match self.layouts[row].get() {
+                    Some(cached) => cached,
+                    None => {
+                        temporary = self.build_layout(row).0;
+                        &temporary
+                    }
+                },
             };
-            let stop = (layout_start + lines.len()).min(end.line + 1);
-            if stop <= idx {
-                break;
-            }
-            for offset in idx - layout_start..stop - layout_start {
-                let line = &lines[offset];
+            let stop = layout.len().min(end.line - base + 1);
+            for offset in start.line.saturating_sub(base)..stop {
+                let idx = base + offset;
+                let line = &layout.lines[offset];
                 let from = if idx == start.line { start.col } else { 0 };
                 let to = if idx == end.line {
                     end.col
                 } else {
                     line_display_width(line)
                 };
-                buf.push(&copies[offset], line, from, to, idx > start.line);
-                idx += 1;
+                buf.push(&layout.copies[offset], line, from, to, idx > start.line);
             }
         }
         buf.finish()
@@ -2092,8 +2045,10 @@ impl Transcript {
         let start = content_start;
         self.render_start = start;
         let end = start.saturating_add(height).min(total);
-        let mut visible: Vec<_> = (start..end)
-            .filter_map(|i| self.line_at(i).map(Cow::Borrowed))
+        let mut visible: Vec<_> = self
+            .lines_from(start)
+            .take(end.saturating_sub(start))
+            .map(Cow::Borrowed)
             .collect();
         let phase = shimmer_phase();
         for header in self.shimmer_lines() {
@@ -2118,7 +2073,7 @@ impl Transcript {
                 &mut visible,
                 self.width(),
                 height,
-                !self.wrapped_stream.is_empty(),
+                !self.stream_layout.lines.is_empty(),
             );
         }
         for (i, line) in visible.iter_mut().enumerate() {
@@ -2268,6 +2223,21 @@ mod cache_tests {
     use super::{CACHE_MARGIN, LineKind, SelPos, Transcript};
     use crate::core::component::State;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn viewport_iterates_from_any_wrapped_line_into_the_live_reply() {
+        let mut t = Transcript::new();
+        t.area.width = 16;
+        t.push_row(LineKind::Text, "first long message with 中文");
+        t.push_row(LineKind::Text, "second message");
+        t.push_stream(LineKind::Text, "reply still arriving…");
+        t.rewrap_all();
+        assert!(t.total_lines() > t.history_lines);
+        for start in 0..=t.total_lines() {
+            let expected = (start..t.total_lines()).map(|i| t.line_at(i).unwrap());
+            assert!(t.lines_from(start).eq(expected), "start={start}");
+        }
+    }
 
     #[test]
     fn cold_rows_scroll_and_copy_like_warm_rows_across_resize() {

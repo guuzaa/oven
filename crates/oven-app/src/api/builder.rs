@@ -45,6 +45,21 @@ mod access;
 #[path = "builder_test.rs"]
 mod builder_test;
 
+fn uses_service(profile: &Profile, service: &str) -> bool {
+    profile.tools.iter().any(|name| {
+        DEFINITIONS
+            .get(name)
+            .is_some_and(|d| d.service.as_deref() == Some(service))
+    })
+}
+
+fn join_prompt(first: &str, second: &str) -> String {
+    match (first, second) {
+        ("", text) | (text, "") => text.to_owned(),
+        _ => format!("{first}\n\n{second}"),
+    }
+}
+
 fn append_block(mut system: String, block: &str) -> String {
     if !system.ends_with('\n') {
         system.push('\n');
@@ -307,13 +322,7 @@ impl AppBuilder {
                     load_instructions(home.as_deref(), &self.root),
                 );
                 self.instructions = instructions;
-            } else if self.tools.needs_skills()
-                || profile.tools.iter().any(|n| {
-                    DEFINITIONS
-                        .get(n)
-                        .is_some_and(|d| d.service.as_deref() == Some("skills"))
-                })
-            {
+            } else if self.tools.needs_skills() || uses_service(profile, "skills") {
                 self.skills
                     .load_from_dirs(&dirs::skill_dirs(&self.root))
                     .await;
@@ -357,11 +366,7 @@ impl AppBuilder {
             || !self.profile.as_ref().is_ok_and(|p| {
                 self.tools.needs_memory()
                     || !p.prompt.memory.is_empty()
-                    || p.tools.iter().any(|n| {
-                        DEFINITIONS
-                            .get(n)
-                            .is_some_and(|d| d.service.as_deref() == Some("memory"))
-                    })
+                    || uses_service(p, "memory")
             })
         {
             self.memory = None;
@@ -495,11 +500,7 @@ impl AppBuilder {
         {
             child_system = append_memory(child_system, store, &prompt.memory);
         }
-        let main_system = [prompt.main.trim(), child_system.as_str()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
+        let main_system = join_prompt(prompt.main.trim(), child_system.as_str());
         let events = EventBus::new().with_trace(TraceSettings {
             mode: if restricted && matches!(self.trace_mode, TraceMode::Full) {
                 TraceMode::Skeleton
@@ -716,11 +717,7 @@ impl AppBuilder {
                 let prompt = if profile.prompt.context {
                     role_system(system, &role.name, &role.instructions)
                 } else {
-                    [system, &role.instructions]
-                        .into_iter()
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("\n\n")
+                    join_prompt(system, &role.instructions)
                 };
                 let mut child = SubagentRole::new(
                     RoleSpec {
@@ -744,17 +741,7 @@ impl AppBuilder {
     /// Start a long-lived app task with no session persistence.
     pub async fn open(&self) -> Result<App, AppError> {
         let agents = self.build_agent().await?;
-        self.log_open(&agents.main);
-        spawn_runtime(
-            AppId::next(),
-            agents,
-            None,
-            self.root.clone(),
-            self.config.clone(),
-            AppConfig::default_user_config_path(),
-        )
-        .ready()
-        .await
+        self.spawn_driver(agents, None).ready().await
     }
 
     /// Open without a session, run one prompt and shut down.
@@ -789,17 +776,7 @@ impl AppBuilder {
     /// updating the recent-session index. Allows setup before a provider is ready.
     pub async fn open_interactive(&self) -> Result<App, AppError> {
         let agents = self.build_interactive_agent(None).await?;
-        self.log_open(&agents.main);
-        spawn_runtime(
-            AppId::next(),
-            agents,
-            None,
-            self.root.clone(),
-            self.config.clone(),
-            AppConfig::default_user_config_path(),
-        )
-        .ready()
-        .await
+        self.spawn_driver(agents, None).ready().await
     }
 
     /// Start with a persisted session under the platform data dir. `Some(id)`
@@ -870,15 +847,7 @@ impl AppBuilder {
             let mut agents = self.build_interactive_agent(Some(sessions)).await?;
             hydrate_session(&mut agents.main, &prior);
             agents.main.ensure_session_meta(canonical_root(&self.root));
-            self.log_open(&agents.main);
-            let mut app = spawn_runtime(
-                AppId::next(),
-                agents,
-                Some(session),
-                self.root.clone(),
-                self.config.clone(),
-                AppConfig::default_user_config_path(),
-            );
+            let mut app = self.spawn_driver(agents, Some(session));
             app.set_startup_notice(notice);
             app.ready().await
         }
@@ -886,13 +855,21 @@ impl AppBuilder {
         .await
     }
 
-    fn log_open(&self, agent: &Agent) {
+    fn spawn_driver(&self, agents: AppAgents, session: Option<Session>) -> App {
         tracing::info!(
             root = %oven_host::display_path(&self.root),
-            model = %agent.model(),
+            model = %agents.main.model(),
             tool_count = self.tools.len(),
             mcp_count = self.mcps.len(),
             "app opened"
         );
+        spawn_runtime(
+            AppId::next(),
+            agents,
+            session,
+            self.root.clone(),
+            self.config.clone(),
+            AppConfig::default_user_config_path(),
+        )
     }
 }

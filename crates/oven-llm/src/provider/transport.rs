@@ -81,40 +81,52 @@ impl<P> HttpProvider<P> {
         known_models: Vec<ModelInfo>,
         extra_headers: HeaderMap,
     ) -> Self {
-        Self::with_client(
+        Self::from_endpoint(Endpoint::new(
             base_url,
             provider_name,
             api_key,
             known_models,
             extra_headers,
             reqwest::Client::new(),
-        )
+        ))
     }
 
-    pub(super) fn with_client(
-        base_url: impl Into<String>,
-        provider_name: ProviderName,
-        api_key: impl Into<SecretString>,
-        known_models: Vec<ModelInfo>,
-        extra_headers: HeaderMap,
-        client: reqwest::Client,
-    ) -> Self {
+    pub(super) fn from_endpoint(endpoint: Endpoint) -> Self {
         Self {
             protocol: PhantomData,
-            endpoint: Endpoint::new(
-                base_url,
-                provider_name,
-                api_key,
-                known_models,
-                extra_headers,
-                client,
-            ),
+            endpoint,
         }
     }
 
     /// OpenAI preset with dynamic model discovery.
     pub fn openai(api_key: impl Into<SecretString>) -> Self {
         Self::with_base_url(OPENAI_BASE_URL, ProviderName::OpenAI, api_key)
+    }
+
+    pub(super) fn checked_preset(
+        name: ProviderName,
+        api_key: impl Into<SecretString>,
+    ) -> Result<Self>
+    where
+        P: Protocol,
+    {
+        match name.base_url() {
+            Some(url) if name.preset_protocols().contains(&P::KIND) => {
+                Ok(Self::preset(url, name, api_key))
+            }
+            _ => Err(ProviderError::UnsupportedProvider {
+                kind: P::KIND,
+                name,
+            }),
+        }
+    }
+
+    pub(super) fn preset(url: &str, name: ProviderName, api_key: impl Into<SecretString>) -> Self
+    where
+        P: Protocol,
+    {
+        let models = super::catalog::models_for(&name, P::KIND);
+        Self::with_models(url, name, api_key, models, HeaderMap::new())
     }
 
     pub(crate) fn build_body(
@@ -316,7 +328,7 @@ fn ndjson(
 #[cfg(test)]
 mod title_tests {
     use super::Protocol;
-    use super::test_support::{sample_request, sent_body};
+    use super::test_support::{request_body, sample_request};
     use crate::provider::completions::provider::Completions;
     use crate::provider::responses::provider::Responses;
     use crate::{CallOptions, CompletionsProvider, Provider, ProviderName, ResponsesProvider};
@@ -330,12 +342,12 @@ mod title_tests {
         let responses = ResponsesProvider::deepseek("test");
         let req = sample_request();
         let mut options = CallOptions::new("deepseek/deepseek-flash");
-        assert!(sent_body(&provider, &req, &options).get("title").is_none());
+        assert!(request_body(&provider, &options).get("title").is_none());
         options.conversation_title = Some(Default::default());
         let enabled = json!({"enabled":true});
         for body in [
-            sent_body(&provider, &req, &options),
-            sent_body(&responses, &req, &options),
+            request_body(&provider, &options),
+            request_body(&responses, &options),
         ] {
             assert_eq!(body["title"], enabled);
         }
@@ -365,7 +377,7 @@ mod title_tests {
             ),
         ] {
             assert!(!proxy.supports_conversation_title());
-            assert!(sent_body(&proxy, &req, &options).get("title").is_none());
+            assert!(request_body(&proxy, &options).get("title").is_none());
         }
     }
 
@@ -423,14 +435,217 @@ mod title_tests {
 #[cfg(test)]
 pub(super) mod test_support {
     use super::{CallOptions, HttpProvider, Protocol, Provider, Request, SecretString, Value};
-    use crate::domain::Message;
-    use crate::provider::{ProviderName, http};
+    use crate::domain::StreamEvent;
+    use crate::provider::{
+        ModelInfo, ProviderError, ProviderKind, ProviderName, Result, catalog, http,
+    };
+    use futures::StreamExt;
     use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
     use serde_json::json;
-    use std::sync::Arc;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{header, method, path},
+    };
 
     pub(crate) fn api_key(value: &str) -> SecretString {
         SecretString::new(value.to_string().into())
+    }
+
+    pub(in crate::provider) fn assert_preset<P: Protocol>(
+        provider: HttpProvider<P>,
+        name: ProviderName,
+    ) {
+        let url = match &name {
+            ProviderName::DeepSeek => "https://api.deepseek.com",
+            ProviderName::Moonshot => "https://api.moonshot.cn/v1",
+            ProviderName::Zhipu => "https://open.bigmodel.cn/api/paas/v4",
+            ProviderName::OpenAI => "https://api.openai.com/v1",
+            ProviderName::Grok => "https://api.x.ai/v1",
+            ProviderName::Custom(name) if name == "example" => "https://example.com",
+            other => panic!("missing expected URL for {other}"),
+        };
+        assert_eq!(provider.endpoint.base_url, url);
+        assert_eq!(provider.endpoint.provider_name, name);
+        let expected = catalog::models_for(&name, P::KIND);
+        assert_eq!(
+            expected.is_empty(),
+            matches!(name, ProviderName::OpenAI | ProviderName::Custom(_))
+        );
+        assert_known_models(&provider, expected);
+    }
+
+    #[track_caller]
+    pub(in crate::provider) fn assert_known_models(
+        provider: &impl Provider,
+        mut expected: Vec<ModelInfo>,
+    ) {
+        let mut models = provider.known_models();
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+        expected.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(models, expected);
+    }
+
+    pub(in crate::provider) fn assert_unsupported<P: Protocol>(
+        result: Result<HttpProvider<P>>,
+        expected: ProviderKind,
+        name: &str,
+    ) {
+        let err = result.err().expect("unsupported provider");
+        assert!(matches!(err, ProviderError::UnsupportedProvider { kind, .. } if kind == expected));
+        assert!(
+            err.to_string().contains(name),
+            "{err} should name the provider"
+        );
+    }
+
+    pub(in crate::provider) async fn mock_api<P: Protocol>(
+        endpoint: &str,
+        response: ResponseTemplate,
+    ) -> (MockServer, HttpProvider<P>) {
+        let server = MockServer::start().await;
+        let verb = if endpoint == "/models" { "GET" } else { "POST" };
+        Mock::given(method(verb))
+            .and(path(endpoint))
+            .and(header("authorization", "Bearer k"))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+        let provider = HttpProvider::with_base_url(
+            server.uri(),
+            ProviderName::Custom("example".into()),
+            api_key("k"),
+        );
+        (server, provider)
+    }
+
+    pub(in crate::provider) async fn assert_complete_error<P: Protocol>(
+        endpoint: &str,
+        options: &CallOptions,
+        status: u16,
+    ) {
+        let template = ResponseTemplate::new(status);
+        let response = match status {
+            401 => template.set_body_string("bad key"),
+            403 => template.set_body_string("forbidden"),
+            500 => template.set_body_string("boom"),
+            _ => template,
+        };
+        let (_server, provider) = mock_api::<P>(endpoint, response).await;
+        let error = provider
+            .complete(&sample_request(), options)
+            .await
+            .unwrap_err();
+        match (status, error) {
+            (401, ProviderError::Auth(body)) => assert_eq!(body, "bad key"),
+            (403, ProviderError::Auth(body)) => assert_eq!(body, "forbidden"),
+            (
+                429,
+                ProviderError::RateLimit {
+                    retry_after_ms,
+                    body,
+                },
+            ) => {
+                assert_eq!(retry_after_ms, None);
+                assert_eq!(body, "Too Many Requests");
+            }
+            (500, ProviderError::Api { status, body }) => {
+                assert_eq!(status, 500);
+                assert_eq!(body, "boom");
+            }
+            (_, other) => panic!("unexpected error for HTTP {status}: {other:?}"),
+        }
+    }
+
+    pub(in crate::provider) async fn assert_stream_rate_limit<P: Protocol>(
+        endpoint: &str,
+        options: &CallOptions,
+    ) {
+        let (_server, provider) = mock_api::<P>(endpoint, ResponseTemplate::new(429)).await;
+        match provider.stream(&sample_request(), options).await {
+            Err(ProviderError::RateLimit { .. }) => {}
+            Err(other) => panic!("expected RateLimit error, got {other:?}"),
+            Ok(_) => panic!("expected an error, got Ok"),
+        }
+    }
+
+    pub(in crate::provider) async fn assert_models<P: Protocol>(ids: [&str; 2]) {
+        let response = ResponseTemplate::new(200).set_body_json(json!({
+            "data": ids.map(|id| json!({"id": id, "object": "model"}))
+        }));
+        let (_server, provider) = mock_api::<P>("/models", response).await;
+        let models = provider.list_models().await.unwrap();
+        assert_eq!(models.len(), ids.len());
+        for (model, id) in models.into_iter().zip(ids) {
+            let name = ProviderName::Custom("example".into());
+            assert_eq!(model.id, id);
+            assert_eq!(model.provider, name);
+            assert_eq!(model, ModelInfo::minimal(id, name));
+        }
+    }
+
+    pub(in crate::provider) fn sse(body: impl Into<String>) -> ResponseTemplate {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(body.into())
+    }
+
+    pub(in crate::provider) async fn received_body(server: &MockServer, stream: bool) -> Value {
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let body: Value = requests[0].body_json().unwrap();
+        assert_eq!(body["stream"], stream);
+        body
+    }
+
+    pub(in crate::provider) async fn successful_stream(
+        provider: &impl Provider,
+        options: &CallOptions,
+    ) -> crate::Response {
+        let mut events = Vec::new();
+        let response = crate::complete_streaming(provider, &sample_request(), options, |event| {
+            events.push(event.clone());
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    StreamEvent::MessageStart { .. },
+                    ..,
+                    StreamEvent::MessageStop
+                ]
+            ),
+            "{events:?}"
+        );
+        response
+    }
+
+    pub(in crate::provider) async fn interrupted_stream<P: Protocol>(
+        provider: &HttpProvider<P>,
+        options: &CallOptions,
+    ) -> ProviderError {
+        let events: Vec<_> = provider
+            .stream(&sample_request(), options)
+            .await
+            .unwrap()
+            .collect()
+            .await;
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Ok(StreamEvent::MessageStop))),
+            "a cut-off reply must not look finished"
+        );
+        events.into_iter().last().unwrap().unwrap_err()
+    }
+
+    pub(in crate::provider) fn example_provider<P: Protocol>() -> HttpProvider<P> {
+        HttpProvider::with_base_url(
+            "https://example.com",
+            ProviderName::Custom("example".into()),
+            api_key("k"),
+        )
     }
 
     pub(in crate::provider) fn assert_endpoint<P: Protocol>(expected: &str) {
@@ -466,17 +681,8 @@ pub(super) mod test_support {
     }
 
     pub(in crate::provider) fn assert_provider_options<P: Protocol>(options: CallOptions) {
-        let provider = HttpProvider::<P>::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let body = |options: &CallOptions| {
-            let sent = sent_body(&provider, &req, options);
-            assert_eq!(sent, wire_body(&provider, &req, options));
-            sent
-        };
+        let provider = example_provider::<P>();
+        let body = |options: &CallOptions| request_body(&provider, options);
         body(&options);
         let added = options.clone().provider_option("top_k", json!(40));
         assert_eq!(body(&added)["top_k"], 40);
@@ -493,30 +699,24 @@ pub(super) mod test_support {
     }
 
     pub(crate) fn sample_request() -> Request {
-        Request {
-            messages: vec![Arc::new(Message::user_text("hi"))],
-            ..Default::default()
-        }
+        Request::builder().prompt("hi").build()
     }
 
-    pub(crate) fn wire_body<P: Protocol>(
+    #[track_caller]
+    pub(in crate::provider) fn request_body<P: Protocol>(
         provider: &HttpProvider<P>,
-        req: &Request,
         options: &CallOptions,
     ) -> Value {
-        let model = provider.resolve_model(&options.model);
-        provider.build_body(req, options, model, false).unwrap()
-    }
-
-    pub(crate) fn sent_body<P: Protocol>(
-        provider: &HttpProvider<P>,
-        req: &Request,
-        options: &CallOptions,
-    ) -> Value {
+        let req = sample_request();
         let model = provider.resolve_model(&options.model);
         let bytes = provider
-            .build_body_bytes(req, options, model, false)
+            .build_body_bytes(&req, options, model, false)
             .unwrap();
-        serde_json::from_slice(&bytes).unwrap()
+        let sent: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            sent,
+            provider.build_body(&req, options, model, false).unwrap()
+        );
+        sent
     }
 }

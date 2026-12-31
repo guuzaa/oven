@@ -312,7 +312,9 @@ impl Runtime {
                 if queued.plugin_generation.is_some()
                     || self.shared.state.borrow().has_bundled_command(name) =>
             {
-                self.run_plugin_command(name, args, &queued).await
+                if let Err(report) = self.run_plugin_command(name, args, &queued).await {
+                    self.emit_error(report);
+                }
             }
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
             Input::Chat(text) => match self.make_room(&text, 0).await {
@@ -712,7 +714,9 @@ impl Runtime {
                 self.shared.notify(text);
             }
             CommandOutcome::ProviderChanged { provider, activate } => {
-                self.set_provider(*provider, activate).await
+                if let Err(report) = self.set_provider(*provider, activate).await {
+                    self.emit_error(report);
+                }
             }
             CommandOutcome::Planning(_) | CommandOutcome::AskRestricted(_) => {
                 if let Err(error) = self.control.apply_policy(outcome) {
@@ -770,51 +774,38 @@ impl Runtime {
         &mut self,
         overlay: &ProviderConfig,
         metadata_only: bool,
-    ) -> Option<Vec<ModelInfo>> {
+    ) -> Result<Vec<ModelInfo>, Report> {
         if overlay.needs_setup() {
-            if overlay.local_protocol().is_some() {
-                self.shared.events.emit_report(Report::new(
+            return Err(if overlay.local_protocol().is_some() {
+                Report::new(
                     Code::ModelUnavailable,
                     "enter the local model ID with model=...",
-                ));
-                return None;
-            }
-            self.shared.events.emit_report(Report::new(
-                Code::CredentialMissing,
-                "api_key required; run /setup to configure the provider",
-            ));
-            return None;
+                )
+            } else {
+                Report::new(
+                    Code::CredentialMissing,
+                    "api_key required; run /setup to configure the provider",
+                )
+            });
         }
-        let candidate = match crate::core::provider::build_client(overlay) {
-            Ok(client) => client,
-            Err(e) => {
-                self.emit_error(crate::errors::report(&e, Code::RequestFailed));
-                return None;
-            }
-        };
+        let candidate = crate::core::provider::build_client(overlay)
+            .map_err(|e| crate::errors::report(&e, Code::RequestFailed))?;
         // Editing capabilities or adding a model needs no network round trip.
         if metadata_only {
-            Some(Vec::new())
-        } else {
-            let timeout = self.control.config.request_timeout();
-            match self
-                .control
-                .drive(discover_models(candidate.as_ref(), timeout))
-                .await
-            {
-                Ok(models) => Some(models),
-                Err(()) => {
-                    self.shared.events.emit_report(Report::new(
-                        Code::CredentialRejected,
-                        AgentError::API_KEY_REJECTED,
-                    ));
-                    None
-                }
-            }
+            return Ok(Vec::new());
         }
+        let timeout = self.control.config.request_timeout();
+        self.control
+            .drive(discover_models(candidate.as_ref(), timeout))
+            .await
+            .map_err(|()| Report::new(Code::CredentialRejected, AgentError::API_KEY_REJECTED))
     }
 
-    async fn set_provider(&mut self, mut overlay: ProviderConfig, activate: bool) {
+    async fn set_provider(
+        &mut self,
+        mut overlay: ProviderConfig,
+        activate: bool,
+    ) -> Result<(), Report> {
         overlay.normalize();
         let activate = activate
             || self
@@ -858,15 +849,12 @@ impl Runtime {
             overlay.fill_missing(&current);
             overlay.name = current.name;
         } else {
-            self.shared.events.emit_report(Report::new(
+            return Err(Report::new(
                 Code::ModelUnavailable,
                 "no active provider configured",
             ));
-            return;
         }
-        let Some(mut dynamic) = self.validate_provider(&overlay, metadata_only).await else {
-            return;
-        };
+        let mut dynamic = self.validate_provider(&overlay, metadata_only).await?;
         // A live switch during discovery may have edited another vendor.
         let name = overlay
             .name
@@ -888,13 +876,8 @@ impl Runtime {
         // Rebuild the whole router rather than upserting one entry: the swap
         // is a single snapshot replacement, so a subagent holding the old
         // router finishes its request on it instead of racing the mutation.
-        let router = match crate::core::provider::build_router(&next) {
-            Ok(router) => router,
-            Err(e) => {
-                self.emit_error(crate::errors::report(&e, Code::RequestFailed));
-                return;
-            }
-        };
+        let router = crate::core::provider::build_router(&next)
+            .map_err(|e| crate::errors::report(&e, Code::RequestFailed))?;
         for info in &mut dynamic {
             info.id = info.slug();
         }
@@ -944,6 +927,7 @@ impl Runtime {
             let _ = write!(text, "\nsaved to {}", oven_host::display_path(path));
         }
         self.emit(AppEventKind::Notification { text });
+        Ok(())
     }
 
     async fn rewind(&mut self) {

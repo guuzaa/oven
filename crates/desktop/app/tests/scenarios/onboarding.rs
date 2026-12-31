@@ -74,7 +74,7 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
             )?;
         }
         let language = std::fs::read_to_string(home.join(".chosen-language"))?;
-        run.step(
+        run.perform(
             "project restores directly to configured chat",
             |s, w, cx| {
                 let c = s.active_session().unwrap();
@@ -83,8 +83,7 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
                 assert_eq!(c.root, project);
                 assert_eq!(c.panel(), Panel::Session);
                 assert!(!c.frame.levels.provider.needs_setup());
-                assert!(c.composer.draft.read(cx).focus.is_focused(w));
-                Some(())
+                assert!(c.draft(cx).focus.is_focused(w));
             },
         )
     });

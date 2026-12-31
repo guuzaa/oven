@@ -185,14 +185,12 @@ mod tests {
     #[test]
     fn the_info_survives_the_wire() {
         let mut node = info(NodeStatus::Pending, 1, None);
-        let json = serde_json::to_string(&node).unwrap();
+        let json = crate::assert_wire_round_trip(&node);
         assert!(!json.contains("spawn_call") && !json.contains("spawn_position"));
-        assert_eq!(serde_json::from_str::<NodeInfo>(&json).unwrap(), node);
 
         let dialog = Arc::make_mut(&mut node.dialog);
         dialog.spawn_call = Some(ToolCallId::next());
         dialog.spawn_position = Some((13, 2));
-        let json = serde_json::to_string(&node).unwrap();
-        assert_eq!(serde_json::from_str::<NodeInfo>(&json).unwrap(), node);
+        crate::assert_wire_round_trip(&node);
     }
 }

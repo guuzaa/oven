@@ -30,9 +30,10 @@ impl Session {
         &self,
         index: usize,
         can_branch: bool,
-        style: TranscriptContext,
-        target: WeakEntity<Desktop>,
+        pane: &TranscriptView,
     ) -> Option<Stateful<Div>> {
+        let style = &pane.style;
+        let target = style.target;
         let history = &self.frame.history;
         if !can_branch
             || !self.idle()
@@ -60,16 +61,14 @@ impl Session {
                     false,
                 )
                 .debug_selector(|| "retry-stopped".into())
-                .on_click(move |_, w, cx| {
-                    let _ = target.update(cx, |s, cx| {
-                        if style
-                            .current(s)
-                            .is_some_and(|c| history.same_generation(&c.frame.history))
-                        {
-                            s.message_action(user, Key::Edit, w, cx);
-                        }
-                    });
-                }),
+                .on_click(pane.click(move |s, w, cx| {
+                    if target
+                        .current(s)
+                        .is_some_and(|c| history.same_generation(&c.frame.history))
+                    {
+                        s.message_action(user, Key::Edit, w, cx);
+                    }
+                })),
         )
     }
 

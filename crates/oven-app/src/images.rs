@@ -27,9 +27,12 @@ pub const DIMENSION_LIMIT: &str = "Image exceeds 24 MP or 16384 pixels per side"
 pub const UNSUPPORTED_FORMAT: &str = "Choose a PNG or JPEG image";
 pub const ANIMATED_PNG: &str = "Animated PNG is not supported";
 
+pub(crate) fn attachment_error(error: impl std::error::Error + 'static) -> Report {
+    crate::errors::report(&error, Code::AttachmentFailed)
+}
+
 fn read_file(file: fs::File) -> Result<Vec<u8>, Report> {
-    let file_error = |e: std::io::Error| crate::errors::report(&e, Code::AttachmentFailed);
-    let meta = file.metadata().map_err(file_error)?;
+    let meta = file.metadata().map_err(attachment_error)?;
     if !meta.is_file() {
         return Err(Report::new(Code::RegularFileOnly, "Expected an image file"));
     }
@@ -39,7 +42,7 @@ fn read_file(file: fs::File) -> Result<Vec<u8>, Report> {
     let mut bytes = Vec::new();
     file.take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(file_error)?;
+        .map_err(attachment_error)?;
     Ok(bytes)
 }
 
@@ -58,8 +61,7 @@ pub fn open_attachment(path: &Path, workspace: Option<&Path>) -> std::io::Result
 }
 
 pub fn load_scoped(path: &Path, workspace: Option<&Path>) -> Result<ImageRef, Report> {
-    let file = open_attachment(path, workspace)
-        .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+    let file = open_attachment(path, workspace).map_err(attachment_error)?;
     from_handle(file)
 }
 
@@ -222,7 +224,7 @@ impl Assets {
             &image.id,
             image.bytes,
         )
-        .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+        .map_err(attachment_error)?;
         verify(image, &data)?;
         Ok(data.into())
     }
@@ -245,8 +247,7 @@ impl Assets {
                 ));
             }
         };
-        let meta = fs::symlink_metadata(&self.0)
-            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+        let meta = fs::symlink_metadata(&self.0).map_err(attachment_error)?;
         if !meta.is_dir() {
             return Err(Report::new(
                 Code::AttachmentFailed,
@@ -351,28 +352,24 @@ pub(crate) fn save(path: &Path, images: &mut [ImageRef]) -> Result<(), Report> {
     if let Err(e) = created
         && e.kind() != std::io::ErrorKind::AlreadyExists
     {
-        return Err(crate::errors::report(&e, Code::AttachmentFailed));
+        return Err(attachment_error(e));
     }
     let store = Arc::new(Assets(dir));
     for image in images {
         let dest = store.path(image)?;
-        if dest
-            .try_exists()
-            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?
-        {
+        if dest.try_exists().map_err(attachment_error)? {
             store.load(image)?;
         } else {
             let bytes = read_attachment(image)?;
             verify(image, &bytes)?;
-            let mut tmp = tempfile::NamedTempFile::new_in(&store.0)
-                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+            let mut tmp = tempfile::NamedTempFile::new_in(&store.0).map_err(attachment_error)?;
             tmp.write_all(&bytes)
                 .and_then(|_| tmp.as_file().sync_all())
-                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+                .map_err(attachment_error)?;
             // Parallel tool calls can publish the same normalized image.
             if let Err(e) = tmp.persist_noclobber(dest) {
                 if e.error.kind() != std::io::ErrorKind::AlreadyExists {
-                    return Err(crate::errors::report(&e.error, Code::AttachmentFailed));
+                    return Err(attachment_error(e.error));
                 }
                 store.load(image)?;
             }
@@ -596,8 +593,9 @@ mod tests {
 #[cfg(test)]
 #[tokio::test]
 async fn image_collection_requires_a_writer_and_preserves_references() {
+    use crate::test_support::test_meta;
     use oven_llm::Message;
-    use oven_proto::{Record, SESSION_FORMAT_VERSION, SessionMeta};
+    use oven_proto::Record;
     let dir = tempfile::tempdir().unwrap();
     let session = crate::session::Session::open(dir.path(), "gc")
         .await
@@ -608,14 +606,7 @@ async fn image_collection_requires_a_writer_and_preserves_references() {
     ];
     save(session.path(), &mut images).unwrap();
     let records = [
-        Record::SessionMeta(SessionMeta {
-            archive: None,
-            title: None,
-            root: "test".into(),
-            working_dir: None,
-            format_version: SESSION_FORMAT_VERSION,
-            created_at: 1,
-        }),
+        Record::SessionMeta(test_meta("test", None)),
         Record::Message {
             timestamp: 2,
             model: None,

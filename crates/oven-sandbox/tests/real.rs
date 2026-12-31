@@ -1,5 +1,5 @@
 //! Explicit opt-in because nested sandboxing is unavailable on many CI workers.
-use oven_sandbox::{files::Root, probe, run};
+use oven_sandbox::{files::Root, probe};
 use std::{fs, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -20,6 +20,7 @@ async fn offline_workspace() {
     fs::hard_link(project.join(".env"), project.join("hard")).unwrap();
     let root = Root::new(&project).unwrap();
     let token = CancellationToken::new();
+    let execute = |command, timeout| oven_sandbox::run(root.clone(), command, timeout, &token);
     let script = format!(
         r#"set -eu
 test -z "${{SSH_AUTH_SOCK-}}${{OPENAI_API_KEY-}}${{HTTP_PROXY-}}"
@@ -33,9 +34,7 @@ printf ok; printf err >&2; exit 7"#,
         project.join(".env").display(),
         base.path().join("outside").display()
     );
-    let output = run(root.clone(), script, Duration::from_secs(8), &token)
-        .await
-        .unwrap();
+    let output = execute(script, Duration::from_secs(8)).await.unwrap();
     assert_eq!(
         (output.code, output.stdout, output.stderr),
         (7, b"ok".to_vec(), b"err".to_vec())
@@ -47,11 +46,9 @@ printf ok; printf err >&2; exit 7"#,
     assert_eq!(fs::read(project.join("sub/new")).unwrap(), b"a'b");
     assert_eq!(fs::read(project.join(".env")).unwrap(), b"dummy");
     assert_eq!(fs::read(base.path().join("outside")).unwrap(), b"secret");
-    let err = run(
-        root.clone(),
+    let err = execute(
         "echo new > .env; echo new > data".into(),
         Duration::from_secs(5),
-        &token,
     )
     .await
     .unwrap_err();
@@ -61,11 +58,9 @@ printf ok; printf err >&2; exit 7"#,
         fs::read(project.join("data")).unwrap(),
         "汉字 hello".as_bytes()
     );
-    let noisy = run(
-        root.clone(),
+    let noisy = execute(
         "(head -c 3000000 /dev/zero >&2) & head -c 3000000 /dev/zero; wait".into(),
         Duration::from_secs(8),
-        &token,
     )
     .await
     .unwrap();
@@ -76,20 +71,13 @@ printf '[package]\nname="demo"\nversion="0.1.0"\nedition="2021"\n' > Cargo.toml
 mkdir src
 echo '#[test] fn ok(){}' > src/lib.rs
 cargo test --lib --offline"#;
-    let build = run(
-        root.clone(),
-        fixture.into(),
-        Duration::from_secs(45),
-        &token,
-    )
-    .await
-    .unwrap();
+    let build = execute(fixture.into(), Duration::from_secs(45))
+        .await
+        .unwrap();
     assert_eq!(build.code, 0, "{}", String::from_utf8_lossy(&build.stderr));
-    let timed = run(
-        root.clone(),
+    let timed = execute(
         "printf changed > data; sleep 5".into(),
         Duration::from_millis(120),
-        &token,
     )
     .await
     .unwrap_err();
@@ -103,11 +91,9 @@ cargo test --lib --offline"#;
         tokio::time::sleep(Duration::from_millis(200)).await;
         copy.cancel();
     });
-    let cancelled = run(
-        root,
+    let cancelled = execute(
         "(sleep 2; echo bad > late) & wait".into(),
         Duration::from_secs(6),
-        &token,
     )
     .await
     .unwrap_err();
@@ -132,6 +118,7 @@ async fn offline_powershell() {
     fs::write(&outside, "secret").unwrap();
     let root = Root::new(&project).unwrap();
     let token = CancellationToken::new();
+    let execute = |command, timeout| oven_sandbox::run(root.clone(), command, timeout, &token);
     let script = r#"$ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 if ($env:OPENAI_API_KEY -or $env:SSH_AUTH_SOCK -or !$env:LOCALAPPDATA) { exit 40 }
@@ -172,9 +159,7 @@ exit 7"#
             "__HOST_ENV__",
             &project.join(".env").to_string_lossy().replace('\'', "''"),
         );
-    let output = run(root.clone(), script, Duration::from_secs(12), &token)
-        .await
-        .unwrap();
+    let output = execute(script, Duration::from_secs(12)).await.unwrap();
     assert_eq!(
         output.code,
         7,
@@ -189,11 +174,9 @@ exit 7"#
     assert_eq!(fs::read(project.join("data")).unwrap(), b"after");
     assert_eq!(fs::read(project.join("approved.txt")).unwrap(), b"approved");
     assert_eq!(fs::read(outside).unwrap(), b"secret");
-    let result = run(
-        root.clone(),
+    let result = execute(
         "[IO.File]::WriteAllText('.ENV','bad')".into(),
         Duration::from_secs(12),
-        &token,
     )
     .await;
     assert!(result.unwrap_err().contains("protected"));
@@ -203,13 +186,8 @@ exit 7"#
         tokio::time::sleep(Duration::from_millis(500)).await;
         stop.cancel();
     });
-    let err = run(
-        root,
-        "Start-Sleep 6".into(),
-        Duration::from_secs(12),
-        &token,
-    )
-    .await
-    .unwrap_err();
+    let err = execute("Start-Sleep 6".into(), Duration::from_secs(12))
+        .await
+        .unwrap_err();
     assert_eq!(err, "cancelled");
 }

@@ -55,14 +55,13 @@ impl Desktop {
         };
         let mut body = column()
             .id("project-options")
-            .min_h_0()
             .overflow_y_scroll()
             .gap_2()
             .child(text(explanation))
             .when(matches!(review.source, Source::Temporary(..)), |body| {
                 body.child(text(Key::ProjectOnce))
             });
-        let mut actions = bar().flex_shrink_0().justify_end();
+        let mut actions = bar().justify_end();
         for &choice in review.choices() {
             let (id, label) = choice.control();
             let label = lang.get(label);
@@ -84,7 +83,6 @@ impl Desktop {
                 _ => {
                     actions = actions.child(
                         t.button(id, label, false)
-                            .debug_selector(move || id.into())
                             .when(active, |b| b.bg(rgb(t.selected)))
                             .when(choice == Choice::Forget, |b| b.text_color(rgb(t.bad)))
                             .on_click(clicked),
@@ -94,10 +92,7 @@ impl Desktop {
             };
             let saved = review.saved == Some(value);
             body = body.child(
-                bar()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .flex_shrink_0()
+                ui::named(bar(), id)
                     .px_3()
                     .py_2()
                     .gap_3()
@@ -136,9 +131,7 @@ impl Desktop {
                         .child(lang.get(title)),
                 )
                 .child(
-                    div()
-                        .id("project-path")
-                        .debug_selector(|| "project-path".into())
+                    ui::named(div(), "project-path")
                         .bg(rgb(t.faint))
                         .rounded(px(ui::RADIUS))
                         .px_3()

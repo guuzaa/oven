@@ -24,7 +24,7 @@ use super::{
 use crate::ui::input::inline::Fragment;
 use crate::{
     i18n::{Caption, Key, Locale},
-    model::{Block, BlockKind, Frame, History, Prompt},
+    model::{Block, BlockKind, Frame, History, Prompt, session_title},
 };
 use activity::Activity;
 use gpui::{App, Entity, FocusHandle, FollowMode, ListAlignment, ListState, ScrollHandle, px};
@@ -341,38 +341,32 @@ impl Session {
 
     pub(super) fn default_title(&self, lang: Locale) -> String {
         if let Some(archive) = &self.frame.levels.session.archive {
-            let title = crate::model::session_title(&archive.first_prompt);
+            let title = session_title(&archive.first_prompt);
             return if title.is_empty() {
                 lang.get(Key::Image).into()
             } else {
                 title
             };
         }
-        self.frame
+        if let Some(row) = self
+            .frame
             .pages()
-            .filter(|page| page.is_input())
-            .filter_map(|page| page.blocks().next())
-            .find(|row| row.kind == BlockKind::User)
-            .map(|r| {
-                if r.body.is_empty() && !r.images.is_empty() {
-                    lang.get(Key::Image).to_owned()
-                } else {
-                    crate::model::session_title(&r.body)
-                }
-            })
-            .filter(|t: &String| !t.is_empty())
-            .unwrap_or_else(|| {
-                if self.composer.last.is_empty() {
-                    lang.get(if self.chat.origin.is_some() {
-                        Key::SideChat
-                    } else {
-                        Key::New
-                    })
-                    .into()
-                } else {
-                    crate::model::session_title(&self.composer.last)
-                }
-            })
+            .find_map(|p| p.blocks().next().filter(|b| b.kind == BlockKind::User))
+        {
+            if row.body.is_empty() && !row.images.is_empty() {
+                return lang.get(Key::Image).into();
+            }
+            let title = session_title(&row.body);
+            if !title.is_empty() {
+                return title;
+            }
+        }
+        if self.composer.last.is_empty() {
+            lang.choose(self.chat.origin.is_some(), Key::SideChat, Key::New)
+                .into()
+        } else {
+            session_title(&self.composer.last)
+        }
     }
     pub(super) fn saved_sandbox(&self) -> bool {
         matches!(&self.access, runtime::Access::Saved(grant)
@@ -618,9 +612,7 @@ impl Session {
             self.prompt.selected = None;
             self.prompt.question = ScrollHandle::new();
             self.prompt.options = ScrollHandle::new();
-            self.prompt
-                .answer
-                .update(cx, |s, cx| s.set(String::new(), cx));
+            self.prompt.answer.update(cx, Field::clear);
         }
         // Provider metadata can arrive before model discovery or authentication finishes.
         if self.setup.configuring
@@ -870,13 +862,11 @@ impl Session {
                 self.switch_panel(Panel::Session);
             }
         }
-        self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
+        self.setup.key.update(cx, Field::clear);
     }
 
     fn clear_setup(&mut self, cx: &mut App) {
-        self.setup
-            .key
-            .update(cx, |field, cx| field.set(String::new(), cx));
+        self.setup.key.update(cx, Field::clear);
         self.feedback.local = None;
     }
 
@@ -944,7 +934,7 @@ impl Session {
             return;
         }
         self.switch_panel(Panel::Session);
-        self.model.update(cx, |f, cx| f.set(String::new(), cx));
+        self.model.update(cx, Field::clear);
         self.model_scroll.set_offset(Default::default());
         self.model_menu = true;
     }
@@ -1211,9 +1201,7 @@ impl Session {
             } else if !oven_app::valid_watch_args(args) {
                 self.local_error(Key::WatchUsage);
             } else if self.slash("watch", args.to_owned()) {
-                self.composer
-                    .draft
-                    .update(cx, |field, cx| field.set(String::new(), cx));
+                self.composer.draft.update(cx, Field::clear);
             }
             return;
         }
@@ -1249,9 +1237,7 @@ impl Session {
         if followup {
             self.show_followup(cx);
         }
-        self.composer
-            .draft
-            .update(cx, |s, cx| s.set(String::new(), cx));
+        self.composer.draft.update(cx, Field::clear);
     }
 
     pub(super) fn track_submission(

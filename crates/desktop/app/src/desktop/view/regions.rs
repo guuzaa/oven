@@ -47,30 +47,24 @@ impl Regions {
 }
 
 pub(super) trait Snapshot: PartialEq + 'static {
+    fn theme(s: &Desktop) -> Theme {
+        s.theme
+    }
+
     fn capture(s: &Desktop, w: &Window, _: &App) -> Self;
 }
 
 #[derive(PartialEq)]
-pub(super) struct WorkspaceKey {
-    session: Option<LocalSessionId>,
-    theme: Theme,
-    lang: Locale,
-}
+pub(super) struct WorkspaceKey(Option<LocalSessionId>);
 
 impl Snapshot for WorkspaceKey {
     fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
-        Self {
-            session: s.active,
-            theme: s.theme,
-            lang: s.lang,
-        }
+        Self(s.active)
     }
 }
 
 #[derive(PartialEq)]
 pub(super) struct UsageKey {
-    theme: Theme,
-    lang: Locale,
     escape_stops_draft: bool,
     branch: Option<String>,
     metrics: crate::model::ResponseMetrics,
@@ -82,8 +76,6 @@ impl Snapshot for UsageKey {
         let id = s.active.unwrap();
         let frame = &s.sessions[&id].frame;
         Self {
-            theme: s.theme,
-            lang: s.lang,
             escape_stops_draft: s.escape_stops_draft(id, cx),
             branch: s.git_branch.clone(),
             metrics: frame.metrics(),
@@ -95,8 +87,6 @@ impl Snapshot for UsageKey {
 #[derive(PartialEq)]
 pub(super) struct ModesKey {
     session: LocalSessionId,
-    theme: Theme,
-    lang: Locale,
     modes: Arc<Vec<AgentMode>>,
     current: AgentMode,
     keyboard: bool,
@@ -112,8 +102,6 @@ impl Snapshot for ModesKey {
         let c = &s.sessions[&session];
         Self {
             session,
-            theme: s.theme,
-            lang: s.lang,
             modes: c.frame.modes.clone(),
             current: c.frame.levels.mode,
             keyboard: w.last_input_was_keyboard(),
@@ -148,8 +136,6 @@ impl Region<ModesKey> {
 #[derive(PartialEq)]
 pub(super) struct ControlsKey {
     session: LocalSessionId,
-    theme: Theme,
-    lang: Locale,
     phase: oven_app::AppPhase,
     read_only: bool,
     action: Option<(Key, bool)>,
@@ -172,8 +158,6 @@ impl Snapshot for ControlsKey {
         let levels = &c.frame.levels;
         Self {
             session,
-            theme: s.theme,
-            lang: s.lang,
             phase: levels.phase.clone(),
             read_only: c.read_only(),
             action: c.message_action(false, cx),
@@ -194,8 +178,6 @@ impl Snapshot for ControlsKey {
 #[derive(PartialEq)]
 pub(super) struct SidebarKey {
     active: Option<LocalSessionId>,
-    theme: Theme,
-    lang: Locale,
     content: SidebarContent,
 }
 
@@ -219,11 +201,13 @@ enum SidebarContent {
 }
 
 impl Snapshot for SidebarKey {
+    fn theme(s: &Desktop) -> Theme {
+        s.sidebar_theme()
+    }
+
     fn capture(s: &Desktop, w: &Window, cx: &App) -> Self {
         Self {
             active: s.active,
-            theme: s.sidebar_theme(),
-            lang: s.lang,
             content: if s.in_settings() {
                 SidebarContent::Settings {
                     query: s.preferences.query(cx).to_owned(),
@@ -263,7 +247,7 @@ impl Snapshot for SidebarKey {
 pub(super) struct HeaderKey {
     agents: subagents::Counts,
     menu_open: bool,
-    style: TranscriptContext,
+    target: TranscriptTarget,
     sidebar: Pixels,
     fullscreen: bool,
     settings: bool,
@@ -278,11 +262,9 @@ impl Snapshot for HeaderKey {
         let session = s.active.unwrap();
         let c = &s.sessions[&session];
         Self {
-            style: TranscriptContext {
+            target: TranscriptTarget {
                 session,
                 panel: c.background_panel(),
-                theme: s.theme,
-                lang: s.lang,
             },
             sidebar: s.visible_sidebar(w),
             menu_open: s.header_menu_open(),
@@ -300,8 +282,6 @@ impl Snapshot for HeaderKey {
 #[derive(PartialEq)]
 pub(super) struct AgentMessagesKey {
     field: EntityId,
-    theme: Theme,
-    lang: Locale,
     revision: u64,
     offset: Point<Pixels>,
 }
@@ -311,8 +291,6 @@ impl Snapshot for AgentMessagesKey {
         let view = s.active_session().unwrap().dock.agents.current().unwrap();
         Self {
             field: view.draft.entity_id(),
-            theme: s.theme,
-            lang: s.lang,
             revision: view.revision,
             offset: view.scroll.offset(),
         }
@@ -325,8 +303,6 @@ pub(super) struct NotesKey {
     search_focused: bool,
     can_compact: bool,
     rows: usize,
-    theme: Theme,
-    lang: Locale,
     revision: u64,
     cursor: Option<usize>,
     offset: Point<Pixels>,
@@ -342,8 +318,6 @@ impl Snapshot for NotesKey {
             search_focused: n.search.read(cx).focus.is_focused(w),
             can_compact: c.can_compact_notes(),
             rows: n.rows.len(),
-            theme: s.theme,
-            lang: s.lang,
             revision: n.results.revision,
             cursor: n.results.cursor,
             offset: n.scroll.0.borrow().base_handle.offset(),
@@ -353,8 +327,6 @@ impl Snapshot for NotesKey {
 
 #[derive(PartialEq)]
 pub(super) struct GeneralKey {
-    theme: Theme,
-    lang: Locale,
     settings: runtime::preferences::General,
     cursor: Option<usize>,
 }
@@ -362,8 +334,6 @@ pub(super) struct GeneralKey {
 impl Snapshot for GeneralKey {
     fn capture(s: &Desktop, _: &Window, cx: &App) -> Self {
         Self {
-            theme: s.theme,
-            lang: s.lang,
             settings: cx.global::<runtime::preferences::General>().clone(),
             cursor: s.preferences.section.and(s.preferences.cursor),
         }
@@ -372,8 +342,6 @@ impl Snapshot for GeneralKey {
 
 #[derive(PartialEq)]
 pub(super) struct OutlineKey {
-    theme: Theme,
-    lang: Locale,
     current: Option<(LocalSessionId, usize)>,
     visible: (usize, usize),
     hovered: Option<(LocalSessionId, usize)>,
@@ -384,8 +352,6 @@ pub(super) struct OutlineKey {
 impl Snapshot for OutlineKey {
     fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
         Self {
-            theme: s.theme,
-            lang: s.lang,
             current: s.session_layout.current.get(),
             visible: s.session_layout.visible_turns.get(),
             hovered: s.session_layout.hovered_turn,
@@ -401,7 +367,7 @@ pub(super) struct Region<K: 'static>(Entity<RegionView<K>>);
 struct RegionView<K> {
     owner: WeakEntity<Desktop>,
     draw: Draw,
-    last: Option<K>,
+    last: Option<(Theme, Locale, K)>,
 }
 
 impl<K: Snapshot> Region<K> {
@@ -427,7 +393,9 @@ impl<K: Snapshot> Region<K> {
             .read(cx)
             .last
             .as_ref()
-            .is_none_or(|last| *last == K::capture(s, w, cx))
+            .is_none_or(|(theme, lang, key)| {
+                *lang == s.lang && *theme == K::theme(s) && *key == K::capture(s, w, cx)
+            })
         {
             self.0
                 .clone()
@@ -443,7 +411,7 @@ impl<K: Snapshot> Render for RegionView<K> {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.owner
             .update(cx, |s, cx| {
-                self.last = Some(K::capture(s, w, cx));
+                self.last = Some((K::theme(s), s.lang, K::capture(s, w, cx)));
                 (self.draw)(s, w, cx)
             })
             .unwrap()

@@ -117,26 +117,9 @@ mod tests {
     }
 
     fn render(widget: &TodosWidget) -> String {
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-
-        let h = widget.height().max(1);
-        let backend = TestBackend::new(40, h);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                widget.draw(f, f.area());
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let mut out = String::new();
-        for y in 0..h {
-            for x in 0..40 {
-                out.push_str(buf[(x, y)].symbol());
-            }
-            out.push('\n');
-        }
-        out
+        use crate::widgets::test::{render, screen};
+        let terminal = render(40, widget.height().max(1), |f| widget.draw(f, f.area()));
+        screen(&terminal).join("\n") + "\n"
     }
 
     #[test]

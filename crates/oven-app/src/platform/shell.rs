@@ -227,11 +227,11 @@ fn xml_unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{READ_MARKER, sleep_command};
     use oven_agent::CancellationToken;
     #[cfg(windows)]
     use oven_host::decode_command_output;
     use oven_host::run_shell_command;
-    use std::path::PathBuf;
 
     #[cfg(windows)]
     const NIHAO: &str = "你好";
@@ -246,28 +246,6 @@ mod tests {
 
     fn tmp_dir() -> tempdir::TempDir {
         tempdir::TempDir::new("oven-shell-test").unwrap()
-    }
-
-    fn sleep_command(seconds: u64) -> String {
-        #[cfg(windows)]
-        {
-            format!("Start-Sleep -Seconds {seconds}")
-        }
-        #[cfg(not(windows))]
-        {
-            format!("sleep {seconds}")
-        }
-    }
-
-    fn read_marker() -> &'static str {
-        #[cfg(windows)]
-        {
-            "Get-Content -Raw marker.txt"
-        }
-        #[cfg(not(windows))]
-        {
-            "cat marker.txt"
-        }
     }
 
     #[cfg(windows)]
@@ -316,42 +294,20 @@ mod tests {
 
     #[test]
     fn local_shell_ok_requires_zero_exit_and_no_error() {
-        assert!(
-            LocalShell {
+        for (exit_code, error, ok) in [
+            (Some(0), None, true),
+            (None, None, true),
+            (Some(1), None, false),
+            (Some(0), Some("cancelled"), false),
+        ] {
+            let shell = LocalShell {
                 command: "ls".into(),
-                exit_code: Some(0),
+                exit_code,
                 output: String::new(),
-                error: None,
-            }
-            .ok()
-        );
-        assert!(
-            LocalShell {
-                command: "ls".into(),
-                exit_code: None,
-                output: String::new(),
-                error: None,
-            }
-            .ok()
-        );
-        assert!(
-            !LocalShell {
-                command: "ls".into(),
-                exit_code: Some(1),
-                output: String::new(),
-                error: None,
-            }
-            .ok()
-        );
-        assert!(
-            !LocalShell {
-                command: "ls".into(),
-                exit_code: Some(0),
-                output: String::new(),
-                error: Some("cancelled".into()),
-            }
-            .ok()
-        );
+                error: error.map(String::from),
+            };
+            assert_eq!(shell.ok(), ok, "exit_code={exit_code:?}, error={error:?}");
+        }
     }
 
     #[test]
@@ -480,9 +436,9 @@ mod tests {
     #[tokio::test]
     async fn host_shell_runs_in_workspace_root() {
         let tmp = tmp_dir();
-        let root: PathBuf = tmp.path().to_path_buf();
+        let root = tmp.path();
         std::fs::write(root.join("marker.txt"), "found").unwrap();
-        let out = run_shell_command(read_marker(), &root, HOST_SHELL_TIMEOUT, None)
+        let out = run_shell_command(READ_MARKER, root, HOST_SHELL_TIMEOUT, None)
             .await
             .unwrap();
         assert!(out.stdout.contains("found"), "{:?}", out.stdout);
@@ -492,28 +448,25 @@ mod tests {
     async fn host_shell_cancel_aborts() {
         let tmp = tmp_dir();
         let cancel = CancellationToken::new();
-        let (tx, rx) = tokio::sync::oneshot::channel();
         let root = tmp.path().to_path_buf();
         let cancel_for_task = cancel.clone();
         let handle = tokio::spawn(async move {
-            let result = run_shell_command(
+            run_shell_command(
                 &sleep_command(60),
                 &root,
                 HOST_SHELL_TIMEOUT,
                 Some(&cancel_for_task),
             )
-            .await;
-            let _ = tx.send(result);
+            .await
         });
 
         tokio::time::sleep(Duration::from_millis(50)).await;
         cancel.cancel();
 
-        let result = tokio::time::timeout(Duration::from_secs(2), rx)
+        let result = tokio::time::timeout(Duration::from_secs(2), handle)
             .await
             .expect("cancel should resolve promptly")
             .expect("shell task alive");
         assert!(matches!(result, Err(CommandError::Cancelled { .. })));
-        handle.await.unwrap();
     }
 }

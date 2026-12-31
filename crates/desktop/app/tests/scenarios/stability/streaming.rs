@@ -8,10 +8,8 @@ use oven_app::{AppPhase, TurnId};
 use std::sync::Arc;
 
 fn append(ui: &mut Ui, chunk: &str) {
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    ui.update_frame(|frame| {
         Arc::make_mut(&mut frame.live[0]).body.push_str(chunk);
-        session.update(frame, cx);
     });
 }
 
@@ -47,12 +45,8 @@ fn streaming_markdown_follows_tail(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     ui.session(|session, _, cx| {
         let mut frame = session.frame.clone();
-        frame.levels.phase = AppPhase::Running {
-            turn_id: TurnId::next(),
-        };
-        frame
-            .live
-            .push(Arc::new(Block::new(BlockKind::Assistant, "Answer")));
+        frame.start_turn();
+        frame.live.push(Block::assistant("Answer"));
         session.update(frame, cx);
         session.list.set_follow_mode(FollowMode::Tail);
     });
@@ -94,8 +88,7 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
         (BlockKind::Assistant, "## 结果\n\n读取完成"),
     ] {
         let thinking = matches!(kind, BlockKind::Thinking(_));
-        ui.session(|session, _, cx| {
-            let mut frame = session.frame.clone();
+        ui.update_frame(|frame| {
             frame.levels.phase = AppPhase::Running { turn_id };
             if let Some(previous) = frame.live.last_mut() {
                 Arc::make_mut(previous).running = false;
@@ -103,7 +96,6 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
             let mut row = Block::new(kind, body);
             row.running = true;
             frame.live.push(Arc::new(row));
-            session.update(frame, cx);
         });
         ui.session(|session, _, _| {
             let count = if session.frame.live.len() == 3 { 2 } else { 1 };
@@ -111,24 +103,22 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
             assert!(session.list.bounds_for_item(count).unwrap().size.height > px(0.));
         });
         toolbar(&mut ui.cx, "cancel");
-        assert!(ui.cx.debug_bounds("send").is_none());
+        assert!(!ui.visible("send"));
         if thinking {
             bounds(&mut ui.cx, "thought-icon");
         } else {
-            assert!(ui.cx.debug_bounds("thought-icon").is_none());
+            assert!(!ui.visible("thought-icon"));
             bounds(&mut ui.cx, "process-toggle");
-            assert!(ui.cx.debug_bounds("activity-toggle").is_none());
+            assert!(!ui.visible("activity-toggle"));
         }
         recording.stable(body, baseline);
     }
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    ui.update_frame(|frame| {
         frame.levels.phase = AppPhase::Idle;
         Arc::make_mut(frame.live.last_mut().unwrap()).running = false;
         Arc::make_mut(&mut frame.history)
             .blocks
             .append(&mut frame.live);
-        session.update(frame, cx);
     });
     ui.session(|session, _, _| {
         assert_eq!(session.list.item_count(), 3);
@@ -144,6 +134,6 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
         assert!(session.list.bounds_for_item(2).is_some());
     });
     toolbar(&mut ui.cx, "send");
-    assert!(ui.cx.debug_bounds("cancel").is_none());
+    assert!(!ui.visible("cancel"));
     recording.stable("fold completed activity", baseline);
 }

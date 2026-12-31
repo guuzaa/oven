@@ -178,7 +178,7 @@ fn styled(block: Div, rich: markdown::RichText, t: Theme) -> Div {
 }
 
 fn content(blocks: impl IntoIterator<Item = RenderBlock>, t: Theme, compact: bool) -> Div {
-    let mut content = column().min_w_0().flex_shrink_0();
+    let mut content = column().flex_shrink_0();
     for block in blocks {
         let (style, rich) = match block {
             RenderBlock::Heading(_, rich) => (

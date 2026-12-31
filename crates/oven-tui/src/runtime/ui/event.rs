@@ -49,7 +49,7 @@ impl Ui {
                 request_id,
                 max_iters,
             }) => {
-                self.prompt = Some(OverlayPrompt::LoopLimit {
+                self.prompt = Some(OverlayPrompt::Choice {
                     request_id: *request_id,
                     popup: ChoicePopup::loop_limit(*max_iters),
                 });
@@ -61,7 +61,7 @@ impl Ui {
                 view,
                 ..
             }) => {
-                self.prompt = Some(OverlayPrompt::Approval {
+                self.prompt = Some(OverlayPrompt::Choice {
                     request_id: *request_id,
                     popup: match spec {
                         Some(spec) => ChoicePopup::scoped(

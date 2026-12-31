@@ -159,8 +159,7 @@ impl Desktop {
             _refresh: refresh,
         });
         self.schedule_request(Operation::List, cx);
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     fn refresh_schedules(&mut self, cx: &mut Context<Self>) {
@@ -250,8 +249,7 @@ impl Desktop {
             validation: None,
         });
         panel.error = None;
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn save_schedule(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -303,8 +301,7 @@ impl Desktop {
         } else {
             panel.error = None;
         }
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn schedule_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {

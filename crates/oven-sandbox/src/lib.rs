@@ -139,11 +139,14 @@ mod native;
 mod native {
     use super::*;
     pub(super) const COMPILED: bool = false;
+    const UNAVAILABLE: &str = "MXC unavailable on this target. Supported builds require macOS, Linux GNU or Windows MSVC on x86_64 or ARM64";
+
     pub fn probe() -> Result<(), String> {
-        Err("MXC unavailable on this target. Supported builds require macOS, Linux GNU or Windows MSVC on x86_64 or ARM64".into())
+        Err(UNAVAILABLE.into())
     }
+
     pub fn run(_: Root, _: String, _: Duration, _: CancellationToken) -> Result<Output, String> {
-        Err("MXC unavailable on this target. Supported builds require macOS, Linux GNU or Windows MSVC on x86_64 or ARM64".into())
+        Err(UNAVAILABLE.into())
     }
 }
 

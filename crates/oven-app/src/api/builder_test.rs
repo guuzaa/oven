@@ -10,15 +10,12 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::test_support::{Completion, text_reply, tool_reply, usage};
 use async_trait::async_trait;
-use futures::stream::BoxStream;
 use oven_agent::{
     CancellationToken, MEMORY_PROMPT, SpawnRequest, SubagentSpawner, TOP_LEVEL_PROMPT, TurnContext,
 };
-use oven_llm::{
-    CallOptions, ContentBlock, ModelId, ModelInfo, Provider, ProviderError, ProviderName, Request,
-    Response, Role, StopReason, StreamEvent, ToolUse, Usage,
-};
+use oven_llm::{CallOptions, ContentBlock, Request, Response, Result as LlmResult};
 use oven_mem::{MemoryRoots, MemoryStore};
 use oven_proto::{NullSink, TurnId};
 
@@ -56,7 +53,25 @@ struct CapturedPrompt {
     general_tools: Vec<String>,
 }
 
-#[derive(Clone)]
+impl CapturedPrompt {
+    fn assert_role_prompts(&self, common: &str) {
+        assert_eq!(
+            self.explore,
+            super::role_system(common, EXPLORE_ROLE, EXPLORE_GUIDANCE)
+        );
+        assert_eq!(
+            self.general,
+            super::role_system(common, GENERAL_ROLE, GENERAL_GUIDANCE)
+        );
+    }
+
+    fn assert_driver_only(&self, name: &str) {
+        assert!(has_tool(&self.driver_tools, name), "{name}");
+        assert!(!has_tool(&self.explore_tools, name), "{name}");
+        assert!(!has_tool(&self.general_tools, name), "{name}");
+    }
+}
+
 struct SeenCall {
     system: String,
     tools: Vec<String>,
@@ -66,49 +81,13 @@ struct CaptureProvider {
     calls: Arc<Mutex<Vec<SeenCall>>>,
 }
 
-#[async_trait]
-impl Provider for CaptureProvider {
-    async fn complete(
-        &self,
-        req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for CaptureProvider {
+    async fn complete(&self, req: &Request, _options: &CallOptions) -> LlmResult<Response> {
         self.calls.lock().unwrap().push(SeenCall {
             system: req.system.clone().unwrap_or_default(),
             tools: req.tools.iter().map(|tool| tool.name.clone()).collect(),
         });
-        Ok(Response {
-            id: "resp".into(),
-            model: "mock".into(),
-            role: Role::Assistant,
-            content: vec![ContentBlock::text("ok")],
-            stop_reason: Some(StopReason::EndTurn),
-            usage: Some(Usage {
-                input_tokens: 1,
-                output_tokens: 1,
-                cache_read_tokens: None,
-                reasoning_tokens: 0,
-            }),
-        })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("mock".into())
+        Ok(text_reply("ok", usage(1, 1)))
     }
 }
 
@@ -160,7 +139,7 @@ async fn browser_follows_resolved_tool_list_only_on_the_desktop_driver() {
             .await
             .with_desktop_browser(tool);
         let req = capture_app(app).await;
-        let contains = |names: &[String]| names.iter().any(|name| name == "browser");
+        let contains = |names: &[String]| has_tool(names, "browser");
         assert_eq!(
             contains(&req.driver_tools),
             expected,
@@ -173,9 +152,12 @@ async fn browser_follows_resolved_tool_list_only_on_the_desktop_driver() {
 async fn capture_app(app: AppBuilder) -> CapturedPrompt {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut agents = app
-        .build_agent_with_provider(Box::new(CaptureProvider {
-            calls: Arc::clone(&calls),
-        }))
+        .build_agent_with_provider(
+            CaptureProvider {
+                calls: Arc::clone(&calls),
+            }
+            .boxed(),
+        )
         .await
         .unwrap();
     let ctx = TurnContext::new(
@@ -209,7 +191,8 @@ async fn capture_app(app: AppBuilder) -> CapturedPrompt {
             .await
             .unwrap();
     }
-    let calls = calls.lock().unwrap().clone();
+    let mounted_explore_tools = agents.subagents.mounted_role_tools(EXPLORE_ROLE);
+    let calls = calls.lock().unwrap();
     let call = |mark: &str| {
         calls
             .iter()
@@ -227,14 +210,10 @@ async fn capture_app(app: AppBuilder) -> CapturedPrompt {
         explore: explore.system.clone(),
         general: general.system.clone(),
         driver_tools: driver.tools.clone(),
-        mounted_explore_tools: agents.subagents.mounted_role_tools(EXPLORE_ROLE),
+        mounted_explore_tools,
         explore_tools: explore.tools.clone(),
         general_tools: general.tools.clone(),
     }
-}
-
-fn base_prompt(app: &AppBuilder) -> String {
-    app.system_without_memory()
 }
 
 fn memory_prompt_config() -> AppConfig {
@@ -304,14 +283,7 @@ async fn catalog_reaches_driver_and_role_prompts() {
     assert!(captured.driver.contains(CATALOG_ENTRY));
     assert!(captured.driver.contains(TOP_LEVEL_PROMPT.trim()));
     let common = common_of_driver(&captured.driver);
-    assert_eq!(
-        captured.explore,
-        super::role_system(common, EXPLORE_ROLE, EXPLORE_GUIDANCE)
-    );
-    assert_eq!(
-        captured.general,
-        super::role_system(common, GENERAL_ROLE, GENERAL_GUIDANCE)
-    );
+    captured.assert_role_prompts(common);
     assert!(captured.explore.contains(CATALOG_ENTRY));
     assert!(captured.general.contains(CATALOG_ENTRY));
     assert!(!captured.explore.contains(TOP_LEVEL_PROMPT.trim()));
@@ -358,18 +330,11 @@ async fn guidance_precedes_catalog() {
 async fn empty_store_adds_guidance_without_catalog() {
     let tmp = tempdir::TempDir::new("memory-prompt-empty").unwrap();
     let app = isolated_app(tmp.path(), memory_prompt_config()).await;
-    let common = super::append_block(base_prompt(&app), MEMORY_PROMPT);
+    let common = super::append_block(app.system_without_memory(), MEMORY_PROMPT);
     let empty = capture_app(app).await;
     assert_eq!(empty.driver, main_prompt(&common));
     assert!(!empty.driver.contains(MEMORY_TAG));
-    assert_eq!(
-        empty.explore,
-        super::role_system(&common, EXPLORE_ROLE, EXPLORE_GUIDANCE)
-    );
-    assert_eq!(
-        empty.general,
-        super::role_system(&common, GENERAL_ROLE, GENERAL_GUIDANCE)
-    );
+    empty.assert_role_prompts(&common);
 }
 
 #[tokio::test]
@@ -379,26 +344,14 @@ async fn unloaded_matches_prompt_without_memory() {
     let app = AppBuilder::legacy_fixture(tmp.path())
         .with_config(memory_prompt_config())
         .await;
-    let common = base_prompt(&app);
+    let common = app.system_without_memory();
     let disabled = capture_app(app).await;
     assert_eq!(disabled.driver, main_prompt(&common));
     assert!(!disabled.driver.contains(MEMORY_PROMPT));
     assert!(!disabled.driver.contains(MEMORY_TAG));
     assert!(!has_tool(&disabled.driver_tools, "memory_list"));
-    assert_eq!(
-        disabled.explore,
-        super::role_system(&common, EXPLORE_ROLE, EXPLORE_GUIDANCE)
-    );
-    assert_eq!(
-        disabled.general,
-        super::role_system(&common, GENERAL_ROLE, GENERAL_GUIDANCE)
-    );
-    assert!(
-        !disabled
-            .explore_tools
-            .iter()
-            .any(|name| name == "memory_read")
-    );
+    disabled.assert_role_prompts(&common);
+    assert!(!has_tool(&disabled.explore_tools, "memory_read"));
 }
 
 #[tokio::test]
@@ -409,9 +362,7 @@ async fn memory_read_is_in_the_explore_tool_set() {
     // controller or host grant, so its actual requests must omit them.
     for name in ["memory_search", "memory_list", "memory_read"] {
         assert!(has_tool(&captured.mounted_explore_tools, name), "{name}");
-        assert!(has_tool(&captured.driver_tools, name), "{name}");
-        assert!(!has_tool(&captured.explore_tools, name), "{name}");
-        assert!(!has_tool(&captured.general_tools, name), "{name}");
+        captured.assert_driver_only(name);
     }
 }
 
@@ -423,33 +374,19 @@ fn has_tool(tools: &[String], name: &str) -> bool {
 async fn memory_writers_are_excluded_from_subagent_roles() {
     let tmp = tempdir::TempDir::new("memory-write-roles").unwrap();
     let captured = capture(tmp.path(), AppConfig::default()).await;
-    assert!(has_tool(&captured.driver_tools, "memory_write"));
-    assert!(!has_tool(&captured.explore_tools, "memory_write"));
-    assert!(!has_tool(&captured.general_tools, "memory_write"));
-    assert!(has_tool(&captured.driver_tools, "memory_forget"));
-    assert!(!has_tool(&captured.explore_tools, "memory_forget"));
-    assert!(!has_tool(&captured.general_tools, "memory_forget"));
+    captured.assert_driver_only("memory_write");
+    captured.assert_driver_only("memory_forget");
 }
 
 #[tokio::test]
 async fn list_models_is_mounted_for_the_driver_only() {
     let tmp = tempdir::TempDir::new("model-list-mount").unwrap();
     let captured = capture(tmp.path(), AppConfig::default()).await;
-    assert!(has_tool(&captured.driver_tools, ListModelsTool::NAME));
-    assert!(!has_tool(&captured.explore_tools, ListModelsTool::NAME));
-    assert!(!has_tool(&captured.general_tools, ListModelsTool::NAME));
+    captured.assert_driver_only(ListModelsTool::NAME);
 
-    let off = capture(
-        tmp.path(),
-        AppConfig {
-            subagents: crate::core::config::SubagentConfig {
-                enabled: false,
-                ..AppConfig::default().subagents
-            },
-            ..AppConfig::default()
-        },
-    )
-    .await;
+    let mut config = AppConfig::default();
+    config.subagents.enabled = false;
+    let off = capture(tmp.path(), config).await;
     assert!(!has_tool(&off.driver_tools, ListModelsTool::NAME));
 }
 
@@ -458,79 +395,19 @@ struct ScriptedProvider {
     responses: Mutex<VecDeque<Response>>,
 }
 
-#[async_trait]
-impl Provider for ScriptedProvider {
-    async fn complete(
-        &self,
-        req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
+impl Completion for ScriptedProvider {
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
         if !self.systems.lock().unwrap().is_empty() {
-            assert!(req.messages.iter().any(|m|m.content.iter().any(|b|matches!(b,ContentBlock::Text{text} if text.contains("<memory_changes>") && text.contains("brand new description")))));
+            assert!(req.messages.iter().any(|m| m.content.iter().any(|b| {
+                matches!(b, ContentBlock::Text { text }
+                    if text.contains("<memory_changes>") && text.contains("brand new description"))
+            })));
         }
         self.systems
             .lock()
             .unwrap()
             .push(req.system.clone().unwrap_or_default());
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more mock responses".into(),
-            })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("mock".into())
-    }
-}
-
-fn tool_response(name: &str, input: serde_json::Value) -> Response {
-    Response {
-        id: "resp".into(),
-        model: "mock".into(),
-        role: Role::Assistant,
-        content: vec![ContentBlock::ToolUse(ToolUse::new("c1", name, input))],
-        stop_reason: Some(StopReason::ToolUse),
-        usage: Some(Usage {
-            input_tokens: 1,
-            output_tokens: 1,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
-        }),
-    }
-}
-
-fn text_response(text: &str) -> Response {
-    Response {
-        id: "resp".into(),
-        model: "mock".into(),
-        role: Role::Assistant,
-        content: vec![ContentBlock::text(text)],
-        stop_reason: Some(StopReason::EndTurn),
-        usage: Some(Usage {
-            input_tokens: 1,
-            output_tokens: 1,
-            cache_read_tokens: None,
-            reasoning_tokens: 0,
-        }),
+        self.responses.complete(req, options).await
     }
 }
 
@@ -541,22 +418,27 @@ async fn write_does_not_change_the_driver_system_prompt() {
     let systems = Arc::new(Mutex::new(Vec::new()));
     let app = isolated_app(tmp.path(), AppConfig::default()).await;
     let mut agents = app
-        .build_agent_with_provider(Box::new(ScriptedProvider {
-            systems: Arc::clone(&systems),
-            responses: Mutex::new(VecDeque::from([
-                tool_response(
-                    "memory_write",
-                    serde_json::json!({
-                        "scope": "workspace",
-                        "id": MEMORY_ID,
-                        "kind": "fact",
-                        "description": "brand new description",
-                        "body": "updated body\n",
-                    }),
-                ),
-                text_response("done"),
-            ])),
-        }))
+        .build_agent_with_provider(
+            ScriptedProvider {
+                systems: Arc::clone(&systems),
+                responses: Mutex::new(VecDeque::from([
+                    tool_reply(
+                        "c1",
+                        "memory_write",
+                        serde_json::json!({
+                            "scope": "workspace",
+                            "id": MEMORY_ID,
+                            "kind": "fact",
+                            "description": "brand new description",
+                            "body": "updated body\n",
+                        }),
+                        usage(1, 1),
+                    ),
+                    text_reply("done", usage(1, 1)),
+                ])),
+            }
+            .boxed(),
+        )
         .await
         .unwrap();
     let ctx = TurnContext::new(
@@ -593,9 +475,7 @@ async fn session_profile_tools_are_driver_only_and_honor_disabled_operations() {
         .into(),
     );
     let allowed = capture(root.path(), cfg.clone()).await;
-    assert!(has_tool(&allowed.driver_tools, "summary"));
-    assert!(!has_tool(&allowed.explore_tools, "summary"));
-    assert!(!has_tool(&allowed.general_tools, "summary"));
+    allowed.assert_driver_only("summary");
     for op in ["task_output", "list_models"] {
         cfg.runtime.disable_tools = vec![op.into()];
         assert!(!has_tool(

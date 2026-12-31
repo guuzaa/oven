@@ -31,8 +31,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn close_editor(&mut self, cx: &mut Context<Self>) {
         self.editor = None;
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(in crate::desktop) fn save_editor(&mut self, cx: &mut Context<Self>) {

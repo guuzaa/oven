@@ -59,8 +59,7 @@ mod tests {
     #[test]
     fn ids_survive_the_wire() {
         let id = ToolCallId(42);
-        let json = serde_json::to_string(&id).unwrap();
+        let json = crate::assert_wire_round_trip(&id);
         assert_eq!(json, "42");
-        assert_eq!(serde_json::from_str::<ToolCallId>(&json).unwrap(), id);
     }
 }

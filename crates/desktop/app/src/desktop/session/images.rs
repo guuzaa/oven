@@ -254,7 +254,7 @@ pub(in crate::desktop) fn image_label(
         .text_size(px(12.))
         .line_height(px(18.))
         .text_color(rgb(t.ink))
-        .child(div().min_w_0().truncate().child(t.marquee(label)))
+        .child(t.row_label(label))
 }
 
 enum Items {
@@ -385,9 +385,8 @@ impl Desktop {
             .icon_button(
                 "close-image-preview",
                 self.lang.get(Key::ClosePreview),
-                Icon::Close.draw(22.).text_color(rgb(t.ink)),
+                Icon::Close.tinted(22., t.ink),
             )
-            .debug_selector(|| "close-image-preview".into())
             .absolute()
             .top(px(20.))
             .right(px(20.))
@@ -496,7 +495,6 @@ impl Desktop {
                 self.lang.get(key),
                 div().text_size(px(16.)).child(label),
             )
-            .debug_selector(move || id.into())
             .h(px(30.))
             .min_w(px(32.))
             .px_1()

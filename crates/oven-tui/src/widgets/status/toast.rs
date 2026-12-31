@@ -163,12 +163,12 @@ impl Toast {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgets::test::{buffer_text as text, render};
     use crossterm::event::KeyModifiers;
-    use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
+    use ratatui::buffer::Buffer;
 
     fn draw(toast: &mut Toast, width: u16, height: u16) -> Buffer {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|f| toast.draw(f, f.area())).unwrap();
+        let terminal = render(width, height, |f| toast.draw(f, f.area()));
         terminal.backend().buffer().clone()
     }
 
@@ -179,10 +179,6 @@ mod tests {
             row: position.y,
             modifiers: KeyModifiers::NONE,
         }
-    }
-
-    fn text(buf: &Buffer) -> String {
-        buf.content().iter().map(|cell| cell.symbol()).collect()
     }
 
     #[test]

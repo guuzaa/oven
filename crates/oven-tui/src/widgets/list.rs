@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -11,6 +11,25 @@ use crate::core::theme;
 pub const MAX_LIST_ROWS: usize = 6;
 pub(crate) const SELECTED_MARK: &str = "▸ ";
 const IDLE_MARK: &str = "  ";
+
+/// Edit a picker's buffer and reset the highlighted row after typing.
+pub(super) fn edit_buffer(key: KeyEvent, buffer: &mut String, selected: &mut usize) -> bool {
+    match key.code {
+        KeyCode::Char(ch)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) =>
+        {
+            buffer.push(ch)
+        }
+        KeyCode::Backspace => {
+            buffer.pop();
+        }
+        _ => return false,
+    }
+    *selected = 0;
+    true
+}
 
 /// Moves `selected` by one within `n` rows, wrapping at both ends.
 pub fn cycle_selected(selected: &mut usize, n: usize, up: bool) {
@@ -166,6 +185,7 @@ pub fn bounded_rows(count: usize) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgets::test::{key, render, screen_row};
 
     const EMPTY_HINT: &str = "nothing to choose";
 
@@ -192,26 +212,12 @@ mod tests {
 
     #[test]
     fn cycle_key_moves_only_on_arrows() {
-        use crossterm::event::KeyModifiers;
-
         let mut i = 0;
-        assert!(cycle_key(
-            KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
-            &mut i,
-            3
-        ));
+        assert!(cycle_key(key(KeyCode::Down), &mut i, 3));
         assert_eq!(i, 1);
-        assert!(cycle_key(
-            KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
-            &mut i,
-            3
-        ));
+        assert!(cycle_key(key(KeyCode::Up), &mut i, 3));
         assert_eq!(i, 0);
-        assert!(!cycle_key(
-            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
-            &mut i,
-            3
-        ));
+        assert!(!cycle_key(key(KeyCode::Char('x')), &mut i, 3));
         assert_eq!(i, 0);
     }
 
@@ -226,42 +232,26 @@ mod tests {
 
     #[test]
     fn empty_list_shows_the_hint() {
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-
-        let mut terminal = Terminal::new(TestBackend::new(24, 1)).unwrap();
-        terminal
-            .draw(|f| {
-                draw_choice_list(f, f.area(), EMPTY_HINT, Vec::<(String, String)>::new(), 0);
-            })
-            .unwrap();
-        let row: String = (0..24)
-            .map(|x| terminal.backend().buffer()[(x, 0)].symbol().to_string())
-            .collect();
+        let terminal = render(24, 1, |f| {
+            draw_choice_list(f, f.area(), EMPTY_HINT, Vec::<(String, String)>::new(), 0);
+        });
+        let row = screen_row(&terminal, 0);
         assert!(row.contains(EMPTY_HINT), "{row:?}");
     }
 
     #[test]
     fn selected_row_uses_marker_prefix() {
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-
-        let backend = TestBackend::new(24, 2);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_choice_list(
-                    f,
-                    f.area(),
-                    EMPTY_HINT,
-                    [("exit", "leave"), ("clear", "wipe")],
-                    1,
-                );
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let row0: String = (0..24).map(|x| buf[(x, 0)].symbol().to_string()).collect();
-        let row1: String = (0..24).map(|x| buf[(x, 1)].symbol().to_string()).collect();
+        let terminal = render(24, 2, |f| {
+            draw_choice_list(
+                f,
+                f.area(),
+                EMPTY_HINT,
+                [("exit", "leave"), ("clear", "wipe")],
+                1,
+            );
+        });
+        let row0 = screen_row(&terminal, 0);
+        let row1 = screen_row(&terminal, 1);
         assert!(row0.contains("  exit"), "{row0:?}");
         assert!(row1.contains("▸ clear"), "{row1:?}");
         assert!(!row0.contains("▸"), "{row0:?}");

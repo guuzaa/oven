@@ -305,6 +305,17 @@ impl InputView {
 }
 
 impl InputView {
+    fn submit_command(&mut self, text: String, queue: bool) -> KeyResult {
+        self.clear();
+        KeyResult::Action(if is_model_or_setup(&text) {
+            Action::QuietSubmit(text)
+        } else if queue {
+            Action::Queue(text)
+        } else {
+            Action::Submit(text)
+        })
+    }
+
     fn submit_slash_command(&mut self, text: String) -> KeyResult {
         if self.slash_command.local_effort
             && let Some((name, args)) = slash_parts(&text)
@@ -316,8 +327,7 @@ impl InputView {
                 return KeyResult::Handled;
             }
             let command = format!("/model {} {args}", self.model_picker.active);
-            self.clear();
-            return submit_command(command);
+            return self.submit_command(command, false);
         }
         if setup_opens(&text) {
             self.setup.open();
@@ -337,8 +347,7 @@ impl InputView {
                 KeyResult::Handled
             };
         }
-        self.clear();
-        submit_command(text)
+        self.submit_command(text, false)
     }
 
     #[cfg(test)]
@@ -356,10 +365,7 @@ impl InputView {
         if self.setup.is_open() {
             return match self.setup.handle_key(key) {
                 SetupWizardAction::Handled => KeyResult::Handled,
-                SetupWizardAction::Submit(text) => {
-                    self.clear();
-                    submit_command(text)
-                }
+                SetupWizardAction::Submit(text) => self.submit_command(text, false),
                 SetupWizardAction::Close => {
                     if !self.is_blank() {
                         self.set_text("/setup");
@@ -376,10 +382,7 @@ impl InputView {
             }
             return match action {
                 ModelPickerAction::Handled => KeyResult::Handled,
-                ModelPickerAction::Submit(text) => {
-                    self.clear();
-                    submit_command(text)
-                }
+                ModelPickerAction::Submit(text) => self.submit_command(text, false),
                 ModelPickerAction::CloseEffort => {
                     self.set_text("/effort");
                     KeyResult::Handled
@@ -442,13 +445,7 @@ impl InputView {
                 if text.is_empty() || (shell::is_active(&text) && shell::command(&text).is_none()) {
                     return KeyResult::Handled;
                 }
-                let result = if state.busy && !is_model_or_setup(&text) {
-                    KeyResult::Action(Action::Queue(text))
-                } else {
-                    submit_command(text)
-                };
-                self.clear();
-                result
+                self.submit_command(text, state.busy)
             }
             _ if key.code == KeyCode::Enter => KeyResult::Handled,
             _ => {
@@ -530,14 +527,6 @@ pub(crate) fn image_prompt_from(
         parts.push(text.to_owned());
     }
     parts.join(" ")
-}
-
-fn submit_command(text: String) -> KeyResult {
-    if is_model_or_setup(&text) {
-        KeyResult::Action(Action::QuietSubmit(text))
-    } else {
-        KeyResult::Action(Action::Submit(text))
-    }
 }
 
 pub(crate) fn display_user_input(text: &str) -> String {
@@ -789,6 +778,7 @@ fn new_textarea() -> TextArea<'static> {
 mod tests {
     use super::*;
     use crate::core::component::idle_levels;
+    use crate::widgets::test::{key, render as render_widget, screen};
     use crossterm::event::KeyCode;
     use oven_app::ModelChoice;
     use oven_llm::{EffortSupport, ReasoningEffort};
@@ -805,41 +795,18 @@ mod tests {
     }
 
     fn models() -> Vec<ModelChoice> {
+        use ReasoningEffort::{High, Low, Max, Medium, Minimal, Off};
+        let model = |id: &str, provider: &str, levels: Vec<ReasoningEffort>| ModelChoice {
+            id: id.into(),
+            provider: provider.into(),
+            supports_vision: None,
+            effort_support: EffortSupport::Levels(levels.into()),
+        };
         vec![
-            ModelChoice {
-                supports_vision: None,
-                id: "gpt-4o".into(),
-                provider: "OpenAI".into(),
-                effort_support: levels(&[
-                    ReasoningEffort::Off,
-                    ReasoningEffort::Minimal,
-                    ReasoningEffort::Low,
-                    ReasoningEffort::Medium,
-                    ReasoningEffort::High,
-                ]),
-            },
-            ModelChoice {
-                supports_vision: None,
-                id: "gpt-4o-mini".into(),
-                provider: "OpenAI".into(),
-                effort_support: levels(&[ReasoningEffort::Off, ReasoningEffort::Low]),
-            },
-            ModelChoice {
-                supports_vision: None,
-                id: "deepseek-chat".into(),
-                provider: "DeepSeek".into(),
-                effort_support: levels(&[
-                    ReasoningEffort::Off,
-                    ReasoningEffort::Low,
-                    ReasoningEffort::High,
-                    ReasoningEffort::Max,
-                ]),
-            },
+            model("gpt-4o", "OpenAI", vec![Off, Minimal, Low, Medium, High]),
+            model("gpt-4o-mini", "OpenAI", vec![Off, Low]),
+            model("deepseek-chat", "DeepSeek", vec![Off, Low, High, Max]),
         ]
-    }
-
-    fn levels(levels: &[ReasoningEffort]) -> EffortSupport {
-        EffortSupport::Levels(std::borrow::Cow::Owned(levels.to_vec()))
     }
 
     fn view() -> InputView {
@@ -848,13 +815,33 @@ mod tests {
         view
     }
 
-    fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent::new(code, KeyModifiers::NONE)
+    fn typed(text: &str) -> InputView {
+        let mut view = view();
+        type_text(&mut view, text);
+        view
+    }
+
+    fn busy() -> State {
+        State {
+            busy: true,
+            ..State::new()
+        }
+    }
+
+    impl InputView {
+        fn press(&mut self, code: KeyCode) -> KeyResult {
+            self.handle_key(key(code), &State::new())
+        }
+
+        #[track_caller]
+        fn expect_enter(&mut self, action: Action) {
+            assert_eq!(self.press(KeyCode::Enter), KeyResult::Action(action));
+        }
     }
 
     fn type_text(view: &mut InputView, text: &str) {
         for ch in text.chars() {
-            view.handle_key(key(KeyCode::Char(ch)), &State::new());
+            view.press(KeyCode::Char(ch));
         }
     }
 
@@ -871,9 +858,9 @@ mod tests {
         let (screen, _) = render(&mut view, 48, 4, &State::new());
         assert!(screen.contains("before[image]after"), "{screen}");
         for _ in 0..5 {
-            view.handle_key(key(KeyCode::Left), &State::new());
+            view.press(KeyCode::Left);
         }
-        view.handle_key(key(KeyCode::Backspace), &State::new());
+        view.press(KeyCode::Backspace);
         assert_eq!(view.text(), "beforeafter");
         assert!(!view.has_attachments());
     }
@@ -884,17 +871,17 @@ mod tests {
         let first = sample_image(1);
         let second = sample_image(2);
         view.insert_image(second.clone());
-        view.handle_key(key(KeyCode::Left), &State::new());
+        view.press(KeyCode::Left);
         view.insert_image(first.clone());
         assert_eq!(view.images().collect::<Vec<_>>(), vec![&first, &second]);
-        view.handle_key(key(KeyCode::Left), &State::new());
+        view.press(KeyCode::Left);
         view.paste("中\n文");
         assert_eq!(view.text(), "中\n文[image][image]");
-        view.handle_key(key(KeyCode::Delete), &State::new());
+        view.press(KeyCode::Delete);
         assert_eq!(view.images().collect::<Vec<_>>(), vec![&second]);
         assert_eq!(view.caption(), "中\n文");
-        view.handle_key(key(KeyCode::Right), &State::new());
-        view.handle_key(key(KeyCode::Backspace), &State::new());
+        view.press(KeyCode::Right);
+        view.press(KeyCode::Backspace);
         assert_eq!(view.text(), "中\n文");
         assert!(!view.has_attachments());
     }
@@ -914,8 +901,7 @@ mod tests {
 
     #[test]
     fn slash_command_opens_on_slash() {
-        let mut view = view();
-        type_text(&mut view, "/");
+        let view = typed("/");
         assert!(view.slash_command.is_open());
         assert_eq!(view.overlay_height(), 5);
         assert_eq!(view.overlay(), Overlay::Slash);
@@ -923,160 +909,107 @@ mod tests {
 
     #[test]
     fn slash_command_filters_by_prefix() {
-        let mut view = view();
-        type_text(&mut view, "/c");
+        let view = typed("/c");
         assert_eq!(view.slash_command.matches(), vec![0]);
     }
 
     #[test]
     fn slash_command_filter_is_case_insensitive() {
-        let mut view = view();
-        type_text(&mut view, "/E");
+        let view = typed("/E");
         assert_eq!(view.slash_command.matches(), vec![1]);
     }
 
     #[test]
     fn slash_command_closes_when_slash_deleted() {
-        let mut view = view();
-        type_text(&mut view, "/c");
-        view.handle_key(key(KeyCode::Backspace), &State::new());
-        view.handle_key(key(KeyCode::Backspace), &State::new());
+        let mut view = typed("/c");
+        view.press(KeyCode::Backspace);
+        view.press(KeyCode::Backspace);
         assert!(!view.slash_command.is_open());
     }
 
     #[test]
     fn no_match_yields_empty_list() {
-        let mut view = view();
-        type_text(&mut view, "/nope");
+        let view = typed("/nope");
         assert!(view.slash_command.matches().is_empty());
     }
 
     #[test]
     fn esc_closes_slash_command() {
-        let mut view = view();
-        type_text(&mut view, "/");
-        let result = view.handle_key(key(KeyCode::Esc), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = typed("/");
+        assert_eq!(view.press(KeyCode::Esc), KeyResult::Handled);
         assert!(!view.slash_command.is_open());
     }
 
     #[test]
     fn enter_exact_match_submits() {
-        let mut view = view();
-        type_text(&mut view, "/exit");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::Submit(text)) => assert_eq!(text, "/exit"),
-            _ => panic!("expected submit"),
-        }
+        let mut view = typed("/exit");
+        view.expect_enter(Action::Submit("/exit".into()));
     }
 
     #[test]
     fn enter_with_args_preserves_them() {
-        let mut view = view();
-        type_text(&mut view, "/clear hi");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::Submit(text)) => assert_eq!(text, "/clear hi"),
-            _ => panic!("expected submit"),
-        }
+        let mut view = typed("/clear hi");
+        view.expect_enter(Action::Submit("/clear hi".into()));
     }
 
     #[test]
     fn enter_prefix_fills_command() {
-        let mut view = view();
-        type_text(&mut view, "/ex");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = typed("/ex");
+        assert_eq!(view.press(KeyCode::Enter), KeyResult::Handled);
         assert_eq!(view.textarea.lines()[0], "/exit ");
         assert!(view.slash_command.is_open());
     }
 
     #[test]
     fn tab_fills_selected() {
-        let mut view = view();
-        type_text(&mut view, "/c");
-        let result = view.handle_key(key(KeyCode::Tab), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = typed("/c");
+        assert_eq!(view.press(KeyCode::Tab), KeyResult::Handled);
         assert_eq!(view.textarea.lines()[0], "/clear ");
     }
 
     #[test]
     fn arrows_change_selection() {
-        let mut view = view();
-        type_text(&mut view, "/");
+        let mut view = typed("/");
         assert_eq!(view.slash_command.selected_command(), Some(0));
-        view.handle_key(key(KeyCode::Down), &State::new());
-        assert_eq!(view.slash_command.selected_command(), Some(1));
-        view.handle_key(key(KeyCode::Down), &State::new());
-        assert_eq!(view.slash_command.selected_command(), Some(2));
-        view.handle_key(key(KeyCode::Down), &State::new());
-        assert_eq!(view.slash_command.selected_command(), Some(3));
-        view.handle_key(key(KeyCode::Down), &State::new());
-        assert_eq!(view.slash_command.selected_command(), Some(4));
-        view.handle_key(key(KeyCode::Down), &State::new());
-        assert_eq!(view.slash_command.selected_command(), Some(0));
+        for expected in [1, 2, 3, 4, 0] {
+            view.press(KeyCode::Down);
+            assert_eq!(view.slash_command.selected_command(), Some(expected));
+        }
     }
 
     #[test]
     fn enter_without_match_submits_typed_text() {
-        let mut view = view();
-        type_text(&mut view, "/nope");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::Submit(text)) => assert_eq!(text, "/nope"),
-            _ => panic!("expected submit"),
-        }
+        let mut view = typed("/nope");
+        view.expect_enter(Action::Submit("/nope".into()));
     }
 
     #[test]
     fn busy_allows_typing() {
         let mut view = view();
-        let state = State {
-            busy: true,
-            ..State::new()
-        };
-        let result = view.handle_key(key(KeyCode::Char('x')), &state);
+        let result = view.handle_key(key(KeyCode::Char('x')), &busy());
         assert!(matches!(result, KeyResult::Handled));
         assert_eq!(view.textarea.lines()[0], "x");
     }
 
     #[test]
     fn busy_enter_queues_text() {
-        let mut view = view();
-        type_text(&mut view, "hello");
-        let state = State {
-            busy: true,
-            ..State::new()
-        };
-        let result = view.handle_key(key(KeyCode::Enter), &state);
-        match result {
-            KeyResult::Action(Action::Queue(text)) => assert_eq!(text, "hello"),
-            _ => panic!("expected queue"),
-        }
+        let mut view = typed("hello");
+        let result = view.handle_key(key(KeyCode::Enter), &busy());
+        assert_eq!(result, KeyResult::Action(Action::Queue("hello".into())));
         assert!(view.textarea.lines()[0].is_empty());
     }
 
     #[test]
     fn busy_enter_empty_does_not_queue() {
         let mut view = view();
-        let state = State {
-            busy: true,
-            ..State::new()
-        };
-        let result = view.handle_key(key(KeyCode::Enter), &state);
+        let result = view.handle_key(key(KeyCode::Enter), &busy());
         assert!(matches!(result, KeyResult::Handled));
     }
 
     #[test]
     fn busy_alt_enter_inserts_newline() {
-        let mut view = view();
-        type_text(&mut view, "a");
-        let state = State {
-            busy: true,
-            ..State::new()
-        };
-        let result = view.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT), &state);
+        let mut view = typed("a");
+        let result = view.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT), &busy());
         assert!(matches!(result, KeyResult::Handled));
         assert_eq!(view.textarea.lines()[0], "a");
         assert_eq!(view.textarea.lines().len(), 2);
@@ -1084,36 +1017,25 @@ mod tests {
 
     #[test]
     fn busy_exact_slash_submits_immediately() {
-        let mut view = view();
-        type_text(&mut view, "/clear");
-        let state = State {
-            busy: true,
-            ..State::new()
-        };
-        let result = view.handle_key(key(KeyCode::Enter), &state);
-        match result {
-            KeyResult::Action(Action::Submit(text)) => assert_eq!(text, "/clear"),
-            _ => panic!("expected submit"),
-        }
+        let mut view = typed("/clear");
+        let result = view.handle_key(key(KeyCode::Enter), &busy());
+        assert_eq!(result, KeyResult::Action(Action::Submit("/clear".into())));
     }
 
-    fn open_picker(view: &mut InputView) {
-        type_text(view, "/model");
-        view.handle_key(key(KeyCode::Enter), &State::new());
+    #[track_caller]
+    fn open_picker() -> InputView {
+        let mut view = typed("/model");
+        view.press(KeyCode::Enter);
         assert!(view.model_picker.is_open());
+        view
     }
 
     #[test]
     fn model_picker_opens_on_enter() {
-        let mut view = view();
-        type_text(&mut view, "/model");
+        let mut view = typed("/model");
         assert!(!view.model_picker.is_open());
 
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::QuietSubmit(text)) => assert_eq!(text, "/model"),
-            _ => panic!("expected QuietSubmit /model"),
-        }
+        view.expect_enter(Action::QuietSubmit("/model".into()));
         assert!(view.model_picker.is_open());
         assert_eq!(view.textarea.lines()[0], "/model ");
         assert_eq!(view.model_picker.matches(), vec![0, 1, 2]);
@@ -1121,9 +1043,8 @@ mod tests {
 
     #[test]
     fn model_picker_seeds_filter_from_typed_fragment() {
-        let mut view = view();
-        type_text(&mut view, "/model g");
-        view.handle_key(key(KeyCode::Enter), &State::new());
+        let mut view = typed("/model g");
+        view.press(KeyCode::Enter);
         assert!(view.model_picker.is_open());
         assert_eq!(view.model_picker.filter(), "g");
         assert_eq!(view.model_picker.matches(), vec![0, 1]);
@@ -1131,21 +1052,20 @@ mod tests {
 
     #[test]
     fn model_filter_typing_and_backspace() {
-        let mut view = view();
-        open_picker(&mut view);
+        let mut view = open_picker();
         for ch in ['d', 'e', 'e', 'p'] {
-            view.handle_key(key(KeyCode::Char(ch)), &State::new());
+            view.press(KeyCode::Char(ch));
         }
         assert_eq!(view.model_picker.filter(), "deep");
         assert_eq!(view.model_picker.matches(), vec![2]);
         assert_eq!(view.textarea.lines()[0], "/model deep");
 
-        view.handle_key(key(KeyCode::Backspace), &State::new());
+        view.press(KeyCode::Backspace);
         assert_eq!(view.model_picker.filter(), "dee");
         assert_eq!(view.model_picker.matches(), vec![2]);
 
         for _ in 0..3 {
-            view.handle_key(key(KeyCode::Backspace), &State::new());
+            view.press(KeyCode::Backspace);
         }
         assert_eq!(view.model_picker.filter(), "");
         assert_eq!(view.model_picker.matches(), vec![0, 1, 2]);
@@ -1154,44 +1074,34 @@ mod tests {
 
     #[test]
     fn picker_tab_completes_the_highlighted_model_into_the_composer() {
-        let mut view = view();
-        open_picker(&mut view);
+        let mut view = open_picker();
         type_text(&mut view, "deep");
-        let result = view.handle_key(key(KeyCode::Tab), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        assert_eq!(view.press(KeyCode::Tab), KeyResult::Handled);
         assert_eq!(view.textarea.lines()[0], "/model deepseek-chat");
         assert_eq!(view.model_picker.matches(), vec![2]);
     }
 
     #[test]
     fn picker_mirrors_the_highlighted_effort_into_the_composer() {
-        let mut view = view();
-        open_picker(&mut view);
-        view.handle_key(key(KeyCode::Enter), &State::new());
+        let mut view = open_picker();
+        view.press(KeyCode::Enter);
         assert_eq!(view.textarea.lines()[0], "/model gpt-4o");
 
-        view.handle_key(key(KeyCode::Down), &State::new());
+        view.press(KeyCode::Down);
         assert_eq!(view.textarea.lines()[0], "/model gpt-4o default");
     }
 
     #[test]
     fn model_enter_advances_then_effort_submits() {
-        let mut view = view();
-        type_text(&mut view, "/model deep");
-        view.handle_key(key(KeyCode::Enter), &State::new());
+        let mut view = typed("/model deep");
+        view.press(KeyCode::Enter);
         assert!(view.model_picker.is_open());
         assert_eq!(view.model_picker.matches(), vec![2]);
 
         // First Enter confirms the model and advances to the effort stage.
-        view.handle_key(key(KeyCode::Enter), &State::new());
+        view.press(KeyCode::Enter);
         // Second Enter restores the model’s saved setting.
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::QuietSubmit(text)) => {
-                assert_eq!(text, "/model deepseek-chat");
-            }
-            _ => panic!("expected QuietSubmit"),
-        }
+        view.expect_enter(Action::QuietSubmit("/model deepseek-chat".into()));
         assert!(!view.model_picker.is_open());
     }
 
@@ -1203,85 +1113,60 @@ mod tests {
         state.reasoning_effort = Some(ReasoningEffort::Medium);
         view.sync(&state);
         type_text(&mut view, "/effort");
-        view.handle_key(key(KeyCode::Enter), &State::new());
+        view.press(KeyCode::Enter);
         assert_eq!(
             view.textarea.lines()[0],
             "/model deepseek/deepseek-v4-flash:responses high"
         );
-        view.handle_key(key(KeyCode::Down), &State::new());
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        assert!(
-            matches!(result, KeyResult::Action(Action::QuietSubmit(s)) if s == "/model deepseek/deepseek-v4-flash:responses max")
-        );
+        view.press(KeyCode::Down);
+        view.expect_enter(Action::QuietSubmit(
+            "/model deepseek/deepseek-v4-flash:responses max".into(),
+        ));
         type_text(&mut view, "/effort default");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        assert!(
-            matches!(result, KeyResult::Action(Action::QuietSubmit(s)) if s == "/model deepseek/deepseek-v4-flash:responses default")
-        );
+        view.expect_enter(Action::QuietSubmit(
+            "/model deepseek/deepseek-v4-flash:responses default".into(),
+        ));
     }
 
     #[test]
     fn effort_arrows_select_low() {
-        let mut view = view();
-        type_text(&mut view, "/model deep");
-        view.handle_key(key(KeyCode::Enter), &State::new());
-        view.handle_key(key(KeyCode::Enter), &State::new());
+        let mut view = typed("/model deep");
+        view.press(KeyCode::Enter);
+        view.press(KeyCode::Enter);
         for _ in 0..3 {
-            view.handle_key(key(KeyCode::Down), &State::new());
+            view.press(KeyCode::Down);
         }
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::QuietSubmit(text)) => {
-                assert_eq!(text, "/model deepseek-chat low");
-            }
-            _ => panic!("expected QuietSubmit"),
-        }
+        view.expect_enter(Action::QuietSubmit("/model deepseek-chat low".into()));
     }
 
     #[test]
     fn effort_keep_current_submits_without_effort() {
-        let mut view = view();
-        open_picker(&mut view);
-        view.handle_key(key(KeyCode::Enter), &State::new());
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::QuietSubmit(text)) => assert_eq!(text, "/model gpt-4o"),
-            _ => panic!("expected QuietSubmit"),
-        }
+        let mut view = open_picker();
+        view.press(KeyCode::Enter);
+        view.expect_enter(Action::QuietSubmit("/model gpt-4o".into()));
     }
 
     #[test]
     fn effort_esc_returns_to_model_stage() {
-        let mut view = view();
-        open_picker(&mut view);
-        view.handle_key(key(KeyCode::Enter), &State::new());
-        let result = view.handle_key(key(KeyCode::Esc), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = open_picker();
+        view.press(KeyCode::Enter);
+        assert_eq!(view.press(KeyCode::Esc), KeyResult::Handled);
         assert!(view.model_picker.is_open());
         assert_eq!(view.model_picker.matches(), vec![0, 1, 2]);
     }
 
     #[test]
     fn esc_closes_picker_and_restores_input() {
-        let mut view = view();
-        open_picker(&mut view);
-        let result = view.handle_key(key(KeyCode::Esc), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = open_picker();
+        assert_eq!(view.press(KeyCode::Esc), KeyResult::Handled);
         assert!(!view.model_picker.is_open());
         assert_eq!(view.textarea.lines()[0], "/model");
     }
 
     #[test]
     fn manual_fast_path_submits_without_picker() {
-        let mut view = view();
-        type_text(&mut view, "/model gpt-4o high");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::QuietSubmit(text)) => {
-                assert_eq!(text, "/model gpt-4o high");
-            }
-            _ => panic!("expected QuietSubmit"),
-        }
+        let mut view = typed("/model gpt-4o high");
+        view.expect_enter(Action::QuietSubmit("/model gpt-4o high".into()));
         assert!(!view.model_picker.is_open());
     }
 
@@ -1298,14 +1183,13 @@ mod tests {
             ..idle_levels()
         });
         type_text(&mut view, "/model");
-        view.handle_key(key(KeyCode::Enter), &State::new());
+        view.press(KeyCode::Enter);
         assert_eq!(view.model_picker.matches(), vec![0]);
     }
 
     #[test]
     fn set_text_replaces_single_line_and_places_cursor() {
-        let mut view = view();
-        type_text(&mut view, "draft");
+        let mut view = typed("draft");
         view.set_text("hello");
         assert_eq!(view.textarea.lines()[0], "hello");
         assert_eq!(view.textarea.cursor(), (0, 5));
@@ -1335,21 +1219,15 @@ mod tests {
 
     #[test]
     fn syncing_state_does_not_touch_the_draft() {
-        let mut view = view();
-        type_text(&mut view, "draft");
+        let mut view = typed("draft");
         view.sync(&idle_levels());
         assert_eq!(view.textarea.lines()[0], "draft");
     }
 
     #[test]
     fn setup_wizard_opens_on_enter() {
-        let mut view = view();
-        type_text(&mut view, "/setup");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::QuietSubmit(text)) => assert_eq!(text, "/setup"),
-            _ => panic!("expected QuietSubmit /setup"),
-        }
+        let mut view = typed("/setup");
+        view.expect_enter(Action::QuietSubmit("/setup".into()));
         assert!(view.setup.is_open());
         assert_eq!(view.textarea.lines()[0], "/setup ");
     }
@@ -1359,32 +1237,23 @@ mod tests {
         let mut view = view();
         view.open_setup();
         assert!(view.setup.is_open());
-        view.handle_key(key(KeyCode::Esc), &State::new());
+        view.press(KeyCode::Esc);
         assert!(view.is_blank());
         assert_eq!(view.overlay(), Overlay::None);
     }
 
     #[test]
     fn setup_with_args_submits_without_wizard() {
-        let mut view = view();
-        type_text(&mut view, "/setup name=deepseek");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::QuietSubmit(text)) => {
-                assert_eq!(text, "/setup name=deepseek");
-            }
-            _ => panic!("expected QuietSubmit"),
-        }
+        let mut view = typed("/setup name=deepseek");
+        view.expect_enter(Action::QuietSubmit("/setup name=deepseek".into()));
         assert!(!view.setup.is_open());
     }
 
     #[test]
     fn setup_esc_closes_and_restores_input() {
-        let mut view = view();
-        type_text(&mut view, "/setup");
-        view.handle_key(key(KeyCode::Enter), &State::new());
-        let result = view.handle_key(key(KeyCode::Esc), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = typed("/setup");
+        view.press(KeyCode::Enter);
+        assert_eq!(view.press(KeyCode::Esc), KeyResult::Handled);
         assert!(!view.setup.is_open());
         assert_eq!(view.textarea.lines()[0], "/setup");
     }
@@ -1400,21 +1269,12 @@ mod tests {
 
     #[test]
     fn busy_model_submits_quietly_without_queue() {
-        let mut view = view();
-        type_text(&mut view, "/model gpt-4o high");
-        let result = view.handle_key(
-            key(KeyCode::Enter),
-            &State {
-                busy: true,
-                ..State::new()
-            },
+        let mut view = typed("/model gpt-4o high");
+        let result = view.handle_key(key(KeyCode::Enter), &busy());
+        assert_eq!(
+            result,
+            KeyResult::Action(Action::QuietSubmit("/model gpt-4o high".into()))
         );
-        match result {
-            KeyResult::Action(Action::QuietSubmit(text)) => {
-                assert_eq!(text, "/model gpt-4o high");
-            }
-            _ => panic!("expected QuietSubmit"),
-        }
     }
 
     #[test]
@@ -1434,8 +1294,7 @@ mod tests {
 
     #[test]
     fn height_grows_when_line_wraps() {
-        let mut view = view();
-        type_text(&mut view, &"x".repeat(20));
+        let mut view = typed(&"x".repeat(20));
         assert_eq!(view.height(12), 3 + BORDER_ROWS);
         assert_eq!(view.height(22), 2 + BORDER_ROWS);
         assert_eq!(view.height(24), 1 + BORDER_ROWS);
@@ -1462,8 +1321,7 @@ mod tests {
 
     #[test]
     fn height_wraps_wide_chars() {
-        let mut view = view();
-        type_text(&mut view, &"你".repeat(10));
+        let mut view = typed(&"你".repeat(10));
         assert_eq!(view.height(12), 3 + BORDER_ROWS);
         assert_eq!(view.height(22), 2 + BORDER_ROWS);
         assert_eq!(view.height(24), 1 + BORDER_ROWS);
@@ -1475,8 +1333,10 @@ mod tests {
         assert_eq!(view.height(PROMPT_COLS + BORDER_COLS), 1);
     }
 
-    fn mention_view() -> InputView {
-        view().with_files(["README.md", "src/app.rs", "src/lib.rs"])
+    fn mention_view(text: &str) -> InputView {
+        let mut view = view().with_files(["README.md", "src/app.rs", "src/lib.rs"]);
+        type_text(&mut view, text);
+        view
     }
 
     #[test]
@@ -1496,8 +1356,7 @@ mod tests {
 
     #[test]
     fn mention_opens_on_at() {
-        let mut view = mention_view();
-        type_text(&mut view, "@");
+        let view = mention_view("@");
         assert!(view.file_mention.is_open());
         assert_eq!(view.overlay(), Overlay::Mention);
         assert_eq!(view.overlay_height(), 3);
@@ -1506,8 +1365,7 @@ mod tests {
     #[test]
     fn mention_opens_after_non_ascii_and_space() {
         for typed in ["你好 @", "こんにちは @", "¿dónde está @"] {
-            let mut view = mention_view();
-            type_text(&mut view, typed);
+            let view = mention_view(typed);
             assert!(view.file_mention.is_open(), "{typed}");
             assert_eq!(view.overlay(), Overlay::Mention, "{typed}");
             assert_eq!(
@@ -1525,9 +1383,8 @@ mod tests {
             ("見て @li", "見て @src/lib.rs "),
             ("añade @li", "añade @src/lib.rs "),
         ] {
-            let mut view = mention_view();
-            type_text(&mut view, typed);
-            view.handle_key(key(KeyCode::Tab), &State::new());
+            let mut view = mention_view(typed);
+            view.press(KeyCode::Tab);
             assert_eq!(view.textarea.lines()[0], filled, "{typed}");
             assert_eq!(
                 view.textarea.cursor(),
@@ -1539,99 +1396,83 @@ mod tests {
 
     #[test]
     fn mention_filters_by_query() {
-        let mut view = mention_view();
-        type_text(&mut view, "@lib");
+        let view = mention_view("@lib");
         assert_eq!(view.file_mention.matches(), &["src/lib.rs"]);
     }
 
     #[test]
     fn mention_tab_fills_selected() {
-        let mut view = mention_view();
-        type_text(&mut view, "see @li");
-        let result = view.handle_key(key(KeyCode::Tab), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = mention_view("see @li");
+        assert_eq!(view.press(KeyCode::Tab), KeyResult::Handled);
         assert_eq!(view.textarea.lines()[0], "see @src/lib.rs ");
         assert!(!view.file_mention.is_open());
     }
 
     #[test]
     fn mention_fill_keeps_trailing_text() {
-        let mut view = mention_view();
-        type_text(&mut view, "see @li please");
+        let mut view = mention_view("see @li please");
         for _ in 0.." please".len() {
-            view.handle_key(key(KeyCode::Left), &State::new());
+            view.press(KeyCode::Left);
         }
         assert!(view.file_mention.is_open());
-        view.handle_key(key(KeyCode::Tab), &State::new());
+        view.press(KeyCode::Tab);
         assert_eq!(view.textarea.lines()[0], "see @src/lib.rs please");
     }
 
     #[test]
     fn mention_esc_closes() {
-        let mut view = mention_view();
-        type_text(&mut view, "@");
-        let result = view.handle_key(key(KeyCode::Esc), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = mention_view("@");
+        assert_eq!(view.press(KeyCode::Esc), KeyResult::Handled);
         assert!(!view.file_mention.is_open());
         assert_eq!(view.textarea.lines()[0], "@");
     }
 
     #[test]
     fn mention_closes_when_at_deleted() {
-        let mut view = mention_view();
-        type_text(&mut view, "@l");
-        view.handle_key(key(KeyCode::Backspace), &State::new());
-        view.handle_key(key(KeyCode::Backspace), &State::new());
+        let mut view = mention_view("@l");
+        view.press(KeyCode::Backspace);
+        view.press(KeyCode::Backspace);
         assert!(!view.file_mention.is_open());
     }
 
     #[test]
     fn slash_takes_priority_over_mention() {
-        let mut view = mention_view();
-        type_text(&mut view, "/");
+        let view = mention_view("/");
         assert_eq!(view.overlay(), Overlay::Slash);
         assert!(!view.file_mention.is_open());
     }
 
     #[test]
     fn email_does_not_open_mention() {
-        let mut view = mention_view();
-        type_text(&mut view, "foo@bar");
+        let view = mention_view("foo@bar");
         assert!(!view.file_mention.is_open());
         assert_eq!(view.overlay(), Overlay::None);
     }
 
     #[test]
     fn mention_enter_prefix_fills() {
-        let mut view = mention_view();
-        type_text(&mut view, "@li");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = mention_view("@li");
+        assert_eq!(view.press(KeyCode::Enter), KeyResult::Handled);
         assert_eq!(view.textarea.lines()[0], "@src/lib.rs ");
     }
 
     #[test]
     fn mention_enter_exact_submits() {
-        let mut view = mention_view();
-        type_text(&mut view, "@src/lib.rs");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::Submit(text)) => assert_eq!(text, "@src/lib.rs"),
-            _ => panic!("expected submit"),
-        }
+        let mut view = mention_view("@src/lib.rs");
+        view.expect_enter(Action::Submit("@src/lib.rs".into()));
     }
 
     #[test]
     fn mention_directory_stays_open_for_drill_down() {
         let mut view = view().with_files(["docs/", "docs/guide.md", "src/lib.rs"]);
         type_text(&mut view, "@do");
-        view.handle_key(key(KeyCode::Tab), &State::new());
+        view.press(KeyCode::Tab);
         assert_eq!(view.textarea.lines()[0], "@docs/");
         assert!(view.file_mention.is_open());
 
         type_text(&mut view, "gu");
         assert_eq!(view.file_mention.matches()[0], "docs/guide.md");
-        view.handle_key(key(KeyCode::Tab), &State::new());
+        view.press(KeyCode::Tab);
         assert_eq!(view.textarea.lines()[0], "@docs/guide.md ");
     }
 
@@ -1639,18 +1480,16 @@ mod tests {
     fn mention_enter_fills_directory_without_submitting() {
         let mut view = view().with_files(["docs/", "docs/guide.md"]);
         type_text(&mut view, "@do");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        assert_eq!(view.press(KeyCode::Enter), KeyResult::Handled);
         assert_eq!(view.textarea.lines()[0], "@docs/");
     }
 
     #[test]
     fn mention_arrows_change_selection() {
-        let mut view = mention_view();
-        type_text(&mut view, "@");
+        let mut view = mention_view("@");
         assert_eq!(view.file_mention.matches()[0], "README.md");
-        view.handle_key(key(KeyCode::Down), &State::new());
-        view.handle_key(key(KeyCode::Tab), &State::new());
+        view.press(KeyCode::Down);
+        view.press(KeyCode::Tab);
         assert_eq!(view.textarea.lines()[0], "@src/app.rs ");
     }
 
@@ -1670,38 +1509,24 @@ mod tests {
         state: &State,
         armed: bool,
     ) -> (String, ratatui::buffer::Buffer) {
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                view.draw_composer(f, f.area(), state, None, None, armed);
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let mut out = String::new();
-        for y in 0..height {
-            for x in 0..width {
-                out.push_str(buf[(x, y)].symbol());
-            }
+        let terminal = render_widget(width, height, |f| {
+            view.draw_composer(f, f.area(), state, None, None, armed)
+        });
+        let mut out = screen(&terminal).join("\n");
+        if height > 0 {
             out.push('\n');
         }
-        (out, buf)
+        (out, terminal.backend().buffer().clone())
     }
 
     /// Draws on one terminal and reports where its hardware cursor sits, which
     /// is where a terminal puts the IME composition window.
     fn cursor_position(view: &mut InputView, width: u16, height: u16, state: &State) -> Position {
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|f| view.draw_composer(f, f.area(), state, None, None, false))
-            .unwrap();
-        terminal.backend().cursor_position()
+        render_widget(width, height, |f| {
+            view.draw_composer(f, f.area(), state, None, None, false)
+        })
+        .backend()
+        .cursor_position()
     }
 
     #[test]
@@ -1718,8 +1543,7 @@ mod tests {
 
     #[test]
     fn draw_keeps_slash_completion_outside_the_box() {
-        let mut view = view();
-        type_text(&mut view, "/");
+        let mut view = typed("/");
         assert_eq!(view.overlay(), Overlay::Slash);
         let (out, _) = render(&mut view, 40, 3, &State::new());
         assert!(out.contains("/"), "{out}");
@@ -1762,23 +1586,14 @@ mod tests {
     #[test]
     fn busy_does_not_change_empty_border() {
         let mut view = view();
-        let busy = State {
-            busy: true,
-            frame: 0,
-            ..State::new()
-        };
-        let (_, buf) = render(&mut view, 40, 3, &busy);
+        let (_, buf) = render(&mut view, 40, 3, &busy());
         assert_eq!(buf[(0, 0)].style().fg, theme::border_idle().fg);
     }
 
     #[test]
     fn typed_text_keeps_active_border_while_busy() {
-        let mut view = view();
-        type_text(&mut view, "hello");
-        let busy = State {
-            busy: true,
-            ..State::new()
-        };
+        let mut view = typed("hello");
+        let busy = busy();
         let (out, buf) = render(&mut view, 40, 3, &busy);
         assert_eq!(buf[(0, 0)].style().fg, theme::border_active().fg);
         assert!(out.contains('›'), "{out}");
@@ -1791,27 +1606,19 @@ mod tests {
         let (_, idle) = render(&mut view, 40, 3, &State::new());
         assert_eq!(idle[(0, 0)].style().fg, theme::border_idle().fg);
 
-        let plan = State {
-            mode: AgentMode::Plan,
-            ..State::new()
-        };
-        let (_, buf) = render(&mut view, 40, 3, &plan);
-        assert_eq!(buf[(0, 0)].style().fg, theme::mode().fg);
-
-        let busy_plan = State {
-            busy: true,
-            mode: AgentMode::Plan,
-            ..State::new()
-        };
-        let (_, buf) = render(&mut view, 40, 3, &busy_plan);
-        assert_eq!(buf[(0, 0)].style().fg, theme::mode().fg);
-
-        let ask = State {
-            mode: AgentMode::Ask,
-            ..State::new()
-        };
-        let (_, buf) = render(&mut view, 40, 3, &ask);
-        assert_eq!(buf[(0, 0)].style().fg, theme::ask_mode().fg);
+        for (mode, busy, style) in [
+            (AgentMode::Plan, false, theme::mode()),
+            (AgentMode::Plan, true, theme::mode()),
+            (AgentMode::Ask, false, theme::ask_mode()),
+        ] {
+            let state = State {
+                mode,
+                busy,
+                ..State::new()
+            };
+            let (_, buf) = render(&mut view, 40, 3, &state);
+            assert_eq!(buf[(0, 0)].style().fg, style.fg, "{mode:?}, busy={busy}");
+        }
     }
 
     #[test]
@@ -1828,8 +1635,7 @@ mod tests {
 
     #[test]
     fn bang_uses_shell_border_and_prompt() {
-        let mut view = view();
-        type_text(&mut view, "!");
+        let mut view = typed("!");
         assert_eq!(view.overlay(), Overlay::None);
         let (out, buf) = render(&mut view, 40, 3, &State::new());
         assert_eq!(buf[(0, 0)].style().fg, theme::shell().fg);
@@ -1838,15 +1644,14 @@ mod tests {
 
     #[test]
     fn deleting_wide_chars_repaints_the_trailing_column() {
-        let mut view = view();
-        type_text(&mut view, "你好");
+        let mut view = typed("你好");
         let (_, before) = render(&mut view, 40, 3, &State::new());
         // Border (1) + prompt (2). "你好" occupies four columns, then the cursor.
         const TEXT_X: u16 = 1 + PROMPT_COLS;
         assert_eq!(before[(TEXT_X, 1)].symbol(), "你");
         assert_eq!(before[(TEXT_X + 2, 1)].symbol(), "好");
 
-        view.handle_key(key(KeyCode::Backspace), &State::new());
+        view.press(KeyCode::Backspace);
         let (_, after) = render(&mut view, 40, 3, &State::new());
         assert_eq!(after[(TEXT_X, 1)].symbol(), "你");
         assert_eq!(after[(TEXT_X + 2, 1)].symbol(), " ");
@@ -1861,8 +1666,7 @@ mod tests {
 
     #[test]
     fn composing_text_anchors_the_terminal_cursor_on_the_caret() {
-        let mut view = view();
-        type_text(&mut view, "你好");
+        let mut view = typed("你好");
         // Border (1) + prompt (2); both glyphs cover four columns.
         const CARET_X: u16 = 1 + PROMPT_COLS + 4;
         assert_eq!(
@@ -1870,7 +1674,7 @@ mod tests {
             Position::new(CARET_X, 1)
         );
 
-        view.handle_key(key(KeyCode::Backspace), &State::new());
+        view.press(KeyCode::Backspace);
         assert_eq!(
             cursor_position(&mut view, 40, 3, &State::new()),
             Position::new(CARET_X - 2, 1)
@@ -1888,9 +1692,8 @@ mod tests {
 
     #[test]
     fn deleting_bang_restores_idle_border() {
-        let mut view = view();
-        type_text(&mut view, "!");
-        view.handle_key(key(KeyCode::Backspace), &State::new());
+        let mut view = typed("!");
+        view.press(KeyCode::Backspace);
         let (out, buf) = render(&mut view, 40, 3, &State::new());
         assert_eq!(buf[(0, 0)].style().fg, theme::border_idle().fg);
         assert!(out.contains('›'), "{out}");
@@ -1898,8 +1701,7 @@ mod tests {
 
     #[test]
     fn bang_wins_over_plan_mode_border() {
-        let mut view = view();
-        type_text(&mut view, "!ls");
+        let mut view = typed("!ls");
         let plan = State {
             mode: AgentMode::Plan,
             ..State::new()
@@ -1910,22 +1712,15 @@ mod tests {
 
     #[test]
     fn empty_bang_does_not_submit() {
-        let mut view = view();
-        type_text(&mut view, "!");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        assert!(matches!(result, KeyResult::Handled));
+        let mut view = typed("!");
+        assert_eq!(view.press(KeyCode::Enter), KeyResult::Handled);
         assert_eq!(view.textarea.lines()[0], "!");
     }
 
     #[test]
     fn bang_command_submits() {
-        let mut view = view();
-        type_text(&mut view, "!ls");
-        let result = view.handle_key(key(KeyCode::Enter), &State::new());
-        match result {
-            KeyResult::Action(Action::Submit(text)) => assert_eq!(text, "!ls"),
-            _ => panic!("expected submit"),
-        }
+        let mut view = typed("!ls");
+        view.expect_enter(Action::Submit("!ls".into()));
     }
 
     fn wheel(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
@@ -2002,8 +1797,7 @@ mod tests {
 
     #[test]
     fn wheel_ignored_on_single_line() {
-        let mut view = view();
-        type_text(&mut view, "hello");
+        let mut view = typed("hello");
         render(&mut view, 40, 3, &State::new());
         let result = view.handle_mouse(wheel(MouseEventKind::ScrollUp, 5, 1), &State::new());
         assert!(matches!(result, KeyResult::Ignored));

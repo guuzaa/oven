@@ -76,7 +76,7 @@ impl Desktop {
                             .bg(rgb(t.surface)),
                     )
                     .child(
-                        t.button("reload-notes", self.t(Key::Reload), false)
+                        self.button("reload-notes", Key::Reload, false)
                             .on_click(cx.listener(|s, _, _, cx| s.reload_notes(cx))),
                     ),
             )
@@ -85,25 +85,23 @@ impl Desktop {
                     .gap_1()
                     .flex_wrap()
                     .child(
-                        t.button("import-instruction", self.t(Key::NoteInstruction), false)
+                        self.button("import-instruction", Key::NoteInstruction, false)
                             .bg(rgb(t.surface))
                             .on_click(
                                 cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Preference, cx)),
                             ),
                     )
                     .child(
-                        t.button("import-reference", self.t(Key::NoteReference), false)
+                        self.button("import-reference", Key::NoteReference, false)
                             .bg(rgb(t.surface))
                             .on_click(cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Fact, cx))),
                     )
                     .child(div().flex_1())
-                    .when(session.can_compact_notes(), |d| {
-                        d.child(
-                            t.button("compact-notes", self.t(Key::CompactNotes), false)
-                                .text_color(rgb(t.accent))
-                                .on_click(cx.listener(|s, _, w, cx| s.compact_notes(w, cx))),
-                        )
-                    }),
+                    .children(session.can_compact_notes().then(|| {
+                        self.button("compact-notes", Key::CompactNotes, false)
+                            .text_color(rgb(t.accent))
+                            .on_click(cx.listener(|s, _, w, cx| s.compact_notes(w, cx)))
+                    })),
             )
             .child(
                 bar().child(
@@ -126,7 +124,7 @@ impl Desktop {
                 } else {
                     (Icon::Search, Key::NoteEmpty)
                 };
-                d.child(t.empty_state(icon.draw(22.).text_color(rgb(t.muted)), self.t(key)))
+                d.child(t.empty_state(icon.tinted(22., t.muted), self.t(key)))
             })
             .when(count > 0, |d| d.child(self.note_list(n, count, cx)))
     }
@@ -171,15 +169,12 @@ impl Desktop {
         } else {
             format!("{} · {}", self.t(Key::NoteOld), row.id)
         };
-        column()
+        t.card()
             .id(("note", i))
             .h(px(90.))
             .px_3()
             .justify_center()
-            .border_1()
-            .border_color(rgb(t.line))
             .gap_1()
-            .rounded(px(ui::RADIUS))
             .bg(rgb(t.page))
             .cursor_pointer()
             .flex_shrink_0()
@@ -192,21 +187,18 @@ impl Desktop {
             })
             .child(
                 bar()
-                    .child(Icon::Book.draw(15.).text_color(rgb(t.accent)))
+                    .child(Icon::Book.tinted(15., t.accent))
                     .child(
-                        div()
+                        t.row_label(row.description.clone())
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t.marquee(row.description.clone())),
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(
-                        t.muted(self.t(if row.kind == MemoryKind::Preference {
-                            Key::NotePreference
-                        } else {
-                            Key::NoteFact
-                        }))
+                        t.muted(self.lang.choose(
+                            row.kind == MemoryKind::Preference,
+                            Key::NotePreference,
+                            Key::NoteFact,
+                        ))
                         .px_2()
                         .rounded(px(ui::RADIUS))
                         .bg(rgb(t.surface))
@@ -250,12 +242,12 @@ impl Desktop {
             panel = panel.child(self.inline_error(e, cx));
         }
         let row = &n.rows[i];
-        let mut actions = bar().flex_shrink_0().child(div().flex_1());
+        let mut actions = bar().child(div().flex_1());
         if !n.editing {
             let id = self.active.unwrap();
             actions = actions
                 .child(
-                    t.button("copy-note", self.t(Key::Copy), false)
+                    self.button("copy-note", Key::Copy, false)
                         .child(Icon::Copy.draw(14.))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if s.active == Some(id) {
@@ -270,18 +262,15 @@ impl Desktop {
                 );
         } else {
             actions = actions.child(
-                t.button("cancel-note", self.t(Key::CancelDelete), false)
+                self.button("cancel-note", Key::CancelDelete, false)
                     .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
             );
             if !n.importing && row.metadata.current() {
                 actions = actions.child(
                     t.button(
                         "expire",
-                        self.t(if n.confirm {
-                            Key::NoteConfirm
-                        } else {
-                            Key::NoteExpire
-                        }),
+                        self.lang
+                            .choose(n.confirm, Key::NoteConfirm, Key::NoteExpire),
                         false,
                     )
                     .text_color(rgb(t.bad))
@@ -289,7 +278,7 @@ impl Desktop {
                 );
             }
             actions = actions.child(
-                t.button("save-note", self.t(Key::NoteSave), true)
+                self.button("save-note", Key::NoteSave, true)
                     .on_click(cx.listener(|s, _, _, cx| s.save_note(false, cx))),
             );
         }
@@ -305,11 +294,11 @@ impl Desktop {
                     .scrollable()
                     .when(!n.editing, |d| d.child(heading(row.description.clone())))
                     .when(n.importing, |d| d.child(t.muted(self.t(Key::NoteReview))))
-                    .child(t.muted(self.t(if row.kind == MemoryKind::Preference {
-                        Key::NotePreference
-                    } else {
-                        Key::NoteFact
-                    })))
+                    .child(t.muted(self.lang.choose(
+                        row.kind == MemoryKind::Preference,
+                        Key::NotePreference,
+                        Key::NoteFact,
+                    )))
                     .child(t.muted(format!(".oven/memory/{}.md", row.id)))
                     .children(
                         row.source
@@ -331,15 +320,13 @@ impl Desktop {
                                 })),
                         )
                     })
-                    .when(!n.editing, |d| {
-                        d.child(
-                            transcript::read_only::body(&row.body, t)
-                                .mt_2()
-                                .pt_3()
-                                .border_t_1()
-                                .border_color(rgb(t.line)),
-                        )
-                    })
+                    .children((!n.editing).then(|| {
+                        transcript::read_only::body(&row.body, t)
+                            .mt_2()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(rgb(t.line))
+                    }))
                     .when(n.editing, |d| {
                         d.child(
                             ui::labeled_field(

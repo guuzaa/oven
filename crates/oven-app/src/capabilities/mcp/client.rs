@@ -101,12 +101,10 @@ impl McpConnector for DefaultMcpConnector {
     async fn connect(&self, registry: &McpRegistry, root: &Path) -> Result<Vec<McpTool>, String> {
         let mut tools = vec![];
         for (id, cfg) in registry.iter() {
-            let has_url = cfg.url.as_deref().is_some_and(|u| !u.trim().is_empty());
-            let kind = if has_url { "http" } else { "stdio" };
-            let connected = if has_url {
-                connect_http(id, cfg).await
+            let (kind, connected) = if cfg.http_url().is_some() {
+                ("http", connect_http(id, cfg).await)
             } else {
-                connect_stdio(id, cfg, root).await
+                ("stdio", connect_stdio(id, cfg, root).await)
             };
             match connected {
                 Ok(connected) => {
@@ -162,20 +160,13 @@ impl McpTool {
     }
 }
 
-async fn connect_stdio(
+async fn connect_transport<E, A>(
     server_id: &str,
-    cfg: &McpServerConfig,
-    root: &Path,
-) -> Result<Vec<McpTool>, String> {
-    let mut cmd = Command::new(&cfg.command);
-    oven_host::environment::configure(&mut cmd);
-    cmd.args(&cfg.args);
-    for (key, value) in &cfg.env {
-        cmd.env(key, value);
-    }
-    cmd.current_dir(root);
-
-    let transport = TokioChildProcess::new(cmd).map_err(|e| format!("spawn: {e}"))?;
+    transport: impl rmcp::transport::IntoTransport<RoleClient, E, A>,
+) -> Result<Vec<McpTool>, String>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
     let client = tokio::time::timeout(
         CONNECT_TIMEOUT,
         serve_client(Listings::default(), transport),
@@ -186,13 +177,21 @@ async fn connect_stdio(
     collect_tools(server_id, Arc::new(client)).await
 }
 
+async fn connect_stdio(
+    server_id: &str,
+    cfg: &McpServerConfig,
+    root: &Path,
+) -> Result<Vec<McpTool>, String> {
+    let mut cmd = Command::new(&cfg.command);
+    oven_host::environment::configure(&mut cmd);
+    cmd.args(&cfg.args).envs(&cfg.env).current_dir(root);
+
+    let transport = TokioChildProcess::new(cmd).map_err(|e| format!("spawn: {e}"))?;
+    connect_transport(server_id, transport).await
+}
+
 async fn connect_http(server_id: &str, cfg: &McpServerConfig) -> Result<Vec<McpTool>, String> {
-    let url = cfg
-        .url
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-        .ok_or_else(|| "missing url".to_string())?;
+    let url = cfg.http_url().ok_or("missing url")?;
 
     let mut config = StreamableHttpClientTransportConfig::with_uri(url);
     if !cfg.headers.is_empty() {
@@ -213,14 +212,7 @@ async fn connect_http(server_id: &str, cfg: &McpServerConfig) -> Result<Vec<McpT
     } else {
         StreamableHttpClientTransport::from_config(config)
     };
-    let client = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        serve_client(Listings::default(), transport),
-    )
-    .await
-    .map_err(|_| "connect timed out".to_string())?
-    .map_err(|e| format!("handshake: {e}"))?;
-    collect_tools(server_id, Arc::new(client)).await
+    connect_transport(server_id, transport).await
 }
 
 fn session_client(

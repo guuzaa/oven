@@ -67,16 +67,12 @@ pub(crate) fn map_stop_reason(finish_reason: &str) -> Option<StopReason> {
 pub(crate) fn decode_response(
     wire: ChatCompletionResponse,
 ) -> Result<Response, CompletionsDecodeError> {
-    if wire.choices.is_empty() {
-        return Err(CompletionsDecodeError::MissingChoice);
-    }
-
     // 只处理第一个 choice，忽略多余的 choice。
     let choice = wire
         .choices
         .into_iter()
         .next()
-        .expect("checked non-empty above");
+        .ok_or(CompletionsDecodeError::MissingChoice)?;
 
     if choice.message.role != "assistant" {
         return Err(CompletionsDecodeError::UnexpectedRole {
@@ -97,9 +93,7 @@ pub(crate) fn decode_response(
     }
 
     if let Some(tool_calls) = choice.message.tool_calls {
-        for tool_call in tool_calls {
-            content.push(decode_tool_call(tool_call));
-        }
+        content.extend(tool_calls.into_iter().map(decode_tool_call));
     }
 
     let usage = wire.usage.map(decode_usage);
@@ -219,8 +213,8 @@ impl StreamDecoder {
 
         if self.phase == StreamPhase::Initial {
             events.push(StreamEvent::MessageStart {
-                id: chunk.id.clone(),
-                model: chunk.model.clone(),
+                id: chunk.id,
+                model: chunk.model,
             });
             self.phase = StreamPhase::Streaming;
         }
@@ -230,7 +224,7 @@ impl StreamDecoder {
             return Ok(events);
         };
 
-        self.decode_delta(&choice.delta, &mut events);
+        self.decode_delta(choice.delta, &mut events);
 
         if let Some(finish_reason) = choice.finish_reason {
             self.blocks.close_all(&mut events);
@@ -267,97 +261,65 @@ impl StreamDecoder {
     }
 
     /// 处理单个 choice 的 delta：分派文本内容、思维内容与工具调用增量。
-    fn decode_delta(&mut self, delta: &WireStreamDelta, events: &mut Vec<StreamEvent>) {
+    fn decode_delta(&mut self, delta: WireStreamDelta, events: &mut Vec<StreamEvent>) {
         // 空占位符不能提前占用块索引，否则收集后的块顺序会与实际输出顺序不符。
-        if let Some(thinking) = &delta.reasoning_content
+        if let Some(thinking) = delta.reasoning_content
             && !thinking.is_empty()
         {
             let index = self.ensure_thinking_block(events);
             events.push(StreamEvent::ContentBlockDelta {
                 index,
-                delta: Delta::ThinkingDelta {
-                    thinking: thinking.clone(),
-                },
+                delta: Delta::ThinkingDelta { thinking },
             });
         }
 
-        if let Some(text) = &delta.content
+        if let Some(text) = delta.content
             && !text.is_empty()
         {
             let index = self.ensure_text_block(events);
             events.push(StreamEvent::ContentBlockDelta {
                 index,
-                delta: Delta::TextDelta { text: text.clone() },
+                delta: Delta::TextDelta { text },
             });
         }
 
-        if let Some(tool_calls) = &delta.tool_calls {
-            for tool_call in tool_calls {
-                self.decode_tool_call_delta(tool_call, events);
-            }
+        for tool_call in delta.tool_calls.into_iter().flatten() {
+            self.decode_tool_call_delta(tool_call, events);
         }
     }
 
     /// 首次出现文本 delta 时开启文本块并返回其索引；已开启时直接返回既有
     /// 索引（文本块全局只开启一次，Requirement 5.2）。
     fn ensure_text_block(&mut self, events: &mut Vec<StreamEvent>) -> usize {
-        if let Some(index) = self.text_block_index {
-            return index;
-        }
-
-        let index = self.blocks.allocate();
-        self.text_block_index = Some(index);
-        events.push(StreamEvent::ContentBlockStart {
-            index,
-            block: ContentBlock::Text {
-                text: String::new(),
-            },
-        });
-        index
+        *self
+            .text_block_index
+            .get_or_insert_with(|| self.blocks.start(ContentBlock::text(""), events))
     }
 
     /// 首次出现思维 delta 时开启思维块并返回其索引；已开启时直接返回既有
     /// 索引（思维块全局只开启一次）。
     fn ensure_thinking_block(&mut self, events: &mut Vec<StreamEvent>) -> usize {
-        if let Some(index) = self.thinking_block_index {
-            return index;
-        }
-
-        let index = self.blocks.allocate();
-        self.thinking_block_index = Some(index);
-        events.push(StreamEvent::ContentBlockStart {
-            index,
-            block: ContentBlock::Thinking {
-                thinking: String::new(),
-            },
-        });
-        index
+        *self
+            .thinking_block_index
+            .get_or_insert_with(|| self.blocks.start(ContentBlock::thinking(""), events))
     }
 
     /// 处理单个工具调用增量：首次出现某个 `index` 时开启对应块，随后的
     /// `arguments` 片段以 `ContentBlockDelta` 产出（Requirement 5.3）。
     fn decode_tool_call_delta(
         &mut self,
-        tool_call: &WireStreamToolCall,
+        tool_call: WireStreamToolCall,
         events: &mut Vec<StreamEvent>,
     ) {
-        let index = self.ensure_tool_block(
-            tool_call.index,
-            tool_call.id.as_deref(),
-            tool_call.function.as_ref().and_then(|f| f.name.as_deref()),
-            events,
-        );
-
-        if let Some(arguments) = tool_call
-            .function
-            .as_ref()
-            .and_then(|f| f.arguments.as_deref())
+        let function = tool_call.function.unwrap_or_default();
+        let index = self.ensure_tool_block(tool_call.index, tool_call.id, function.name, events);
+        if let Some(arguments) = function.arguments
             && !arguments.is_empty()
         {
             events.push(StreamEvent::ContentBlockDelta {
                 index,
                 delta: Delta::InputJsonDelta {
-                    partial_json: arguments.to_string(),
+                    partial_json: arguments,
                 },
             });
         }
@@ -373,25 +335,18 @@ impl StreamDecoder {
     fn ensure_tool_block(
         &mut self,
         wire_index: u32,
-        id: Option<&str>,
-        name: Option<&str>,
+        id: Option<String>,
+        name: Option<String>,
         events: &mut Vec<StreamEvent>,
     ) -> usize {
-        if let Some(&index) = self.tool_block_map.get(&wire_index) {
-            return index;
-        }
-
-        let index = self.blocks.allocate();
-        self.tool_block_map.insert(wire_index, index);
-        events.push(StreamEvent::ContentBlockStart {
-            index,
-            block: ContentBlock::ToolUse(ToolUse::new(
+        *self.tool_block_map.entry(wire_index).or_insert_with(|| {
+            let block = ContentBlock::tool_use(
                 id.unwrap_or_default(),
                 name.unwrap_or_default(),
                 serde_json::Value::String(String::new()),
-            )),
-        });
-        index
+            );
+            self.blocks.start(block, events)
+        })
     }
 }
 
@@ -449,10 +404,7 @@ mod tests {
         );
         let response = decode_response(wire).unwrap();
         assert_eq!(response.content.len(), 1);
-        match &response.content[0] {
-            ContentBlock::Text { text } => assert_eq!(text, "first"),
-            other => panic!("expected Text block, got {other:?}"),
-        }
+        assert_eq!(response.expect_text(0), "first");
         // 第二个 choice 的文本与 finish_reason 均被忽略。
         assert_eq!(response.stop_reason, Some(StopReason::EndTurn));
     }
@@ -474,33 +426,29 @@ mod tests {
         }
     }
 
+    fn weather_response(text: Option<&str>, arguments: &str) -> Response {
+        let mut message = assistant_message(text);
+        message.tool_calls = Some(vec![WireResponseToolCall {
+            id: "call_1".into(),
+            kind: "function".into(),
+            function: WireResponseToolCallFunction {
+                name: "get_weather".into(),
+                arguments: arguments.into(),
+            },
+        }]);
+        let wire = wire_response(vec![choice(message, Some("tool_calls"))], None);
+        decode_response(wire).unwrap()
+    }
+
     // --- invalid tool arguments ---
 
     #[test]
     fn invalid_tool_arguments_json_keeps_the_tool_call() {
-        let message = WireResponseMessage {
-            role: "assistant".to_string(),
-            content: None,
-            tool_calls: Some(vec![WireResponseToolCall {
-                id: "call_1".to_string(),
-                kind: "function".to_string(),
-                function: WireResponseToolCallFunction {
-                    name: "get_weather".to_string(),
-                    arguments: "{".to_string(),
-                },
-            }]),
-            ..Default::default()
-        };
-        let wire = wire_response(vec![choice(message, Some("tool_calls"))], None);
-        let response = decode_response(wire).unwrap();
-        match &response.content[0] {
-            ContentBlock::ToolUse(call) => {
-                assert_eq!(call.id(), "call_1");
-                assert_eq!(call.input(), &serde_json::json!({}));
-                assert_eq!(call.raw_arguments(), Some("{"));
-            }
-            other => panic!("expected ToolUse block, got {other:?}"),
-        }
+        let response = weather_response(None, "{");
+        let call = response.expect_tool(0);
+        assert_eq!(call.id(), "call_1");
+        assert_eq!(call.input(), &serde_json::json!({}));
+        assert_eq!(call.raw_arguments(), Some("{"));
     }
 
     // --- finish_reason mapping (Requirement 4.5) ---
@@ -528,44 +476,47 @@ mod tests {
 
     #[test]
     fn decode_response_maps_finish_reason_via_map_stop_reason() {
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hi")), Some("length"))],
-            None,
-        );
-        let response = decode_response(wire).unwrap();
+        let response = text_reply("hi", Some("length"), None);
         assert_eq!(response.stop_reason, Some(StopReason::MaxTokens));
     }
 
     #[test]
     fn decode_response_with_no_finish_reason_has_none_stop_reason() {
-        let wire = wire_response(vec![choice(assistant_message(Some("hi")), None)], None);
-        let response = decode_response(wire).unwrap();
+        let response = text_reply("hi", None, None);
         assert_eq!(response.stop_reason, None);
     }
 
     // --- usage conversion (Requirement 4.6) ---
 
+    fn text_reply(text: &str, finish: Option<&str>, usage: Option<WireUsage>) -> Response {
+        let reply = choice(assistant_message(Some(text)), finish);
+        decode_response(wire_response(vec![reply], usage)).unwrap()
+    }
+
+    fn wire_usage(prompt_tokens: u32, completion_tokens: u32) -> WireUsage {
+        WireUsage {
+            prompt_tokens,
+            completion_tokens,
+            total_tokens: prompt_tokens + completion_tokens,
+            ..Default::default()
+        }
+    }
+
+    fn details(cached_tokens: Option<u32>, reasoning_tokens: Option<u32>) -> WireTokenDetails {
+        WireTokenDetails {
+            cached_tokens,
+            reasoning_tokens,
+        }
+    }
+
+    fn reply_with_usage(usage: WireUsage) -> Response {
+        text_reply("hi", Some("stop"), Some(usage))
+    }
+
     #[test]
     fn decode_response_converts_usage_field() {
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hi")), Some("stop"))],
-            Some(WireUsage {
-                prompt_tokens: 10,
-                completion_tokens: 5,
-                total_tokens: 15,
-                ..Default::default()
-            }),
-        );
-        let response = decode_response(wire).unwrap();
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 10,
-                output_tokens: 5,
-                cache_read_tokens: None,
-                reasoning_tokens: 0,
-            })
-        );
+        let response = reply_with_usage(wire_usage(10, 5));
+        assert_eq!(response.usage, Some(Usage::counts(10, 5, None, 0)));
     }
 
     #[test]
@@ -581,142 +532,54 @@ mod tests {
     #[test]
     fn decode_usage_extracts_cache_read_tokens_from_prompt_tokens_details() {
         // zhipu / OpenAI 兼容形态
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hi")), Some("stop"))],
-            Some(WireUsage {
-                prompt_tokens: 100,
-                completion_tokens: 50,
-                total_tokens: 150,
-                prompt_tokens_details: Some(WireTokenDetails {
-                    cached_tokens: Some(40),
-                    reasoning_tokens: None,
-                }),
-                completion_tokens_details: Some(WireTokenDetails {
-                    cached_tokens: None,
-                    reasoning_tokens: Some(84),
-                }),
-                ..Default::default()
-            }),
-        );
-        let response = decode_response(wire).unwrap();
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 100,
-                output_tokens: 50,
-                cache_read_tokens: Some(40),
-                reasoning_tokens: 84,
-            })
-        );
+        let response = reply_with_usage(WireUsage {
+            prompt_tokens_details: Some(details(Some(40), None)),
+            completion_tokens_details: Some(details(None, Some(84))),
+            ..wire_usage(100, 50)
+        });
+        assert_eq!(response.usage, Some(Usage::counts(100, 50, Some(40), 84)));
     }
 
     #[test]
     fn decode_usage_falls_back_to_prompt_tokens_details_reasoning_tokens() {
         // 部分 provider 把 reasoning_tokens 放在 prompt_tokens_details 下
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hi")), Some("stop"))],
-            Some(WireUsage {
-                prompt_tokens: 100,
-                completion_tokens: 50,
-                total_tokens: 150,
-                prompt_tokens_details: Some(WireTokenDetails {
-                    cached_tokens: None,
-                    reasoning_tokens: Some(33),
-                }),
-                completion_tokens_details: Some(WireTokenDetails {
-                    cached_tokens: None,
-                    reasoning_tokens: None,
-                }),
-                ..Default::default()
-            }),
-        );
-        let response = decode_response(wire).unwrap();
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 100,
-                output_tokens: 50,
-                cache_read_tokens: None,
-                reasoning_tokens: 33,
-            })
-        );
+        let response = reply_with_usage(WireUsage {
+            prompt_tokens_details: Some(details(None, Some(33))),
+            completion_tokens_details: Some(details(None, None)),
+            ..wire_usage(100, 50)
+        });
+        assert_eq!(response.usage, Some(Usage::counts(100, 50, None, 33)));
     }
 
     #[test]
     fn decode_usage_falls_back_to_kimi_top_level_cached_tokens() {
         // kimi：顶层 cached_tokens 与 prompt_tokens_details.cached_tokens 同时出现
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hi")), Some("stop"))],
-            Some(WireUsage {
-                prompt_tokens: 58,
-                completion_tokens: 37,
-                total_tokens: 95,
-                cached_tokens: Some(58),
-                prompt_tokens_details: Some(WireTokenDetails {
-                    cached_tokens: Some(58),
-                    reasoning_tokens: None,
-                }),
-                completion_tokens_details: Some(WireTokenDetails {
-                    reasoning_tokens: Some(19),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-        );
-        let response = decode_response(wire).unwrap();
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 58,
-                output_tokens: 37,
-                cache_read_tokens: Some(58),
-                reasoning_tokens: 19,
-            })
-        );
+        let response = reply_with_usage(WireUsage {
+            cached_tokens: Some(58),
+            prompt_tokens_details: Some(details(Some(58), None)),
+            completion_tokens_details: Some(details(None, Some(19))),
+            ..wire_usage(58, 37)
+        });
+        assert_eq!(response.usage, Some(Usage::counts(58, 37, Some(58), 19)));
     }
 
     #[test]
     fn decode_usage_falls_back_to_deepseek_prompt_cache_hit_tokens() {
         // deepseek：缺少 prompt_tokens_details.cached_tokens 时退化到
         // `prompt_cache_hit_tokens` 顶层冗余字段。
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hi")), Some("stop"))],
-            Some(WireUsage {
-                prompt_tokens: 308,
-                completion_tokens: 62,
-                total_tokens: 370,
-                prompt_tokens_details: Some(WireTokenDetails {
-                    cached_tokens: None,
-                    reasoning_tokens: None,
-                }),
-                completion_tokens_details: Some(WireTokenDetails {
-                    reasoning_tokens: Some(12),
-                    ..Default::default()
-                }),
-                prompt_cache_hit_tokens: Some(256),
-                prompt_cache_miss_tokens: Some(52),
-                ..Default::default()
-            }),
-        );
-        let response = decode_response(wire).unwrap();
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 308,
-                output_tokens: 62,
-                cache_read_tokens: Some(256),
-                reasoning_tokens: 12,
-            })
-        );
+        let response = reply_with_usage(WireUsage {
+            prompt_tokens_details: Some(details(None, None)),
+            completion_tokens_details: Some(details(None, Some(12))),
+            prompt_cache_hit_tokens: Some(256),
+            prompt_cache_miss_tokens: Some(52),
+            ..wire_usage(308, 62)
+        });
+        assert_eq!(response.usage, Some(Usage::counts(308, 62, Some(256), 12)));
     }
 
     #[test]
     fn decode_response_with_no_usage_has_none_usage() {
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hi")), Some("stop"))],
-            None,
-        );
-        let response = decode_response(wire).unwrap();
+        let response = text_reply("hi", Some("stop"), None);
         assert_eq!(response.usage, None);
     }
 
@@ -724,48 +587,23 @@ mod tests {
 
     #[test]
     fn decode_response_with_text_content_succeeds() {
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hello there")), Some("stop"))],
-            None,
-        );
-        let response = decode_response(wire).unwrap();
+        let response = text_reply("hello there", Some("stop"), None);
         assert_eq!(response.id, "chatcmpl-1");
         assert_eq!(response.model, "gpt-4");
         assert_eq!(response.role, Role::Assistant);
         assert_eq!(response.content.len(), 1);
-        match &response.content[0] {
-            ContentBlock::Text { text } => assert_eq!(text, "hello there"),
-            other => panic!("expected Text block, got {other:?}"),
-        }
+        assert_eq!(response.expect_text(0), "hello there");
         assert_eq!(response.stop_reason, Some(StopReason::EndTurn));
     }
 
     #[test]
     fn decode_response_with_tool_calls_content_succeeds() {
-        let message = WireResponseMessage {
-            role: "assistant".to_string(),
-            content: None,
-            tool_calls: Some(vec![WireResponseToolCall {
-                id: "call_1".to_string(),
-                kind: "function".to_string(),
-                function: WireResponseToolCallFunction {
-                    name: "get_weather".to_string(),
-                    arguments: "{\"city\":\"Beijing\"}".to_string(),
-                },
-            }]),
-            ..Default::default()
-        };
-        let wire = wire_response(vec![choice(message, Some("tool_calls"))], None);
-        let response = decode_response(wire).unwrap();
+        let response = weather_response(None, "{\"city\":\"Beijing\"}");
         assert_eq!(response.content.len(), 1);
-        match &response.content[0] {
-            ContentBlock::ToolUse(call) => {
-                assert_eq!(call.id(), "call_1");
-                assert_eq!(call.name(), "get_weather");
-                assert_eq!(call.input(), &serde_json::json!({"city": "Beijing"}));
-            }
-            other => panic!("expected ToolUse block, got {other:?}"),
-        }
+        let call = response.expect_tool(0);
+        assert_eq!(call.id(), "call_1");
+        assert_eq!(call.name(), "get_weather");
+        assert_eq!(call.input(), &serde_json::json!({"city": "Beijing"}));
         assert_eq!(response.stop_reason, Some(StopReason::ToolUse));
     }
 
@@ -773,49 +611,17 @@ mod tests {
     #[test]
     fn decode_response_keeps_raw_tool_arguments() {
         let raw = r#"{"city": "Beijing", "unit": "c"}"#;
-        let message = WireResponseMessage {
-            role: "assistant".to_string(),
-            content: None,
-            tool_calls: Some(vec![WireResponseToolCall {
-                id: "call_1".to_string(),
-                kind: "function".to_string(),
-                function: WireResponseToolCallFunction {
-                    name: "get_weather".to_string(),
-                    arguments: raw.to_string(),
-                },
-            }]),
-            ..Default::default()
-        };
-        let wire = wire_response(vec![choice(message, Some("tool_calls"))], None);
-        let response = decode_response(wire).unwrap();
-        match &response.content[0] {
-            ContentBlock::ToolUse(call) => {
-                assert_eq!(call.raw_arguments(), Some(raw));
-            }
-            other => panic!("expected ToolUse block, got {other:?}"),
-        }
+        let response = weather_response(None, raw);
+        let call = response.expect_tool(0);
+        assert_eq!(call.raw_arguments(), Some(raw));
     }
 
     #[test]
     fn decode_response_with_text_and_tool_calls_produces_both_blocks() {
-        let message = WireResponseMessage {
-            role: "assistant".to_string(),
-            content: Some("let me check".to_string()),
-            tool_calls: Some(vec![WireResponseToolCall {
-                id: "call_1".to_string(),
-                kind: "function".to_string(),
-                function: WireResponseToolCallFunction {
-                    name: "get_weather".to_string(),
-                    arguments: "{}".to_string(),
-                },
-            }]),
-            ..Default::default()
-        };
-        let wire = wire_response(vec![choice(message, Some("tool_calls"))], None);
-        let response = decode_response(wire).unwrap();
+        let response = weather_response(Some("let me check"), "{}");
         assert_eq!(response.content.len(), 2);
-        assert!(matches!(response.content[0], ContentBlock::Text { .. }));
-        assert!(matches!(response.content[1], ContentBlock::ToolUse { .. }));
+        assert_eq!(response.expect_text(0), "let me check");
+        assert_eq!(response.expect_tool(1).name(), "get_weather");
     }
 
     // -----------------------------------------------------------------------
@@ -837,40 +643,48 @@ mod tests {
         }
     }
 
-    fn text_delta_choice(text: &str, finish_reason: Option<&str>) -> WireStreamChoice {
-        WireStreamChoice {
-            index: 0,
-            delta: WireStreamDelta {
-                content: Some(text.to_string()),
-                ..Default::default()
-            },
-            finish_reason: finish_reason.map(|s| s.to_string()),
+    impl StreamDecoder {
+        fn decode_choice(&mut self, choice: WireStreamChoice) -> Vec<StreamEvent> {
+            self.decode_chunk(stream_chunk(vec![choice], None)).unwrap()
         }
     }
 
-    fn tool_delta_choice(
-        wire_index: u32,
-        id: Option<&str>,
-        name: Option<&str>,
-        arguments: Option<&str>,
-        finish_reason: Option<&str>,
-    ) -> WireStreamChoice {
-        WireStreamChoice {
-            index: 0,
-            delta: WireStreamDelta {
-                tool_calls: Some(vec![WireStreamToolCall {
-                    index: wire_index,
-                    id: id.map(|s| s.to_string()),
-                    kind: id.map(|_| "function".to_string()),
-                    function: Some(WireStreamToolCallFunction {
-                        name: name.map(|s| s.to_string()),
-                        arguments: arguments.map(|s| s.to_string()),
-                    }),
-                }]),
-                ..Default::default()
-            },
-            finish_reason: finish_reason.map(|s| s.to_string()),
+    fn collect(chunks: impl IntoIterator<Item = ChatCompletionChunk>) -> Response {
+        let mut decoder = StreamDecoder::default();
+        let mut collector = StreamCollector::new();
+        for chunk in chunks {
+            for event in decoder.decode_chunk(chunk).unwrap() {
+                collector.push(&event);
+            }
         }
+        for event in decoder.finish().unwrap() {
+            collector.push(&event);
+        }
+        collector.finish().unwrap()
+    }
+
+    fn text_delta_choice(text: &str, finish_reason: Option<&str>) -> WireStreamChoice {
+        let mut choice = empty_choice(finish_reason);
+        choice.delta.content = Some(text.into());
+        choice
+    }
+
+    fn tool_delta_choice(
+        index: u32,
+        identity: Option<(&str, &str)>,
+        arguments: Option<&str>,
+    ) -> WireStreamChoice {
+        let mut choice = empty_choice(None);
+        choice.delta.tool_calls = Some(vec![WireStreamToolCall {
+            index,
+            id: identity.map(|(id, _)| id.into()),
+            kind: identity.map(|_| "function".into()),
+            function: Some(WireStreamToolCallFunction {
+                name: identity.map(|(_, name)| name.into()),
+                arguments: arguments.map(str::to_owned),
+            }),
+        }]);
+        choice
     }
 
     fn empty_choice(finish_reason: Option<&str>) -> WireStreamChoice {
@@ -901,25 +715,14 @@ mod tests {
 
     #[test]
     fn empty_initial_content_does_not_put_text_before_reasoning() {
-        let mut decoder = StreamDecoder::default();
-        let mut collector = StreamCollector::new();
         let mut first = text_delta_choice("", None);
         first.delta.role = Some("assistant".into());
         let mut reasoning = empty_choice(None);
         reasoning.delta.reasoning_content = Some("plan".into());
-        for choice in [first, reasoning, text_delta_choice("answer", Some("stop"))] {
-            for event in decoder
-                .decode_chunk(stream_chunk(vec![choice], None))
-                .unwrap()
-            {
-                collector.push(&event);
-            }
-        }
-        for event in decoder.finish().unwrap() {
-            collector.push(&event);
-        }
+        let choices = [first, reasoning, text_delta_choice("answer", Some("stop"))];
+        let response = collect(choices.map(|choice| stream_chunk(vec![choice], None)));
         assert!(matches!(
-            collector.finish().unwrap().content.as_slice(),
+            response.content.as_slice(),
             [ContentBlock::Thinking { thinking }, ContentBlock::Text { text }]
                 if thinking == "plan" && text == "answer"
         ));
@@ -930,9 +733,7 @@ mod tests {
         let mut decoder = StreamDecoder::default();
         let mut choice = text_delta_choice("answer", None);
         choice.delta.reasoning_content = Some(String::new());
-        let events = decoder
-            .decode_chunk(stream_chunk(vec![choice], None))
-            .unwrap();
+        let events = decoder.decode_choice(choice);
         assert!(matches!(
             &events[1],
             StreamEvent::ContentBlockStart {
@@ -945,9 +746,7 @@ mod tests {
     #[test]
     fn text_delta_opens_block_once_then_emits_deltas() {
         let mut decoder = StreamDecoder::default();
-        let events1 = decoder
-            .decode_chunk(stream_chunk(vec![text_delta_choice("Hel", None)], None))
-            .unwrap();
+        let events1 = decoder.decode_choice(text_delta_choice("Hel", None));
         // MessageStart + ContentBlockStart + ContentBlockDelta
         assert_eq!(events1.len(), 3);
         assert!(matches!(
@@ -962,9 +761,7 @@ mod tests {
             StreamEvent::ContentBlockDelta { index: 0, delta: Delta::TextDelta { text } } if text == "Hel"
         ));
 
-        let events2 = decoder
-            .decode_chunk(stream_chunk(vec![text_delta_choice("lo", None)], None))
-            .unwrap();
+        let events2 = decoder.decode_choice(text_delta_choice("lo", None));
         // no MessageStart, no ContentBlockStart, only a delta this time.
         assert_eq!(events2.len(), 1);
         assert!(matches!(
@@ -978,41 +775,23 @@ mod tests {
     #[test]
     fn tool_call_delta_opens_block_per_distinct_index() {
         let mut decoder = StreamDecoder::default();
-        let events1 = decoder
-            .decode_chunk(stream_chunk(
-                vec![tool_delta_choice(
-                    0,
-                    Some("call_1"),
-                    Some("get_weather"),
-                    Some("{\"c"),
-                    None,
-                )],
-                None,
-            ))
-            .unwrap();
+        let events1 = decoder.decode_choice(tool_delta_choice(
+            0,
+            Some(("call_1", "get_weather")),
+            Some("{\"c"),
+        ));
         // MessageStart + ContentBlockStart + ContentBlockDelta
         assert_eq!(events1.len(), 3);
-        match &events1[1] {
-            StreamEvent::ContentBlockStart { index, block } => {
-                assert_eq!(*index, 0);
-                match block {
-                    ContentBlock::ToolUse(call) => {
-                        assert_eq!(call.id(), "call_1");
-                        assert_eq!(call.name(), "get_weather");
-                    }
-                    other => panic!("expected ToolUse block, got {other:?}"),
-                }
-            }
-            other => panic!("expected ContentBlockStart, got {other:?}"),
-        }
+        let StreamEvent::ContentBlockStart { index, block } = &events1[1] else {
+            panic!("expected ContentBlockStart, got {:?}", events1[1]);
+        };
+        assert_eq!(*index, 0);
+        let call = block.as_tool_use().expect("expected ToolUse block");
+        assert_eq!(call.id(), "call_1");
+        assert_eq!(call.name(), "get_weather");
 
         // Same wire index -> should reuse block 0, only emit a delta.
-        let events2 = decoder
-            .decode_chunk(stream_chunk(
-                vec![tool_delta_choice(0, None, None, Some("ity\":1}"), None)],
-                None,
-            ))
-            .unwrap();
+        let events2 = decoder.decode_choice(tool_delta_choice(0, None, Some("ity\":1}")));
         assert_eq!(events2.len(), 1);
         assert!(matches!(
             &events2[0],
@@ -1020,18 +799,8 @@ mod tests {
         ));
 
         // Different wire index -> a new block (index 1).
-        let events3 = decoder
-            .decode_chunk(stream_chunk(
-                vec![tool_delta_choice(
-                    1,
-                    Some("call_2"),
-                    Some("other_tool"),
-                    None,
-                    None,
-                )],
-                None,
-            ))
-            .unwrap();
+        let events3 =
+            decoder.decode_choice(tool_delta_choice(1, Some(("call_2", "other_tool")), None));
         assert_eq!(events3.len(), 1);
         assert!(matches!(
             &events3[0],
@@ -1044,56 +813,45 @@ mod tests {
     #[test]
     fn finish_reason_closes_open_blocks_then_emits_message_delta() {
         let mut decoder = StreamDecoder::default();
-        decoder
-            .decode_chunk(stream_chunk(vec![text_delta_choice("hi", None)], None))
-            .unwrap();
-        decoder
-            .decode_chunk(stream_chunk(
-                vec![tool_delta_choice(
-                    0,
-                    Some("call_1"),
-                    Some("get_weather"),
-                    Some("{}"),
-                    None,
-                )],
-                None,
-            ))
-            .unwrap();
+        decoder.decode_choice(text_delta_choice("hi", None));
+        decoder.decode_choice(tool_delta_choice(
+            0,
+            Some(("call_1", "get_weather")),
+            Some("{}"),
+        ));
 
-        let events = decoder
-            .decode_chunk(stream_chunk(vec![empty_choice(Some("stop"))], None))
-            .unwrap();
+        let events = decoder.decode_choice(empty_choice(Some("stop")));
 
         // Both open blocks (text=0, tool=1) should be closed, in ascending order,
         // followed by exactly one MessageDelta.
-        assert_eq!(events.len(), 3);
-        assert!(matches!(
-            events[0],
-            StreamEvent::ContentBlockStop { index: 0 }
-        ));
-        assert!(matches!(
-            events[1],
-            StreamEvent::ContentBlockStop { index: 1 }
-        ));
-        match &events[2] {
-            StreamEvent::MessageDelta { stop_reason, .. } => {
-                assert_eq!(*stop_reason, Some(StopReason::EndTurn));
-            }
-            other => panic!("expected MessageDelta, got {other:?}"),
-        }
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    StreamEvent::ContentBlockStop { index: 0 },
+                    StreamEvent::ContentBlockStop { index: 1 },
+                    StreamEvent::MessageDelta {
+                        stop_reason: Some(StopReason::EndTurn),
+                        ..
+                    }
+                ]
+            ),
+            "{events:?}"
+        );
     }
 
     // --- AwaitingDone behavior (Requirement 5.5, 5.7) ---
 
+    fn awaiting_done() -> StreamDecoder {
+        let mut decoder = StreamDecoder::default();
+        let choice = text_delta_choice("hi", Some("stop"));
+        decoder.decode_choice(choice);
+        decoder
+    }
+
     #[test]
     fn awaiting_done_with_nonempty_choices_returns_data_after_finish() {
-        let mut decoder = StreamDecoder::default();
-        decoder
-            .decode_chunk(stream_chunk(
-                vec![text_delta_choice("hi", Some("stop"))],
-                None,
-            ))
-            .unwrap();
+        let mut decoder = awaiting_done();
 
         let err = decoder
             .decode_chunk(stream_chunk(vec![text_delta_choice("more", None)], None))
@@ -1103,13 +861,7 @@ mod tests {
 
     #[test]
     fn awaiting_done_with_empty_choices_and_no_usage_is_noop() {
-        let mut decoder = StreamDecoder::default();
-        decoder
-            .decode_chunk(stream_chunk(
-                vec![text_delta_choice("hi", Some("stop"))],
-                None,
-            ))
-            .unwrap();
+        let mut decoder = awaiting_done();
 
         let events = decoder.decode_chunk(stream_chunk(vec![], None)).unwrap();
         assert!(events.is_empty());
@@ -1117,44 +869,14 @@ mod tests {
 
     #[test]
     fn trailing_usage_chunk_reaches_response_usage() {
-        let mut decoder = StreamDecoder::default();
-        let mut collector = StreamCollector::new();
-        for chunk in [
+        let response = collect([
             stream_chunk(vec![text_delta_choice("hi", None)], None),
             stream_chunk(vec![empty_choice(Some("stop"))], None),
-            stream_chunk(
-                vec![],
-                Some(WireUsage {
-                    prompt_tokens: 7,
-                    completion_tokens: 11,
-                    total_tokens: 18,
-                    ..Default::default()
-                }),
-            ),
-        ] {
-            for event in decoder.decode_chunk(chunk).unwrap() {
-                collector.push(&event);
-            }
-        }
-        for event in decoder.finish().unwrap() {
-            collector.push(&event);
-        }
-
-        let response = collector.finish().unwrap();
+            stream_chunk(vec![], Some(wire_usage(7, 11))),
+        ]);
         assert_eq!(response.stop_reason, Some(StopReason::EndTurn));
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 7,
-                output_tokens: 11,
-                cache_read_tokens: None,
-                reasoning_tokens: 0,
-            })
-        );
-        assert!(matches!(
-            &response.content[0],
-            ContentBlock::Text { text } if text == "hi"
-        ));
+        assert_eq!(response.usage, Some(Usage::counts(7, 11, None, 0)));
+        assert_eq!(response.expect_text(0), "hi");
     }
 
     // --- finish() (Requirement 5.6) ---
@@ -1162,9 +884,7 @@ mod tests {
     #[test]
     fn finish_from_streaming_reports_the_reply_was_cut_off() {
         let mut decoder = StreamDecoder::default();
-        decoder
-            .decode_chunk(stream_chunk(vec![text_delta_choice("hi", None)], None))
-            .unwrap();
+        decoder.decode_choice(text_delta_choice("hi", None));
 
         let err = decoder.finish().unwrap_err();
         assert!(matches!(err, CompletionsDecodeError::IncompleteStream));
@@ -1172,13 +892,7 @@ mod tests {
 
     #[test]
     fn finish_from_awaiting_done_emits_only_message_stop() {
-        let mut decoder = StreamDecoder::default();
-        decoder
-            .decode_chunk(stream_chunk(
-                vec![text_delta_choice("hi", Some("stop"))],
-                None,
-            ))
-            .unwrap();
+        let mut decoder = awaiting_done();
 
         let events = decoder.finish().unwrap();
         assert_eq!(events.len(), 1);
@@ -1196,13 +910,7 @@ mod tests {
 
     #[test]
     fn stopped_decode_chunk_and_finish_return_data_after_stop() {
-        let mut decoder = StreamDecoder::default();
-        decoder
-            .decode_chunk(stream_chunk(
-                vec![text_delta_choice("hi", Some("stop"))],
-                None,
-            ))
-            .unwrap();
+        let mut decoder = awaiting_done();
         decoder.finish().unwrap();
 
         let err1 = decoder

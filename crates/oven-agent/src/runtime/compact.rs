@@ -189,15 +189,15 @@ async fn request_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::pin::Pin;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::task::{Context, Poll};
     use std::time::Duration;
 
     use async_trait::async_trait;
-    use futures::Stream;
-    use futures::stream::BoxStream;
+    use futures::{
+        StreamExt,
+        stream::{self, BoxStream},
+    };
     use oven_llm::{
         ContentBlock, Delta, ModelId, ModelInfo, Provider, ProviderError, ProviderName, Request,
         Response, Role, Router, StopReason, StreamEvent, Usage,
@@ -205,8 +205,34 @@ mod tests {
     use tokio::sync::oneshot;
     use tokio_util::sync::CancellationToken;
 
-    struct SummaryProvider {
-        seen: Arc<Mutex<Vec<Request>>>,
+    struct Gate {
+        entered: Mutex<Option<oneshot::Sender<()>>>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Gate {
+        async fn wait<T>(&self) -> T {
+            let _flag = DropFlag(self.dropped.clone());
+            if let Some(entered) = self.entered.lock().unwrap().take() {
+                let _ = entered.send(());
+            }
+            std::future::pending().await
+        }
+    }
+
+    enum SummaryProvider {
+        Complete(Arc<Mutex<Vec<Request>>>),
+        Fail,
+        Block(Gate),
+        Stream(Vec<StreamEvent>, Option<Arc<Gate>>),
+    }
+
+    impl SummaryProvider {
+        fn agent(self) -> Agent {
+            let mut router = Router::new();
+            router.register(Box::new(self));
+            Agent::new(router, Vec::new())
+        }
     }
 
     #[async_trait]
@@ -214,37 +240,53 @@ mod tests {
         async fn complete(
             &self,
             req: &Request,
-            _options: &CallOptions,
+            _: &CallOptions,
         ) -> Result<Response, ProviderError> {
-            self.seen.lock().unwrap().push(req.clone());
+            match self {
+                Self::Block(gate) => return gate.wait().await,
+                Self::Complete(seen) => seen.lock().unwrap().push(req.clone()),
+                _ => {
+                    return Err(ProviderError::Api {
+                        status: 500,
+                        body: "boom".into(),
+                    });
+                }
+            }
             Ok(Response {
                 id: "r1".into(),
                 model: "mock".into(),
                 role: Role::Assistant,
                 content: vec![ContentBlock::text("the summary")],
                 stop_reason: Some(StopReason::EndTurn),
-                usage: Some(Usage {
-                    input_tokens: 90_000,
-                    output_tokens: 500,
-                    cache_read_tokens: Some(10_000),
-                    reasoning_tokens: 0,
-                }),
+                usage: Some(summary_usage()),
             })
         }
 
         async fn stream(
             &self,
-            _req: &Request,
-            _options: &CallOptions,
+            _: &Request,
+            _: &CallOptions,
         ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
+            let Self::Stream(events, gate) = self else {
+                return Err(ProviderError::Api {
+                    status: 500,
+                    body: "no stream".into(),
+                });
+            };
+            let events = stream::iter(events.clone().into_iter().map(Ok));
+            if let Some(gate) = gate.clone() {
+                return Ok(events
+                    .chain(stream::once(async move { gate.wait().await }))
+                    .boxed());
+            }
+            Ok(events.boxed())
         }
 
         fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
+            match self {
+                Self::Stream(..) => None,
+                _ => ModelInfo::non_streaming(&self.provider_name(), id),
+            }
         }
 
         fn provider_name(&self) -> ProviderName {
@@ -264,9 +306,7 @@ mod tests {
 
     fn agent_with_summary_provider() -> (Agent, Arc<Mutex<Vec<Request>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let mut router = Router::new();
-        router.register(Box::new(SummaryProvider { seen: seen.clone() }));
-        (Agent::new(router, Vec::new()), seen)
+        (SummaryProvider::Complete(seen.clone()).agent(), seen)
     }
 
     #[tokio::test]
@@ -321,42 +361,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_compact_keeps_history() {
-        struct FailingProvider;
-
-        #[async_trait]
-        impl Provider for FailingProvider {
-            async fn complete(
-                &self,
-                _req: &Request,
-                _options: &CallOptions,
-            ) -> Result<Response, ProviderError> {
-                Err(ProviderError::Api {
-                    status: 500,
-                    body: "boom".into(),
-                })
-            }
-            async fn stream(
-                &self,
-                _req: &Request,
-                _options: &CallOptions,
-            ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError>
-            {
-                Err(ProviderError::Api {
-                    status: 500,
-                    body: "boom".into(),
-                })
-            }
-            fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-                ModelInfo::non_streaming(&self.provider_name(), id)
-            }
-            fn provider_name(&self) -> ProviderName {
-                ProviderName::Custom("mock".into())
-            }
-        }
-
-        let mut router = Router::new();
-        router.register(Box::new(FailingProvider));
-        let mut agent = Agent::new(router, Vec::new());
+        let mut agent = SummaryProvider::Fail.agent();
         agent.push_history(Message::user_text("hi"));
 
         assert!(agent.compact(&CancellationToken::new()).await.is_err());
@@ -377,16 +382,14 @@ mod tests {
         assert_eq!(agent.history().len(), 1);
     }
 
-    #[tokio::test]
-    async fn cancel_before_the_summary_returns_leaves_history() {
+    async fn cancel_summary(provider: impl FnOnce(Gate) -> SummaryProvider) -> Agent {
         let (entered_tx, entered_rx) = oneshot::channel();
         let dropped = Arc::new(AtomicBool::new(false));
-        let mut router = Router::new();
-        router.register(Box::new(BlockingComplete {
+        let mut agent = provider(Gate {
             entered: Mutex::new(Some(entered_tx)),
-            dropped: Arc::clone(&dropped),
-        }));
-        let mut agent = Agent::new(router, Vec::new());
+            dropped: dropped.clone(),
+        })
+        .agent();
         agent.push_history(Message::user_text("hi"));
         let cancel = CancellationToken::new();
         let flag = cancel.clone();
@@ -403,38 +406,24 @@ mod tests {
         assert!(err.is_cancelled());
         assert!(
             dropped.load(Ordering::SeqCst),
-            "the request future was dropped"
+            "the pending summary was dropped"
         );
+        agent
+    }
+
+    #[tokio::test]
+    async fn cancel_before_the_summary_returns_leaves_history() {
+        let agent = cancel_summary(SummaryProvider::Block).await;
         assert_eq!(text_of(agent.history().next().unwrap()), "hi");
     }
 
     #[tokio::test]
     async fn cancel_during_summary_stream_leaves_history() {
         const PARTIAL: &str = "partial summary token";
-        let (entered_tx, entered_rx) = oneshot::channel();
-        let dropped = Arc::new(AtomicBool::new(false));
-        let mut router = Router::new();
-        router.register(Box::new(HangingStream {
-            events: summary_prefix(PARTIAL),
-            entered: Mutex::new(Some(entered_tx)),
-            dropped: Arc::clone(&dropped),
-        }));
-        let mut agent = Agent::new(router, Vec::new());
-        agent.push_history(Message::user_text("hi"));
-        let cancel = CancellationToken::new();
-        let flag = cancel.clone();
-        tokio::spawn(async move {
-            entered_rx.await.ok();
-            flag.cancel();
-        });
-
-        let err = tokio::time::timeout(Duration::from_secs(2), agent.compact(&cancel))
-            .await
-            .expect("cancel should abort the summary mid-stream")
-            .unwrap_err();
-
-        assert!(err.is_cancelled());
-        assert!(dropped.load(Ordering::SeqCst), "the stream was dropped");
+        let agent = cancel_summary(|gate| {
+            SummaryProvider::Stream(summary_prefix(PARTIAL), Some(Arc::new(gate)))
+        })
+        .await;
         let history: Vec<_> = agent.history().collect();
         assert_eq!(history.len(), 1);
         assert_eq!(text_of(history[0]), "hi");
@@ -448,7 +437,6 @@ mod tests {
             StopReason::ToolUse,
             StopReason::EndTurn,
         ] {
-            let mut router = Router::new();
             let mut events = summary_prefix("partial handoff\nOVEN_MEMORY_JSON=[]");
             events.push(StreamEvent::ContentBlockStop { index: 0 });
             if reason == StopReason::EndTurn {
@@ -464,8 +452,7 @@ mod tests {
                 usage: Some(summary_usage()),
             });
             events.push(StreamEvent::MessageStop);
-            router.register(Box::new(FinishedStream { events }));
-            let mut agent = Agent::new(router, Vec::new());
+            let mut agent = SummaryProvider::Stream(events, None).agent();
             let original = "只保留原名「青松-35B」，不用保留样本。";
             agent.push_history(Message::user_text(original));
             assert!(
@@ -481,11 +468,7 @@ mod tests {
 
     #[tokio::test]
     async fn streamed_summary_replaces_history() {
-        let mut router = Router::new();
-        router.register(Box::new(FinishedStream {
-            events: summary_events("the summary"),
-        }));
-        let mut agent = Agent::new(router, Vec::new());
+        let mut agent = SummaryProvider::Stream(summary_events("the summary"), None).agent();
         agent.push_history(Message::user_text("do the thing"));
 
         let stats = agent.compact(&CancellationToken::new()).await.unwrap();
@@ -539,150 +522,6 @@ mod tests {
     impl Drop for DropFlag {
         fn drop(&mut self) {
             self.0.store(true, Ordering::SeqCst);
-        }
-    }
-
-    struct BlockingComplete {
-        entered: Mutex<Option<oneshot::Sender<()>>>,
-        dropped: Arc<AtomicBool>,
-    }
-
-    #[async_trait]
-    impl Provider for BlockingComplete {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            let _flag = DropFlag(Arc::clone(&self.dropped));
-            if let Some(entered) = self.entered.lock().unwrap().take() {
-                let _ = entered.send(());
-            }
-            std::future::pending().await
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
-        }
-
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("block".into())
-        }
-    }
-
-    struct HangingStream {
-        events: Vec<StreamEvent>,
-        entered: Mutex<Option<oneshot::Sender<()>>>,
-        dropped: Arc<AtomicBool>,
-    }
-
-    #[async_trait]
-    impl Provider for HangingStream {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "complete disabled".into(),
-            })
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            let events = self.events.clone();
-            let entered = self.entered.lock().unwrap().take();
-            let dropped = Arc::clone(&self.dropped);
-            Ok(Box::pin(HangAfter {
-                events: events.into(),
-                entered,
-                flag: Some(DropFlag(dropped)),
-            }))
-        }
-
-        fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
-            None
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("hang".into())
-        }
-    }
-
-    struct HangAfter {
-        events: std::collections::VecDeque<StreamEvent>,
-        entered: Option<oneshot::Sender<()>>,
-        flag: Option<DropFlag>,
-    }
-
-    impl Stream for HangAfter {
-        type Item = Result<StreamEvent, ProviderError>;
-
-        fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-            let this = self.get_mut();
-            if let Some(event) = this.events.pop_front() {
-                return Poll::Ready(Some(Ok(event)));
-            }
-            if let Some(entered) = this.entered.take() {
-                let _ = entered.send(());
-            }
-            Poll::Pending
-        }
-    }
-
-    impl Drop for HangAfter {
-        fn drop(&mut self) {
-            self.flag.take();
-        }
-    }
-
-    struct FinishedStream {
-        events: Vec<StreamEvent>,
-    }
-
-    #[async_trait]
-    impl Provider for FinishedStream {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "complete disabled".into(),
-            })
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            let events = self.events.clone();
-            Ok(Box::pin(futures::stream::iter(events.into_iter().map(Ok))))
-        }
-
-        fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
-            None
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("stream".into())
         }
     }
 }

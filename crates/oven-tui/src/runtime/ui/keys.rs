@@ -15,7 +15,7 @@ use crate::core::paste::{self, Burst};
 use crate::widgets::input::{AnswerInput, Overlay};
 use oven_app::keybindings::Shortcut;
 
-use super::prompt::{OverlayPrompt, PromptFlow};
+use super::prompt::OverlayPrompt;
 use super::{Outbox, Ui};
 
 /// Lines a modified arrow scrolls a subagent's transcript by. A plain arrow
@@ -173,16 +173,18 @@ impl Ui {
             .take()
             .filter(|(until, _)| Instant::now() < *until)
             .map(|(_, action)| action);
-        let result = match self.handle_prompt_key(key) {
-            PromptFlow::Kept | PromptFlow::Closed => return false,
-            PromptFlow::Free if self.views.focused_id().is_some() => {
-                self.handle_viewer_key(key, pending)
-            }
-            PromptFlow::Free => match key.code {
+        if self.handle_prompt_key(key) {
+            return false;
+        }
+        let result = if self.views.focused_id().is_some() {
+            self.handle_viewer_key(key, pending)
+        } else {
+            let no_overlay = self.input.overlay() == Overlay::None;
+            match key.code {
                 _ if binding == Some(Shortcut::Plugin)
                     && self.input.is_blank()
                     && !self.input.has_attachments()
-                    && self.input.overlay() == Overlay::None
+                    && no_overlay
                     && self.review.as_ref().is_some_and(|r| r.action.is_some()) =>
                 {
                     if let Some(command) = self.review.as_ref().and_then(|r| r.action.as_deref()) {
@@ -191,7 +193,7 @@ impl Ui {
                     KeyResult::Handled
                 }
                 _ if binding == Some(Shortcut::Preview)
-                    && self.input.overlay() == Overlay::None
+                    && no_overlay
                     && self.input.has_attachments() =>
                 {
                     if let Some(image) = self.input.image_near_cursor() {
@@ -199,9 +201,7 @@ impl Ui {
                     }
                     KeyResult::Handled
                 }
-                _ if binding == Some(Shortcut::PasteImage)
-                    && self.input.overlay() == Overlay::None =>
-                {
+                _ if binding == Some(Shortcut::PasteImage) && no_overlay => {
                     self.load_image(None);
                     KeyResult::Handled
                 }
@@ -226,7 +226,7 @@ impl Ui {
                     }));
                     KeyResult::Handled
                 }
-                KeyCode::Esc if self.input.overlay() == Overlay::None => self.handle_esc(pending),
+                KeyCode::Esc if no_overlay => self.handle_esc(pending),
                 // Plain Enter during rewind would submit before history is truncated.
                 _ if self.rewinding
                     && (binding == Some(Shortcut::TuiSend)
@@ -234,68 +234,53 @@ impl Ui {
                 {
                     KeyResult::Handled
                 }
-                _ => {
-                    if key.modifiers.is_empty() && self.try_pick_agent(key.code) {
-                        KeyResult::Handled
-                    } else {
-                        match self.transcript.handle_key(key, &self.state) {
-                            KeyResult::Ignored => {
-                                self.input.handle_bound_key(key, &self.state, binding)
-                            }
-                            other => other,
-                        }
-                    }
+                _ if key.modifiers.is_empty() && self.try_pick_agent(key.code) => {
+                    KeyResult::Handled
                 }
-            },
+                _ => match self.transcript.handle_key(key, &self.state) {
+                    KeyResult::Ignored => self.input.handle_bound_key(key, &self.state, binding),
+                    other => other,
+                },
+            }
         };
 
-        match result {
-            KeyResult::Action(Action::Queue(ref text) | Action::Submit(ref text))
-                if text.trim() == super::RELOAD_KEYS && !self.input.has_attachments() =>
-            {
-                self.reload_keys(true);
-                false
-            }
-            KeyResult::Ignored | KeyResult::Handled => false,
-            KeyResult::Action(Action::Quit) => {
+        let KeyResult::Action(action) = result else {
+            return false;
+        };
+        let queued = matches!(action, Action::Queue(_));
+        match action {
+            Action::Quit => {
                 if !self.app.is_connected() {
                     self.shutdown_in_flight();
                 }
-                true
+                return true;
             }
-            KeyResult::Action(Action::Cancel) => {
-                self.send_cancel();
-                false
+            Action::Cancel => self.send_cancel(),
+            Action::Queue(text) | Action::Submit(text)
+                if text.trim() == super::RELOAD_KEYS && !self.input.has_attachments() =>
+            {
+                self.reload_keys(true);
             }
-            KeyResult::Action(Action::Queue(text)) => {
+            Action::Queue(text) | Action::Submit(text) => {
                 self.views.release();
-                if self.image_action(&text, true) {
-                    return false;
+                if !queued {
+                    self.status.clear_reply();
                 }
-                let input = self.app.classify(&text);
-                self.outbox.push(Outbox::deferred(input));
-                false
-            }
-            KeyResult::Action(Action::Submit(text)) => {
-                self.views.release();
-                self.status.clear_reply();
-                if self.image_action(&text, false) {
-                    return false;
+                if !self.image_action(&text, queued) {
+                    let input = self.app.classify(&text);
+                    self.outbox.push(if queued {
+                        Outbox::deferred(input)
+                    } else {
+                        Outbox::Command(Command::Submit { input })
+                    });
                 }
-                let input = self.app.classify(&text);
-                self.outbox.push(Outbox::Command(Command::Submit { input }));
-                false
             }
-            KeyResult::Action(Action::QuietSubmit(text)) => {
-                let input = self.app.classify(&text);
-                self.outbox.push(Outbox::Quiet(input));
-                false
+            Action::QuietSubmit(text) => {
+                self.outbox.push(Outbox::Quiet(self.app.classify(&text)));
             }
-            KeyResult::Action(Action::Notify(text)) => {
-                self.apply_event(&AppEvent::notification(text));
-                false
-            }
+            Action::Notify(text) => self.apply_event(&AppEvent::notification(text)),
         }
+        false
     }
 
     /// The strip can take ↑↓ and Enter: it is on screen, and the composer has
@@ -316,12 +301,8 @@ impl Ui {
             return false;
         }
         match code {
-            KeyCode::Up => {
-                self.views.nudge(true);
-                true
-            }
-            KeyCode::Down => {
-                self.views.nudge(false);
+            KeyCode::Up | KeyCode::Down => {
+                self.views.nudge(code == KeyCode::Up);
                 true
             }
             KeyCode::Enter => self.views.confirm(),
@@ -335,13 +316,12 @@ impl Ui {
     /// including the driver; an arrow with a modifier scrolls that
     /// transcript one line. `PgUp`/`PgDn` and the wheel scroll it too.
     fn handle_viewer_key(&mut self, key: KeyEvent, pending: Option<EscAction>) -> KeyResult {
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return KeyResult::Action(Action::Quit);
+        }
         if let Some(field) = &mut self.views.follow_up {
             if key.code == KeyCode::Esc {
                 self.views.follow_up = None;
-            } else if key.code == KeyCode::Char('c')
-                && key.modifiers.contains(KeyModifiers::CONTROL)
-            {
-                return KeyResult::Action(Action::Quit);
             } else if let Some(prompt) = field.handle_key(key)
                 && let Some(id) = self.views.focused_id()
             {
@@ -357,37 +337,30 @@ impl Ui {
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() => {
                 self.views.follow_up = Some(AnswerInput::new());
-                return KeyResult::Handled;
             }
             KeyCode::Esc => return self.handle_esc(pending),
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                return KeyResult::Action(Action::Quit);
-            }
             KeyCode::Char('x') if key.modifiers.is_empty() => {
                 if let Some(id) = self.views.focused_id() {
                     self.outbox
                         .push(Outbox::Command(Command::StopSubagent { id }));
                 }
-                return KeyResult::Handled;
-            }
-            KeyCode::Up | KeyCode::Down if key.modifiers.is_empty() => {
-                self.views.switch(key.code == KeyCode::Up);
-                return KeyResult::Handled;
             }
             KeyCode::Up | KeyCode::Down => {
-                if let Some(view) = self.views.focused() {
-                    view.scroll_lines(key.code == KeyCode::Up, VIEWER_SCROLL_LINES);
+                let up = key.code == KeyCode::Up;
+                if key.modifiers.is_empty() {
+                    self.views.switch(up);
+                } else if let Some(view) = self.views.focused() {
+                    view.scroll_lines(up, VIEWER_SCROLL_LINES);
                 }
-                return KeyResult::Handled;
             }
-            _ => {}
-        }
-        let result = match self.views.focused() {
-            Some(view) => view.handle_key(key, &self.state),
-            None => KeyResult::Ignored,
-        };
-        if let KeyResult::Action(Action::Notify(text)) = result {
-            self.apply_event(&AppEvent::notification(text));
+            _ => {
+                if let Some(view) = self.views.focused()
+                    && let KeyResult::Action(Action::Notify(text)) =
+                        view.handle_key(key, &self.state)
+                {
+                    self.apply_event(&AppEvent::notification(text));
+                }
+            }
         }
         KeyResult::Handled
     }

@@ -169,6 +169,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_meta;
     use oven_llm::{ContentBlock, ImageSource};
 
     fn message(timestamp: u64, message: Message) -> Record {
@@ -232,14 +233,7 @@ mod tests {
         let root = canonical_root(dir);
         session
             .overwrite(&[
-                Record::SessionMeta(SessionMeta {
-                    archive: None,
-                    title: None,
-                    root: root.clone(),
-                    working_dir: Some(root.clone()),
-                    created_at: 1,
-                    format_version: SESSION_FORMAT_VERSION,
-                }),
+                Record::SessionMeta(test_meta(&root, Some(root.clone()))),
                 message(
                     1,
                     Message::user(vec![ContentBlock::Image {
@@ -379,14 +373,7 @@ mod tests {
             let root = canonical_root(root);
             session
                 .overwrite(&[
-                    Record::SessionMeta(SessionMeta {
-                        archive: None,
-                        title: None,
-                        working_dir: Some(root.clone()),
-                        root,
-                        created_at: 1,
-                        format_version: SESSION_FORMAT_VERSION,
-                    }),
+                    Record::SessionMeta(test_meta(root.clone(), Some(root))),
                     message(1, Message::user_text(id)),
                 ])
                 .await

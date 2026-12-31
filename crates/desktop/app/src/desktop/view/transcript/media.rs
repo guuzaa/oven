@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::view::inline_error;
+use crate::desktop::view::{TranscriptTarget, inline_error};
 use crate::i18n::{
     Caption,
     error::{Localized, describe, diagnostic},
@@ -17,9 +17,10 @@ pub(super) fn report_links(
     index: usize,
     slice: RenderSlice,
     blocks: &[RenderBlock],
-    style: TranscriptContext,
-    view: &WeakEntity<Desktop>,
+    pane: &TranscriptView,
 ) -> Vec<Div> {
+    let style = &pane.style;
+    let target = style.target;
     let mut paths = indexmap::IndexSet::new();
     let mut include = |text: &markdown::RichText| {
         for (_, path) in &text.files {
@@ -46,7 +47,6 @@ pub(super) fn report_links(
         .enumerate()
         .map(|(n, path)| {
             let button = |preview: bool| {
-                let view = view.clone();
                 let path = path.clone();
                 let (id, key) = if preview {
                     ("preview", Key::ReportPreview)
@@ -54,12 +54,10 @@ pub(super) fn report_links(
                     ("source", Key::ReportSource)
                 };
                 t.button((id, n), style.lang.get(key), false)
-                    .flex_shrink_0()
                     .debug_selector(move || format!("report-{id}-{index}-{}-{n}", slice.start))
-                    .on_click(move |_, w, cx| {
-                        let _ =
-                            view.update(cx, |app, cx| style.open_file(&path, preview, app, w, cx));
-                    })
+                    .on_click(
+                        pane.click(move |app, w, cx| target.open_file(&path, preview, app, w, cx)),
+                    )
             };
             bar()
                 .min_w_0()
@@ -68,7 +66,7 @@ pub(super) fn report_links(
                 .py_1()
                 .rounded(px(ui::RADIUS))
                 .bg(rgb(t.faint))
-                .child(Icon::Files.draw(15.).text_color(rgb(t.muted)))
+                .child(Icon::Files.tinted(15., t.muted))
                 .child(
                     t.muted_marquee(oven_host::display_path(&path))
                         .min_w_0()
@@ -105,9 +103,10 @@ impl RowPictures {
         col: usize,
         text: &str,
         (index, offset, part): BlockId,
-        style: TranscriptContext,
-        view: WeakEntity<Desktop>,
+        pane: &TranscriptView,
     ) -> Option<(Stateful<Div>, bool)> {
+        let style = &pane.style;
+        let target = style.target;
         let start = self.next;
         let mut last = 0;
         let mut only_images = true;
@@ -131,15 +130,12 @@ impl RowPictures {
         };
         let button = image_button(part, self.next - start, title, style)
             .debug_selector(move || format!("row-image-{index}-{offset}-{part}"))
-            .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |app, cx| {
-                    if let Some(session) = style.current(app) {
-                        session.reading.clear_selection();
-                        app.preview_row(style.session, sources.clone(), start, cx);
-                    }
-                });
-                cx.stop_propagation();
-            });
+            .on_click(pane.attachment_click(move |app, _, cx| {
+                if let Some(session) = target.current(app) {
+                    session.reading.clear_selection();
+                    app.preview_row(target.session, sources.clone(), start, cx);
+                }
+            }));
         Some((button, only_images))
     }
 }
@@ -147,14 +143,14 @@ impl RowPictures {
 pub(super) fn tool_images(
     index: usize,
     images: &[ImageRef],
-    style: TranscriptContext,
-    view: &WeakEntity<Desktop>,
+    pane: &TranscriptView,
 ) -> Option<Stateful<Div>> {
+    let style = &pane.style;
+    let target = style.target;
     if images.is_empty() {
         return None;
     }
     let images: Arc<[ImageRef]> = Arc::from(images);
-    let owner = view.clone();
     Some(
         image_button(
             index,
@@ -163,15 +159,12 @@ pub(super) fn tool_images(
             style,
         )
         .debug_selector(move || format!("tool-images-{index}"))
-        .on_click(move |_, _, cx| {
-            let _ = owner.update(cx, |s, cx| {
-                if style.current(s).is_some() {
-                    s.preview = Some(images::Preview::new(Arc::clone(&images), 0));
-                    cx.notify();
-                }
-            });
-            cx.stop_propagation();
-        }),
+        .on_click(pane.attachment_click(move |s, _, cx| {
+            if target.current(s).is_some() {
+                s.preview = Some(images::Preview::new(Arc::clone(&images), 0));
+                cx.notify();
+            }
+        })),
     )
 }
 
@@ -179,7 +172,7 @@ fn image_button(
     part: usize,
     count: usize,
     title: String,
-    style: TranscriptContext,
+    style: &TranscriptContext,
 ) -> Stateful<Div> {
     let t = style.theme;
     let label = style.lang.view_images(count);
@@ -196,7 +189,7 @@ fn image_button(
         .gap_1()
         .text_color(rgb(t.ink))
         .text_size(px(t.session_size))
-        .child(Icon::Image.draw(t.session_size + 1.).text_color(rgb(t.ink)))
+        .child(Icon::Image.tinted(t.session_size + 1., t.ink))
         .child(div().truncate().min_w_0().child(label))
 }
 
@@ -350,15 +343,15 @@ impl Desktop {
         &mut self,
         id: BlockId,
         source: String,
-        style: TranscriptContext,
+        target: TranscriptTarget,
         manual: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = style.current(self) else {
+        let Some(session) = target.current(self) else {
             return;
         };
         let remote = images::remote_url(&source);
-        if remote.is_some() && session.frame.levels.permissions.settings.guard_context() {
+        if remote.is_some() && session.frame.guard_context() {
             if manual {
                 session.local_error(Key::RemoteImageBlocked);
                 cx.notify();
@@ -395,9 +388,9 @@ impl Desktop {
             session.refresh_media(id);
             cx.notify();
         }
-        let job = self.fetch_media(style.session, source.clone(), remote, cx);
+        let job = self.fetch_media(target.session, source.clone(), remote, cx);
         Self::on_task(job, cx, move |s, result, _| {
-            let Some(session) = s.sessions.get_mut(&style.session) else {
+            let Some(session) = s.sessions.get_mut(&target.session) else {
                 return;
             };
             let cache = &mut session.reading.media;
@@ -420,10 +413,13 @@ impl Reading {
         id: BlockId,
         source: String,
         text: markdown::RichText,
-        style: TranscriptContext,
-        view: WeakEntity<Desktop>,
+        pane: &TranscriptView,
     ) -> Div {
-        let TranscriptContext { theme: t, lang, .. } = style;
+        let TranscriptContext {
+            theme: t,
+            lang,
+            target,
+        } = pane.style;
         let (index, _, part) = id;
         let entry = self
             .media
@@ -440,7 +436,7 @@ impl Reading {
             let caption = div()
                 .text_size(px(t.session_size))
                 .line_height(px(t.session_size + 10.));
-            panel = panel.child(self.selectable(id, text, (style, false), caption, view.clone()));
+            panel = panel.child(self.selectable(id, text, pane, false, caption));
         }
         let mut header = bar().gap_1();
         let remote = images::remote_url(&source);
@@ -452,7 +448,7 @@ impl Reading {
                     t,
                     lang,
                     err,
-                    view.clone(),
+                    pane.owner.clone(),
                 )));
                 Key::Retry
             } else {
@@ -466,17 +462,14 @@ impl Reading {
                         .tooltip(ui::hint(t, url.to_string())),
                 );
             }
-            let target = view.clone();
             header = header.child(
                 t.button(("load-media", part), lang.get(label), false)
                     .h(px(24.))
                     .px_2()
                     .debug_selector(move || format!("load-media-{index}-{part}"))
-                    .on_click(move |_, _, cx| {
-                        let _ = target.update(cx, |s, cx| {
-                            s.request_media(id, source.clone(), style, true, cx)
-                        });
-                    }),
+                    .on_click(pane.click(move |s, _, cx| {
+                        s.request_media(id, source.clone(), target, true, cx)
+                    })),
             );
             return panel.child(header);
         }
@@ -495,8 +488,8 @@ impl Reading {
                     image.clone(),
                     dimensions,
                     lang,
-                    style.session,
-                    view,
+                    target.session,
+                    pane.owner.clone(),
                 )
                 .debug_selector(move || format!("answer-image-{index}-{part}"))
                 .max_w_full()
@@ -504,12 +497,13 @@ impl Reading {
             );
         }
         if entry.is_none() {
+            let view = pane.owner.clone();
             panel = panel.child(
                 canvas(
                     move |_, _, cx| {
                         cx.defer(move |cx| {
                             let _ = view
-                                .update(cx, |s, cx| s.request_media(id, source, style, false, cx));
+                                .update(cx, |s, cx| s.request_media(id, source, target, false, cx));
                         });
                     },
                     |_, _, _, _| {},

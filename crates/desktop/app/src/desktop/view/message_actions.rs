@@ -23,11 +23,11 @@ impl Desktop {
                         bar()
                             .justify_end()
                             .child(
-                                t.button("cancel-edit", self.t(Key::CancelDelete), false)
+                                self.button("cancel-edit", Key::CancelDelete, false)
                                     .on_click(cx.listener(|s, _, _, cx| s.close_editor(cx))),
                             )
                             .child(
-                                t.button("save-edit", self.t(Key::NoteSave), true)
+                                self.button("save-edit", Key::NoteSave, true)
                                     .on_click(cx.listener(|s, _, _, cx| s.save_editor(cx))),
                             ),
                     ),

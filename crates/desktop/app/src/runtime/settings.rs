@@ -12,6 +12,14 @@ use toml_edit::DocumentMut;
 // The numeric form, MCP editor and desktop preferences use separate worker tasks.
 static CONFIG_EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+pub async fn blocking<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, Key> + Send + 'static,
+) -> Result<T, Key> {
+    tokio::task::spawn_blocking(job)
+        .await
+        .unwrap_or(Err(Key::ConfigFailed))
+}
+
 pub const LABELS: [Key; 5] = [
     Key::Timeout,
     Key::Retries,

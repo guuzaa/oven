@@ -1,5 +1,5 @@
 use super::{
-    BROWSER_OPTIONS, ConfigForm, Desktop, Dropdown, General, GeneralControl, Key, Locale,
+    BROWSER_OPTIONS, ConfigForm, Desktop, Dropdown, Field, General, GeneralControl, Key, Locale,
     Preferences, Section, settings,
 };
 use gpui::{App, Context};
@@ -258,11 +258,10 @@ impl Desktop {
         if let Some(field) = &self.preferences.search
             && !field.read(cx).text.is_empty()
         {
-            field.update(cx, |f, cx| f.set(String::new(), cx));
+            field.update(cx, Field::clear);
         }
         self.preferences.search_cursor = None;
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(in crate::desktop) fn select_setting(

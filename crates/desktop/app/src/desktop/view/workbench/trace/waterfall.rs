@@ -60,10 +60,7 @@ impl Desktop {
                     let view = view.clone();
                     let toggle = view.clone();
                     let active = selected.is_some() && selected == row.index();
-                    let mut item = style
-                        .row(row, &spans, &tasks)
-                        .id(("trace-event", idx))
-                        .debug_selector(move || format!("trace-event-{idx}"))
+                    let mut item = ui::named(style.row(row, &spans, &tasks), ("trace-event", idx))
                         .role(Role::Button)
                         .aria_selected(active)
                         .rounded(px(ui::RADIUS))
@@ -115,9 +112,7 @@ fn toggle_button(
         _ => return None,
     };
     Some(
-        bar()
-            .id(("trace-fold", idx))
-            .debug_selector(move || format!("trace-fold-{idx}"))
+        ui::named(bar(), ("trace-fold", idx))
             .absolute()
             .left(px(offset))
             .top_0()
@@ -247,9 +242,7 @@ impl Style {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(format!("{} {}", self.lang.get(Key::TraceTurn), task + 1)),
                     )
-                    .when(failed, |b| {
-                        b.child(Icon::Close.draw(14.).text_color(rgb(t.bad)))
-                    })
+                    .when(failed, |b| b.child(Icon::Close.tinted(14., t.bad)))
                     .child(
                         t.muted_marquee(self.turn_summary(task, tools, tasks))
                             .min_w_0()
@@ -303,7 +296,6 @@ impl Style {
                             icon
                         }
                         .draw(14.)
-                        .flex_shrink_0()
                         .text_color(rgb(if failed {
                             t.bad
                         } else {
@@ -319,16 +311,15 @@ impl Style {
                             })
                             .child(t.marquee(action.to_owned())),
                     )
-                    .when(!target.is_empty(), |b| {
-                        b.child(t.muted_marquee(target.to_owned()).min_w_0().truncate())
-                    })
-                    .when_some(status.filter(|_| !running), |b, k| {
-                        b.child(
-                            t.muted(self.lang.get(k))
-                                .text_color(rgb(color))
-                                .flex_shrink_0(),
-                        )
-                    });
+                    .children(
+                        (!target.is_empty())
+                            .then(|| t.muted_marquee(target.to_owned()).min_w_0().truncate()),
+                    )
+                    .children(status.filter(|_| !running).map(|k| {
+                        t.muted(self.lang.get(k))
+                            .text_color(rgb(color))
+                            .flex_shrink_0()
+                    }));
             }
         }
         name
@@ -399,19 +390,14 @@ impl Style {
             .text_size(px(12.))
             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
             .text_color(rgb(t.muted))
-            .when(running, |b| {
-                b.child(
-                    Icon::Dot
-                        .draw(6.)
-                        .text_color(rgb(color))
-                        .with_timed_transformation(
-                            TimedTransformation::new(Duration::from_millis(900))
-                                .to(Transformation::default().with_alpha(0.3))
-                                .alternate()
-                                .with_max_fps(12.),
-                        ),
+            .children(running.then(|| {
+                Icon::Dot.tinted(6., color).with_timed_transformation(
+                    TimedTransformation::new(Duration::from_millis(900))
+                        .to(Transformation::default().with_alpha(0.3))
+                        .alternate()
+                        .with_max_fps(12.),
                 )
-            })
+            }))
             .child(div().truncate().child(duration(ms)));
         if compact {
             let track = if self.layout.compact {

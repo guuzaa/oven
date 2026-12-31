@@ -80,6 +80,7 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{General, Key, Locale, preferences, take_stop_request};
+    use crate::ui::input::Field;
     use crate::{desktop::gpui_tests::fixture::Ui, runtime::tests::in_test_home};
     use gpui::TestAppContext;
 
@@ -145,9 +146,7 @@ mod tests {
 
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         ui.session(|s, _, cx| {
-            s.composer
-                .draft
-                .update(cx, |f, cx| f.set(String::new(), cx));
+            s.composer.draft.update(cx, Field::clear);
             s.tx = tx;
             s.frame.awaiting_turn = true;
             cx.global_mut::<General>().windows_quit_confirmed = true;

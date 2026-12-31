@@ -27,33 +27,27 @@ fn the_unsent_notice_counts_messages() {
 
 #[tokio::test]
 async fn activity_is_on_the_top_border_only_while_running() {
-    let root = tempdir::TempDir::new("oven-ui-activity").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-activity").await;
     let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
     ui.state.busy = true;
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let row = row_containing(terminal.backend().buffer(), "working…").unwrap();
+    let row = row_containing(ui.redraw(&mut terminal), "working…").unwrap();
     assert!(row.contains('╭') && row.contains('╮'), "{row}");
     ui.prompt = Some(answering_prompt());
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    assert!(row_containing(terminal.backend().buffer(), "waiting for input").is_some());
+    assert!(row_containing(ui.redraw(&mut terminal), "waiting for input").is_some());
     ui.prompt = None;
     ui.state.busy = false;
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    assert!(row_containing(terminal.backend().buffer(), "working…").is_none());
+    assert!(row_containing(ui.redraw(&mut terminal), "working…").is_none());
     assert!(row_containing(terminal.backend().buffer(), "waiting for input").is_none());
     ui.app.shutdown().await;
 }
 
 #[tokio::test]
 async fn the_open_popup_states_its_keys_on_the_composer_border() {
-    let root = tempdir::TempDir::new("oven-ui-hint").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-hint").await;
     ui.input.set_text("/");
 
     let mut terminal = Terminal::new(TestBackend::new(60, 6)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let buf = terminal.backend().buffer();
+    let buf = ui.redraw(&mut terminal);
     let rows: Vec<String> = (0..6)
         .map(|y| (0..60).map(|x| buf[(x, y)].symbol()).collect::<String>())
         .collect();
@@ -71,31 +65,25 @@ async fn the_open_popup_states_its_keys_on_the_composer_border() {
 
 #[test]
 fn composer_hint_follows_focus_then_state() {
-    fn input() -> InputView {
-        InputView::new(Vec::new(), ProviderView::default())
-    }
+    let hint_for = |prompt: Option<&OverlayPrompt>, action, armed, strip| {
+        let input = InputView::new(Vec::new(), ProviderView::default());
+        composer_hint(&input, prompt, Keys::resting(action, armed, strip))
+    };
 
     assert_eq!(
-        composer_hint(
-            &input(),
-            None,
-            Keys::resting(EscAction::Cancel, false, Strip::Off)
-        ),
+        hint_for(None, EscAction::Cancel, false, Strip::Off),
         Some(hint::BUSY)
     );
     assert_eq!(
-        composer_hint(
-            &input(),
-            None,
-            Keys::resting(EscAction::Ignore, false, Strip::Off)
-        ),
+        hint_for(None, EscAction::Ignore, false, Strip::Off),
         Some(hint::IDLE)
     );
     assert_eq!(
-        composer_hint(
-            &input(),
+        hint_for(
             None,
-            Keys::resting(EscAction::Rewind, true, Strip::Open { settled: false })
+            EscAction::Rewind,
+            true,
+            Strip::Open { settled: false }
         ),
         Some(hint::ESC_ARMED),
         "the armed Esc overrides the strip hint"
@@ -106,19 +94,21 @@ fn composer_hint_follows_focus_then_state() {
         popup: QuestionPrompt::new("which one?".into(), Vec::new()),
     };
     assert_eq!(
-        composer_hint(
-            &input(),
+        hint_for(
             Some(&question),
-            Keys::resting(EscAction::Ignore, false, Strip::Open { settled: true })
+            EscAction::Ignore,
+            false,
+            Strip::Open { settled: true }
         ),
         Some(QuestionPrompt::HINT),
         "the prompt states its own keys"
     );
     assert_eq!(
-        composer_hint(
-            &input(),
+        hint_for(
             Some(&answering_prompt()),
-            Keys::resting(EscAction::Cancel, true, Strip::Open { settled: true })
+            EscAction::Cancel,
+            true,
+            Strip::Open { settled: true }
         ),
         Some(hint::ANSWER)
     );
@@ -183,8 +173,32 @@ async fn test_app_with_config(root: &tempdir::TempDir, config: oven_app::config:
 
 /// A `Ui` over a live runtime. The keyboard paths under test only reach the
 /// command channel, so no provider ever answers.
-async fn test_ui(root: &tempdir::TempDir) -> Ui {
-    Ui::new(test_app(root).await)
+async fn test_ui(name: &str) -> (tempdir::TempDir, Ui) {
+    let root = tempdir::TempDir::new(name).unwrap();
+    let app = test_app(&root).await;
+    (root, Ui::new(app))
+}
+
+impl Ui {
+    fn press(&mut self, code: KeyCode) -> bool {
+        self.handle_key(key(code, KeyModifiers::NONE))
+    }
+
+    fn open_settled_agent(&mut self) -> oven_app::AgentId {
+        let mut agent = running("alpha");
+        self.views.mirror(std::slice::from_ref(&agent));
+        self.press(KeyCode::Down);
+        self.press(KeyCode::Enter);
+        agent.status = NodeStatus::Completed;
+        agent.finished_at = Some(agent.started_at.saturating_add(10));
+        self.views.mirror(std::slice::from_ref(&agent));
+        agent.id
+    }
+
+    fn redraw<'a>(&mut self, terminal: &'a mut Terminal<TestBackend>) -> &'a Buffer {
+        terminal.draw(|f| self.draw(f)).unwrap();
+        terminal.backend().buffer()
+    }
 }
 
 fn current_thread_runtime() -> Runtime {
@@ -206,13 +220,12 @@ fn answering_prompt() -> OverlayPrompt {
 
 #[tokio::test]
 async fn a_typed_answer_is_not_submitted_as_a_prompt() {
-    let root = tempdir::TempDir::new("oven-ui-answer").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-answer").await;
     ui.prompt = Some(answering_prompt());
     ui.handle_term_event(crossterm::event::Event::Paste(TEST_ANSWER.into()))
         .unwrap();
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
 
     assert!(ui.prompt.is_none(), "the answer closes the question");
     assert!(
@@ -231,14 +244,13 @@ async fn a_typed_answer_is_not_submitted_as_a_prompt() {
 
 #[tokio::test]
 async fn a_typed_answer_is_not_queued_while_the_turn_runs() {
-    let root = tempdir::TempDir::new("oven-ui-answer-busy").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-answer-busy").await;
     ui.state.busy = true;
     ui.prompt = Some(answering_prompt());
     ui.handle_term_event(crossterm::event::Event::Paste(TEST_ANSWER.into()))
         .unwrap();
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
 
     assert!(
         matches!(
@@ -253,8 +265,7 @@ async fn a_typed_answer_is_not_queued_while_the_turn_runs() {
 
 #[tokio::test]
 async fn an_open_prompt_closes_when_its_request_resolves() {
-    let root = tempdir::TempDir::new("oven-ui-resolved").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-resolved").await;
     ui.prompt = Some(answering_prompt());
 
     ui.apply_event(&crate::core::component::app_event(AgentEvent::Tool(
@@ -341,17 +352,15 @@ fn row_reversed(buf: &Buffer, needle: &str) -> bool {
 
 #[tokio::test]
 async fn arrows_then_enter_open_the_highlighted_subagent() {
-    let root = tempdir::TempDir::new("oven-ui-agent-nav").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-nav").await;
     let agents = vec![running("alpha"), running("beta")];
     let beta = agents[1].id;
     ui.views.mirror(&agents);
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
     assert_eq!(ui.views.picked_id(), Some(agents[0].id));
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let buf = terminal.backend().buffer().clone();
+    let buf = ui.redraw(&mut terminal).clone();
     let alpha = row_containing(&buf, "alpha").expect("alpha row");
     assert!(
         alpha.contains("running 0."),
@@ -363,8 +372,8 @@ async fn arrows_then_enter_open_the_highlighted_subagent() {
     );
     assert_eq!(ui.views.picked_id(), Some(agents[0].id));
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
+    ui.press(KeyCode::Enter);
 
     assert_eq!(ui.views.focused_id(), Some(beta));
     assert!(
@@ -378,8 +387,7 @@ async fn arrows_then_enter_open_the_highlighted_subagent() {
 /// the viewer opens with the question the subagent was asked.
 #[tokio::test]
 async fn a_subagents_task_opens_its_transcript() {
-    let root = tempdir::TempDir::new("oven-ui-agent-task").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-task").await;
     let alpha = running("alpha");
     ui.views.mirror(std::slice::from_ref(&alpha));
 
@@ -395,8 +403,7 @@ async fn a_subagents_task_opens_its_transcript() {
     ui.views.focus(alpha.id);
 
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let buf = terminal.backend().buffer().clone();
+    let buf = ui.redraw(&mut terminal).clone();
     assert!(
         row_containing(&buf, "read note.txt and report what it says").is_some(),
         "the task is what the viewer shows first"
@@ -410,13 +417,11 @@ async fn a_subagents_task_opens_its_transcript() {
 
 #[tokio::test]
 async fn the_strip_hint_offers_enter_only_after_a_row_is_highlighted() {
-    let root = tempdir::TempDir::new("oven-ui-agent-hint").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-hint").await;
     ui.views.mirror(&[running("alpha")]);
 
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let before_buf = terminal.backend().buffer().clone();
+    let before_buf = ui.redraw(&mut terminal).clone();
     let before = buffer_text(&before_buf);
     assert!(
         row_reversed(&before_buf, &main_line(false)),
@@ -436,9 +441,8 @@ async fn the_strip_hint_offers_enter_only_after_a_row_is_highlighted() {
         "enter is not live yet: {before}"
     );
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let after_buf = terminal.backend().buffer().clone();
+    ui.press(KeyCode::Down);
+    let after_buf = ui.redraw(&mut terminal).clone();
     assert!(
         !row_reversed(&after_buf, &main_line(false)),
         "moving onto a subagent leaves the driver"
@@ -458,8 +462,7 @@ async fn the_strip_hint_offers_enter_only_after_a_row_is_highlighted() {
 
 #[tokio::test]
 async fn up_wraps_around_the_strip() {
-    let root = tempdir::TempDir::new("oven-ui-agent-wrap").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-wrap").await;
     let agents = vec![running("alpha"), running("beta"), running("gamma")];
     let first = agents[0].id;
     let last = agents[2].id;
@@ -470,42 +473,41 @@ async fn up_wraps_around_the_strip() {
         Some(ui.views.main_id()),
         "the driver is selected when the strip appears"
     );
-    ui.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+    ui.press(KeyCode::Up);
     assert_eq!(
         ui.views.picked_id(),
         Some(last),
         "up from the driver lands on the last row"
     );
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
     assert_eq!(ui.views.picked_id(), Some(ui.views.main_id()));
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
     assert_eq!(ui.views.picked_id(), Some(first));
-    ui.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+    ui.press(KeyCode::Up);
     assert_eq!(
         ui.views.picked_id(),
         Some(ui.views.main_id()),
         "up from the first subagent returns to the driver"
     );
 
-    ui.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Up);
+    ui.press(KeyCode::Enter);
     assert_eq!(ui.views.focused_id(), Some(last));
     ui.app.shutdown().await;
 }
 
 #[tokio::test]
 async fn viewer_follow_up_is_addressed_to_the_child_only() {
-    let root = tempdir::TempDir::new("oven-ui-follow-up").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-follow-up").await;
     let child = running("explore#1");
     let id = child.id;
     ui.views.mirror(&[child]);
     ui.input.set_text("untouched");
     ui.views.focus(id);
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     ui.views.follow_up.as_mut().unwrap().paste("details?");
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     assert!(
         matches!(ui.outbox.as_slice(), [Outbox::Command(Command::FollowUpSubagent { id: target, prompt, interrupt: false })] if *target == id && prompt == "details?")
     );
@@ -517,30 +519,28 @@ async fn viewer_follow_up_is_addressed_to_the_child_only() {
 
 #[tokio::test]
 async fn arrows_switch_the_open_subagent() {
-    let root = tempdir::TempDir::new("oven-ui-agent-viewer-arrows").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-viewer-arrows").await;
     let agents = vec![running("alpha"), running("beta")];
     let alpha = agents[0].id;
     let beta = agents[1].id;
     ui.views.mirror(&agents);
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
+    ui.press(KeyCode::Down);
+    ui.press(KeyCode::Enter);
     assert_eq!(ui.views.focused_id(), Some(beta));
 
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let text = buffer_text(terminal.backend().buffer());
+    let text = buffer_text(ui.redraw(&mut terminal));
     assert!(text.contains(hint::VIEWER), "{text}");
 
-    ui.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+    ui.press(KeyCode::Up);
     assert_eq!(
         ui.views.focused_id(),
         Some(alpha),
         "up shows the previous agent"
     );
 
-    ui.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
+    ui.press(KeyCode::Up);
     assert!(ui.views.focused_id().is_none());
     assert_eq!(
         ui.views.picked_id(),
@@ -565,12 +565,10 @@ fn open_long_agent_transcript(ui: &mut Ui) -> oven_app::AgentId {
 
 #[tokio::test]
 async fn shift_up_scrolls_the_open_transcript() {
-    let root = tempdir::TempDir::new("oven-ui-viewer-shift-up").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-viewer-shift-up").await;
     let id = open_long_agent_transcript(&mut ui);
     let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let before = buffer_text(terminal.backend().buffer());
+    let before = buffer_text(ui.redraw(&mut terminal));
     assert!(before.contains(SCROLL_TAIL), "{before}");
 
     ui.handle_key(key(KeyCode::Up, KeyModifiers::SHIFT));
@@ -580,8 +578,7 @@ async fn shift_up_scrolls_the_open_transcript() {
         Some(id),
         "shift-up scrolls the open transcript instead of switching agents"
     );
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let after = buffer_text(terminal.backend().buffer());
+    let after = buffer_text(ui.redraw(&mut terminal));
     assert_ne!(before, after, "a modified arrow scrolls; it is not dropped");
     ui.app.shutdown().await;
 }
@@ -597,37 +594,34 @@ async fn read_only_viewer_scrolls_the_visible_agent_and_returns_without_quitting
     let mut ui = Ui::new(reader);
     open_long_agent_transcript(&mut ui);
     let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let before = buffer_text(terminal.backend().buffer());
+    let before = buffer_text(ui.redraw(&mut terminal));
     assert!(before.contains(SCROLL_TAIL), "{before}");
-    assert!(!ui.handle_key(key(KeyCode::Up, KeyModifiers::NONE)));
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let after = buffer_text(terminal.backend().buffer());
+    assert!(!ui.press(KeyCode::Up));
+    let after = buffer_text(ui.redraw(&mut terminal));
     assert!(!after.contains(SCROLL_TAIL), "{after}");
     assert!(
         after.contains("Read-only") && !after.contains("x stop"),
         "{after}"
     );
-    assert!(!ui.handle_key(key(KeyCode::Char('x'), KeyModifiers::NONE)));
+    assert!(!ui.press(KeyCode::Char('x')));
     assert!(ui.outbox.is_empty());
-    assert!(!ui.handle_key(esc()));
+    assert!(!ui.press(KeyCode::Esc));
     assert_eq!(ui.views.focused_id(), None);
-    assert!(ui.handle_key(key(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(ui.press(KeyCode::Char('q')));
 }
 
 #[tokio::test]
 async fn esc_leaves_the_subagent_openable_again() {
-    let root = tempdir::TempDir::new("oven-ui-agent-reopen").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-reopen").await;
     let agent = running("alpha");
     let id = agent.id;
     ui.views.mirror(&[agent]);
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
+    ui.press(KeyCode::Enter);
     assert_eq!(ui.views.focused_id(), Some(id));
 
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
     assert!(ui.views.focused_id().is_none());
     assert_eq!(
         ui.views.picked_id(),
@@ -635,72 +629,55 @@ async fn esc_leaves_the_subagent_openable_again() {
         "leaving the viewer selects the driver"
     );
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
+    ui.press(KeyCode::Enter);
     assert_eq!(ui.views.focused_id(), Some(id));
     ui.app.shutdown().await;
 }
 
 #[tokio::test]
 async fn a_settled_subagent_stays_openable_after_esc() {
-    let root = tempdir::TempDir::new("oven-ui-agent-settled").unwrap();
-    let mut ui = test_ui(&root).await;
-    let mut agent = running("alpha");
-    let id = agent.id;
-    ui.views.mirror(std::slice::from_ref(&agent));
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-
-    agent.status = NodeStatus::Completed;
-    agent.finished_at = Some(agent.started_at.saturating_add(10));
-    ui.views.mirror(std::slice::from_ref(&agent));
+    let (_root, mut ui) = test_ui("oven-ui-agent-settled").await;
+    let id = ui.open_settled_agent();
     assert_eq!(
         ui.views.focused_id(),
         Some(id),
         "finishing stays in the viewer"
     );
 
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
     assert!(ui.views.focused_id().is_none());
     assert!(
         ui.views.height() > 0,
         "the strip stays so it can be reopened"
     );
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
+    ui.press(KeyCode::Enter);
     assert_eq!(ui.views.focused_id(), Some(id));
     ui.app.shutdown().await;
 }
 
 #[tokio::test]
 async fn esc_again_hides_a_settled_strip() {
-    let root = tempdir::TempDir::new("oven-ui-agent-dismiss").unwrap();
-    let mut ui = test_ui(&root).await;
-    let mut agent = running("alpha");
-    ui.views.mirror(std::slice::from_ref(&agent));
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    agent.status = NodeStatus::Completed;
-    agent.finished_at = Some(agent.started_at.saturating_add(10));
-    ui.views.mirror(std::slice::from_ref(&agent));
+    let (_root, mut ui) = test_ui("oven-ui-agent-dismiss").await;
+    ui.open_settled_agent();
 
-    ui.handle_key(esc());
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
+    ui.press(KeyCode::Esc);
 
     assert_eq!(ui.views.height(), 0);
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     assert!(ui.views.focused_id().is_none());
     ui.app.shutdown().await;
 }
 
 #[tokio::test]
 async fn enter_without_a_highlight_does_not_open_a_subagent() {
-    let root = tempdir::TempDir::new("oven-ui-agent-enter").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-enter").await;
     ui.views.mirror(&[running("alpha")]);
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
 
     assert!(ui.views.focused_id().is_none());
     assert!(ui.transcript.rewind_text().is_none());
@@ -709,19 +686,18 @@ async fn enter_without_a_highlight_does_not_open_a_subagent() {
 
 #[tokio::test]
 async fn a_draft_keeps_arrows_and_enter_for_the_composer() {
-    let root = tempdir::TempDir::new("oven-ui-agent-draft").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-draft").await;
     ui.views.mirror(&[running("alpha")]);
     ui.input.set_text(TEST_ANSWER);
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
     assert_eq!(
         ui.views.picked_id(),
         Some(ui.views.main_id()),
         "a draft keeps the arrows off the strip"
     );
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     ui.flush_outbox().await;
 
     assert!(ui.views.focused_id().is_none());
@@ -731,38 +707,34 @@ async fn a_draft_keeps_arrows_and_enter_for_the_composer() {
 
 #[tokio::test]
 async fn an_open_popup_keeps_arrows_and_enter() {
-    let root = tempdir::TempDir::new("oven-ui-agent-popup").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-agent-popup").await;
     ui.views.mirror(&[running("alpha")]);
     ui.input.set_text("/");
     assert_eq!(ui.input.overlay(), Overlay::Slash);
     assert!(!ui.strip_nav(), "an open popup owns ↑↓ and enter");
 
     let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let before = buffer_text(terminal.backend().buffer());
+    let before = buffer_text(ui.redraw(&mut terminal));
     assert!(before.contains(POPUP_FIRST), "{before}");
 
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
     assert_eq!(
         ui.views.picked_id(),
         Some(ui.views.main_id()),
         "the popup keeps the arrows"
     );
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let after = buffer_text(terminal.backend().buffer());
+    let after = buffer_text(ui.redraw(&mut terminal));
     assert!(
         after.contains(POPUP_NEXT),
         "down moves the completion selection: {after}"
     );
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     assert!(
         ui.views.focused_id().is_none(),
         "enter fills the popup, it does not open a subagent"
     );
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let filled = buffer_text(terminal.backend().buffer());
+    let filled = buffer_text(ui.redraw(&mut terminal));
     assert!(
         filled.contains("/compact"),
         "enter fills the highlighted command: {filled}"
@@ -792,11 +764,10 @@ fn pop_input(ui: &mut Ui) -> Input {
 
 #[tokio::test]
 async fn a_typed_message_is_classified_once_and_goes_out_as_it_was_classified() {
-    let root = tempdir::TempDir::new("oven-ui-classify").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-classify").await;
     ui.input.set_text(TEST_ANSWER);
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
 
     assert_eq!(ui.outbox.len(), 1);
     assert!(
@@ -812,12 +783,11 @@ async fn a_typed_message_is_classified_once_and_goes_out_as_it_was_classified() 
 
 #[tokio::test]
 async fn a_chat_typed_while_the_turn_runs_waits_for_the_driver() {
-    let root = tempdir::TempDir::new("oven-ui-busy-chat").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-busy-chat").await;
     ui.state.busy = true;
     ui.input.set_text(TEST_ANSWER);
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     assert!(
         matches!(&ui.outbox[0],Outbox::Command(Command::Schedule { input:Input::Chat(text), delivery:Delivery::CurrentTurn }) if text==TEST_ANSWER)
     );
@@ -829,11 +799,10 @@ async fn a_chat_typed_while_the_turn_runs_waits_for_the_driver() {
 
 #[tokio::test]
 async fn ordinary_text_still_starts_a_turn() {
-    let root = tempdir::TempDir::new("oven-ui-prompt").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-prompt").await;
     ui.input.set_text(TEST_ANSWER);
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     ui.flush_outbox().await;
 
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
@@ -857,8 +826,7 @@ async fn apply_next_input_started(ui: &mut Ui) {
 #[tokio::test]
 async fn disabled_loop_does_not_start_or_replace_the_next_draft() {
     for deferred in [false, true] {
-        let root = tempdir::TempDir::new("oven-ui-loop").unwrap();
-        let mut ui = test_ui(&root).await;
+        let (_root, mut ui) = test_ui("oven-ui-loop").await;
         let command = "/loop 修复中文输入";
         let input = ui.app.classify(command);
         ui.outbox.push(if deferred {
@@ -876,7 +844,7 @@ async fn disabled_loop_does_not_start_or_replace_the_next_draft() {
             .unwrap();
         assert!(ui.transcript.rewind_text().is_none());
         assert!(ui.app.state().history.is_empty());
-        ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+        ui.press(KeyCode::Enter);
         assert_eq!(pop_input(&mut ui), Input::Chat("next draft".into()));
         ui.app.shutdown().await;
     }
@@ -884,8 +852,7 @@ async fn disabled_loop_does_not_start_or_replace_the_next_draft() {
 
 #[tokio::test]
 async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
-    let root = tempdir::TempDir::new("oven-ui-deferred").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-deferred").await;
     ui.outbox.push(queued(TEST_ANSWER));
     ui.flush_outbox().await;
     assert!(ui.outbox.is_empty());
@@ -897,8 +864,7 @@ async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
 
 #[tokio::test]
 async fn an_appended_prompt_leaves_the_queue_and_joins_the_transcript() {
-    let root = tempdir::TempDir::new("oven-ui-steer-event").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-steer-event").await;
     ui.state.busy = true;
 
     ui.apply_event(&AppEvent::agent(AgentEventEnvelope {
@@ -923,8 +889,7 @@ async fn an_appended_prompt_leaves_the_queue_and_joins_the_transcript() {
 
 #[tokio::test]
 async fn only_immediate_submissions_echo_before_start_events() {
-    let root = tempdir::TempDir::new("oven-ui-immediate").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-immediate").await;
     ui.state.busy = true;
     ui.outbox.extend([
         queued(HELD_FIRST),
@@ -942,8 +907,7 @@ async fn only_immediate_submissions_echo_before_start_events() {
 
 #[tokio::test]
 async fn a_quiet_submit_is_sent_without_a_transcript_row() {
-    let root = tempdir::TempDir::new("oven-ui-quiet").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-quiet").await;
     ui.outbox.push(immediate(TEST_ANSWER, false));
 
     ui.flush_outbox().await;
@@ -999,8 +963,7 @@ async fn a_busy_session_displays_history_without_a_composer() {
     let mut ui = Ui::new(builder.open_session(Some("shared")).await.unwrap());
     ui.reload_history();
     let mut terminal = Terminal::new(TestBackend::new(90, 14)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let text = buffer_text(terminal.backend().buffer());
+    let text = buffer_text(ui.redraw(&mut terminal));
     assert!(
         text.contains("saved prompt") && text.contains("Read-only"),
         "{text}"
@@ -1016,7 +979,7 @@ async fn a_busy_session_displays_history_without_a_composer() {
         assert!(!ui.handle_key(key(code, KeyModifiers::NONE)));
     }
     assert!(ui.input.is_blank() && ui.outbox.is_empty());
-    assert!(ui.handle_key(key(KeyCode::Char('q'), KeyModifiers::NONE)));
+    assert!(ui.press(KeyCode::Char('q')));
     ui.app.shutdown().await;
     assert!(!writer.is_read_only());
     writer.shutdown().await;
@@ -1027,13 +990,12 @@ async fn a_model_switch_typed_mid_turn_jumps_the_queue() {
     if !run_in_private_home("runtime::ui::ui_test::a_model_switch_typed_mid_turn_jumps_the_queue") {
         return;
     }
-    let root = tempdir::TempDir::new("oven-ui-model-busy").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-model-busy").await;
     ui.state.busy = true;
     ui.outbox.push(queued(TEST_ANSWER));
     ui.input.set_text(MODEL_SWITCH);
 
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
 
     assert!(
         matches!(ui.outbox.as_slice(), [Outbox::Command(Command::Schedule { .. }), Outbox::Quiet(Input::Slash {name,..})] if name=="model")
@@ -1045,24 +1007,19 @@ async fn a_model_switch_typed_mid_turn_jumps_the_queue() {
     ui.app.shutdown().await;
 }
 
-fn esc() -> KeyEvent {
-    key(KeyCode::Esc, KeyModifiers::NONE)
-}
-
 /// A finished turn: its prompt is the rewindable row and nothing runs.
-async fn finished_turn_ui(root: &tempdir::TempDir) -> Ui {
-    let mut ui = test_ui(root).await;
+async fn finished_turn_ui(name: &str) -> (tempdir::TempDir, Ui) {
+    let (root, mut ui) = test_ui(name).await;
     ui.input.set_text(TEST_ANSWER);
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     ui.flush_outbox().await;
     ui.state.busy = false;
-    ui
+    (root, ui)
 }
 
 #[tokio::test]
 async fn interrupting_a_turn_keeps_the_session_draft_and_partial_reply() {
-    let root = tempdir::TempDir::new("oven-ui-interrupt").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-interrupt").await;
     ui.transcript.start_user_turn("previous prompt");
     ui.state.busy = true;
     ui.input.set_text("next draft");
@@ -1081,9 +1038,9 @@ async fn interrupting_a_turn_keeps_the_session_draft_and_partial_reply() {
             text: "partial reply".into(),
         },
     )));
-    assert!(!ui.handle_key(esc()));
+    assert!(!ui.press(KeyCode::Esc));
     assert!(ui.esc_armed());
-    assert!(!ui.handle_key(esc()));
+    assert!(!ui.press(KeyCode::Esc));
     assert!(!ui.esc_armed());
     assert!(!ui.rewinding);
     ui.apply_event(&event(AgentEvent::Turn(TurnEvent::Cancelled {
@@ -1091,8 +1048,7 @@ async fn interrupting_a_turn_keeps_the_session_draft_and_partial_reply() {
     })));
     ui.state.busy = false;
     let mut terminal = Terminal::new(TestBackend::new(80, 18)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let screen = buffer_text(terminal.backend().buffer());
+    let screen = buffer_text(ui.redraw(&mut terminal));
     assert!(screen.contains("partial reply…"), "{screen}");
     assert!(screen.contains("Cancelled after 1.5s"), "{screen}");
     assert_eq!(screen.to_lowercase().matches("cancelled").count(), 1);
@@ -1107,10 +1063,9 @@ async fn interrupting_a_turn_keeps_the_session_draft_and_partial_reply() {
 
 #[tokio::test]
 async fn a_single_esc_only_arms_the_rewind() {
-    let root = tempdir::TempDir::new("oven-ui-esc-arm").unwrap();
-    let mut ui = finished_turn_ui(&root).await;
+    let (_root, mut ui) = finished_turn_ui("oven-ui-esc-arm").await;
 
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
 
     assert!(!ui.rewinding, "one press must not rewind the transcript");
     assert!(ui.esc_armed(), "the press arms the status bar hint");
@@ -1124,22 +1079,19 @@ async fn a_single_esc_only_arms_the_rewind() {
 
 #[tokio::test]
 async fn an_armed_esc_turns_the_composer_border_red() {
-    let root = tempdir::TempDir::new("oven-ui-esc-border").unwrap();
-    let mut ui = finished_turn_ui(&root).await;
+    let (_root, mut ui) = finished_turn_ui("oven-ui-esc-border").await;
 
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let idle = terminal.backend().buffer().clone();
+    let idle = ui.redraw(&mut terminal).clone();
     assert_eq!(
         row_fg(&idle, hint::REWIND),
         theme::border_idle().fg,
         "the composer is idle until the Esc arms"
     );
 
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
 
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let armed = terminal.backend().buffer().clone();
+    let armed = ui.redraw(&mut terminal).clone();
     let border = row_fg(&armed, hint::ESC_ARMED).expect("the armed hint is on the border");
     assert_eq!(border, Color::Red, "the armed composer is red: {border:?}");
     ui.app.shutdown().await;
@@ -1147,11 +1099,10 @@ async fn an_armed_esc_turns_the_composer_border_red() {
 
 #[tokio::test]
 async fn a_second_esc_inside_the_window_rewinds() {
-    let root = tempdir::TempDir::new("oven-ui-esc-rewind").unwrap();
-    let mut ui = finished_turn_ui(&root).await;
+    let (_root, mut ui) = finished_turn_ui("oven-ui-esc-rewind").await;
 
-    ui.handle_key(esc());
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
+    ui.press(KeyCode::Esc);
 
     assert!(ui.rewinding, "the confirm rewinds the transcript");
     assert!(!ui.esc_armed(), "the confirm consumes the arm");
@@ -1160,26 +1111,17 @@ async fn a_second_esc_inside_the_window_rewinds() {
 
 #[tokio::test]
 async fn esc_on_a_settled_strip_confirms_a_rewind() {
-    let root = tempdir::TempDir::new("oven-ui-esc-strip-rewind").unwrap();
-    let mut ui = finished_turn_ui(&root).await;
-    let mut agent = running("alpha");
-    let id = agent.id;
-    ui.views.mirror(std::slice::from_ref(&agent));
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    agent.status = NodeStatus::Completed;
-    agent.finished_at = Some(agent.started_at.saturating_add(10));
-    ui.views.mirror(std::slice::from_ref(&agent));
+    let (_root, mut ui) = finished_turn_ui("oven-ui-esc-strip-rewind").await;
+    let id = ui.open_settled_agent();
 
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
     assert!(ui.views.focused_id().is_none());
     assert!(ui.views.height() > 0);
-    ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
+    ui.press(KeyCode::Down);
     assert_eq!(ui.views.picked_id(), Some(id));
 
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let before = buffer_text(terminal.backend().buffer());
+    let before = buffer_text(ui.redraw(&mut terminal));
     assert!(
         before.contains("enter view · esc ×2 rewind turn"),
         "a rewindable message keeps esc on undo: {before}"
@@ -1189,7 +1131,7 @@ async fn esc_on_a_settled_strip_confirms_a_rewind() {
         "esc close would skip the rewind confirm: {before}"
     );
 
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
 
     assert!(
         ui.views.height() > 0,
@@ -1201,11 +1143,10 @@ async fn esc_on_a_settled_strip_confirms_a_rewind() {
         ui.input.is_blank(),
         "the prompt stays in the transcript until the confirm"
     );
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let armed = buffer_text(terminal.backend().buffer());
+    let armed = buffer_text(ui.redraw(&mut terminal));
     assert!(armed.contains(hint::ESC_ARMED), "{armed}");
 
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
 
     assert!(ui.rewinding, "the confirm rewinds");
     assert!(!ui.input.is_blank(), "the confirm restores the prompt");
@@ -1218,14 +1159,13 @@ async fn esc_on_a_settled_strip_confirms_a_rewind() {
 
 #[tokio::test]
 async fn an_expired_esc_arm_starts_over() {
-    let root = tempdir::TempDir::new("oven-ui-esc-expired").unwrap();
-    let mut ui = finished_turn_ui(&root).await;
+    let (_root, mut ui) = finished_turn_ui("oven-ui-esc-expired").await;
 
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
     ui.esc_confirm = Some((Instant::now() - Duration::from_millis(1), EscAction::Rewind));
     ui.expire_esc_confirm();
     assert!(!ui.esc_armed(), "the window closed in between");
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
 
     assert!(!ui.rewinding, "the late press is too late to rewind");
     assert!(ui.esc_armed(), "it only armed the next pair");
@@ -1234,12 +1174,11 @@ async fn an_expired_esc_arm_starts_over() {
 
 #[tokio::test]
 async fn any_other_key_drops_the_esc_arm() {
-    let root = tempdir::TempDir::new("oven-ui-esc-interrupted").unwrap();
-    let mut ui = finished_turn_ui(&root).await;
+    let (_root, mut ui) = finished_turn_ui("oven-ui-esc-interrupted").await;
 
-    ui.handle_key(esc());
-    ui.handle_key(key(KeyCode::Char('x'), KeyModifiers::NONE));
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
+    ui.press(KeyCode::Char('x'));
+    ui.press(KeyCode::Esc);
 
     assert!(!ui.rewinding, "typing broke the pair apart");
     assert!(ui.esc_armed(), "the second Esc is a first press again");
@@ -1248,8 +1187,7 @@ async fn any_other_key_drops_the_esc_arm() {
 
 #[tokio::test]
 async fn queued_text_waits_for_the_esc_confirm() {
-    let root = tempdir::TempDir::new("oven-ui-esc-queue").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-esc-queue").await;
     ui.state.busy = true;
     let id = InputId::next();
     let mut state = ui.app.state();
@@ -1260,10 +1198,10 @@ async fn queued_text_waits_for_the_esc_confirm() {
         delivery: None,
     }]);
     ui.state_rx = watch::channel(state).1;
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
     assert!(ui.outbox.is_empty());
     assert!(ui.esc_armed());
-    ui.handle_key(esc());
+    ui.press(KeyCode::Esc);
     assert!(
         matches!(ui.outbox.as_slice(), [Outbox::Command(Command::Withdraw {id:target})] if *target==id)
     );
@@ -1272,10 +1210,9 @@ async fn queued_text_waits_for_the_esc_confirm() {
 
 #[tokio::test]
 async fn a_confirmed_rewind_is_sent_on_the_next_flush() {
-    let root = tempdir::TempDir::new("oven-ui-rewind-sent").unwrap();
-    let mut ui = finished_turn_ui(&root).await;
-    ui.handle_key(esc());
-    ui.handle_key(esc());
+    let (_root, mut ui) = finished_turn_ui("oven-ui-rewind-sent").await;
+    ui.press(KeyCode::Esc);
+    ui.press(KeyCode::Esc);
     assert!(matches!(
         ui.outbox.as_slice(),
         [Outbox::Command(Command::Rewind)]
@@ -1310,12 +1247,11 @@ fn a_rewind_the_runtime_never_receives_unblocks_esc() {
 
 #[tokio::test]
 async fn a_slash_prefix_cannot_open_a_completion_over_the_question() {
-    let root = tempdir::TempDir::new("oven-ui-completion").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-completion").await;
     ui.prompt = Some(answering_prompt());
 
     for letter in ['/', 'm', 'o'] {
-        ui.handle_key(key(KeyCode::Char(letter), KeyModifiers::NONE));
+        ui.press(KeyCode::Char(letter));
     }
     assert_eq!(
         ui.input.overlay(),
@@ -1323,7 +1259,7 @@ async fn a_slash_prefix_cannot_open_a_completion_over_the_question() {
         "a typed answer must not complete into a command"
     );
 
-    ui.handle_key(key(KeyCode::Tab, KeyModifiers::NONE));
+    ui.press(KeyCode::Tab);
     assert_eq!(ui.input.overlay(), Overlay::None);
     ui.app.shutdown().await;
 }
@@ -1340,8 +1276,7 @@ fn thought_event(id: oven_app::AgentId, text: &str) -> Arc<AppEvent> {
 
 #[tokio::test]
 async fn a_clean_idle_screen_sleeps_until_work_or_a_deadline() {
-    let root = tempdir::TempDir::new("oven-ui-idle").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-idle").await;
     assert!(!ui.needs_tick());
     ui.state.busy = true;
     assert!(ui.needs_tick());
@@ -1360,8 +1295,7 @@ async fn a_clean_idle_screen_sleeps_until_work_or_a_deadline() {
 
 #[tokio::test]
 async fn batches_preserve_thought_order_and_agent_boundaries() {
-    let root = tempdir::TempDir::new("oven-ui-batch").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-batch").await;
     let main = ui.views.main_id();
     let child = running("child");
     ui.views.mirror(std::slice::from_ref(&child));
@@ -1373,13 +1307,11 @@ async fn batches_preserve_thought_order_and_agent_boundaries() {
     ];
     ui.apply_batch(&events);
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let screen = buffer_text(terminal.backend().buffer());
+    let screen = buffer_text(ui.redraw(&mut terminal));
     assert!(screen.contains("one二three"), "{screen}");
     assert!(!screen.contains("separate"));
     ui.views.focus(child.id);
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    assert!(buffer_text(terminal.backend().buffer()).contains("separate"));
+    assert!(buffer_text(ui.redraw(&mut terminal)).contains("separate"));
     ui.app.shutdown().await;
 }
 
@@ -1396,20 +1328,18 @@ fn apply_layout_events(ui: &mut Ui, events: &[Arc<AppEvent>], batch: usize) {
 #[tokio::test]
 #[ignore = "manual timing of a backlog of thinking deltas"]
 async fn bench_event_loop_layout() {
-    let root = tempdir::TempDir::new("oven-ui-layout").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-layout").await;
     let events = vec![thought_event(ui.views.main_id(), "test "); 4096];
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     for batch in [1, EVENT_BATCH] {
         let mut samples = Vec::new();
         for _ in 0..7 {
             ui.transcript = Transcript::new();
-            terminal.draw(|f| ui.draw(f)).unwrap();
+            ui.redraw(&mut terminal);
             let start = Instant::now();
             apply_layout_events(&mut ui, &events, batch);
             samples.push(start.elapsed());
-            terminal.draw(|f| ui.draw(f)).unwrap();
-            assert!(buffer_text(terminal.backend().buffer()).contains("test test"));
+            assert!(buffer_text(ui.redraw(&mut terminal)).contains("test test"));
         }
         samples.sort();
         eprintln!("4096 deltas, batch {batch}: {:?}", samples[3]);
@@ -1419,11 +1349,10 @@ async fn bench_event_loop_layout() {
 
 #[tokio::test]
 async fn image_inputs_stay_together_when_queued_and_support_empty_captions() {
-    let root = tempdir::TempDir::new("oven-ui-images").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-images").await;
     let image = oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap();
     ui.finish_images(Ok(vec![image.clone()]));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     assert!(!ui.input.has_attachments());
     assert_eq!(
         pop_input(&mut ui),
@@ -1435,7 +1364,7 @@ async fn image_inputs_stay_together_when_queued_and_support_empty_captions() {
     ui.state.busy = true;
     ui.finish_images(Ok(vec![image.clone()]));
     ui.input.paste("look");
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     let Some(Outbox::Command(Command::Schedule { input, .. })) = ui.outbox.pop() else {
         panic!()
     };
@@ -1451,17 +1380,16 @@ async fn image_inputs_stay_together_when_queued_and_support_empty_captions() {
 
 #[tokio::test]
 async fn image_attach_accepts_spaces_and_detach_is_local() {
-    let root = tempdir::TempDir::new("oven-ui-attach").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (root, mut ui) = test_ui("oven-ui-attach").await;
     let image = oven_app::images::from_rgba(2, 1, vec![32; 8]).unwrap();
     std::fs::write(root.path().join("two words.png"), image.read().unwrap()).unwrap();
     ui.input.set_text("/attach two words.png");
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     let imported = ui.importing.take().unwrap().await.unwrap();
     ui.finish_images(imported);
     assert_eq!(ui.input.images().cloned().collect::<Vec<_>>(), vec![image]);
     ui.input.paste("/detach 1");
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     assert!(!ui.input.has_attachments() && ui.outbox.is_empty());
     ui.app.shutdown().await;
 }
@@ -1470,8 +1398,7 @@ async fn image_attach_accepts_spaces_and_detach_is_local() {
 async fn pasted_files_preview_and_delete_without_leaving_draft_files() {
     use oven_app::images::{ClipboardImages, from_rgba};
 
-    let root = tempdir::TempDir::new("oven-paste-files").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (root, mut ui) = test_ui("oven-paste-files").await;
     let first = from_rgba(2, 1, vec![80; 8]).unwrap();
     let second = from_rgba(1, 1, vec![25; 4]).unwrap();
     let paths = vec![
@@ -1490,24 +1417,23 @@ async fn pasted_files_preview_and_delete_without_leaving_draft_files() {
     // The limit is checked before any image in an overflowing batch is inserted.
     ui.finish_images(Ok(vec![second.clone(); 3]));
     assert!(ui.input.images().eq([&first, &second]));
-    ui.handle_key(key(KeyCode::Left, KeyModifiers::NONE));
+    ui.press(KeyCode::Left);
     assert_eq!(ui.input.image_near_cursor(), Some(&first));
     ui.handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT));
     ui.preview = Some(ui.preview_task.take().unwrap().await.unwrap().unwrap());
     let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    assert!(buffer_text(terminal.backend().buffer()).contains("Preview"));
+    assert!(buffer_text(ui.redraw(&mut terminal)).contains("Preview"));
     ui.handle_term_event(crossterm::event::Event::Key(key(
         KeyCode::Esc,
         KeyModifiers::NONE,
     )))
     .unwrap();
     assert!(ui.preview.is_none());
-    ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
+    ui.press(KeyCode::Backspace);
     assert!(draft.upgrade().is_none());
     assert!(ui.input.images().eq([&second]));
-    ui.handle_key(key(KeyCode::Delete, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Delete);
+    ui.press(KeyCode::Enter);
     assert_eq!(pop_input(&mut ui), Input::Chat("比较".into()));
     for (path, image) in paths.iter().zip([first, second]) {
         assert_eq!(std::fs::read(path).unwrap(), image.read().unwrap().as_ref());
@@ -1517,16 +1443,15 @@ async fn pasted_files_preview_and_delete_without_leaving_draft_files() {
 
 #[tokio::test]
 async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
-    let root = tempdir::TempDir::new("oven-ui-delete-image").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-delete-image").await;
     let first = oven_app::images::from_rgba(1, 1, vec![20; 4]).unwrap();
     let second = oven_app::images::from_rgba(1, 1, vec![80; 4]).unwrap();
     ui.input.paste("literal [image] [clipboard]");
     ui.finish_images(Ok(vec![first]));
     ui.finish_images(Ok(vec![second.clone()]));
-    ui.handle_key(key(KeyCode::Left, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Left);
+    ui.press(KeyCode::Backspace);
+    ui.press(KeyCode::Enter);
     assert_eq!(
         pop_input(&mut ui),
         Input::Images {
@@ -1536,16 +1461,15 @@ async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
     );
     ui.input.paste("only text");
     ui.finish_images(Ok(vec![second]));
-    ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Backspace);
+    ui.press(KeyCode::Enter);
     assert_eq!(pop_input(&mut ui), Input::Chat("only text".into()));
     ui.app.shutdown().await;
 }
 
 #[tokio::test]
 async fn plugin_review_shortcut_requires_enter_and_preserves_the_snapshot() {
-    let root = tempdir::TempDir::new("oven-ui-plugin").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-plugin").await;
     ui.review = Some(Arc::new(oven_app::PluginReview {
         display_only: false,
         text: "review.js".into(),
@@ -1554,7 +1478,7 @@ async fn plugin_review_shortcut_requires_enter_and_preserves_the_snapshot() {
     ui.handle_key(key(KeyCode::Char('y'), KeyModifiers::CONTROL));
     assert!(ui.outbox.is_empty());
     assert!(!ui.input.is_blank());
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     assert!(
         matches!(ui.outbox.as_slice(),[Outbox::Quiet(Input::Slash{name,args,..}) | Outbox::Command(Command::Submit{input:Input::Slash{name,args,..}})] if name=="plugins" && args=="enable review 123456abcdef")
     );
@@ -1563,24 +1487,20 @@ async fn plugin_review_shortcut_requires_enter_and_preserves_the_snapshot() {
 
 #[tokio::test]
 async fn live_workflow_label_tracks_the_app_snapshot() {
-    let root = tempdir::TempDir::new("oven-ui-stage").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-ui-stage").await;
     let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
     let (tx, rx) = tokio::sync::watch::channel(ui.app.state());
     ui.state_rx = rx;
     tx.send_modify(|s| s.plugin_status = Arc::new([("loop".into(), "Review 4".into())].into()));
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    assert!(row_containing(terminal.backend().buffer(), "loop · Review 4").is_some());
+    assert!(row_containing(ui.redraw(&mut terminal), "loop · Review 4").is_some());
     tx.send_modify(|s| s.plugin_status = Default::default());
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    assert!(row_containing(terminal.backend().buffer(), "Review 4").is_none());
+    assert!(row_containing(ui.redraw(&mut terminal), "Review 4").is_none());
     ui.app.shutdown().await;
 }
 
 #[tokio::test]
 async fn customized_shortcuts_follow_input_scope_and_keep_prompt_enter() {
-    let root = tempdir::TempDir::new("oven-keys").unwrap();
-    let mut ui = test_ui(&root).await;
+    let (_root, mut ui) = test_ui("oven-keys").await;
     ui.apply_keymap(
         Keymap::parse(
             Client::Tui,
@@ -1598,34 +1518,33 @@ async fn customized_shortcuts_follow_input_scope_and_keep_prompt_enter() {
     let (tx, rx) = tokio::sync::watch::channel(ui.app.state());
     ui.state_rx = rx;
     tx.send_modify(|s| s.modes = Arc::new(vec![Agent, Ask, Plan]));
-    ui.handle_key(key(KeyCode::F(6), KeyModifiers::NONE));
+    ui.press(KeyCode::F(6));
     assert_eq!(ui.state.mode, Agent);
     assert!(ui.outbox.is_empty());
 
     tx.send_modify(|s| s.modes = Arc::new(vec![Agent, Ask, Plan, Ptc]));
-    ui.handle_key(key(KeyCode::BackTab, KeyModifiers::NONE));
+    ui.press(KeyCode::BackTab);
     assert_eq!(ui.state.mode, Agent);
     let mut terminal = Terminal::new(TestBackend::new(88, 8)).unwrap();
-    terminal.draw(|f| ui.draw(f)).unwrap();
-    let screen = buffer_text(terminal.backend().buffer());
+    let screen = buffer_text(ui.redraw(&mut terminal));
     assert!(
         screen.contains("F7 send") && screen.contains("F6 mode"),
         "{screen}"
     );
-    ui.handle_key(key(KeyCode::F(6), KeyModifiers::NONE));
+    ui.press(KeyCode::F(6));
     assert_eq!(ui.state.mode, Ptc);
     ui.input.set_text("hello");
-    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    ui.press(KeyCode::Enter);
     assert!(!ui.input.is_blank());
     assert_eq!(ui.input.height(80), 4);
-    ui.handle_key(key(KeyCode::F(7), KeyModifiers::NONE));
+    ui.press(KeyCode::F(7));
     assert!(ui.input.is_blank());
     assert!(matches!(
         ui.outbox.last(),
         Some(Outbox::Command(Command::Submit { .. }))
     ));
     ui.prompt = Some(answering_prompt());
-    ui.handle_key(key(KeyCode::F(7), KeyModifiers::NONE));
+    ui.press(KeyCode::F(7));
     assert!(ui.prompt.is_some());
     ui.app.shutdown().await;
 }

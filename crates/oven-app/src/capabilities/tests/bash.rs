@@ -1,41 +1,11 @@
 use super::*;
-use serde_json::json;
-use std::path::PathBuf;
-
-fn tmp_dir() -> tempdir::TempDir {
-    tempdir::TempDir::new("oven-test").unwrap()
-}
-
-fn sleep_command(seconds: u64) -> String {
-    #[cfg(windows)]
-    {
-        format!("Start-Sleep -Seconds {seconds}")
-    }
-    #[cfg(not(windows))]
-    {
-        format!("sleep {seconds}")
-    }
-}
-
-fn read_marker_command() -> &'static str {
-    #[cfg(windows)]
-    {
-        "Get-Content -Raw marker.txt"
-    }
-    #[cfg(not(windows))]
-    {
-        "cat marker.txt"
-    }
-}
+use crate::test_support::{READ_MARKER, sleep_command};
 
 #[tokio::test]
 async fn bash_runs_command_and_captures_output() {
     let tmp = tmp_dir();
     let bash = BashTool::new(tmp.path());
-    let ToolOutcome { output: out, .. } = bash
-        .run(&json!({"command": "echo hi"}), &test_context())
-        .await
-        .unwrap();
+    let out = bash.output(&json!({"command": "echo hi"})).await;
     assert!(out.contains("hi"), "{out}");
 }
 
@@ -43,10 +13,7 @@ async fn bash_runs_command_and_captures_output() {
 async fn bash_reports_nonzero_exit() {
     let tmp = tmp_dir();
     let bash = BashTool::new(tmp.path());
-    let ToolOutcome { output: out, .. } = bash
-        .run(&json!({"command": "exit 7"}), &test_context())
-        .await
-        .unwrap();
+    let out = bash.output(&json!({"command": "exit 7"})).await;
     assert!(out.contains("[exit code: 7]"), "{out}");
 }
 
@@ -54,25 +21,19 @@ async fn bash_reports_nonzero_exit() {
 async fn bash_times_out() {
     let tmp = tmp_dir();
     let bash = BashTool::new(tmp.path()).with_timeout(Duration::from_millis(100));
-    let err = bash
-        .run(&json!({"command": sleep_command(5)}), &test_context())
-        .await
-        .unwrap_err();
-    assert!(err.message.contains("timed out"), "{}", err.message);
+    bash.assert_error(&json!({"command": sleep_command(5)}), "timed out")
+        .await;
 }
 
 #[tokio::test]
 async fn bash_timeout_secs_argument_overrides_default() {
     let tmp = tmp_dir();
     let bash = BashTool::new(tmp.path());
-    let err = bash
-        .run(
-            &json!({"command": sleep_command(5), "timeout_secs": 1}),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.message.contains("timed out"), "{}", err.message);
+    bash.assert_error(
+        &json!({"command": sleep_command(5), "timeout_secs": 1}),
+        "timed out",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -118,12 +79,8 @@ async fn bash_rejects_invalid_timeout_secs() {
     let bash = BashTool::new(tmp.path());
     for value in [json!(0), json!(-1), json!("60"), json!(100_000)] {
         let err = bash
-            .run(
-                &json!({"command": "echo hi", "timeout_secs": value}),
-                &test_context(),
-            )
-            .await
-            .unwrap_err();
+            .run_err(&json!({"command": "echo hi", "timeout_secs": value}))
+            .await;
         assert!(
             err.message.contains("timeout_secs"),
             "unexpected error for {value}: {}",
@@ -135,13 +92,10 @@ async fn bash_rejects_invalid_timeout_secs() {
 #[tokio::test]
 async fn bash_runs_in_workspace_root() {
     let tmp = tmp_dir();
-    let root: PathBuf = tmp.path().to_path_buf();
+    let root = tmp.path();
     std::fs::write(root.join("marker.txt"), "found").unwrap();
-    let bash = BashTool::new(&root);
-    let ToolOutcome { output: out, .. } = bash
-        .run(&json!({"command": read_marker_command()}), &test_context())
-        .await
-        .unwrap();
+    let bash = BashTool::new(root);
+    let out = bash.output(&json!({"command": READ_MARKER})).await;
     assert_eq!(out.trim(), "found");
 }
 
@@ -151,23 +105,19 @@ async fn bash_cancel_aborts_and_returns_cancelled() {
     let bash = BashTool::new(tmp.path());
     let turn = test_context();
     let cancel = turn.cancellation.clone();
-    let (tx, rx) = tokio::sync::oneshot::channel();
 
     let handle = tokio::spawn(async move {
-        let result = bash
-            .run(&json!({"command": sleep_command(60)}), &turn)
-            .await;
-        let _ = tx.send(result);
+        bash.run(&json!({"command": sleep_command(60)}), &turn)
+            .await
     });
 
     tokio::time::sleep(Duration::from_millis(50)).await;
     cancel.cancel();
 
-    let result = tokio::time::timeout(Duration::from_secs(2), rx)
+    let result = tokio::time::timeout(Duration::from_secs(2), handle)
         .await
         .expect("cancel should resolve promptly")
         .expect("tool task alive");
     let err = result.expect_err("expected cancellation error");
     assert!(err.is_cancelled());
-    handle.await.unwrap();
 }

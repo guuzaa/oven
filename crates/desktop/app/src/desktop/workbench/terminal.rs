@@ -1,5 +1,5 @@
 use super::*;
-use crate::ui::{Theme, bar, column};
+use crate::ui::{MONO, Theme, bar, column};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use tokio::sync::mpsc;
@@ -324,13 +324,7 @@ impl Render for Terminal {
             .flex_1()
             .relative()
             .overflow_hidden()
-            .font_family(if cfg!(windows) {
-                "Consolas"
-            } else if cfg!(target_os = "macos") {
-                "Menlo"
-            } else {
-                "monospace"
-            })
+            .font_family(MONO)
             .text_size(px(13.))
             .line_height(px(ROW_HEIGHT))
             .track_focus(&self.focus)

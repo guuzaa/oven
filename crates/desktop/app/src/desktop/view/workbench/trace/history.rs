@@ -47,7 +47,6 @@ impl Desktop {
         let text = bar()
             .min_w_0()
             .flex_shrink(1.)
-            .gap_2()
             .child(
                 div()
                     .flex_shrink_0()
@@ -56,20 +55,16 @@ impl Desktop {
             )
             .child(t.muted_marquee(date.clone()).min_w_0().truncate());
         if state.runs.len() == 1 {
-            return text
-                .id("single-trace")
-                .debug_selector(|| "single-trace".into())
+            return ui::named(text, "single-trace")
                 .h(px(ui::CONTROL))
                 .text_size(px(ui::LABEL))
                 .when(!run.id.is_empty(), |b| b.tooltip(ui::hint(t, hint(run))))
                 .into_any_element();
         }
         let open = state.picker.is_some();
-        let button = bar()
-            .id("history-trace")
+        let button = ui::named(bar(), "history-trace")
             .h(px(ui::CONTROL))
             .text_size(px(ui::LABEL))
-            .debug_selector(|| "history-trace".into())
             .aria_label(format!("{title}  {date}"))
             .aria_expanded(open)
             .min_w_0()
@@ -114,9 +109,7 @@ impl Desktop {
     ) -> Div {
         let t = self.theme;
         let stacked = width < px(440.);
-        let mut list = column()
-            .id("trace-picker")
-            .debug_selector(|| "trace-picker".into())
+        let mut list = ui::named(column(), "trace-picker")
             .max_h(px(220.))
             .scrollable_with(scroll);
         for (i, run) in state.runs.iter().enumerate().rev() {
@@ -131,16 +124,11 @@ impl Desktop {
             };
             let button = t
                 .menu_item(("pick-run", i), selected, false)
-                .debug_selector(move || format!("pick-run-{i}"))
                 .w_full()
                 .aria_label(format!("{title}  {date}  {tools}  {time}"))
                 .h(px(if stacked { 52. } else { 38. }))
                 .when(!run.id.is_empty(), |b| b.tooltip(ui::hint(t, hint(run))));
-            let name = div()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(t.marquee(title));
+            let name = t.row_label(title).font_weight(FontWeight::MEDIUM);
             let date = t.muted_marquee(date).truncate();
             let tools = t.muted_marquee(tools).truncate().text_right();
             let time = div().truncate().text_right().child(time);

@@ -10,6 +10,8 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use tokio::time::sleep;
+
 use crate::provider::{ProviderError, Result};
 
 const TIMEOUT_STATUS: u16 = 408;
@@ -132,26 +134,6 @@ fn timeout_error(limit: Duration) -> ProviderError {
     }
 }
 
-fn log_retry(attempt: u32, backoff: Duration, err: &ProviderError) {
-    tracing::warn!(
-        attempt,
-        backoff_ms = backoff.as_millis() as u64,
-        status = status_of(err),
-        "retrying provider request"
-    );
-}
-
-async fn sleep(duration: Duration) {
-    tokio::time::sleep(duration).await;
-}
-
-fn exhausted(err: Option<ProviderError>) -> ProviderError {
-    err.unwrap_or_else(|| ProviderError::Api {
-        status: SERVER_ERROR,
-        body: "retry exhausted".into(),
-    })
-}
-
 /// Runs `op`, retrying what is worth retrying.
 ///
 /// Returns what the call produced and what it took to get it: the report
@@ -165,31 +147,30 @@ where
 {
     let started = Instant::now();
     let mut report = CallReport::default();
-    let mut last_err = None;
-    for attempt in 0..=policy.max_retries {
-        if let Some(err) = last_err.as_ref() {
-            let backoff = backoff_for(policy, attempt, err);
-            log_retry(attempt, backoff, err);
-            sleep(backoff).await;
-            report.waits.push(RetryWait {
-                retry: attempt,
-                waited_ms: backoff.as_millis() as u64,
-                at_ms: started.elapsed().as_millis() as u64,
-                status: status_of(err),
-            });
-        }
-        match op().await {
-            Ok(value) => return (Ok(value), report),
-            Err(err) => {
-                if attempt < policy.max_retries && is_retryable(&err) {
-                    last_err = Some(err);
-                } else {
-                    return (Err(err), report);
-                }
-            }
-        }
+    let mut attempt = 0;
+    loop {
+        let err = match op().await {
+            Err(err) if attempt < policy.max_retries && is_retryable(&err) => err,
+            outcome => return (outcome, report),
+        };
+        attempt += 1;
+        let backoff = backoff_for(policy, attempt, &err);
+        let waited_ms = backoff.as_millis() as u64;
+        let status = status_of(&err);
+        tracing::warn!(
+            attempt,
+            backoff_ms = waited_ms,
+            status,
+            "retrying provider request"
+        );
+        sleep(backoff).await;
+        report.waits.push(RetryWait {
+            retry: attempt,
+            waited_ms,
+            at_ms: started.elapsed().as_millis() as u64,
+            status,
+        });
     }
-    (Err(exhausted(last_err)), report)
 }
 
 /// Runs `op` under `limit`, reporting the timeout as HTTP 408.
@@ -206,47 +187,46 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::future::ready;
+
+    fn flaky() -> ProviderError {
+        ProviderError::Api {
+            status: 500,
+            body: "flaky".into(),
+        }
+    }
 
     #[tokio::test]
     async fn retries_until_the_call_answers() {
-        let calls = Arc::new(Mutex::new(0u32));
+        let mut calls = 0;
         let policy = RetryPolicy::new()
             .with_retries(3)
             .with_base_backoff(Duration::from_millis(1));
-        let (outcome, report) = with_retry(&policy, || async {
-            let mut seen = calls.lock().unwrap();
-            *seen += 1;
-            if *seen <= 2 {
-                return Err(ProviderError::Api {
-                    status: 500,
-                    body: "flaky".into(),
-                });
-            }
-            Ok(())
+        let (outcome, report) = with_retry(&policy, || {
+            calls += 1;
+            ready(if calls <= 2 { Err(flaky()) } else { Ok(()) })
         })
         .await;
 
         assert!(outcome.is_ok());
-        assert_eq!(*calls.lock().unwrap(), 3);
+        assert_eq!(calls, 3);
         assert_eq!(report.waits.len(), 2, "two attempts failed first");
     }
 
     #[tokio::test]
     async fn does_not_retry_an_error_that_is_not_worth_retrying() {
-        let calls = Arc::new(Mutex::new(0u32));
+        let mut calls = 0;
         let policy = RetryPolicy::new()
             .with_retries(5)
             .with_base_backoff(Duration::from_millis(1));
-        let (outcome, report) = with_retry(&policy, || async {
-            let mut seen = calls.lock().unwrap();
-            *seen += 1;
-            Err::<(), _>(ProviderError::Auth("bad key".into()))
+        let (outcome, report) = with_retry(&policy, || {
+            calls += 1;
+            ready(Err::<(), _>(ProviderError::Auth("bad key".into())))
         })
         .await;
 
         assert!(matches!(outcome, Err(ProviderError::Auth(_))));
-        assert_eq!(*calls.lock().unwrap(), 1);
+        assert_eq!(calls, 1);
         assert!(report.waits.is_empty());
     }
 
@@ -270,20 +250,19 @@ mod tests {
 
     #[tokio::test]
     async fn default_does_not_retry() {
-        let calls = Arc::new(Mutex::new(0u32));
+        let mut calls = 0;
         let policy = RetryPolicy::new().with_base_backoff(Duration::from_millis(1));
-        let (outcome, report) = with_retry(&policy, || async {
-            let mut seen = calls.lock().unwrap();
-            *seen += 1;
-            Err::<(), _>(ProviderError::Api {
-                status: 500,
-                body: "flaky".into(),
-            })
+        let (outcome, report) = with_retry(&policy, || {
+            calls += 1;
+            ready(Err::<(), _>(flaky()))
         })
         .await;
 
-        assert!(outcome.is_err());
-        assert_eq!(*calls.lock().unwrap(), 1);
+        assert!(matches!(
+            outcome,
+            Err(ProviderError::Api { status: 500, .. })
+        ));
+        assert_eq!(calls, 1);
         assert!(report.waits.is_empty());
     }
 

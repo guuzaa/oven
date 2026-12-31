@@ -176,18 +176,10 @@ impl Desktop {
         };
         field.focus.clone().focus(w, cx);
         let paths = paths.paths().to_vec();
-        let c = &self.sessions[&id];
-        let root = c
-            .frame
-            .levels
-            .permissions
-            .settings
-            .guard_context()
-            .then(|| c.root.clone());
         self.import_attachments(
             id,
             Some(at),
-            move || Fragment::load_scoped(paths, root.as_deref()),
+            move |root| Fragment::load_scoped(paths, root),
             cx,
         );
     }
@@ -222,18 +214,10 @@ impl Desktop {
     pub(in crate::desktop) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(id) = self.reading_id() else { return };
         let at = self.sessions[&id].composer.input().read(cx).selection().end;
-        let c = &self.sessions[&id];
-        let root = c
-            .frame
-            .levels
-            .permissions
-            .settings
-            .guard_context()
-            .then(|| c.root.clone());
         self.import_attachments(
             id,
             Some(at),
-            move || Fragment::load_scoped(paths, root.as_deref()),
+            move |root| Fragment::load_scoped(paths, root),
             cx,
         );
     }
@@ -251,20 +235,12 @@ impl Desktop {
         {
             return;
         }
-        let c = &self.sessions[&id];
-        let root = c
-            .frame
-            .levels
-            .permissions
-            .settings
-            .guard_context()
-            .then(|| c.root.clone());
         self.import_attachments(
             id,
             None,
-            move || {
+            move |root| {
                 if let images::ClipboardImages::Files(paths) = paste {
-                    return Fragment::load_scoped(paths, root.as_deref());
+                    return Fragment::load_scoped(paths, root);
                 }
                 let mut batch = Fragment::default();
                 for image in paste.load().map_err(attachment_error)? {
@@ -280,14 +256,18 @@ impl Desktop {
         &mut self,
         id: LocalSessionId,
         at: Option<usize>,
-        load: impl FnOnce() -> Result<Fragment, Caption> + Send + 'static,
+        load: impl FnOnce(Option<&Path>) -> Result<Fragment, Caption> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let target = self.sessions[&id].composer.input();
+        let session = &self.sessions[&id];
+        let root = session.frame.guard_context().then(|| session.root.clone());
+        let target = session.composer.input();
         let field = target.downgrade();
         let token = target.update(cx, |f, _| f.begin_import(at));
         cx.notify();
-        let task = cx.background_executor().spawn(async move { load() });
+        let task = cx
+            .background_executor()
+            .spawn(async move { load(root.as_deref()) });
         Self::on_task(task, cx, move |_, result, cx| {
             let _ = field.update(cx, |f, cx| f.finish_import(token, result, cx));
         });

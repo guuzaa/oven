@@ -10,7 +10,7 @@ fn page_boundaries_survive_streaming_and_replay(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|session, _, cx| {
         let mut frame = session.frame.clone();
-        let input = Arc::new(Block::new(BlockKind::User, "inspect"));
+        let input = Block::user("inspect");
         let tool = Arc::new(Block::new(BlockKind::Tool("read".into()), "file"));
         let mut first = Block::new(BlockKind::Assistant, "Result");
         first.message_index = Some(2);
@@ -53,31 +53,21 @@ fn folded_questions_keep_each_decision_and_expand_to_the_original(cx: &mut TestA
     let mut ui = Ui::new(cx);
     ui.cx.simulate_accessibility_activation();
     ui.cx.simulate_resize(gpui::size(px(1080.), px(760.)));
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    ui.update_frame(|frame| {
         let options = questions::formats(2).options;
         Arc::make_mut(&mut frame.history).blocks = vec![
-            Arc::new(Block::new(BlockKind::User, "Export")),
+            Block::user("Export"),
             Arc::new(Block::new(BlockKind::Question(options), "Format?")),
             Arc::new(Block::new(BlockKind::Reply, "HTML")),
             Arc::new(Block::new(BlockKind::Question(vec![]), "Details?")),
             Arc::new(Block::new(BlockKind::Reply, "Include code\nKeep all links")),
             Arc::new(Block::new(BlockKind::Question(vec![]), "Other requests?")),
             Arc::new(Block::new(BlockKind::Skipped, "")),
-            Arc::new(Block::new(BlockKind::Assistant, "Done")),
+            Block::assistant("Done"),
         ];
-        session.update(frame, cx);
     });
-    let tree: serde_json::Value = ui.cx.update(|w, cx| {
-        w.simulate_next_frame(cx);
-        serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
-    });
-    let labels = tree["nodes"]
-        .as_object()
-        .unwrap()
-        .values()
-        .filter_map(|n| n["aria"]["label"].as_str())
-        .collect::<Vec<_>>();
+    let tree = fixture::a11y_tree(&mut ui.cx);
+    let labels = fixture::a11y_labels(&tree);
     for label in [
         "Selected HTML · Format?",
         "Answered Include code… · Details?",
@@ -85,9 +75,8 @@ fn folded_questions_keep_each_decision_and_expand_to_the_original(cx: &mut TestA
     ] {
         assert!(labels.contains(&label), "{label}: {labels:?}");
     }
-    let preview = ui.cx.debug_bounds("decision-4").unwrap();
-    ui.cx.simulate_click(preview.center(), Default::default());
-    assert!(ui.cx.debug_bounds("decision-4").is_none());
+    ui.click("decision-4");
+    assert!(!ui.visible("decision-4"));
     ui.session(|session, _, _| {
         assert_eq!(session.activity.item(5), Item::Block(4));
         assert_eq!(
@@ -102,41 +91,33 @@ fn folded_questions_keep_each_decision_and_expand_to_the_original(cx: &mut TestA
 #[gpui::test]
 fn activity_bridges_submission_and_first_delta(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
-        Arc::make_mut(&mut frame.history).blocks =
-            vec![Arc::new(Block::new(BlockKind::User, "Hi"))];
+    ui.update_frame(|frame| {
+        Arc::make_mut(&mut frame.history).blocks = vec![Block::user("Hi")];
         frame.awaiting_turn = true;
-        session.update(frame, cx);
     });
-    let waiting = ui.cx.debug_bounds("waiting-for-reply").unwrap();
-    assert!(waiting.top() >= ui.cx.debug_bounds("user-bubble-0").unwrap().bottom());
-    assert!(waiting.bottom() < ui.cx.debug_bounds("composer").unwrap().top());
-    assert!(ui.cx.debug_bounds("process-shimmer").is_some());
-    assert!(ui.cx.debug_bounds("process-cycle").is_some());
+    let waiting = ui.bounds("waiting-for-reply");
+    assert!(waiting.top() >= ui.bounds("user-bubble-0").bottom());
+    assert!(waiting.bottom() < ui.bounds("composer").top());
+    ui.assert_visible(&["process-shimmer", "process-cycle"]);
     for phase in [
         AppPhase::Preparing,
         AppPhase::Running {
             turn_id: TurnId::next(),
         },
     ] {
-        ui.session(|session, _, cx| {
-            let mut frame = session.frame.clone();
+        ui.update_frame(|frame| {
             frame.levels.phase = phase;
             frame.awaiting_turn = false;
-            session.update(frame, cx);
         });
         assert_eq!(ui.cx.debug_bounds("waiting-for-reply"), Some(waiting));
     }
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    ui.update_frame(|frame| {
         let mut reply = Block::new(BlockKind::Assistant, "你👩‍💻好");
         reply.running = true;
         frame.live.push(Arc::new(reply));
-        session.update(frame, cx);
     });
-    assert!(ui.cx.debug_bounds("waiting-for-reply").is_none());
-    assert!(ui.cx.debug_bounds("text-1-0-0").is_some());
+    assert!(!ui.visible("waiting-for-reply"));
+    assert!(ui.visible("text-1-0-0"));
     ui.session(|session, _, cx| {
         let mut frame = session.frame.clone();
         frame.live.clear();
@@ -146,23 +127,19 @@ fn activity_bridges_submission_and_first_delta(cx: &mut TestAppContext) {
         session.update(frame, cx);
         assert_eq!(session.list.item_count(), 1);
     });
-    assert!(ui.cx.debug_bounds("waiting-for-reply").is_none());
+    assert!(!ui.visible("waiting-for-reply"));
 }
 
 fn start_streaming(session: &mut Session, cx: &mut Context<Desktop>) {
     let mut frame = session.frame.clone();
-    frame.levels.phase = AppPhase::Running {
-        turn_id: TurnId::next(),
-    };
+    frame.start_turn();
     frame.levels.todos.items = vec![oven_app::TodoItem {
         id: "review".into(),
         content: "检查项目".into(),
         status: oven_app::TodoStatus::InProgress,
     }];
-    Arc::make_mut(&mut frame.history).blocks = vec![Arc::new(Block::new(
-        BlockKind::User,
-        "检查项目 日本語 한국어 Oven ".repeat(5),
-    ))];
+    Arc::make_mut(&mut frame.history).blocks =
+        vec![Block::user("检查项目 日本語 한국어 Oven ".repeat(5))];
     let mut thought = Block::new(BlockKind::Thinking(None), "检查输入\n读取文件");
     thought.running = true;
     frame.live = vec![Arc::new(thought)];
@@ -179,7 +156,7 @@ fn check_model_menu(
     let session = &desktop.sessions[&active];
     let search = session.model.read(cx);
     if session.panel() != Panel::Session
-        || session.composer.draft.read(cx).bounds() != bounds
+        || session.draft(cx).bounds() != bounds
         || !search.focus.is_focused(w)
         || search.bounds().top() < px(0.)
         || search.bounds().size.width < px(80.)
@@ -189,10 +166,10 @@ fn check_model_menu(
     }
     desktop.key(&key("escape"), w, cx);
     let session = &desktop.sessions[&active];
-    if session.model_menu || session.composer.draft.read(cx).text != "/plug" {
+    if session.model_menu || session.draft(cx).text != "/plug" {
         return false;
     }
-    session.composer.draft.read(cx).focus.clone().focus(w, cx);
+    session.draft(cx).focus.clone().focus(w, cx);
     true
 }
 
@@ -231,29 +208,23 @@ fn mode_and_model_pickers_keep_the_draft_in_place(cx: &mut TestAppContext) {
     // Given an unfinished slash command.
     let mut ui = Ui::new(cx);
     ui.step(|desktop, _, cx| {
-        let active = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&active).unwrap();
-        session
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("/plug".into(), cx));
+        let session = desktop.active_session_mut().unwrap();
+        session.set_draft("/plug", cx);
         desktop.refocus = true;
     });
     // When the mode picker opens above a slash command.
     let bounds = ui.step(|desktop, _, cx| {
-        let active = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&active).unwrap();
-        let bounds = session.composer.draft.read(cx).bounds();
+        let session = desktop.active_session_mut().unwrap();
+        let bounds = session.draft(cx).bounds();
         assert!(bounds.size.height > px(0.) && bounds.size.height < px(112.));
         session.mode_cursor = Some(0);
         desktop.refocus = true;
         bounds
     });
     ui.step(|desktop, w, cx| {
-        let active = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&active).unwrap();
+        let session = desktop.active_session_mut().unwrap();
         // Then navigation and switching pickers leave the draft in place.
-        assert_eq!(session.composer.draft.read(cx).bounds(), bounds);
+        assert_eq!(session.draft(cx).bounds(), bounds);
         let menu = session.mode_scroll.bounds();
         assert!(menu.size.height > px(0.));
         assert!(menu.top() >= px(0.));
@@ -261,12 +232,11 @@ fn mode_and_model_pickers_keep_the_draft_in_place(cx: &mut TestAppContext) {
         desktop.key(&key("up"), w, cx);
     });
     ui.step(|desktop, _, cx| {
-        let active = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&active).unwrap();
+        let session = desktop.active_session_mut().unwrap();
         let last = session.frame.modes.len().checked_sub(1).unwrap();
         assert_eq!(session.mode_cursor, Some(last));
         assert_eq!(session.mode_scroll.bottom_item(), last);
-        assert_eq!(session.composer.draft.read(cx).bounds(), bounds);
+        assert_eq!(session.draft(cx).bounds(), bounds);
         session.open_model_menu(cx);
         desktop.refocus = true;
     });
@@ -295,13 +265,10 @@ pub(super) fn expand_activity(ui: &mut Ui) {
         Arc::make_mut(&mut frame.history).blocks.extend([
             thought,
             Arc::new(Block::new(BlockKind::Tool("Read README.md".into()), "Oven")),
-            Arc::new(Block::new(BlockKind::Assistant, reply)),
+            Block::assistant(reply),
         ]);
         session.update(frame, cx);
-        session.list.scroll_to(gpui::ListOffset {
-            item_ix: 0,
-            offset_in_item: px(0.),
-        });
+        session.scroll_to(0, px(0.));
     });
     // Then the group starts folded and expands to show both rows.
     ui.session(|session, _, _| {
@@ -337,8 +304,7 @@ pub(super) fn expand_activity(ui: &mut Ui) {
 #[gpui::test]
 fn expanding_saved_activity_keeps_the_thought_above_the_reply(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    ui.update_frame(|frame| {
         let mut user = Block::new(BlockKind::User, "Question");
         user.timestamp_ms = Some(1000);
         let mut answer = Block::new(BlockKind::Assistant, "Answer");
@@ -347,18 +313,17 @@ fn expanding_saved_activity_keeps_the_thought_above_the_reply(cx: &mut TestAppCo
         let mut thought = Block::new(BlockKind::Thinking(Some(1400)), "Plan");
         thought.message_index = Some(1);
         Arc::make_mut(&mut frame.history).blocks = [user, answer, thought].map(Arc::new).into();
-        session.update(frame, cx);
     });
-    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
-    assert!(ui.cx.debug_bounds("activity-toggle").is_none());
+    let summary = ui.bounds("process-toggle");
+    assert!(!ui.visible("activity-toggle"));
     ui.cx.simulate_click(summary.center(), Default::default());
-    let thought = ui.cx.debug_bounds("activity-toggle").unwrap();
-    let answer = ui.cx.debug_bounds("text-1-0-0").unwrap();
+    let thought = ui.bounds("activity-toggle");
+    let answer = ui.bounds("text-1-0-0");
     assert!(summary.bottom() <= thought.top());
     assert!(thought.bottom() <= answer.top());
     ui.cx.simulate_click(summary.center(), Default::default());
-    assert!(ui.cx.debug_bounds("activity-toggle").is_none());
-    assert!(ui.cx.debug_bounds("text-1-0-0").is_some());
+    assert!(!ui.visible("activity-toggle"));
+    assert!(ui.visible("text-1-0-0"));
 }
 
 #[cfg(debug_assertions)]
@@ -382,8 +347,7 @@ fn activity_shows_elapsed_time_even_if_a_tool_failed(cx: &mut TestAppContext) {
         ),
         (true, None, None, "process-title-Activity"),
     ] {
-        ui.session(|session, _, cx| {
-            let mut frame = session.frame.clone();
+        ui.update_frame(|frame| {
             let mut user = Block::new(BlockKind::User, "Check the project");
             user.timestamp_ms = Some(1000);
             let mut tool = Block::new(BlockKind::Tool("read".into()), "output");
@@ -391,17 +355,16 @@ fn activity_shows_elapsed_time_even_if_a_tool_failed(cx: &mut TestAppContext) {
             tool.tool_status = status;
             tool.timestamp_ms = end;
             Arc::make_mut(&mut frame.history).blocks = vec![Arc::new(user), Arc::new(tool)];
-            session.update(frame, cx);
         });
-        assert!(ui.cx.debug_bounds(selector).is_some(), "{selector}");
+        assert!(ui.visible(selector), "{selector}");
         if end.is_some() {
-            assert!(ui.cx.debug_bounds("branch-right").is_some());
-            assert!(ui.cx.debug_bounds("activity-icon").is_none());
+            assert!(ui.visible("branch-right"));
+            assert!(!ui.visible("activity-icon"));
         }
         if failed {
-            let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+            let summary = ui.bounds("process-toggle");
             ui.cx.simulate_click(summary.center(), Default::default());
-            assert!(ui.cx.debug_bounds("activity-status").is_some());
+            assert!(ui.visible("activity-status"));
             ui.cx.simulate_click(summary.center(), Default::default());
         }
     }
@@ -415,22 +378,20 @@ fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
     ui.session(|session, _, cx| {
         start_streaming(session, cx);
     });
-    assert!(ui.cx.debug_bounds("activity-guide").is_none());
-    let standalone = ui.cx.debug_bounds("thought-icon").unwrap();
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    assert!(!ui.visible("activity-guide"));
+    let standalone = ui.bounds("thought-icon");
+    ui.update_frame(|frame| {
         frame.live.insert(
             0,
             Arc::new(Block::new(BlockKind::Thinking(Some(100)), "done")),
         );
-        session.update(frame, cx);
     });
-    let group = ui.cx.debug_bounds("process-toggle").unwrap();
-    assert!(ui.cx.debug_bounds("activity-toggle").is_none());
+    let group = ui.bounds("process-toggle");
+    assert!(!ui.visible("activity-toggle"));
     ui.cx.simulate_click(group.center(), Default::default());
-    let icon = ui.cx.debug_bounds("thought-icon").unwrap();
-    let toggle = ui.cx.debug_bounds("activity-toggle").unwrap();
-    let end = ui.cx.debug_bounds("activity-tree-end").unwrap();
+    let icon = ui.bounds("thought-icon");
+    let toggle = ui.bounds("activity-toggle");
+    let end = ui.bounds("activity-tree-end");
     assert!(standalone.left() < icon.left());
     assert_eq!(end.bottom(), icon.center().y);
     assert_eq!(icon.left(), toggle.left() + px(8.));
@@ -450,9 +411,9 @@ fn only_current_process_animates(cx: &mut TestAppContext) {
         frame.live.push(Arc::new(tool));
         session.update(frame, cx);
     });
-    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
-    assert!(ui.cx.debug_bounds("process-shimmer").is_some());
-    let icon = ui.cx.debug_bounds("process-cycle").unwrap();
+    let summary = ui.bounds("process-toggle");
+    assert!(ui.visible("process-shimmer"));
+    let icon = ui.bounds("process-cycle");
     assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
     let cycle = [
         "process-layers",
@@ -468,52 +429,41 @@ fn only_current_process_animates(cx: &mut TestAppContext) {
         assert_eq!(ui.cx.debug_bounds(current), Some(icon));
         assert_eq!(ui.cx.debug_bounds(next), Some(icon));
         ui.advance_frame(600);
-        assert!(ui.cx.debug_bounds(current).is_none());
+        assert!(!ui.visible(current));
         assert_eq!(ui.cx.debug_bounds(next), Some(icon));
         assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
     }
-    ui.cx
-        .simulate_mouse_move(summary.center(), None, Default::default());
-    ui.advance_frame(40);
+    ui.hover_for(summary.center(), 40);
     assert_eq!(ui.cx.debug_bounds("process-cycle"), Some(icon));
     assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
     ui.advance_frame(120);
-    assert!(ui.cx.debug_bounds("process-cycle").is_none());
+    assert!(!ui.visible("process-cycle"));
     assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
     let outside = summary.bottom_right() + gpui::point(px(1.), px(1.));
-    ui.cx.simulate_mouse_move(outside, None, Default::default());
-    ui.advance_frame(160);
+    ui.hover_for(outside, 160);
     assert_eq!(ui.cx.debug_bounds("process-cycle"), Some(icon));
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.advance_frame(1200);
     assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
-    assert!(ui.cx.debug_bounds("process-search").is_none());
-    ui.cx
-        .simulate_mouse_move(summary.center(), None, Default::default());
+    assert!(!ui.visible("process-search"));
+    ui.hover(summary.center());
     assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
-    assert!(ui.cx.debug_bounds("process-cycle").is_none());
-    ui.cx.simulate_mouse_move(outside, None, Default::default());
+    assert!(!ui.visible("process-cycle"));
+    ui.hover(outside);
     assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
-    assert!(ui.cx.debug_bounds("activity-down").is_none());
+    assert!(!ui.visible("activity-down"));
     ui.step(|_, _, cx| cx.set_reduce_motion(false));
     // A failed step does not stop the animation while the turn is still active.
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    ui.update_frame(|frame| {
         let tool = Arc::make_mut(&mut frame.live[1]);
         tool.running = false;
         tool.failed = true;
-        session.update(frame, cx);
     });
     assert_eq!(ui.cx.debug_bounds("process-cycle"), Some(icon));
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
-        frame
-            .live
-            .push(Arc::new(Block::new(BlockKind::Assistant, "done")));
-        session.update(frame, cx);
+    ui.update_frame(|frame| {
+        frame.live.push(Block::assistant("done"));
     });
-    assert!(ui.cx.debug_bounds("process-shimmer").is_none());
-    assert!(ui.cx.debug_bounds("process-cycle").is_none());
+    ui.assert_hidden(&["process-shimmer", "process-cycle"]);
     assert_eq!(ui.cx.debug_bounds("activity-icon"), Some(icon));
 }
 
@@ -555,26 +505,22 @@ fn long_multilingual_draft_reveals_its_last_line(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
 
     // When a multilingual draft wraps onto hundreds of lines.
-    ui.session(|session, _, cx| {
-        session.composer.draft.update(cx, |field, cx| {
-            field.set(
-                "检查这段代码。日本語 한국어 Cafe 🦀 A message from the user.\n".repeat(500),
-                cx,
-            );
-        })
+    ui.edit_draft(|field, _, cx| {
+        field.set(
+            "检查这段代码。日本語 한국어 Cafe 🦀 A message from the user.\n".repeat(500),
+            cx,
+        );
     });
     ui.cx.update(|w, _| w.refresh());
 
     // Then the composer stays capped and the final caret is visible.
-    ui.session(|session, w, cx| {
-        session.composer.draft.update(cx, |field, cx| {
-            let end = field.text.encode_utf16().count();
-            let bounds = field.bounds();
-            assert_eq!(bounds.size.height, px(112.));
-            let caret = field.bounds_for_range(end..end, bounds, w, cx).unwrap();
-            assert!(caret.top() >= bounds.top());
-            assert!(caret.bottom() <= bounds.bottom() + px(1.));
-        })
+    ui.edit_draft(|field, w, cx| {
+        let end = field.text.encode_utf16().count();
+        let bounds = field.bounds();
+        assert_eq!(bounds.size.height, px(112.));
+        let caret = field.bounds_for_range(end..end, bounds, w, cx).unwrap();
+        assert!(caret.top() >= bounds.top());
+        assert!(caret.bottom() <= bounds.bottom() + px(1.));
     });
 }
 
@@ -601,55 +547,43 @@ fn forge_plugin() -> oven_app::PluginInfo {
 #[gpui::test]
 fn plugin_settings_show_summary_without_session_inspector(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    ui.update_frame(|frame| {
         frame.plugins = Arc::new(vec![forge_plugin()]);
         frame.plugin_review = Some(Arc::new(oven_app::PluginReview {
             display_only: false,
             text: "const manifest = {};\n".repeat(100),
             action: Some("disable forge".into()),
         }));
-        session.update(frame, cx);
     });
-    ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Plugins, cx);
-    });
+    ui.show_settings(Section::Plugins);
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("plugin-description").is_some());
-    assert!(ui.cx.debug_bounds("plugin-inspector").is_none());
+    assert!(ui.visible("plugin-description"));
+    assert!(!ui.visible("plugin-inspector"));
 
     // An inspection explicitly requested in session still belongs to session.
     ui.step(|d, _, cx| d.close_settings(cx));
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("plugin-inspector").is_some());
-    assert!(ui.cx.debug_bounds("plugin-description").is_none());
+    assert!(ui.visible("plugin-inspector"));
+    assert!(!ui.visible("plugin-description"));
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn plugin_settings_inspect_opens_session_without_approval(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|session, _, cx| {
-        session.tx = tx;
+    let mut rx = ui.capture_commands(|session, _, cx| {
         let mut frame = session.frame.clone();
         let mut plugin = forge_plugin();
         plugin.generation = None;
         frame.plugins = Arc::new(vec![plugin]);
         session.update(frame, cx);
     });
-    ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Plugins, cx);
-    });
+    ui.show_settings(Section::Plugins);
     ui.step(|_, _, _| {});
-    let inspect = ui.cx.debug_bounds("inspect-plugin").unwrap();
+    let inspect = ui.bounds("inspect-plugin");
     ui.cx.simulate_click(inspect.center(), Default::default());
     ui.step(|d, _, _| assert!(!d.preferences.open));
-    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
-        input: oven_app::Input::Slash { name, args }
-    }) if name == "plugins" && args == "inspect forge"));
+    fixture::assert_slash(&mut rx, "plugins", "inspect forge");
     assert!(rx.try_recv().is_err());
 }
 
@@ -659,27 +593,22 @@ fn plugin_settings_only_confirm_disable(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     ui.session(|session, _, _| session.tx = tx);
-    ui.step(|d, _, cx| {
-        d.show_settings(cx);
-        d.show_section(Section::Plugins, cx);
-    });
+    ui.show_settings(Section::Plugins);
     for (enabled, selector, expected) in [
         (false, "plugin-on", "enable forge 0123456789ab"),
         (true, "plugin-off", "disable forge"),
     ] {
-        ui.session(|session, _, cx| {
-            let mut frame = session.frame.clone();
+        ui.update_frame(|frame| {
             let mut plugin = forge_plugin();
             if !enabled {
                 plugin.generation = None;
                 plugin.commands.clear();
             }
             frame.plugins = Arc::new(vec![plugin]);
-            session.update(frame, cx);
         });
         ui.step(|_, _, _| {});
-        assert!(ui.cx.debug_bounds("plugin-description").is_some());
-        let button = ui.cx.debug_bounds(selector).unwrap();
+        assert!(ui.visible("plugin-description"));
+        let button = ui.bounds(selector);
         if enabled {
             ui.cx.simulate_click(button.center(), Default::default());
             assert!(cx.has_pending_prompt());
@@ -702,16 +631,14 @@ fn plugin_settings_only_confirm_disable(cx: &mut TestAppContext) {
         assert_eq!(name, "plugins");
         assert_eq!(args, expected);
         assert!(!cx.has_pending_prompt());
-        assert!(ui.cx.debug_bounds("plugin-inspector").is_none());
+        assert!(!ui.visible("plugin-inspector"));
     }
 }
 
 #[gpui::test]
 fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|session, _, cx| {
-        session.tx = tx;
+    let mut rx = ui.capture_commands(|session, _, cx| {
         session.frame.levels.provider.has_api_key = true;
         start_streaming(session, cx);
     });
@@ -719,11 +646,9 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
     for selector in ["mode", "model"] {
         #[cfg(debug_assertions)]
         {
-            let button = ui.cx.debug_bounds(selector).unwrap();
-            ui.cx.simulate_click(button.center(), Default::default());
+            ui.click(selector);
             if selector == "mode" {
-                let modes = ui.cx.debug_bounds("permission-modes").unwrap();
-                ui.cx.simulate_click(modes.center(), Default::default());
+                ui.click("permission-modes");
             }
         }
         #[cfg(not(debug_assertions))]
@@ -749,9 +674,7 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
             mode: oven_app::AgentMode::Ptc
         })
     ));
-    assert!(
-        matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Slash { name, args } }) if name == "model" && args == "openai/next")
-    );
+    fixture::assert_slash(&mut rx, "model", "openai/next");
 }
 
 #[gpui::test]
@@ -762,10 +685,7 @@ fn stopping_a_reply_with_escape_keeps_the_unsent_draft(cx: &mut TestAppContext) 
         session.tx = tx;
         session.frame.levels.provider.has_api_key = true;
         start_streaming(session, cx);
-        session
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("save for later".into(), cx));
+        session.set_draft("save for later", cx);
         assert_eq!(
             session.message_action(false, cx),
             Some((Key::QueueNextTurn, true))
@@ -775,16 +695,14 @@ fn stopping_a_reply_with_escape_keeps_the_unsent_draft(cx: &mut TestAppContext) 
     ui.cx.simulate_keystrokes("escape escape");
     assert!(matches!(rx.try_recv(), Ok(Command::Cancel { turn_id }) if turn_id == turn));
     assert!(rx.try_recv().is_err());
-    ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).text, "save for later"));
+    ui.session(|session, _, cx| assert_eq!(session.draft(cx).text, "save for later"));
 }
 
 #[gpui::test]
 fn streaming_followups_share_one_button_and_queue_for_next_turn(cx: &mut TestAppContext) {
-    use oven_app::{Delivery, Input, InputId, QueuedInputView};
+    use oven_app::{Delivery, Input, InputId};
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|session, _, cx| {
-        session.tx = tx;
+    let mut rx = ui.capture_commands(|session, _, cx| {
         session.frame.levels.provider.has_api_key = true;
         start_streaming(session, cx);
     });
@@ -792,22 +710,18 @@ fn streaming_followups_share_one_button_and_queue_for_next_turn(cx: &mut TestApp
         #[cfg(debug_assertions)]
         {
             ui.step(|_, _, _| {});
-            assert!(ui.cx.debug_bounds("cancel").is_some());
-            assert!(ui.cx.debug_bounds("send").is_none());
-            assert!(ui.cx.debug_bounds("queue-stop-hint").is_none());
+            assert!(ui.visible("cancel"));
+            ui.assert_hidden(&["send", "queue-stop-hint"]);
         }
         ui.session(|session, _, cx| {
-            session
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set(text.into(), cx));
+            session.set_draft(text, cx);
         });
         #[cfg(debug_assertions)]
         {
             ui.step(|_, _, _| {});
-            assert!(ui.cx.debug_bounds("cancel").is_none());
-            assert!(ui.cx.debug_bounds("queue-stop-hint").is_some());
-            let send = ui.cx.debug_bounds("send").unwrap();
+            assert!(!ui.visible("cancel"));
+            assert!(ui.visible("queue-stop-hint"));
+            let send = ui.bounds("send");
             if text == "first" {
                 ui.cx.simulate_click(send.center(), Default::default());
             } else {
@@ -822,24 +736,23 @@ fn streaming_followups_share_one_button_and_queue_for_next_turn(cx: &mut TestApp
     }
     let id = InputId::next();
     ui.session(|session, _, cx| {
-        assert!(session.composer.draft.read(cx).text.is_empty());
+        assert!(session.draft(cx).text.is_empty());
         let mut frame = session.frame.clone();
         frame.commands_processed += 2;
-        frame.queued_inputs = Arc::new(vec![QueuedInputView {
+        frame.queued_inputs = Arc::new(vec![fixture::deferred(
             id,
-            label: "待发送的消息".repeat(100),
-            deferred: true,
-            delivery: Some(Delivery::NextTurn),
-        }]);
+            "待发送的消息".repeat(100),
+            Some(Delivery::NextTurn),
+        )]);
         session.update(frame, cx);
     });
     #[cfg(debug_assertions)]
     {
-        let remove = ui.cx.debug_bounds("unqueue-0").unwrap();
-        let label = ui.cx.debug_bounds("waiting-message-0").unwrap();
-        let clock = ui.cx.debug_bounds("waiting-clock-0").unwrap();
+        let remove = ui.bounds("unqueue-0");
+        let label = ui.bounds("waiting-message-0");
+        let clock = ui.bounds("waiting-clock-0");
         assert!(clock.right() <= remove.left() && remove.is_contained_within(&label));
-        assert!(label.bottom() <= ui.cx.debug_bounds("composer").unwrap().top());
+        assert!(label.bottom() <= ui.bounds("composer").top());
         ui.cx.simulate_click(remove.center(), Default::default());
         assert!(matches!(rx.try_recv(), Ok(Command::Withdraw { id: removed }) if removed == id));
         ui.session(|session, _, cx| {
@@ -847,22 +760,18 @@ fn streaming_followups_share_one_button_and_queue_for_next_turn(cx: &mut TestApp
             frame.levels.session.read_only = true;
             session.update(frame, cx);
         });
-        assert!(ui.cx.debug_bounds("waiting-clock-0").is_some());
-        assert!(ui.cx.debug_bounds("unqueue-0").is_none());
-        assert!(ui.cx.debug_bounds("deliver-now-0").is_none());
+        assert!(ui.visible("waiting-clock-0"));
+        ui.assert_hidden(&["unqueue-0", "deliver-now-0"]);
     }
     ui.session(|session, _, cx| {
-        session
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("unsent".into(), cx));
+        session.set_draft("unsent", cx);
         let mut frame = session.frame.clone();
         frame.levels.phase = AppPhase::Idle;
         frame.live.clear();
         frame.queued_inputs = Default::default();
         session.update(frame, cx);
         assert!(rx.try_recv().is_err());
-        assert_eq!(session.composer.draft.read(cx).text, "unsent");
+        assert_eq!(session.draft(cx).text, "unsent");
     });
 }
 
@@ -882,7 +791,7 @@ fn file_suggestions_keep_composer_fixed(cx: &mut TestAppContext) {
             bounds
         });
         ui.session(|session, _, cx| {
-            assert_eq!(session.composer.draft.read(cx).bounds(), bounds);
+            assert_eq!(session.draft(cx).bounds(), bounds);
             let m = &mut session.composer.mentions;
             m.matches = (0..6).map(|i| format!("file{i}")).collect();
             m.loading = false;
@@ -890,7 +799,7 @@ fn file_suggestions_keep_composer_fixed(cx: &mut TestAppContext) {
         ui.step(|d, w, cx| {
             let id = d.active.unwrap();
             let session = &d.sessions[&id];
-            assert_eq!(session.composer.draft.read(cx).bounds(), bounds);
+            assert_eq!(session.draft(cx).bounds(), bounds);
             let menu = session.composer.suggestion_scroll.bounds();
             assert!(
                 menu.size.height > px(0.) && menu.bottom() <= bounds.top() && menu.top() >= px(0.),
@@ -899,8 +808,8 @@ fn file_suggestions_keep_composer_fixed(cx: &mut TestAppContext) {
             d.fill_mention(id, "file2", w, cx);
         });
         ui.session(|session, _, cx| {
-            assert_eq!(session.composer.draft.read(cx).text, "\u{fffc} ");
-            assert_eq!(session.composer.draft.read(cx).bounds(), bounds);
+            assert_eq!(session.draft(cx).text, "\u{fffc} ");
+            assert_eq!(session.draft(cx).bounds(), bounds);
         });
     }
 }
@@ -935,15 +844,9 @@ fn selecting_existing_session_discards_only_unused_placeholders(cx: &mut TestApp
         assert!(rows[0].target == Target::Live(saved));
 
         let draft = fixture::add_session(desktop, cx);
-        desktop.sessions[&draft]
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("keep me".into(), cx));
+        desktop.sessions[&draft].set_draft("keep me", cx);
         desktop.select_session(Target::Live(saved), cx);
-        assert_eq!(
-            desktop.sessions[&draft].composer.draft.read(cx).text,
-            "keep me"
-        );
+        assert_eq!(desktop.sessions[&draft].draft(cx).text, "keep me");
 
         let pinned = fixture::add_session(desktop, cx);
         desktop.toggle_pin(&Target::Live(pinned), cx);
@@ -964,12 +867,9 @@ fn image_draft_survives_text_only_model_and_becomes_sendable_again(cx: &mut Test
         c.tx = tx;
         let levels = &mut c.frame.levels;
         levels.provider.has_api_key = true;
-        levels.models.push(oven_app::ModelChoice {
-            id: levels.model.clone(),
-            provider: "openai".into(),
-            supports_vision: Some(false),
-            effort_support: Default::default(),
-        });
+        levels
+            .models
+            .push(fixture::openai_model(&levels.model, false));
         rx
     });
     ui.step(|d, _, cx| {
@@ -984,11 +884,11 @@ fn image_draft_survives_text_only_model_and_becomes_sendable_again(cx: &mut Test
     });
     ui.cx.run_until_parked();
     ui.advance_frame(30);
-    assert!(ui.cx.debug_bounds("draft-vision-warning").is_some());
+    assert!(ui.visible("draft-vision-warning"));
     ui.cx.simulate_keystrokes("enter");
     assert!(rx.try_recv().is_err());
     ui.session(|c, _, cx| {
-        assert_eq!(c.composer.draft.read(cx).images().count(), 1);
+        assert_eq!(c.draft(cx).images().count(), 1);
         assert!(!c.can_submit_message(cx));
         c.frame.levels.models[0].supports_vision = None;
         assert!(c.can_submit_message(cx));
@@ -996,7 +896,7 @@ fn image_draft_survives_text_only_model_and_becomes_sendable_again(cx: &mut Test
         assert!(c.can_submit_message(cx));
     });
     ui.advance_frame(30);
-    assert!(ui.cx.debug_bounds("draft-vision-warning").is_none());
+    assert!(!ui.visible("draft-vision-warning"));
 }
 
 #[cfg(debug_assertions)]
@@ -1006,7 +906,7 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
 
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| d.observe_composer(d.active.unwrap(), cx));
-    let bytes = include_bytes!("../../../tests/scenarios/button.png");
+    let bytes = fixture::BUTTON_PNG;
     let dir = tempfile::tempdir().unwrap();
     ui.session(|s, _, _| s.root = dir.path().to_owned());
     let path = dir.path().join("Button.PNG");
@@ -1023,15 +923,12 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
             vec![path.clone()].into(),
         )));
     ui.cx.write_to_clipboard(item);
-    ui.cx.simulate_keystrokes("secondary-v");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("secondary-v");
     ui.session(|session, _, cx| {
-        assert_eq!(session.composer.draft.read(cx).text, "Button.PNG\u{fffc}");
+        assert_eq!(session.draft(cx).text, "Button.PNG\u{fffc}");
         assert_eq!(
             session
-                .composer
-                .draft
-                .read(cx)
+                .draft(cx)
                 .images()
                 .cloned()
                 .collect::<Vec<_>>()
@@ -1044,50 +941,38 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
     ui.cx.write_to_clipboard(ClipboardItem {
         entries: vec![ClipboardEntry::Image(image); 2],
     });
-    ui.cx.simulate_keystrokes("secondary-v");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("secondary-v");
     ui.session(|session, _, cx| {
         assert_eq!(
-            session
-                .composer
-                .draft
-                .read(cx)
-                .images()
-                .cloned()
-                .collect::<Vec<_>>(),
+            session.draft(cx).images().cloned().collect::<Vec<_>>(),
             vec![expected.clone(); 3]
         );
-        assert_eq!(
-            session.composer.draft.read(cx).text,
-            "Button.PNG\u{fffc}\u{fffc}\u{fffc}"
-        );
+        assert_eq!(session.draft(cx).text, "Button.PNG\u{fffc}\u{fffc}\u{fffc}");
     });
-    let thumbnail = ui.cx.debug_bounds("preview-image-1").unwrap();
-    ui.cx.simulate_click(thumbnail.center(), Default::default());
+    ui.click("preview-image-1");
     ui.step(|d, _, _| {
         assert_eq!(
             d.preview.as_ref().and_then(|p| p.current()),
             Some(&expected)
         )
     });
-    let content = ui.cx.debug_bounds("image-preview-content").unwrap();
+    let content = ui.bounds("image-preview-content");
     assert_eq!(
         content.size,
         gpui::size(px(expected.width as f32), px(expected.height as f32))
     );
     ui.cx.simulate_keystrokes("escape");
     ui.step(|d, _, _| assert!(d.preview.is_none()));
-    let remove = ui.cx.debug_bounds("remove-image-1").unwrap();
+    let remove = ui.bounds("remove-image-1");
     ui.cx.simulate_click(remove.center(), Default::default());
-    ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).images().count(), 2));
+    ui.session(|session, _, cx| assert_eq!(session.draft(cx).images().count(), 2));
     for _ in 0..2 {
-        let remove = ui.cx.debug_bounds("remove-image-0").unwrap();
-        ui.cx.simulate_click(remove.center(), Default::default());
+        ui.click("remove-image-0");
         ui.cx.run_until_parked();
     }
     ui.session(|session, _, cx| {
-        assert!(session.composer.draft.read(cx).items.is_empty());
-        assert_eq!(session.composer.draft.read(cx).text, "Button.PNG");
+        assert!(session.draft(cx).items.is_empty());
+        assert_eq!(session.draft(cx).text, "Button.PNG");
     });
     assert_eq!(std::fs::read(path).unwrap(), bytes);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -1096,17 +981,12 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn image_preview_fits_the_window_and_has_a_visible_close_button(cx: &mut TestAppContext) {
-    use crate::runtime::preferences::{Appearance, General};
+    use crate::runtime::preferences::Appearance;
 
     let mut ui = Ui::new(cx);
-    let large = oven_app::images::from_rgba(1200, 900, vec![230; 1200 * 900 * 4]).unwrap();
+    let large = fixture::image(1200, 900, 230);
     for appearance in [Appearance::Light, Appearance::Dark] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         for size in [
             crate::minimum_size(),
             gpui::size(px(1080.), px(760.)),
@@ -1120,8 +1000,8 @@ fn image_preview_fits_the_window_and_has_a_visible_close_button(cx: &mut TestApp
                 ))
             });
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-            let image = ui.cx.debug_bounds("image-preview-content").unwrap();
-            let close = ui.cx.debug_bounds("close-image-preview").unwrap();
+            let image = ui.bounds("image-preview-content");
+            let close = ui.bounds("close-image-preview");
             assert!(image.size.width > px(500.) && image.size.height > px(350.));
             assert!(image.size.width <= (size.width * 0.75).min(px(960.)));
             assert!(image.size.height <= (size.height * 0.75).min(px(720.)));
@@ -1150,11 +1030,8 @@ fn plugin_command_shows_send_before_provider_setup(cx: &mut TestAppContext) {
     ui.session(|c, _, cx| assert!(!c.draft_needs_setup(cx)));
     // Plain /plugins opens settings. Explicit subcommands still go to the owner.
     ui.cx.simulate_input(" inspect forge");
-    let send = ui.cx.debug_bounds("send").unwrap();
-    ui.cx.simulate_click(send.center(), Default::default());
-    assert!(
-        matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "/plugins inspect forge")
-    );
+    ui.click("send");
+    fixture::assert_chat(&mut rx, "/plugins inspect forge");
     ui.step(|_, _, _| {});
     ui.session(|c, _, cx| assert!(!c.can_submit_message(cx)));
 }
@@ -1163,7 +1040,7 @@ fn plugin_command_shows_send_before_provider_setup(cx: &mut TestAppContext) {
 #[gpui::test]
 fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut TestAppContext) {
     use crate::model::ResponseMetrics;
-    use crate::runtime::preferences::{Appearance, General};
+    use crate::runtime::preferences::Appearance;
     use oven_llm::Usage;
 
     let mut ui = Ui::new(cx);
@@ -1171,15 +1048,14 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
         d.git_branch = Some("feature/very-long-branch".repeat(8));
         d.active_session_mut().unwrap().frame.levels.context_window = Some(400);
     });
-    assert!(ui.cx.debug_bounds("context-usage").is_none());
-    assert!(ui.cx.debug_bounds("cache-hit").is_none());
+    ui.assert_hidden(&["context-usage", "cache-hit"]);
 
     ui.session(|session, _, cx| {
         start_streaming(session, cx);
         session.frame.levels.last_turn_usage.input_tokens = 100;
     });
-    assert!(ui.cx.debug_bounds("context-usage").is_some());
-    assert!(ui.cx.debug_bounds("cache-hit").is_none());
+    assert!(ui.visible("context-usage"));
+    assert!(!ui.visible("cache-hit"));
     ui.session(|session, _, _| {
         session.frame.response = Some(ResponseMetrics {
             breakdown: None,
@@ -1193,18 +1069,13 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
         });
     });
     for appearance in [Appearance::Light, Appearance::Dark] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-            let composer = ui.cx.debug_bounds("composer").unwrap();
-            let context = ui.cx.debug_bounds("context-usage").unwrap();
-            assert!(ui.cx.debug_bounds("cache-hit").is_none());
+            let composer = ui.bounds("composer");
+            let context = ui.bounds("context-usage");
+            assert!(!ui.visible("cache-hit"));
             assert!(context.top() >= composer.bottom());
             assert!(context.right() <= composer.right());
             assert!(context.bottom() <= size.height);
@@ -1212,18 +1083,16 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
     }
     {
         let id = "context-usage";
-        let bounds = ui.cx.debug_bounds(id).unwrap();
-        assert!(ui.cx.debug_bounds("hint").is_none());
-        ui.cx
-            .simulate_mouse_move(bounds.center(), None, Default::default());
+        let bounds = ui.bounds(id);
+        assert!(!ui.visible("hint"));
+        ui.hover(bounds.center());
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-        assert!(ui.cx.debug_bounds("hint").is_some(), "{id}");
-        ui.cx
-            .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+        assert!(ui.visible("hint"), "{id}");
+        ui.hover(point(px(0.), px(0.)));
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-        assert!(ui.cx.debug_bounds("hint").is_none());
+        assert!(!ui.visible("hint"));
     }
     // Changing only the breakdown must invalidate the cached usage region.
     for (appearance, size, system, tools) in [
@@ -1231,12 +1100,7 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
         (Appearance::Light, crate::minimum_size(), 20, 10),
         (Appearance::Dark, gpui::size(px(1080.), px(760.)), 20, 10),
     ] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         ui.cx.simulate_resize(size);
         ui.session(|session, _, _| {
             session.frame.response.as_mut().unwrap().breakdown = Some(oven_llm::ContextBreakdown {
@@ -1245,48 +1109,45 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
                 messages: 70,
             });
         });
-        let bounds = ui.cx.debug_bounds("context-usage").unwrap();
-        ui.cx
-            .simulate_mouse_move(bounds.center(), None, Default::default());
+        let bounds = ui.bounds("context-usage");
+        ui.hover(bounds.center());
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-        let panel = ui.cx.debug_bounds("context-hint").unwrap();
-        assert!(ui.cx.debug_bounds("cache-details").is_some());
+        let panel = ui.bounds("context-hint");
+        assert!(ui.visible("cache-details"));
         assert!(panel.left() >= px(0.) && panel.right() <= size.width);
         assert!(panel.top() >= px(0.) && panel.bottom() <= size.height);
         let widths = ["context-share-0", "context-share-1", "context-share-2"]
-            .map(|id| ui.cx.debug_bounds(id).unwrap().size.width);
+            .map(|id| ui.bounds(id).size.width);
         let total = widths[0] + widths[1] + widths[2];
         assert!(total > px(200.));
         for (width, expected) in widths.into_iter().zip([system, tools, 70]) {
             assert!((width - total * (expected as f32 / 100.)).abs() <= px(1.));
         }
-        ui.cx
-            .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+        ui.hover(point(px(0.), px(0.)));
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-        assert!(ui.cx.debug_bounds("context-hint").is_none());
+        assert!(!ui.visible("context-hint"));
     }
     ui.session(|session, _, _| session.frame.levels.context_window = None);
-    assert!(ui.cx.debug_bounds("context-usage").is_none());
-    assert!(ui.cx.debug_bounds("cache-hit").is_some());
+    assert!(!ui.visible("context-usage"));
+    assert!(ui.visible("cache-hit"));
     ui.session(|session, _, _| session.frame.response = None);
-    assert!(ui.cx.debug_bounds("cache-hit").is_none());
+    assert!(!ui.visible("cache-hit"));
 }
 
 #[gpui::test]
 fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let a = oven_app::images::from_rgba(1, 1, vec![30; 4]).unwrap();
-    let b = oven_app::images::from_rgba(1, 1, vec![60; 4]).unwrap();
+    let a = fixture::image(1, 1, 30);
+    let b = fixture::image(1, 1, 60);
     let body = r#"对比 [Image 1] @"示例 文档.txt" @"Dockerfile" [Image 2] 完成"#;
     ui.session(|session, _, cx| {
         session.tx = tx;
         let mut frame = session.frame.clone();
         frame.levels.provider.has_api_key = true;
-        frame.levels.session.id = Some("saved".into());
-        frame.levels.session.persisted = true;
+        frame.mark_saved("saved");
         let mut row = Block::with_images(body.into(), vec![a.clone(), b.clone()]);
         row.message_index = Some(0);
         row.timestamp_ms = Some(42);
@@ -1298,7 +1159,7 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
     ui.step(|d, _, cx| d.copy_message(0, false, cx));
     ui.cx.simulate_keystrokes("secondary-v");
     ui.session(|s, _, cx| {
-        let f = s.composer.draft.read(cx);
+        let f = s.draft(cx);
         assert_eq!(f.items.len(), 4);
         assert_eq!(
             f.fragment(0..f.text.len()).input(&s.root),
@@ -1311,12 +1172,9 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
     ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
     ui.session(|s, _, _| {
         let levels = &mut s.frame.levels;
-        levels.models.push(oven_app::ModelChoice {
-            id: levels.model.clone(),
-            provider: "openai".into(),
-            supports_vision: Some(false),
-            effort_support: Default::default(),
-        });
+        levels
+            .models
+            .push(fixture::openai_model(&levels.model, false));
     });
     ui.cx.simulate_keystrokes("enter");
     assert!(rx.try_recv().is_err());
@@ -1324,8 +1182,7 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
         s.frame.levels.models.pop();
     });
     if cfg!(debug_assertions) {
-        let remove = ui.cx.debug_bounds("remove-image-0").unwrap();
-        ui.cx.simulate_click(remove.center(), Default::default());
+        ui.click("remove-image-0");
     } else {
         ui.session(|s, w, cx| {
             s.composer.input().update(cx, |f, cx| {
@@ -1346,20 +1203,17 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
         text,
         r#"对比  @"示例 文档.txt" @"Dockerfile" [Image 1] 完成"#
     );
-    ui.session(|s, _, cx| assert_eq!(s.composer.draft.read(cx).items.len(), 4));
+    ui.session(|s, _, cx| assert_eq!(s.draft(cx).items.len(), 4));
 }
 
 fn editable_message(
     cx: &mut TestAppContext,
 ) -> (Ui, tokio::sync::mpsc::UnboundedReceiver<Command>) {
     let mut ui = Ui::new(cx);
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|session, _, cx| {
-        session.tx = tx;
+    let rx = ui.capture_commands(|session, _, cx| {
         let mut frame = session.frame.clone();
         frame.levels.provider.has_api_key = true;
-        frame.levels.session.id = Some("saved".into());
-        frame.levels.session.persisted = true;
+        frame.mark_saved("saved");
         let mut row = Block::new(BlockKind::User, "original");
         row.message_index = Some(0);
         row.timestamp_ms = Some(42);
@@ -1370,10 +1224,7 @@ fn editable_message(
         ];
         history.message_count = 1;
         session.update(frame, cx);
-        session
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("draft".into(), cx));
+        session.set_draft("draft", cx);
     });
     (ui, rx)
 }
@@ -1395,7 +1246,7 @@ fn setup_preserves_both_the_message_edit_and_draft(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("escape");
     ui.session(|s, _, cx| {
         assert_eq!(s.composer.input().read(cx).text, "originalx");
-        assert_eq!(s.composer.draft.read(cx).text, "draft");
+        assert_eq!(s.draft(cx).text, "draft");
     });
     assert!(rx.is_empty());
 }
@@ -1417,8 +1268,7 @@ fn edit_long_paste_in_history_preserves_the_original_draft(cx: &mut TestAppConte
         .write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
     ui.cx.simulate_keystrokes("secondary-a secondary-v");
     for selector in ["paste-0", "edit-paste"] {
-        let button = ui.cx.debug_bounds(selector).unwrap();
-        ui.cx.simulate_click(button.center(), Default::default());
+        ui.click(selector);
     }
     ui.advance_frame(320);
     ui.session(|c, w, cx| {
@@ -1426,7 +1276,7 @@ fn edit_long_paste_in_history_preserves_the_original_draft(cx: &mut TestAppConte
         assert!(c.composer.expanded && edit.focus.is_focused(w));
         assert!(edit.items.is_empty());
         assert_eq!(edit.text, text);
-        assert_eq!(c.composer.draft.read(cx).text, "draft");
+        assert_eq!(c.draft(cx).text, "draft");
     });
     assert!(rx.try_recv().is_err());
 }
@@ -1444,15 +1294,15 @@ fn editing_uses_the_same_compact_effort_control_as_the_draft(cx: &mut TestAppCon
         levels.reasoning_effort = Some(oven_llm::ReasoningEffort::High);
     });
     ui.advance_frame(16);
-    let effort = ui.cx.debug_bounds("effort").unwrap();
-    let send = ui.cx.debug_bounds("send").unwrap();
-    assert!(ui.cx.debug_bounds("effort-label").is_none());
+    let effort = ui.bounds("effort");
+    let send = ui.bounds("send");
+    assert!(!ui.visible("effort-label"));
     ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
     ui.advance_frame(16);
     assert_eq!(ui.cx.debug_bounds("confirm-message-edit"), Some(send));
     assert_eq!(ui.cx.debug_bounds("effort"), Some(effort));
-    assert!(ui.cx.debug_bounds("effort-label").is_none());
-    assert!(effort.right() <= ui.cx.debug_bounds("confirm-message-edit").unwrap().left());
+    assert!(!ui.visible("effort-label"));
+    assert!(effort.right() <= ui.bounds("confirm-message-edit").left());
 }
 
 #[cfg(debug_assertions)]
@@ -1461,48 +1311,42 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
     let (mut ui, mut rx) = editable_message(cx);
     ui.cx.simulate_resize(crate::minimum_size());
     ui.session(|s, _, _| {
-        s.frame.levels.models.push(oven_app::ModelChoice {
-            id: "openai/next".into(),
-            provider: "openai".into(),
-            supports_vision: Some(true),
-            effort_support: Default::default(),
-        });
+        s.frame
+            .levels
+            .models
+            .push(fixture::openai_model("openai/next", true));
     });
-    let send = ui.cx.debug_bounds("send").unwrap();
-    let compact = ui.cx.debug_bounds("composer").unwrap();
+    let send = ui.bounds("send");
+    let compact = ui.bounds("composer");
     ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
     ui.cx.simulate_keystrokes("x");
-    let model = ui.cx.debug_bounds("model").unwrap();
-    let status = ui.cx.debug_bounds("editing-message").unwrap();
-    let cancel = ui.cx.debug_bounds("back-message-edit").unwrap();
-    let resend = ui.cx.debug_bounds("confirm-message-edit").unwrap();
+    let model = ui.bounds("model");
+    let status = ui.bounds("editing-message");
+    let cancel = ui.bounds("back-message-edit");
+    let resend = ui.bounds("confirm-message-edit");
     assert_eq!(resend, send);
     assert!(status.contains(&cancel.center()));
     assert!(model.size.width > px(0.) && status.right() <= model.left());
     assert!(model.right() <= resend.left() && resend.right() <= compact.right());
-    assert_eq!(ui.cx.debug_bounds("composer").unwrap().size, compact.size);
+    assert_eq!(ui.bounds("composer").size, compact.size);
     ui.cx.simulate_click(model.center(), Default::default());
     ui.cx.simulate_keystrokes("down enter");
-    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
-        input: oven_app::Input::Slash { name, args }
-    }) if name == "model" && args == "openai/next"));
+    fixture::assert_slash(&mut rx, "model", "openai/next");
     ui.session(|s, _, cx| {
         assert_eq!(s.composer.input().read(cx).text, "originalx");
-        assert_eq!(s.composer.draft.read(cx).text, "draft");
+        assert_eq!(s.draft(cx).text, "draft");
         let mut frame = s.frame.clone();
         frame.levels.model = "openai/next".into();
         frame.commands_processed += 1;
         s.update(frame, cx);
     });
-    ui.cx
-        .simulate_mouse_move(resend.center(), None, Default::default());
-    ui.advance_frame(1000);
-    assert!(ui.cx.debug_bounds("hint").is_some());
+    ui.hover_for(resend.center(), 1000);
+    assert!(ui.visible("hint"));
     ui.cx.simulate_click(resend.center(), Default::default());
     assert!(matches!(rx.try_recv(), Ok(Command::Submit {
         input: oven_app::Input::Edit { index: 0, text, .. }
     }) if text == "originalx"));
-    assert!(ui.cx.debug_bounds("editing-message").is_none());
+    assert!(!ui.visible("editing-message"));
     ui.session(|s, _, cx| {
         assert_eq!(s.frame.levels.model, "openai/next");
         assert_eq!(s.composer.input().read(cx).text, "draft");
@@ -1513,37 +1357,31 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
 #[gpui::test]
 fn picking_effort_during_an_edit_preserves_the_edit_and_draft_image(cx: &mut TestAppContext) {
     use crate::ui::input::inline::Item;
-    use oven_app::{Input, ModelChoice};
     use oven_llm::EffortSupport;
 
     let (mut ui, mut rx) = editable_message(cx);
     ui.session(|s, _, cx| {
         s.frame.levels.configured_providers = vec!["other".into()];
-        s.frame.levels.models.push(ModelChoice {
+        s.frame.levels.models.push(oven_app::ModelChoice {
             id: "other/vision".into(),
             provider: "Custom(other)".into(),
             supports_vision: Some(true),
             effort_support: EffortSupport::Toggle,
         });
-        let image =
-            oven_app::images::from_bytes(include_bytes!("../../../tests/scenarios/button.png"))
-                .unwrap();
+        let image = fixture::button_image();
         s.composer
             .draft
             .update(cx, |f, cx| f.insert_item(Item::Image(image), cx));
     });
     ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
     ui.cx.simulate_keystrokes("x");
-    let button = ui.cx.debug_bounds("model").unwrap();
-    ui.cx.simulate_click(button.center(), Default::default());
+    ui.click("model");
     ui.cx.simulate_keystrokes("down right up enter");
-    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
-        input: Input::Slash {name, args}
-    }) if name=="model" && args=="other/vision on"));
+    fixture::assert_slash(&mut rx, "model", "other/vision on");
     assert!(rx.try_recv().is_err());
     ui.session(|s, _, cx| {
         assert_eq!(s.composer.input().read(cx).text, "originalx");
-        let draft = s.composer.draft.read(cx);
+        let draft = s.draft(cx);
         assert_eq!(draft.images().count(), 1);
         assert_eq!(draft.text, "draft\u{fffc}");
     });
@@ -1553,8 +1391,7 @@ fn picking_effort_during_an_edit_preserves_the_edit_and_draft_image(cx: &mut Tes
 fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut TestAppContext) {
     let (mut ui, mut rx) = editable_message(cx);
     if cfg!(debug_assertions) {
-        let retry = ui.cx.debug_bounds("retry-stopped").unwrap();
-        ui.cx.simulate_click(retry.center(), Default::default());
+        ui.click("retry-stopped");
     } else {
         ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
     }
@@ -1565,8 +1402,8 @@ fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut 
     ui.cx.simulate_keystrokes("x escape");
     ui.session(|session, w, cx| {
         assert!(session.composer.edit.is_none());
-        assert!(session.composer.draft.read(cx).focus.is_focused(w));
-        assert_eq!(session.composer.draft.read(cx).text, "draft");
+        assert!(session.draft(cx).focus.is_focused(w));
+        assert_eq!(session.draft(cx).text, "draft");
     });
     assert!(rx.try_recv().is_err());
     ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
@@ -1585,11 +1422,8 @@ fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut 
 
 #[gpui::test]
 fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContext) {
-    use crate::model::Projection;
-    use oven_app::{
-        AgentError, AgentEvent, AgentEventEnvelope, AppEventKind, CommandResult, Input,
-        QueuedInput, TurnEvent,
-    };
+    use crate::model::{Projection, agent_event};
+    use oven_app::{AgentError, AgentEvent, CommandResult, Input, QueuedInput, TurnEvent};
     for fast in [true, false] {
         let mut ui = Ui::new(cx);
         let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
@@ -1599,10 +1433,7 @@ fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContex
             let mut projection = Projection::new(state.clone(), None);
             session.tx = send;
             session.update(projection.snapshot(), cx);
-            session
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set("retry me".into(), cx));
+            session.set_draft("retry me", cx);
             session.send(cx);
             let Command::Submit {
                 input: Input::Chat(text),
@@ -1621,40 +1452,33 @@ fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContex
                 assert_eq!(session.frame.history.blocks.len(), 1);
                 assert_eq!(session.list.item_count(), 2);
                 assert_eq!(session.activity.item(1), Item::Waiting);
-                session
-                    .composer
-                    .draft
-                    .update(cx, |f, cx| f.set("newer".into(), cx));
+                session.set_draft("newer", cx);
             }
-            projection.event(&AppEventKind::Agent(AgentEventEnvelope {
-                agent_id: state.levels.agent_id,
+            projection.event(&agent_event(
+                state.levels.agent_id,
                 turn_id,
-                elapsed_ms: 0,
-                at: 0,
-                event: AgentEvent::Turn(TurnEvent::Failed {
+                0,
+                AgentEvent::Turn(TurnEvent::Failed {
                     error: AgentError::with_code(
                         oven_errors::Code::CredentialRejected,
                         "opaque diagnostic",
                     ),
                     duration_ms: 0,
                 }),
-            }));
+            ));
             state.levels.phase = AppPhase::Idle;
             projection.reconcile(&state);
             session.update(projection.snapshot(), cx);
             assert_eq!(session.list.item_count(), 0);
             assert!(session.error().is_some());
             assert_eq!(
-                session.composer.draft.read(cx).text,
+                session.draft(cx).text,
                 if fast { "retry me" } else { "newer" }
             );
             if !fast {
-                session
-                    .composer
-                    .draft
-                    .update(cx, |f, cx| f.set(String::new(), cx));
+                session.set_draft(String::new(), cx);
                 session.restore_submission(cx);
-                assert_eq!(session.composer.draft.read(cx).text, "retry me");
+                assert_eq!(session.draft(cx).text, "retry me");
             }
         });
     }
@@ -1662,11 +1486,10 @@ fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContex
 
 #[gpui::test]
 fn queued_disconnect_restores_only_unanswered_drafts(cx: &mut TestAppContext) {
-    use crate::model::Projection;
+    use crate::model::{Projection, agent_event};
     use crate::ui::input::inline::Item;
     use oven_app::{
-        AgentError, AgentEvent, AgentEventEnvelope, AppEventKind, CommandResult, QueuedInput,
-        StepStop, TurnEvent,
+        AgentError, AgentEvent, AppEventKind, CommandResult, QueuedInput, StepStop, TurnEvent,
     };
 
     for (first_fails, second_fails, after_tool) in [
@@ -1709,13 +1532,7 @@ fn queued_disconnect_restores_only_unanswered_drafts(cx: &mut TestAppContext) {
 
             // Both requests can finish before the next GPUI frame.
             let event = |turn_id, turn| {
-                AppEventKind::Agent(AgentEventEnvelope {
-                    agent_id: state.levels.agent_id,
-                    turn_id,
-                    elapsed_ms: 0,
-                    at: 0,
-                    event: AgentEvent::Turn(turn),
-                })
+                agent_event(state.levels.agent_id, turn_id, 0, AgentEvent::Turn(turn))
             };
             let finish = |id, failed| {
                 event(
@@ -1821,24 +1638,19 @@ fn check_draft_recovery(ui: &mut Ui, restore: bool) {
         let bounds = ui.cx.debug_bounds(selector).expect(selector);
         ui.cx.simulate_click(bounds.center(), Default::default());
     };
-    assert!(ui.cx.debug_bounds("restore-draft").is_none());
-    ui.session(|session, _, cx| {
-        session
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set(String::new(), cx))
-    });
-    assert!(ui.cx.debug_bounds("restore-draft").is_some());
+    assert!(!ui.visible("restore-draft"));
+    ui.session(|session, _, cx| session.set_draft(String::new(), cx));
+    assert!(ui.visible("restore-draft"));
     click(ui, "dismiss-error");
-    assert!(ui.cx.debug_bounds("restore-draft").is_some());
+    assert!(ui.visible("restore-draft"));
     if restore {
         click(ui, "restore-draft");
-        ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).text, "first"));
+        ui.session(|session, _, cx| assert_eq!(session.draft(cx).text, "first"));
     } else {
         click(ui, "discard-draft");
         ui.session(|session, _, cx| assert!(session.can_drop_local_state(cx)));
     }
-    assert!(ui.cx.debug_bounds("restore-draft").is_none());
+    assert!(!ui.visible("restore-draft"));
 }
 
 #[gpui::test]
@@ -1849,10 +1661,8 @@ fn quit_and_update_guard_draft_message_edit_and_secret(cx: &mut TestAppContext) 
     ui.cx.simulate_prompt_answer("Cancel");
     ui.step(|d, w, cx| {
         let c = d.active_session().unwrap();
-        assert_eq!(c.composer.draft.read(cx).text, "draft");
-        c.composer
-            .draft
-            .update(cx, |f, cx| f.set(String::new(), cx));
+        assert_eq!(c.draft(cx).text, "draft");
+        c.set_draft(String::new(), cx);
         assert!(d.unsaved_changes(cx).is_empty());
         d.message_action(0, Key::Edit, w, cx);
         assert!(!d.unsaved_changes(cx).is_empty());
@@ -1900,9 +1710,7 @@ fn update_waits_for_hidden_turns_and_late_remote_requests(cx: &mut TestAppContex
     ui.step(|d, w, cx| {
         let frame = &mut d.sessions.get_mut(&first).unwrap().frame;
         frame.awaiting_turn = false;
-        frame.levels.phase = AppPhase::Running {
-            turn_id: TurnId::next(),
-        };
+        frame.start_turn();
         d.activate_update(w, cx);
     });
     assert_eq!(ui.cx.pending_prompt().unwrap().1, busy);
@@ -1912,14 +1720,8 @@ fn update_waits_for_hidden_turns_and_late_remote_requests(cx: &mut TestAppContex
         d.activate_update(w, cx);
         d.apply_directory(
             vec![Summary {
-                root: dir.path().to_owned(),
-                id: "scheduled".into(),
-                title: None,
-                persisted: true,
-                active: true,
                 waiting: true,
-                end: None,
-                message_count: 0,
+                ..fixture::summary(dir.path().to_owned(), "scheduled")
             }],
             cx,
         );
@@ -1955,17 +1757,9 @@ fn update_refuses_pending_attachment_and_rechecks_after_confirmation(cx: &mut Te
     assert_eq!(detail, Locale::En.get(Key::SaveBeforeUpdate));
     ui.cx.simulate_prompt_answer("Cancel");
     ui.step(|d, w, cx| {
-        d.active_session()
-            .unwrap()
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set(String::new(), cx));
+        d.active_session().unwrap().set_draft(String::new(), cx);
         d.activate_update(w, cx);
-        d.active_session()
-            .unwrap()
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("late input".into(), cx));
+        d.active_session().unwrap().set_draft("late input", cx);
     });
     ui.cx
         .simulate_prompt_answer(Locale::En.get(Key::RestartUpdate));
@@ -1976,9 +1770,6 @@ fn update_refuses_pending_attachment_and_rechecks_after_confirmation(cx: &mut Te
     );
     ui.step(|d, _, cx| {
         assert!(matches!(d.preferences.update, Update::Ready(_)));
-        assert_eq!(
-            d.active_session().unwrap().composer.draft.read(cx).text,
-            "late input"
-        );
+        assert_eq!(d.active_session().unwrap().draft(cx).text, "late input");
     });
 }

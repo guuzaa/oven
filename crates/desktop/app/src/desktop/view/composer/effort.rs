@@ -89,9 +89,7 @@ impl Desktop {
         } else {
             Key::Effort
         };
-        let button = bar()
-            .id("effort")
-            .debug_selector(|| "effort".into())
+        let button = ui::named(bar(), "effort")
             .aria_label(format!("{} · {label}", self.t(Key::Effort)))
             .aria_expanded(open)
             .h(px(ACTION_SIZE))
@@ -125,8 +123,7 @@ impl Desktop {
                     c.effort_cursor = Some(cursor);
                     c.model_scroll = ScrollHandle::new();
                     c.model_scroll.scroll_to_item(cursor);
-                    s.refocus = true;
-                    cx.notify();
+                    s.request_refocus(cx);
                 }),
             );
         let center = self.session_layout.effort_center.clone();

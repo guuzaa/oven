@@ -50,8 +50,7 @@ impl Desktop {
         self.navigation.touch(child);
         self.navigation.touch(parent);
         self.trim_sessions(cx);
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(in crate::desktop) fn dismiss_side(&mut self, next: Option<LocalSessionId>) {
@@ -72,8 +71,7 @@ impl Desktop {
     pub(in crate::desktop) fn close_side(&mut self, cx: &mut Context<Self>) {
         self.dismiss_side(None);
         self.trim_sessions(cx);
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(in crate::desktop) fn submit_side(

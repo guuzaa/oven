@@ -64,21 +64,17 @@ impl Desktop {
             .h(px(ui::HEADER))
             .debug_selector(|| "settings-header".into())
             .child(
-                div()
+                self.theme
+                    .row_label(self.t(section.title()))
                     .flex_1()
-                    .min_w_0()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(22.))
-                    .truncate()
-                    .child(self.theme.marquee(self.t(section.title()))),
+                    .text_size(px(22.)),
             )
-            .when(
-                section == Section::Models && self.active.is_some(),
-                |header| header.child(self.add_provider_button(cx)),
+            .children(
+                (section == Section::Models && self.active.is_some())
+                    .then(|| self.add_provider_button(cx)),
             )
-            .when_some(save_hint, |header, key| {
-                header.child(self.settings_hint(key))
-            });
+            .children(save_hint.map(|key| self.settings_hint(key)));
         let top = settings_top(w);
         self.panel_surface()
             .items_center()
@@ -157,18 +153,14 @@ impl Desktop {
             };
         let header = bar()
             .h(px(48.))
-            .flex_shrink_0()
             .px_4()
             .border_b_1()
             .border_color(rgb(t.line))
-            .when(back, |b| {
-                b.child(
-                    t.icon_button("dialog-back", self.t(Key::GoBack), Icon::Back.draw(18.))
-                        .debug_selector(|| "dialog-back".into())
-                        .w(px(32.))
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
-                )
-            })
+            .children(back.then(|| {
+                self.icon_button("dialog-back", Key::GoBack, Icon::Back.draw(18.))
+                    .w(px(32.))
+                    .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx)))
+            }))
             .child(
                 div()
                     .flex_1()
@@ -177,14 +169,9 @@ impl Desktop {
                     .child(self.t(title)),
             )
             .child(
-                t.icon_button(
-                    "settings-close",
-                    self.t(Key::Dismiss),
-                    Icon::Close.draw(18.),
-                )
-                .debug_selector(|| "settings-close".into())
-                .w(px(32.))
-                .on_click(cx.listener(|s, _, _, cx| s.dismiss_settings_dialog(cx))),
+                self.icon_button("settings-close", Key::Dismiss, Icon::Close.draw(18.))
+                    .w(px(32.))
+                    .on_click(cx.listener(|s, _, _, cx| s.dismiss_settings_dialog(cx))),
             );
         // Keep controls still when a one-line toast expires. Let the lower
         // margin shrink first on short screens so the form keeps its height.
@@ -208,9 +195,7 @@ impl Desktop {
                 )
                 .child(div().flex_1().flex().flex_col().justify_end().child(toast))
                 .child(
-                    t.modal_surface()
-                        .id("settings-dialog")
-                        .debug_selector(|| "settings-dialog".into())
+                    ui::named(t.modal_surface(), "settings-dialog")
                         .w(gpui::Length::Auto)
                         .min_w(px(400.).min((w.viewport_size().width - px(48.)).max(px(0.))))
                         .max_w(px(640.))
@@ -240,17 +225,14 @@ impl Desktop {
         };
         let lights = cfg!(target_os = "macos") && !w.is_fullscreen();
         let mut side = ui::sidebar(self.sidebar_width(w))
-            .when(lights, |s| {
-                s.child(
-                    bar()
-                        .h(px(36.))
-                        .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
-                )
-            })
+            .children(lights.then(|| {
+                bar()
+                    .h(px(36.))
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
+            }))
             .when(!lights, |s| s.pt_2())
             .child(
                 t.nav("settings-back", Icon::Back, self.t(label))
-                    .debug_selector(|| "settings-back".into())
                     .gap_2()
                     .font_weight(FontWeight::MEDIUM)
                     .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
@@ -273,21 +255,18 @@ impl Desktop {
                         w.prevent_default();
                         focus.focus(w, cx);
                     })
-                    .child(Icon::Search.draw(16.).text_color(rgb(t.muted)))
+                    .child(Icon::Search.tinted(16., t.muted))
                     .child(div().min_w_0().flex_1().child(search.clone()))
-                    .when(filtering, |row| {
-                        row.child(
-                            t.icon_button(
-                                "clear-settings-search",
-                                self.t(Key::ClearSettingsSearch),
-                                Icon::Close.draw(15.),
-                            )
-                            .debug_selector(|| "clear-settings-search".into())
-                            .w(px(26.))
-                            .h(px(26.))
-                            .on_click(cx.listener(|s, _, _, cx| s.clear_settings_search(cx))),
+                    .children(filtering.then(|| {
+                        t.icon_button(
+                            "clear-settings-search",
+                            self.t(Key::ClearSettingsSearch),
+                            Icon::Close.draw(15.),
                         )
-                    }),
+                        .w(px(26.))
+                        .h(px(26.))
+                        .on_click(cx.listener(|s, _, _, cx| s.clear_settings_search(cx)))
+                    })),
             );
         }
         let results = self.settings_results(cx);
@@ -427,7 +406,6 @@ impl Desktop {
         let t = self.theme;
         let enabled = cx.global::<General>().auto_download_updates;
         t.control("auto-download-updates")
-            .debug_selector(|| "auto-download-updates".into())
             .role(Role::Switch)
             .aria_label(self.t(Key::AutoDownloadUpdates))
             .aria_toggled(enabled.into())
@@ -442,7 +420,6 @@ impl Desktop {
             .child(
                 column()
                     .flex_1()
-                    .min_w_0()
                     .gap_1()
                     .text_size(px(14.))
                     .child(self.t(Key::AutoDownloadUpdates))
@@ -479,7 +456,6 @@ impl Desktop {
         let labels = [self.t(Key::Website), "GitHub"];
         let links = ABOUT_LINKS.into_iter().enumerate().map(|(i, url)| {
             t.control(("about-link", i))
-                .debug_selector(move || format!("about-link-{i}"))
                 .aria_label(format!("{} · {url}", labels[i]))
                 .h(px(56.))
                 .px(px(ROW_INSET))
@@ -533,7 +509,7 @@ impl Desktop {
                     .gap_3()
                     .px_3()
                     .py_4()
-                    .child(Icon::Oven.draw(44.).text_color(rgb(t.ink)))
+                    .child(Icon::Oven.tinted(44., t.ink))
                     .child(
                         column()
                             .gap_1()
@@ -707,16 +683,9 @@ impl Desktop {
                         index == selected,
                         p.cursor == Some(i) && (index != selected || w.last_input_was_keyboard()),
                     )
-                    .debug_selector(move || format!("settings-choice-{i}"))
                     .aria_label(label.clone())
                     .gap_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(t.marquee(label.clone())),
-                    )
+                    .child(t.row_label(label.clone()).flex_1())
                     .when(menu == Dropdown::Preset, |b| b.child(swatches(index)))
                     .child(t.menu_check(index == selected))
                     .on_click(cx.listener(move |s, _, _, cx| s.choose_option(i, cx))),
@@ -752,12 +721,7 @@ impl Desktop {
 
     fn settings_card(&self, rows: impl IntoIterator<Item = impl IntoElement>) -> Div {
         let t = self.theme;
-        let mut card = column()
-            .flex_shrink_0()
-            .rounded(px(CARD_RADIUS))
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line));
+        let mut card = t.panel().flex_shrink_0();
         for (i, row) in rows.into_iter().enumerate() {
             if i > 0 {
                 card = card.child(div().h(px(1.)).flex_shrink_0().bg(rgb(t.line)));
@@ -792,7 +756,7 @@ impl Desktop {
                     t.icon_button(
                         ("reset-setting", key as usize),
                         hint,
-                        Icon::Refresh.draw(14.).text_color(rgb(t.muted)),
+                        Icon::Refresh.tinted(14., t.muted),
                     )
                     .debug_selector(move || format!("reset-{key:?}"))
                     .size(px(22.))
@@ -806,9 +770,7 @@ impl Desktop {
             .flex_1()
             .gap(px(3.))
             .child(title)
-            .when_some(item.hint(), |label, hint| {
-                label.child(self.settings_hint(hint))
-            })
+            .children(item.hint().map(|hint| self.settings_hint(hint)))
     }
 
     fn general_row(
@@ -859,9 +821,7 @@ impl Desktop {
                 }
             }),
             Setting::Restore => {
-                let toggle = row
-                    .id("restore-window")
-                    .debug_selector(|| "restore-window".into())
+                let toggle = ui::named(row, "restore-window")
                     .role(Role::Switch)
                     .aria_label(self.t(Key::RestoreWindow))
                     .aria_toggled(g.restore_window.into())
@@ -918,7 +878,6 @@ impl Desktop {
     fn preference_switch(&self, enabled: bool) -> Div {
         let (track, thumb) = self.theme.switch_colors(enabled);
         bar()
-            .flex_shrink_0()
             .w(px(34.))
             .h(px(20.))
             .px(px(2.))
@@ -941,8 +900,7 @@ impl Desktop {
         let row = |i: usize| {
             let checked = values[i];
             let enabled = i == 0 || g.browser_use;
-            bar()
-                .id(("browser-setting", i))
+            ui::named(bar(), ("browser-setting", i))
                 .px(px(ROW_INSET - 1.))
                 .py_3()
                 .gap_3()
@@ -953,7 +911,6 @@ impl Desktop {
                 .role(Role::Switch)
                 .aria_label(self.t(BROWSER_OPTIONS[i].0))
                 .aria_toggled((enabled && checked).into())
-                .debug_selector(move || format!("browser-setting-{i}"))
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .when(enabled && self.preferences.cursor == Some(i), |b| {
@@ -981,9 +938,7 @@ impl Desktop {
             .child(self.settings_hint(Key::BrowserHint))
             .child(self.settings_card([row(0)]))
             .child(self.group_title(Key::BrowserAccess).mt_3())
-            .when(!g.browser_use, |p| {
-                p.child(self.settings_hint(Key::BrowserPaused))
-            })
+            .children((!g.browser_use).then(|| self.settings_hint(Key::BrowserPaused)))
             .child(self.settings_card((1..values.len()).map(row)))
     }
 
@@ -991,18 +946,15 @@ impl Desktop {
         let t = self.theme;
         let content = column()
             .gap_3()
-            .when(cfg!(any(target_os = "macos", windows)), |content| {
-                content.child(
-                    t.nav("plugin-browser", Icon::Language, self.t(Key::Browser))
-                        .debug_selector(|| "plugin-browser".into())
-                        .when(self.preferences.cursor == Some(0), |row| {
-                            row.border_1().border_color(rgb(t.focus))
-                        })
-                        .child(div().flex_1())
-                        .child(Icon::Forward.draw(14.))
-                        .on_click(cx.listener(|s, _, _, cx| s.show_section(Section::Browser, cx))),
-                )
-            });
+            .children(cfg!(any(target_os = "macos", windows)).then(|| {
+                t.nav("plugin-browser", Icon::Language, self.t(Key::Browser))
+                    .when(self.preferences.cursor == Some(0), |row| {
+                        row.border_1().border_color(rgb(t.focus))
+                    })
+                    .child(div().flex_1())
+                    .child(Icon::Forward.draw(14.))
+                    .on_click(cx.listener(|s, _, _, cx| s.show_section(Section::Browser, cx)))
+            }));
         let Some(id) = self.active else {
             return content.child(t.muted(self.t(Key::ChooseHint)));
         };
@@ -1024,14 +976,12 @@ impl Desktop {
                         .truncate()
                         .child(t.marquee(plugin.id.clone())),
                 )
-                .when(!plugin.description.is_empty(), |row| {
-                    row.child(
-                        t.muted(plugin.description.clone())
-                            .text_size(px(ui::LABEL))
-                            .line_height(px(19.))
-                            .debug_selector(|| "plugin-description".into()),
-                    )
-                });
+                .children((!plugin.description.is_empty()).then(|| {
+                    t.muted(plugin.description.clone())
+                        .text_size(px(ui::LABEL))
+                        .line_height(px(19.))
+                        .debug_selector(|| "plugin-description".into())
+                }));
             let (key, selector) = if enabled {
                 (Key::DisablePlugin, "plugin-off")
             } else {
@@ -1058,8 +1008,8 @@ impl Desktop {
                     }
                 }));
             let inspect_id = plugin.id.clone();
-            let inspect = t
-                .button(("inspect-plugin", i), self.t(Key::InspectPlugin), false)
+            let inspect = self
+                .button(("inspect-plugin", i), Key::InspectPlugin, false)
                 .debug_selector(|| "inspect-plugin".into())
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if s.active == Some(id) {
@@ -1234,7 +1184,7 @@ impl Desktop {
                     .child(
                         self.config_button(
                             "open-config",
-                            t.button("open-config", self.t(Key::EditConfig), false),
+                            self.button("open-config", Key::EditConfig, false),
                             cx,
                         )
                         .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
@@ -1243,21 +1193,19 @@ impl Desktop {
                     .child(
                         self.config_button(
                             "reload-config",
-                            t.button("reload-config", self.t(Key::Reload), false),
+                            self.button("reload-config", Key::Reload, false),
                             cx,
                         )
                         .on_click(cx.listener(|s, _, _, cx| s.config_task(false, cx))),
                     )
-                    .when(p.config.is_some(), |b| {
-                        b.child(
-                            self.config_button(
-                                "save-config",
-                                t.button("save-config", self.t(Key::Save), true),
-                                cx,
-                            )
-                            .on_click(cx.listener(|s, _, _, cx| s.config_task(true, cx))),
+                    .children(p.config.is_some().then(|| {
+                        self.config_button(
+                            "save-config",
+                            self.button("save-config", Key::Save, true),
+                            cx,
                         )
-                    }),
+                        .on_click(cx.listener(|s, _, _, cx| s.config_task(true, cx)))
+                    })),
             );
         } else {
             config = config.child(self.settings_hint(Key::Running));
@@ -1268,15 +1216,14 @@ impl Desktop {
 
 impl Desktop {
     fn extension_actions(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme;
         bar()
             .justify_end()
             .child(
-                t.button("cancel-extension", self.t(Key::CancelDelete), false)
+                self.button("cancel-extension", Key::CancelDelete, false)
                     .on_click(cx.listener(|s, _, _, cx| s.edit_extension(false, cx))),
             )
             .child(
-                t.button("save-extension", self.t(Key::NoteSave), true)
+                self.button("save-extension", Key::NoteSave, true)
                     .on_click(cx.listener(|s, _, _, cx| s.save_extension(cx))),
             )
     }
@@ -1298,17 +1245,17 @@ impl Desktop {
             );
         }
         let buttons = bar().flex_wrap().child(
-            t.button("reload-extension", self.t(Key::Reload), false)
+            self.button("reload-extension", Key::Reload, false)
                 .on_click(cx.listener(|s, _, _, cx| s.load_mcp(cx))),
         );
         let buttons = if ext.status == Some(Key::BadConfig) {
             buttons.child(
-                t.button("open-config", self.t(Key::EditConfig), false)
+                self.button("open-config", Key::EditConfig, false)
                     .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
             )
         } else {
             buttons.child(
-                t.button("edit-extension", self.t(Key::EditMcp), false)
+                self.button("edit-extension", Key::EditMcp, false)
                     .on_click(cx.listener(|s, _, _, cx| s.edit_extension(true, cx))),
             )
         };

@@ -1,11 +1,19 @@
 //! Re-exec the real server with an isolated home, just like either frontend.
 use oven_app::session::{self, Session};
-use oven_app::{AgentEvent, AnswerResponse, Command, Input, ToolEvent, UserResponse};
-use oven_client::wire;
+use oven_app::{
+    AgentEvent, AnswerResponse, App, AppEventKind, Command, CommandResult, Delivery, Input,
+    InputId, PermissionProfile, ToolEvent, UserRequestId, UserResponse,
+    trust::{Environment, Project},
+};
+use oven_client::{
+    schedule::{Operation, Outcome, Task, Timing},
+    schedules, wire,
+};
 use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
+    path::{Path, PathBuf},
     time::Duration,
 };
 use tokio::sync::{mpsc, oneshot};
@@ -163,39 +171,80 @@ fn start_provider() -> (std::thread::JoinHandle<()>, mpsc::UnboundedReceiver<Gat
     (std::thread::spawn(move || provider(listener, tx)), rx)
 }
 
-async fn observer_handoff(root: &std::path::Path, id: &str, a: &oven_app::App) {
-    // A hidden desktop tab keeps live conversations without blocking a writer.
-    a.set_observing(true).await.unwrap();
-    a.watch_state()
-        .wait_for(|s| s.levels.session.read_only)
+async fn new_session(root: &Path) -> (App, String) {
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let id = app.session_id().unwrap();
+    (app, id)
+}
+
+async fn open_browser(
+    root: &Path,
+    id: Option<&str>,
+    enabled: tokio::sync::watch::Receiver<bool>,
+) -> (App, mpsc::Receiver<oven_client::BrowserRequest>) {
+    let (requests, rx) = mpsc::channel(1);
+    let browser = oven_client::DesktopBrowser { requests, enabled };
+    let app = oven_client::open_desktop(root, id, browser).await.unwrap();
+    (app, rx)
+}
+
+async fn wait_for_state(app: &App, condition: impl Fn(&oven_app::AppState) -> bool) {
+    app.watch_state().wait_for(condition).await.unwrap();
+}
+
+async fn wait_for_shutdown(pid: &Path) {
+    while pid.exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+fn pending_question(app: &App) -> UserRequestId {
+    match app.state().pending_request {
+        Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id, .. }))) => request_id,
+        _ => panic!("expected a pending question"),
+    }
+}
+
+async fn queue_next(app: &App, input: Input) -> InputId {
+    let result = app
+        .apply(Command::Schedule {
+            input,
+            delivery: Delivery::NextTurn,
+        })
         .await
         .unwrap();
+    let CommandResult::Accepted(id) = result else {
+        panic!("expected queued input, got {result:?}");
+    };
+    id
+}
+
+#[track_caller]
+fn assert_image_start(event: &AppEventKind, prompt: &str, expected: &[u8]) {
+    let AppEventKind::InputStarted(input) = event else {
+        panic!("missing image before model events: {event:?}");
+    };
+    let Input::Images { text, images } = &input.input else {
+        panic!("missing image");
+    };
+    assert_eq!(text, prompt);
+    assert_eq!(images[0].read().unwrap().as_ref(), expected);
+}
+
+async fn observer_handoff(root: &Path, id: &str, a: &App) {
+    // A hidden desktop tab keeps live conversations without blocking a writer.
+    a.set_observing(true).await.unwrap();
+    wait_for_state(a, |s| s.levels.session.read_only).await;
     let writer = oven_client::open(root, Some(id), false).await.unwrap();
     assert!(!writer.is_read_only());
     a.set_observing(false).await.unwrap();
     assert!(a.apply(Command::Rewind).await.is_err());
     writer.shutdown().await;
-    a.watch_state()
-        .wait_for(|s| !s.levels.session.read_only)
-        .await
-        .unwrap();
+    wait_for_state(a, |s| !s.levels.session.read_only).await;
 }
 
-async fn answer_after_takeover(
-    root: &std::path::Path,
-    id: &str,
-    b: oven_app::App,
-    request: oven_proto::UserRequestId,
-) -> oven_app::App {
-    let Some((
-        _,
-        AgentEvent::Tool(ToolEvent::QuestionAsked {
-            request_id: second, ..
-        }),
-    )) = b.state().pending_request
-    else {
-        panic!()
-    };
+async fn answer_after_takeover(root: &Path, id: &str, b: App, request: UserRequestId) -> App {
+    let second = pending_question(&b);
     assert_ne!(second, request);
     let c = oven_client::open(root, Some(id), false).await.unwrap();
     let _events = c.subscribe();
@@ -205,16 +254,7 @@ async fn answer_after_takeover(
         .wait_for(|s| !s.levels.session.read_only)
         .await
         .unwrap();
-    let Some((
-        _,
-        AgentEvent::Tool(ToolEvent::QuestionAsked {
-            request_id: current,
-            ..
-        }),
-    )) = c.state().pending_request
-    else {
-        panic!()
-    };
+    let current = pending_question(&c);
     assert_ne!(current, second);
     for old in [request, second] {
         assert!(
@@ -238,7 +278,7 @@ async fn answer_after_takeover(
     c
 }
 
-async fn isolated_endpoints(root: &std::path::Path) {
+async fn isolated_endpoints(root: &Path) {
     use std::{fs, io};
     let dir = wire::directory().unwrap();
     let other = root.join("other");
@@ -320,7 +360,7 @@ async fn isolated_endpoints(root: &std::path::Path) {
     replaced_endpoints(&dir).await;
 }
 
-async fn replaced_endpoints(dir: &std::path::Path) {
+async fn replaced_endpoints(dir: &Path) {
     use std::fs;
     let sessions = dir.join("sessions");
     let pid = dir.join("pid");
@@ -351,21 +391,18 @@ async fn replaced_endpoints(dir: &std::path::Path) {
     fs::remove_file(pid).unwrap();
 }
 
-async fn project_review(root: &std::path::Path, app: &oven_app::App) {
+async fn project_review(root: &Path, app: &App) {
     // A project review must report the same isolation result as the open
     // session, without taking over its controller or changing its access.
     let sandbox = oven_client::sandbox_status().await;
     assert_ne!(sandbox, oven_app::SandboxStatus::Unchecked);
-    app.watch_state()
-        .wait_for(|s| s.levels.permissions.sandbox_status() == sandbox)
-        .await
-        .unwrap();
+    wait_for_state(app, |s| s.levels.permissions.sandbox_status() == sandbox).await;
     assert!(
         oven_client::open_interactive(
             root,
             app.session_id().as_deref(),
             false,
-            oven_app::trust::Environment::Limited
+            Environment::Limited
         )
         .await
         .is_err()
@@ -398,7 +435,7 @@ async fn run() {
         .unwrap();
     assert_eq!(
         a.state().levels.permissions.settings.profile,
-        oven_app::PermissionProfile::Workspace
+        PermissionProfile::Workspace
     );
     assert!(pid.is_file());
     let mut events = a.subscribe();
@@ -420,32 +457,24 @@ async fn run() {
     a.submit(Input::Chat("ask".into())).await.unwrap();
     let request = loop {
         let ev = events.recv().await.unwrap();
-        if let oven_app::AppEventKind::Agent(agent) = &ev.kind
+        if let AppEventKind::Agent(agent) = &ev.kind
             && let AgentEvent::Tool(ToolEvent::QuestionAsked { request_id, .. }) = agent.event
         {
             break request_id;
         }
-        if let oven_app::AppEventKind::Error(message) = &ev.kind {
+        if let AppEventKind::Error(message) = &ev.kind {
             panic!("{message}")
         }
     };
-    let oven_app::CommandResult::Accepted(queued) = a
-        .apply(Command::Schedule {
-            input: Input::Images {
-                text: "queued during approval".into(),
-                images: vec![oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap()],
-            },
-            delivery: oven_app::Delivery::NextTurn,
-        })
-        .await
-        .unwrap()
-    else {
-        panic!("input must queue during approval")
-    };
-    a.watch_state()
-        .wait_for(|s| s.queued_inputs.iter().any(|row| row.id == queued))
-        .await
-        .unwrap();
+    let queued = queue_next(
+        &a,
+        Input::Images {
+            text: "queued during approval".into(),
+            images: vec![oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap()],
+        },
+    )
+    .await;
+    wait_for_state(&a, |s| s.queued_inputs.iter().any(|row| row.id == queued)).await;
     let b = oven_client::open(&root, Some(&id), false).await.unwrap();
     let _events = b.subscribe();
     assert!(b.is_read_only());
@@ -467,7 +496,7 @@ async fn run() {
         .wait_for(|s| !s.levels.session.read_only)
         .await
         .unwrap();
-    let oven_app::CommandResult::Withdrawn(Input::Images { images, .. }) =
+    let CommandResult::Withdrawn(Input::Images { images, .. }) =
         b.apply(Command::Withdraw { id: queued }).await.unwrap()
     else {
         panic!("missing queued image")
@@ -490,9 +519,7 @@ async fn run() {
     assert!(error.to_string().contains("--amnesia"), "{error}");
     c.shutdown().await;
     fixture.join().unwrap();
-    while pid.exists() {
-        tokio::time::sleep(Duration::from_millis(5)).await
-    }
+    wait_for_shutdown(&pid).await;
     check_stream_log(&root);
     // Two simultaneous cold restores must agree on the writer and replay
     // the durable history without contacting the now stopped provider.
@@ -506,9 +533,7 @@ async fn run() {
     assert_eq!(x.state().history.len(), y.state().history.len());
     x.shutdown().await;
     y.shutdown().await;
-    while pid.exists() {
-        tokio::time::sleep(Duration::from_millis(5)).await
-    }
+    wait_for_shutdown(&pid).await;
     #[cfg(unix)]
     lost_receipt(&root, &id, x.state()).await;
     check_restored_session(&root, &dir, &id).await;
@@ -535,7 +560,7 @@ async fn session_hello(
     (socket, oven_proto::codec::decode_update(&bytes).unwrap())
 }
 
-async fn browser_capabilities(root: &std::path::Path, id: &str) {
+async fn browser_capabilities(root: &Path, id: &str) {
     use oven_proto::local::{Capabilities, Update};
     let root = root.canonicalize().unwrap();
     for (desktop, offer, expected) in [
@@ -566,7 +591,7 @@ async fn browser_capabilities(root: &std::path::Path, id: &str) {
 }
 
 // A v5 peer may still use the original v2 session fields.
-async fn legacy_read_only_client(root: &std::path::Path, id: &str) {
+async fn legacy_read_only_client(root: &Path, id: &str) {
     use oven_client::wire::{read, send};
     use oven_proto::local::{Action, Update};
     let root = root.canonicalize().unwrap();
@@ -594,7 +619,7 @@ async fn legacy_read_only_client(root: &std::path::Path, id: &str) {
     send(&mut socket, &Action::Detach).await.unwrap();
 }
 
-async fn check_restored_session(root: &std::path::Path, dir: &std::path::Path, id: &str) {
+async fn check_restored_session(root: &Path, dir: &Path, id: &str) {
     let data = std::fs::read_to_string(format!(".oven/sessions/{id}.jsonl")).unwrap();
     assert_eq!(data.matches("transfer complete").count(), 1);
     assert!(!data.contains("fixture-secret"));
@@ -622,14 +647,11 @@ async fn check_restored_session(root: &std::path::Path, dir: &std::path::Path, i
 #[cfg(unix)]
 async fn browser_advertisements(
     listener: &tokio::net::UnixListener,
-    root: &std::path::Path,
+    root: &Path,
     id: &str,
     state: &oven_app::AppState,
 ) {
-    use oven_client::{
-        DesktopBrowser, open_desktop,
-        wire::{read, send},
-    };
+    use oven_client::wire::{read, send};
     use oven_proto::local::{Action, Open, VERSION};
     for (field, value) in [
         ("supports_browser", json!(true)),
@@ -655,9 +677,7 @@ async fn browser_advertisements(
         };
         let client = async {
             let (_toggle, enabled) = tokio::sync::watch::channel(true);
-            let (requests, _rx) = mpsc::channel(1);
-            let browser = DesktopBrowser { requests, enabled };
-            let app = open_desktop(root, Some(id), browser).await.unwrap();
+            let (app, _rx) = open_browser(root, Some(id), enabled).await;
             app.shutdown().await;
         };
         tokio::join!(peer, client);
@@ -667,7 +687,7 @@ async fn browser_advertisements(
 // Drop the connection after reading a command, before acknowledging it.
 // The next request on the resumed stream must be a detach, never a retry.
 #[cfg(unix)]
-async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::AppState) {
+async fn lost_receipt(root: &Path, id: &str, mut snapshot: oven_app::AppState) {
     use oven_client::wire::{directory, read, send};
     use oven_proto::local::{Action, Capabilities, Open, VERSION};
     let socket = directory().unwrap().join("sessions");
@@ -737,11 +757,7 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
     };
     assert!(error.to_string().contains("incompatible"));
     let (_toggle, enabled) = tokio::sync::watch::channel(true);
-    let (requests, _rx) = mpsc::channel(1);
-    let browser = oven_client::DesktopBrowser { requests, enabled };
-    let client = oven_client::open_desktop(root, Some(id), browser)
-        .await
-        .unwrap();
+    let (client, _rx) = open_browser(root, Some(id), enabled).await;
     let mut events = client.subscribe();
     let failure = client
         .rename_session(id, Some("rename".into()))
@@ -754,18 +770,17 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
     assert!(client.rewind().await.is_err());
     assert!(matches!(
         events.recv().await.unwrap().kind,
-        oven_app::AppEventKind::HistoryChanged { .. }
+        AppEventKind::HistoryChanged { .. }
     ));
     assert!(client.is_read_only());
     client.shutdown().await;
     server.await.unwrap();
 }
 
-async fn interrupted_stream(root: &std::path::Path) {
-    use oven_app::{AppEventKind, TurnEvent};
+async fn interrupted_stream(root: &Path) {
+    use oven_app::TurnEvent;
     assert!(!root.join(".oven/logs/oven-server.log").exists());
-    let app = oven_client::open(root, None, true).await.unwrap();
-    let id = app.session_id().unwrap();
+    let (app, id) = new_session(root).await;
     let (tx, mut directory) = mpsc::channel(8);
     let follow = tokio::spawn(oven_client::directory(tx));
     while !directory.recv().await.unwrap().iter().any(|s| s.id == id) {}
@@ -781,10 +796,7 @@ async fn interrupted_stream(root: &std::path::Path) {
             break agent.turn_id;
         }
     };
-    app.watch_state()
-        .wait_for(|state| state.levels.phase.is_idle())
-        .await
-        .unwrap();
+    wait_for_state(&app, |state| state.levels.phase.is_idle()).await;
     assert!(app.state().history.is_empty());
     app.shutdown().await;
     // Even if the UI reads after shutdown, the result precedes removal.
@@ -804,7 +816,7 @@ async fn interrupted_stream(root: &std::path::Path) {
     follow.await.unwrap().unwrap();
 }
 
-fn check_stream_log(root: &std::path::Path) {
+fn check_stream_log(root: &Path) {
     let log = std::fs::read_to_string(root.join(".oven/logs/oven-server.log")).unwrap();
     assert_eq!(log.lines().count(), 1);
     for field in [
@@ -833,9 +845,8 @@ fn check_stream_log(root: &std::path::Path) {
     }
 }
 
-async fn check_images(root: &std::path::Path, gates: &mut mpsc::UnboundedReceiver<Gate>) {
-    let app = oven_client::open(root, None, true).await.unwrap();
-    let id = app.session_id().unwrap();
+async fn check_images(root: &Path, gates: &mut mpsc::UnboundedReceiver<Gate>) {
+    let (app, id) = new_session(root).await;
     assert!(!app.state().levels.session.persisted);
     let _events = app.subscribe();
     let image = oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap();
@@ -857,20 +868,10 @@ async fn check_images(root: &std::path::Path, gates: &mut mpsc::UnboundedReceive
     assert!(observer.state().history.is_empty());
     let mut events = observer.subscribe();
     let first = events.recv().await.unwrap();
-    let oven_app::AppEventKind::InputStarted(input) = &first.kind else {
-        panic!("missing image before model events: {:?}", first.kind)
-    };
-    let Input::Images { text, images } = &input.input else {
-        panic!("missing image")
-    };
-    assert_eq!(text, "look");
-    assert_eq!(images[0].read().unwrap(), expected);
+    assert_image_start(&first.kind, "look", &expected);
     release.send(()).unwrap();
     for view in [&app, &observer] {
-        view.watch_state()
-            .wait_for(|s| s.levels.phase.is_idle() && s.history.len() >= 2)
-            .await
-            .unwrap();
+        wait_for_state(view, |s| s.levels.phase.is_idle() && s.history.len() >= 2).await;
         let snapshot = view.state();
         assert!(snapshot.levels.session.persisted);
         assert_eq!(snapshot.levels.session.id.as_ref(), Some(&id));
@@ -891,12 +892,8 @@ async fn check_images(root: &std::path::Path, gates: &mut mpsc::UnboundedReceive
     app.shutdown().await;
 }
 
-async fn queued_image_after_detach(
-    root: &std::path::Path,
-    gates: &mut mpsc::UnboundedReceiver<Gate>,
-) {
-    let app = oven_client::open(root, None, true).await.unwrap();
-    let id = app.session_id().unwrap();
+async fn queued_image_after_detach(root: &Path, gates: &mut mpsc::UnboundedReceiver<Gate>) {
+    let (app, id) = new_session(root).await;
     let _events = app.subscribe();
     // The host cancels interactive work on disconnect. Start an explicitly
     // unattended turn so the queued image can outlive the sending client.
@@ -908,17 +905,14 @@ async fn queued_image_after_detach(
     let first = gates.recv().await.unwrap();
     let image = oven_app::images::from_rgba(1, 1, vec![10, 20, 30, 255]).unwrap();
     let expected = image.read().unwrap();
-    let result = app
-        .apply(Command::Schedule {
-            input: Input::Images {
-                text: "after detach".into(),
-                images: vec![image],
-            },
-            delivery: oven_app::Delivery::NextTurn,
-        })
-        .await
-        .unwrap();
-    assert!(matches!(result, oven_app::CommandResult::Accepted(_)));
+    queue_next(
+        &app,
+        Input::Images {
+            text: "after detach".into(),
+            images: vec![image],
+        },
+    )
+    .await;
     app.shutdown().await;
     first.send(()).unwrap();
     let second = tokio::time::timeout(Duration::from_secs(5), gates.recv())
@@ -929,26 +923,19 @@ async fn queued_image_after_detach(
     assert!(!resumed.is_read_only());
     let mut events = resumed.subscribe();
     let first = events.recv().await.unwrap();
-    assert!(
-        matches!(&first.kind, oven_app::AppEventKind::InputStarted(input)
-        if matches!(&input.input, Input::Images { text, images }
-        if text == "after detach" && images[0].read().unwrap() == expected))
-    );
+    assert_image_start(&first.kind, "after detach", &expected);
     second.send(()).unwrap();
-    resumed
-        .watch_state()
-        .wait_for(|s| s.levels.phase.is_idle() && s.history.len() == 4)
-        .await
-        .unwrap();
+    wait_for_state(&resumed, |s| {
+        s.levels.phase.is_idle() && s.history.len() == 4
+    })
+    .await;
     let data = std::fs::read_to_string(root.join(format!(".oven/sessions/{id}.jsonl"))).unwrap();
     assert_eq!(data.matches("after detach").count(), 1);
     resumed.shutdown().await;
 }
 
-async fn rejected_image_ends_preparation(root: &std::path::Path) {
-    use oven_app::AppEventKind;
-    let app = oven_client::open(root, None, true).await.unwrap();
-    let id = app.session_id().unwrap();
+async fn rejected_image_ends_preparation(root: &Path) {
+    let (app, id) = new_session(root).await;
     let mut events = app.subscribe();
     // Block creation of the asset directory after validation succeeds.
     std::fs::write(root.join(format!(".oven/sessions/{id}.assets")), "blocked").unwrap();
@@ -981,8 +968,8 @@ async fn rejected_image_ends_preparation(root: &std::path::Path) {
 }
 
 #[cfg(unix)]
-async fn queued_shell_replay(root: &std::path::Path) {
-    use oven_app::{AppEventKind, ShellEvent};
+async fn queued_shell_replay(root: &Path) {
+    use oven_app::ShellEvent;
     let a = oven_client::open(root, None, false).await.unwrap();
     let id = a.session_id().unwrap();
     let mut events = a.subscribe();
@@ -993,7 +980,7 @@ async fn queued_shell_replay(root: &std::path::Path) {
         assert!(
             a.apply(Command::Schedule {
                 input: Input::Shell(command.clone()),
-                delivery: oven_app::Delivery::NextTurn,
+                delivery: Delivery::NextTurn,
             })
             .await
             .is_err()
@@ -1005,10 +992,7 @@ async fn queued_shell_replay(root: &std::path::Path) {
         .unwrap();
         if marker == "first" {
             std::fs::write(root.join("first.ready"), "").unwrap();
-            a.watch_state()
-                .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
-                .await
-                .unwrap();
+            wait_for_state(&a, |s| s.levels.phase.is_idle() && !s.history.is_empty()).await;
         }
     }
     loop {
@@ -1039,42 +1023,19 @@ async fn queued_shell_replay(root: &std::path::Path) {
         }
     }
     std::fs::write(root.join("second.ready"), "").unwrap();
-    b.watch_state()
-        .wait_for(|s| s.levels.phase.is_idle() && s.history.len() == 2)
-        .await
-        .unwrap();
+    wait_for_state(&b, |s| s.levels.phase.is_idle() && s.history.len() == 2).await;
     b.shutdown().await;
     a.shutdown().await;
 }
 
-async fn desktop_browser(root: &std::path::Path) {
-    let (tx, mut calls) = mpsc::channel(1);
+async fn desktop_browser(root: &Path) {
     let (toggle, enabled) = tokio::sync::watch::channel(true);
-    let desktop = oven_client::open_desktop(
-        root,
-        None,
-        oven_client::DesktopBrowser {
-            requests: tx,
-            enabled: enabled.clone(),
-        },
-    )
-    .await
-    .unwrap();
+    let (desktop, mut calls) = open_browser(root, None, enabled.clone()).await;
     let id = desktop.live_id().unwrap();
     let terminal = oven_client::open(root, Some(&id), false).await.unwrap();
     let _events = terminal.subscribe();
     assert!(terminal.is_read_only());
-    let (other, mut observer) = mpsc::channel(1);
-    let second = oven_client::open_desktop(
-        root,
-        Some(&id),
-        oven_client::DesktopBrowser {
-            requests: other,
-            enabled,
-        },
-    )
-    .await
-    .unwrap();
+    let (second, mut observer) = open_browser(root, Some(&id), enabled).await;
     let _second_events = second.subscribe();
     assert!(second.is_read_only());
     let result = desktop.prompt("desktop-fixture").await;
@@ -1091,11 +1052,7 @@ async fn desktop_browser(root: &std::path::Path) {
     );
     toggle.send(true).unwrap();
     desktop.shutdown().await;
-    terminal
-        .watch_state()
-        .wait_for(|s| !s.levels.session.read_only)
-        .await
-        .unwrap();
+    wait_for_state(&terminal, |s| !s.levels.session.read_only).await;
     assert!(
         terminal
             .prompt("check terminal")
@@ -1108,7 +1065,7 @@ async fn desktop_browser(root: &std::path::Path) {
     terminal.shutdown().await;
 }
 
-async fn desktop_lifetime(root: &std::path::Path) {
+async fn desktop_lifetime(root: &Path) {
     let pid = root.join(".oven").join(wire::RUNTIME_DIR).join("pid");
     let settle = Duration::from_millis(150);
 
@@ -1127,9 +1084,7 @@ async fn desktop_lifetime(root: &std::path::Path) {
     assert!(!activity.idle());
     assert!(oven_client::stop_server().await.is_err());
     drop(pending);
-    while pid.exists() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    wait_for_shutdown(&pid).await;
 
     // Desktop has no workspace, session, directory subscription or timers.
     let terminal = oven_client::open(root, None, false).await.unwrap();
@@ -1165,9 +1120,7 @@ async fn desktop_lifetime(root: &std::path::Path) {
     management_rechecks_idle().await;
 }
 
-fn scheduled_provider(
-    root: &std::path::Path,
-) -> (std::thread::JoinHandle<()>, mpsc::UnboundedReceiver<Gate>) {
+fn scheduled_provider(root: &Path) -> (std::thread::JoinHandle<()>, mpsc::UnboundedReceiver<Gate>) {
     let fixture = start_provider();
     // The scheduler and clients must use the same user ceiling before
     // touching this workspace's provider or attempting MCP startup.
@@ -1184,22 +1137,22 @@ fn scheduled_provider(
     fixture
 }
 
-async fn check_schedule_isolation(root: &std::path::Path) {
+async fn check_schedule_isolation(root: &Path) {
     // A second service must never mark a running job in the first one as interrupted.
     let other_home = if wire::DEVELOPMENT {
         root.join(".oven")
     } else {
         root.join(".oven/dev")
     };
-    let running = serde_json::to_string(&oven_client::schedule::Outcome::Running).unwrap();
+    let running = serde_json::to_string(&Outcome::Running).unwrap();
     oven_store::state(&other_home, |tx| {
         tx.execute(
             "INSERT INTO schedules(id,position,task) VALUES('other',0,?1)",
-            [serde_json::to_string(&oven_client::schedule::Task {
+            [serde_json::to_string(&Task {
                 name: "Other service".into(),
                 root: root.to_owned(),
                 prompt: "other".into(),
-                timing: oven_client::schedule::Timing::Once(1),
+                timing: Timing::Once(1),
             })?],
         )?;
         tx.execute(
@@ -1221,7 +1174,7 @@ async fn check_schedule_isolation(root: &std::path::Path) {
     assert_eq!(outcome, running);
 }
 
-fn checked_schedule_home(root: &std::path::Path) -> std::path::PathBuf {
+fn checked_schedule_home(root: &Path) -> PathBuf {
     let home = root.join(".oven");
     let expected = if wire::DEVELOPMENT {
         home.join("dev")
@@ -1236,11 +1189,7 @@ fn checked_schedule_home(root: &std::path::Path) -> std::path::PathBuf {
     schedule_home
 }
 
-async fn background_schedule(root: &std::path::Path) {
-    use oven_client::{
-        schedule::{Operation, Outcome, Task, Timing},
-        schedules,
-    };
+async fn background_schedule(root: &Path) {
     let (provider, mut gates) = scheduled_provider(root);
     desktop_lifetime(root).await;
     let schedule_home = checked_schedule_home(root);
@@ -1303,7 +1252,7 @@ async fn background_schedule(root: &std::path::Path) {
         .unwrap();
     assert!(!app.is_read_only());
     let settings = app.state().levels.permissions.settings;
-    assert_eq!(settings.profile, oven_proto::PermissionProfile::Workspace);
+    assert_eq!(settings.profile, PermissionProfile::Workspace);
     assert_eq!(settings.approval, oven_proto::ApprovalMode::Never);
     assert!(!settings.allow_host_exception);
     // The scheduler cannot ask a human. The second provider request already
@@ -1312,19 +1261,10 @@ async fn background_schedule(root: &std::path::Path) {
     assert!(app.state().pending_request.is_none());
     assert!(schedules(Operation::Run(id.clone())).await.is_err());
     assert!(schedules(Operation::Delete(id.clone())).await.is_err());
-    assert!(
-        schedules(Operation::PauseWorkspace {
-            root: rows[0].task.root.clone(),
-            enabled: vec![]
-        })
-        .await
-        .is_err()
-    );
+    let pause = |root, enabled| schedules(Operation::PauseWorkspace { root, enabled });
+    assert!(pause(rows[0].task.root.clone(), vec![]).await.is_err());
     release.send(()).unwrap();
-    app.watch_state()
-        .wait_for(|s| s.levels.phase.is_idle())
-        .await
-        .unwrap();
+    wait_for_state(&app, |s| s.levels.phase.is_idle()).await;
     provider.join().unwrap();
     assert_eq!(
         app.state().history.last().unwrap().message.text(),
@@ -1335,9 +1275,7 @@ async fn background_schedule(root: &std::path::Path) {
     while oven_client::stop_server().await.is_err() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    while pid.exists() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    wait_for_shutdown(&pid).await;
     let rows = schedules(Operation::List).await.unwrap();
     assert_eq!(rows[0].id, id);
     assert_eq!(rows[0].last.as_ref().unwrap().outcome, Outcome::Completed);
@@ -1359,55 +1297,32 @@ async fn background_schedule(root: &std::path::Path) {
         .unwrap();
     assert!(rows[0].next.is_some());
     let project = rows[0].task.root.clone();
-    let rows = schedules(Operation::PauseWorkspace {
-        root: project.join("other"),
-        enabled: vec![],
-    })
-    .await
-    .unwrap();
+    let rows = pause(project.join("other"), vec![]).await.unwrap();
     assert!(rows[0].next.is_some());
-    assert!(
-        schedules(Operation::PauseWorkspace {
-            root: project.clone(),
-            enabled: vec![]
-        })
-        .await
-        .is_err()
-    );
+    assert!(pause(project.clone(), vec![]).await.is_err());
     assert!(schedules(Operation::List).await.unwrap()[0].next.is_some());
-    let rows = schedules(Operation::PauseWorkspace {
-        root: project,
-        enabled: vec![id.clone()],
-    })
-    .await
-    .unwrap();
+    let rows = pause(project, vec![id.clone()]).await.unwrap();
     assert_eq!(rows[0].next, None);
     assert_eq!(rows[0].last.as_ref().unwrap().outcome, Outcome::Completed);
     assert!(schedules(Operation::Delete(id)).await.unwrap().is_empty());
 }
 
-async fn saved_read_only_applies_to_clients_and_schedules(root: &std::path::Path) {
-    use oven_app::{
-        App, PermissionProfile,
-        trust::{Environment, Project},
-    };
-    use oven_client::{
-        schedule::{Operation, Outcome, Task, Timing},
-        schedules,
-    };
+#[track_caller]
+fn assert_restricted(app: &App) {
+    assert_eq!(
+        app.state().levels.permissions.settings.profile,
+        PermissionProfile::ReadOnly
+    );
+}
+
+async fn saved_read_only_applies_to_clients_and_schedules(root: &Path) {
     let (provider, mut gates) = scheduled_provider(root);
     let project = Project::open(root).unwrap();
     project.remember(Environment::ReadOnly).unwrap();
-    let restricted = |app: &App| {
-        assert_eq!(
-            app.state().levels.permissions.settings.profile,
-            PermissionProfile::ReadOnly
-        )
-    };
 
     let writer = oven_client::open(root, Some("old-8"), false).await.unwrap();
     let _writer_events = writer.subscribe();
-    restricted(&writer);
+    assert_restricted(&writer);
     let viewer = oven_client::open_paged(
         root,
         Some("old-8"),
@@ -1418,14 +1333,10 @@ async fn saved_read_only_applies_to_clients_and_schedules(root: &std::path::Path
     .unwrap();
     let _viewer_events = viewer.subscribe();
     assert!(viewer.is_read_only());
-    restricted(&viewer);
+    assert_restricted(&viewer);
     writer.shutdown().await;
-    viewer
-        .watch_state()
-        .wait_for(|s| !s.levels.session.read_only)
-        .await
-        .unwrap();
-    restricted(&viewer);
+    wait_for_state(&viewer, |s| !s.levels.session.read_only).await;
+    assert_restricted(&viewer);
     for (id, requested) in [
         ("old-9", Environment::ReadOnly),
         ("old-10", Environment::Sandbox),
@@ -1434,7 +1345,7 @@ async fn saved_read_only_applies_to_clients_and_schedules(root: &std::path::Path
         let app = oven_client::open_interactive(root, Some(id), false, requested)
             .await
             .unwrap();
-        restricted(&app);
+        assert_restricted(&app);
         app.shutdown().await;
     }
 
@@ -1465,13 +1376,10 @@ async fn saved_read_only_applies_to_clients_and_schedules(root: &std::path::Path
         .await
         .unwrap();
     let _events = app.subscribe();
-    restricted(&app);
+    assert_restricted(&app);
     assert!(app.state().pending_request.is_none());
     release.send(()).unwrap();
-    app.watch_state()
-        .wait_for(|s| s.levels.phase.is_idle())
-        .await
-        .unwrap();
+    wait_for_state(&app, |s| s.levels.phase.is_idle()).await;
     provider.join().unwrap();
     app.shutdown().await;
     loop {
@@ -1487,11 +1395,7 @@ async fn saved_read_only_applies_to_clients_and_schedules(root: &std::path::Path
     assert_eq!(project.decision().unwrap(), Some(Environment::ReadOnly));
 }
 
-async fn reopen_changed_project(root: &std::path::Path) {
-    use oven_app::{
-        PermissionProfile,
-        trust::{Environment, Project},
-    };
+async fn reopen_changed_project(root: &Path) {
     use oven_proto::{Code, Report};
     use tokio::io::AsyncReadExt;
 
@@ -1526,11 +1430,7 @@ async fn reopen_changed_project(root: &std::path::Path) {
     project.forget().unwrap();
     project.remember(Environment::Sandbox).unwrap();
     owner.shutdown().await;
-    viewer
-        .watch_state()
-        .wait_for(|s| !s.levels.session.read_only)
-        .await
-        .unwrap();
+    wait_for_state(&viewer, |s| !s.levels.session.read_only).await;
     let Err(error) = open("old-12", Environment::Sandbox).await else {
         panic!("regranting the same choice must not join the revoked session");
     };
@@ -1548,19 +1448,13 @@ async fn reopen_changed_project(root: &std::path::Path) {
     .unwrap()
     .unwrap();
     assert!(!fresh.is_read_only());
-    assert_eq!(
-        fresh.state().levels.permissions.settings.profile,
-        PermissionProfile::ReadOnly
-    );
+    assert_restricted(&fresh);
     assert_eq!(fresh.state().history.len(), 2);
     fresh.shutdown().await;
 }
 
-async fn temporary_project_access(root: &std::path::Path) {
-    use oven_app::{
-        AppBuilder, PermissionProfile,
-        trust::{Environment, Project},
-    };
+async fn temporary_project_access(root: &Path) {
+    use oven_app::AppBuilder;
     use oven_proto::{Code, Report};
 
     let project = Project::open(root).unwrap();
@@ -1571,10 +1465,7 @@ async fn temporary_project_access(root: &std::path::Path) {
     std::fs::write(&store, "not a directory").unwrap();
     assert!(Project::open(root).is_err());
     let temporary = open(Environment::ReadOnly).await.unwrap();
-    assert_eq!(
-        temporary.state().levels.permissions.settings.profile,
-        PermissionProfile::ReadOnly
-    );
+    assert_restricted(&temporary);
     let subdir = root.join("temporary");
     std::fs::create_dir(&subdir).unwrap();
     let local = AppBuilder::interactive(&subdir, Environment::ReadOnly)

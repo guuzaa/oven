@@ -30,37 +30,34 @@ pub struct Connection<'a> {
 /// The built-in transports own their canonical addresses and protocols.
 /// Anthropic has no native transport yet and requires a user-provided proxy.
 pub(super) fn featured_connection(provider: &ProviderName) -> Option<Connection<'static>> {
-    if let Some(preset) = connection_preset(provider.slug()) {
-        return Some(Connection {
-            endpoint: Some(preset.endpoint),
-            model: Some(preset.model),
+    let completions = |endpoint, model| {
+        Some(Connection {
+            endpoint: Some(endpoint),
+            model: Some(model),
             protocol: Some(ProviderKind::Completions),
-        });
+        })
+    };
+    let slug = provider.slug();
+    if let Some(preset) = connection_preset(slug) {
+        return completions(preset.endpoint, preset.model);
     }
-    if !FEATURED.contains(&provider.slug()) {
+    if !FEATURED.contains(&slug) {
         return None;
     }
-    let (endpoint, model) = match provider.slug() {
-        "deepseek" => (provider.base_url()?, "deepseek-flash"),
-        "google" => (
+    match slug {
+        "deepseek" => completions(provider.base_url()?, "deepseek-flash"),
+        "google" => completions(
             "https://generativelanguage.googleapis.com/v1beta/openai",
             "gemini-flash-latest",
         ),
-        "mistral" => ("https://api.mistral.ai/v1", "mistral-large-latest"),
-        "xiaomi" => ("https://api.xiaomimimo.com/v1", "mimo-v2.6-pro"),
-        _ => {
-            return Some(Connection {
-                endpoint: provider.base_url(),
-                protocol: provider.default_protocol(),
-                model: provider.default_model(),
-            });
-        }
-    };
-    Some(Connection {
-        endpoint: Some(endpoint),
-        model: Some(model),
-        protocol: Some(ProviderKind::Completions),
-    })
+        "mistral" => completions("https://api.mistral.ai/v1", "mistral-large-latest"),
+        "xiaomi" => completions("https://api.xiaomimimo.com/v1", "mimo-v2.6-pro"),
+        _ => Some(Connection {
+            endpoint: provider.base_url(),
+            protocol: provider.default_protocol(),
+            model: provider.default_model(),
+        }),
+    }
 }
 
 /// Only connection defaults understood by Oven are imported.

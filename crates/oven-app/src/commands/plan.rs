@@ -4,12 +4,10 @@ use crate::core::error::AppError;
 pub struct Ask;
 
 impl SlashCommand for Ask {
-    fn name(&self) -> &'static str {
-        "ask"
-    }
-    fn description(&self) -> &'static str {
+    command_metadata!(
+        "ask",
         "Restrict writes and require approval for commands: /ask [on|off]"
-    }
+    );
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError> {
         match args.trim().to_ascii_lowercase().as_str() {
             "" => Ok(CommandOutcome::Reply(format!(
@@ -30,13 +28,7 @@ impl SlashCommand for Ask {
 pub struct Plan;
 
 impl SlashCommand for Plan {
-    fn name(&self) -> &'static str {
-        "plan"
-    }
-
-    fn description(&self) -> &'static str {
-        "Toggle planning: /plan [on|off]"
-    }
+    command_metadata!("plan", "Toggle planning: /plan [on|off]");
 
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError> {
         match args.trim().to_ascii_lowercase().as_str() {

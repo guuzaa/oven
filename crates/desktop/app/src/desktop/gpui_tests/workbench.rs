@@ -12,7 +12,7 @@ fn open_file(ui: &mut Ui, contents: &str) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(DOCUMENT), contents).unwrap();
     ui.step(|s, w, cx| {
-        s.sessions.get_mut(&s.active.unwrap()).unwrap().root = dir.path().to_owned();
+        s.active_session_mut().unwrap().root = dir.path().to_owned();
         s.select_tool(Some(Tool::Document(DOCUMENT.into())), w, cx);
     });
     ui.cx.run_until_parked();
@@ -27,14 +27,13 @@ fn open_file(ui: &mut Ui, contents: &str) -> TempDir {
 #[cfg(any(windows, target_os = "macos"))]
 #[gpui::test]
 fn open_with_preserves_unsaved_document(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let mut ui = Ui::with_reduced_motion(cx, true);
     let dir = open_file(&mut ui, "saved");
     ui.cx.simulate_keystrokes("x");
     let open = |ui: &mut Ui, selector| {
         if cfg!(debug_assertions) {
-            let button = ui.cx.debug_bounds(selector).unwrap();
-            let dock = ui.cx.debug_bounds("workbench").unwrap();
+            let button = ui.bounds(selector);
+            let dock = ui.bounds("workbench");
             assert!(
                 button.is_contained_within(&dock),
                 "{button:?} outside {dock:?}"
@@ -57,7 +56,7 @@ fn open_with_preserves_unsaved_document(cx: &mut TestAppContext) {
         d.open_failed(Key::ProjectInvalid, Default::default());
     });
     if cfg!(debug_assertions) {
-        assert!(ui.cx.debug_bounds("retry-open").is_some());
+        assert!(ui.visible("retry-open"));
     }
     open(&mut ui, "open-with-entry-0");
     ui.step(|d, _, _| {
@@ -65,7 +64,7 @@ fn open_with_preserves_unsaved_document(cx: &mut TestAppContext) {
         assert_eq!(error.message, Key::SaveBeforeOpen.into());
         assert!(error.retry.is_none());
     });
-    assert!(ui.cx.debug_bounds("retry-open").is_none());
+    assert!(!ui.visible("retry-open"));
     ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Files)));
 }
 
@@ -163,8 +162,7 @@ fn approval_only_receives_keys_after_leaving_the_document(cx: &mut TestAppContex
 
 #[gpui::test]
 fn approval_arriving_during_search_returns_focus_to_the_edited_file(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1440.), px(860.)));
     let _dir = open_file(&mut ui, "");
     ui.cx.simulate_keystrokes("a secondary-f");
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -235,9 +233,7 @@ fn cancelled_quit_preserves_both_document_edits_and_an_unanswered_question(
 #[gpui::test]
 fn temporary_panels_return_to_the_document_without_sending_the_draft(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    ui.session(|c, _, _| {
-        c.tx = tx;
+    let mut rx = ui.capture_commands(|c, _, _| {
         c.frame.levels.provider.has_api_key = true;
     });
     ui.cx.simulate_input("unsent");
@@ -256,13 +252,12 @@ fn temporary_panels_return_to_the_document_without_sending_the_draft(cx: &mut Te
                 let file = c.dock.docs[Path::new(DOCUMENT)].field.read(cx);
                 assert!(file.focus.is_focused(w));
                 assert!(file.text.ends_with("x\n"));
-                assert_eq!(c.composer.draft.read(cx).text, "unsent");
+                assert_eq!(c.draft(cx).text, "unsent");
             });
         }
     }
     ui.session(|c, _, _| {
-        c.frame.levels.session.id = Some("saved".into());
-        c.frame.levels.session.persisted = true;
+        c.frame.mark_saved("saved");
     });
     ui.step(|_, _, _| {});
     ui.cx.dispatch_action(crate::desktop::commands::Rename);
@@ -289,17 +284,16 @@ fn temporary_panels_return_to_the_document_without_sending_the_draft(cx: &mut Te
 
 #[gpui::test]
 fn returning_to_the_draft_supersedes_the_prior_document_focus(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1440.), px(860.)));
     let _dir = open_file(&mut ui, "original");
     for keys in ["escape x", "secondary-, escape y"] {
         ui.session(|c, w, cx| c.dock.target(cx).focus(w, cx));
         ui.cx.simulate_keystrokes("secondary-f");
-        ui.session(|c, w, cx| c.composer.draft.read(cx).focus.clone().focus(w, cx));
+        ui.session(|c, w, cx| c.draft(cx).focus.clone().focus(w, cx));
         ui.cx.simulate_keystrokes(keys);
     }
     ui.session(|c, _, cx| {
-        assert_eq!(c.composer.draft.read(cx).text, "xy");
+        assert_eq!(c.draft(cx).text, "xy");
         assert_eq!(
             c.dock.docs[Path::new(DOCUMENT)].field.read(cx).text,
             "original"
@@ -325,18 +319,15 @@ fn model_shortcut_reveals_search_without_editing_the_document(cx: &mut TestAppCo
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn resized_workbench_blocks_hidden_composer_input(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    ui.session(|c, _, _| {
-        c.tx = tx;
+    let mut ui = Ui::with_size(cx, gpui::size(px(1440.), px(860.)));
+    let mut rx = ui.capture_commands(|c, _, _| {
         c.frame.levels.provider.has_api_key = true;
     });
     ui.cx.simulate_keystrokes("secondary-shift-b k");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let composer = ui.cx.debug_bounds("composer").unwrap();
+    let composer = ui.bounds("composer");
     ui.cx.simulate_click(
         composer.center() - point(px(0.), px(12.)),
         Default::default(),
@@ -344,22 +335,22 @@ fn resized_workbench_blocks_hidden_composer_input(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("a");
     ui.cx.simulate_resize(crate::minimum_size());
     ui.cx.simulate_keystrokes("b enter");
-    let dock = ui.cx.debug_bounds("workbench").unwrap();
-    let send = ui.cx.debug_bounds("send").unwrap();
+    let dock = ui.bounds("workbench");
+    let send = ui.bounds("send");
     assert!(send.is_contained_within(&dock));
     assert!(rx.try_recv().is_err());
     ui.session(|c, w, cx| {
         assert!(c.dock.focus.is_focused(w));
-        assert_eq!(c.composer.draft.read(cx).text, "a");
+        assert_eq!(c.draft(cx).text, "a");
     });
-    let composer = ui.cx.debug_bounds("composer").unwrap();
+    let composer = ui.bounds("composer");
     ui.cx.simulate_click(
         composer.origin + point(px(16.), px(16.)),
         Default::default(),
     );
     ui.session(|c, w, cx| {
         assert!(!c.dock.open);
-        assert!(c.composer.draft.read(cx).focus.is_focused(w));
+        assert!(c.draft(cx).focus.is_focused(w));
     });
 }
 
@@ -373,9 +364,7 @@ fn editing_crlf_preserves_unmodified_lines_and_inserts_crlf(cx: &mut TestAppCont
             .field
             .update(cx, |f, cx| f.paste("\n1\r\n2", w, cx))
     });
-    ui.cx
-        .simulate_keystrokes("secondary-z secondary-shift-z secondary-s");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("secondary-z secondary-shift-z secondary-s");
     assert_eq!(
         std::fs::read_to_string(dir.path().join(DOCUMENT)).unwrap(),
         "firstx\r\ny\r\n1\r\n2\r\nsecond\r\nlast\n"
@@ -383,23 +372,25 @@ fn editing_crlf_preserves_unmodified_lines_and_inserts_crlf(cx: &mut TestAppCont
 }
 
 #[cfg(debug_assertions)]
+fn assert_loaded_document(ui: &mut Ui, expected: &str, dirty: bool) {
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert_eq!(doc.field.read(cx).text, expected);
+        assert_eq!(doc.dirty(cx), dirty);
+    });
+}
+
+#[cfg(debug_assertions)]
 fn click(ui: &mut Ui, selector: &'static str) {
-    ui.cx
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(300));
-    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let bounds = ui
-        .cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("missing {selector}"));
-    ui.cx.simulate_click(bounds.center(), Default::default());
+    ui.advance_frame(300);
+    ui.click(selector);
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn only_the_session_opened_tab_hides_the_workbench(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let mut ui = Ui::with_reduced_motion(cx, true);
     let _dir = open_file(&mut ui, "hello");
     ui.step(|s, w, cx| s.select_tool(Some(Tool::Tasks), w, cx));
     click(&mut ui, "workbench-close-1");
@@ -408,7 +399,7 @@ fn only_the_session_opened_tab_hides_the_workbench(cx: &mut TestAppContext) {
     ui.session(|c, w, cx| {
         assert!(!c.dock.open && c.dock.tabs.is_empty());
         assert!(!cx.global::<runtime::preferences::Layout>().workbench_open);
-        assert!(c.composer.draft.read(cx).focus.is_focused(w));
+        assert!(c.draft(cx).focus.is_focused(w));
     });
     ui.cx.simulate_keystrokes("secondary-shift-b");
     ui.step(|s, w, cx| s.select_tool(Some(Tool::Document(DOCUMENT.into())), w, cx));
@@ -420,28 +411,22 @@ fn only_the_session_opened_tab_hides_the_workbench(cx: &mut TestAppContext) {
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn workbench_focus_tabs_resize_and_restore(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let mut ui = Ui::with_reduced_motion(cx, true);
     ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
-    ui.session(|session, _, cx| {
-        session
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("keep me".into(), cx))
-    });
+    ui.session(|session, _, cx| session.set_draft("keep me", cx));
     click(&mut ui, "toggle-workbench");
     ui.session(|c, w, _| assert!(c.dock.focus.is_focused(w)));
-    let dock = ui.cx.debug_bounds("workbench").unwrap();
-    let first = ui.cx.debug_bounds("workbench-tool-0").unwrap();
-    let header = ui.cx.debug_bounds("workbench-header").unwrap();
-    let session = ui.cx.debug_bounds("session-header").unwrap();
+    let dock = ui.bounds("workbench");
+    let first = ui.bounds("workbench-tool-0");
+    let header = ui.bounds("workbench-header");
+    let session = ui.bounds("session-header");
     assert_eq!(
         (header.top(), header.bottom()),
         (session.top(), session.bottom())
     );
-    let toggle = ui.cx.debug_bounds("hide-workbench").unwrap();
+    let toggle = ui.bounds("hide-workbench");
     for action in ["workbench-add", "workbench-max", "hide-workbench"] {
-        let button = ui.cx.debug_bounds(action).unwrap();
+        let button = ui.bounds(action);
         assert!(button.is_contained_within(&header));
         assert_eq!(button.size, toggle.size);
         assert_eq!(button.center().y, session.center().y);
@@ -449,13 +434,9 @@ fn workbench_focus_tabs_resize_and_restore(cx: &mut TestAppContext) {
     assert_eq!(dock.size.width, px(400.));
     assert!((first.center().x - dock.center().x).abs() < px(2.));
     assert_eq!(first.size.height, px(36.));
-    let handle = ui.cx.debug_bounds("resize-workbench").unwrap().center();
+    let handle = ui.bounds("resize-workbench").center();
     let end = handle - point(px(72.), px(0.));
-    let button = gpui::MouseButton::Left;
-    ui.cx
-        .simulate_mouse_down(handle, button, Default::default());
-    ui.cx.simulate_mouse_move(end, button, Default::default());
-    ui.cx.simulate_mouse_up(end, button, Default::default());
+    ui.drag(handle, end);
     ui.session(|c, _, _| assert!(c.dock.width > px(460.)));
     ui.cx.simulate_keystrokes("d");
     ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Changes)));
@@ -472,7 +453,7 @@ fn workbench_focus_tabs_resize_and_restore(cx: &mut TestAppContext) {
     ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Changes)));
     click(&mut ui, "workbench-max");
     ui.session(|c, _, _| assert!(c.dock.maximized));
-    assert!(ui.cx.debug_bounds("workbench").unwrap().size.width > px(1000.));
+    assert!(ui.bounds("workbench").size.width > px(1000.));
     click(&mut ui, "workbench-max");
     click(&mut ui, "workbench-close-0");
     ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Tasks)));
@@ -481,15 +462,14 @@ fn workbench_focus_tabs_resize_and_restore(cx: &mut TestAppContext) {
     click(&mut ui, "hide-workbench");
     ui.session(|c, w, cx| {
         assert!(!c.dock.open);
-        assert!(c.composer.draft.read(cx).focus.is_focused(w));
-        assert_eq!(c.composer.draft.read(cx).text, "keep me");
+        assert!(c.draft(cx).focus.is_focused(w));
+        assert_eq!(c.draft(cx).text, "keep me");
     });
 }
 
 #[gpui::test]
 fn workbench_keeps_the_reader_and_does_not_capture_session_text(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1440.), px(860.)));
     ui.session(|c, _, cx| crate::desktop::sample_history::populate(c, cx));
     ui.cx
         .simulate_keystrokes("secondary-shift-b down down enter");
@@ -497,11 +477,11 @@ fn workbench_keeps_the_reader_and_does_not_capture_session_text(cx: &mut TestApp
         assert_eq!(c.panel(), Panel::Session);
         assert_eq!(c.dock.active, Some(Tool::Changes));
         assert_eq!(c.list.logical_scroll_top().item_ix, 400);
-        c.composer.draft.read(cx).focus.clone().focus(w, cx);
+        c.draft(cx).focus.clone().focus(w, cx);
     });
     ui.cx.simulate_keystrokes("b d t");
     ui.session(|c, _, cx| {
-        assert_eq!(c.composer.draft.read(cx).text, "bdt");
+        assert_eq!(c.draft(cx).text, "bdt");
         assert_eq!(c.dock.active, Some(Tool::Changes));
     });
     ui.step(|s, _, cx| {
@@ -517,11 +497,8 @@ fn workbench_keeps_the_reader_and_does_not_capture_session_text(cx: &mut TestApp
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn plugin_panel_is_live_only_while_registered_and_never_submits(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|c, _, cx| {
-        c.tx = tx;
+    let mut ui = Ui::with_size(cx, gpui::size(px(1440.), px(860.)));
+    let mut rx = ui.capture_commands(|c, _, cx| {
         let mut frame = c.frame.clone();
         frame.plugins = Arc::new(vec![oven_app::PluginInfo {
             id: "sample".into(),
@@ -536,7 +513,7 @@ fn plugin_panel_is_live_only_while_registered_and_never_submits(cx: &mut TestApp
     click(&mut ui, "workbench-tool-7");
     click(&mut ui, "insert-workbench-command");
     ui.session(|c, _, cx| {
-        assert_eq!(c.composer.draft.read(cx).text, "/verify ");
+        assert_eq!(c.draft(cx).text, "/verify ");
         assert!(rx.try_recv().is_err());
         let mut frame = c.frame.clone();
         frame.plugins = Arc::default();
@@ -553,21 +530,11 @@ fn reload_document_reads_external_changes_but_protects_unsaved_edits(cx: &mut Te
     let dir = open_file(&mut ui, "original");
     std::fs::write(dir.path().join(DOCUMENT), "外部修改").unwrap();
     click(&mut ui, "reload-document");
-    ui.cx.run_until_parked();
-    ui.session(|c, _, cx| {
-        let doc = &c.dock.docs[Path::new(DOCUMENT)];
-        assert_eq!(doc.field.read(cx).text, "外部修改");
-        assert!(!doc.dirty(cx));
-    });
+    assert_loaded_document(&mut ui, "外部修改", false);
     ui.cx.simulate_keystrokes("secondary-a x");
-    assert!(ui.cx.debug_bounds("reload-document").is_none());
+    assert!(!ui.visible("reload-document"));
     ui.step(|s, w, cx| s.read_document(DOCUMENT.into(), w, cx));
-    ui.cx.run_until_parked();
-    ui.session(|c, _, cx| {
-        let doc = &c.dock.docs[Path::new(DOCUMENT)];
-        assert_eq!(doc.field.read(cx).text, "x");
-        assert!(doc.dirty(cx));
-    });
+    assert_loaded_document(&mut ui, "x", true);
 }
 
 #[gpui::test]
@@ -605,9 +572,7 @@ fn workbench_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let dir = open_file(&mut ui, "start");
     let path = std::path::PathBuf::from(DOCUMENT);
-    ui.cx
-        .simulate_keystrokes("secondary-a h i enter x secondary-s");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("secondary-a h i enter x secondary-s");
     assert_eq!(
         std::fs::read_to_string(dir.path().join(&path)).unwrap(),
         "hi\nx"
@@ -619,7 +584,7 @@ fn workbench_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
         let c = &s.sessions[&s.active.unwrap()];
         assert!(c.dock.docs[&path].confirm);
         assert!(!c.can_drop_local_state(cx));
-        assert!(c.composer.draft.read(cx).text.is_empty());
+        assert!(c.draft(cx).text.is_empty());
     });
     ui.cx.dispatch_action(crate::desktop::commands::Close);
     assert!(!ui.cx.has_pending_prompt());
@@ -648,9 +613,7 @@ fn workbench_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
 #[gpui::test]
 fn workbench_inspects_recorded_actions_without_replaying_them(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|c, _, cx| {
-        c.tx = tx;
+    let mut rx = ui.capture_commands(|c, _, cx| {
         let mut frame = c.frame.clone();
         let mut file = crate::model::FileChange {
             path: "test.rs".into(),
@@ -681,15 +644,14 @@ fn workbench_inspects_recorded_actions_without_replaying_them(cx: &mut TestAppCo
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn browser_divider_stays_clear_of_webview_and_resizes_live(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let mut ui = Ui::with_reduced_motion(cx, true);
     ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
     ui.cx.simulate_keystrokes("secondary-shift-b b");
     ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Browser)));
     for (offset, delta) in [(3., -85.), (-3., 60.)] {
-        let handle = ui.cx.debug_bounds("resize-workbench").unwrap();
-        let panel = ui.cx.debug_bounds("workbench").unwrap();
-        let page = ui.cx.debug_bounds("browser-viewport").unwrap();
+        let handle = ui.bounds("resize-workbench");
+        let panel = ui.bounds("workbench");
+        let page = ui.bounds("browser-viewport");
         assert!(handle.left() < panel.left() && handle.right() > panel.left());
         assert!(handle.right() <= page.left());
         assert_eq!(page.right(), panel.right());
@@ -698,19 +660,16 @@ fn browser_divider_stays_clear_of_webview_and_resizes_live(cx: &mut TestAppConte
         let button = gpui::MouseButton::Left;
         ui.cx.simulate_mouse_down(start, button, Default::default());
         ui.cx.simulate_mouse_move(end, button, Default::default());
-        let resized = ui.cx.debug_bounds("browser-viewport").unwrap();
+        let resized = ui.bounds("browser-viewport");
         assert_eq!(resized.left(), page.left() + px(delta));
         assert_eq!(resized.right(), page.right());
         ui.cx.simulate_mouse_up(end, button, Default::default());
         assert_eq!(ui.cx.debug_bounds("browser-viewport"), Some(resized));
     }
     click(&mut ui, "workbench-max");
-    assert!(ui.cx.debug_bounds("resize-workbench").is_none());
-    let page = ui.cx.debug_bounds("browser-viewport").unwrap();
-    assert_eq!(
-        page.left(),
-        ui.cx.debug_bounds("workbench").unwrap().left() + px(1.)
-    );
+    assert!(!ui.visible("resize-workbench"));
+    let page = ui.bounds("browser-viewport");
+    assert_eq!(page.left(), ui.bounds("workbench").left() + px(1.));
 }
 
 #[gpui::test]
@@ -723,30 +682,25 @@ fn files_can_be_browsed_from_the_keyboard_without_typing_in_session(cx: &mut Tes
         std::fs::write(dir.path().join(format!("{i:02}.txt")), "").unwrap();
     }
     ui.session(|c, _, _| c.root = dir.path().to_owned());
-    ui.cx.simulate_keystrokes("secondary-shift-b f");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("secondary-shift-b f");
     ui.cx.simulate_keystrokes("up");
     #[cfg(debug_assertions)]
-    assert!(ui.cx.debug_bounds("workbench-entry-40").is_some());
-    ui.cx.simulate_keystrokes("down right");
-    ui.cx.run_until_parked();
+    assert!(ui.visible("workbench-entry-40"));
+    ui.press_and_settle("down right");
     ui.session(|c, _, _| assert_eq!(c.dock.explorer.dir, Path::new("子目录")));
-    ui.cx.simulate_keystrokes("down enter");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("down enter");
     ui.session(|c, w, cx| {
         let field = c.dock.docs[Path::new("子目录/test.txt")].field.read(cx);
         assert!(field.focus.is_focused(w));
         assert_eq!(field.text, "hello");
     });
-    ui.cx.simulate_keystrokes("ctrl-tab left");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("ctrl-tab left");
     ui.session(|c, _, cx| {
         assert!(c.dock.explorer.dir.as_os_str().is_empty());
         assert_eq!(c.dock.explorer.cursor, Some(0));
-        assert!(c.composer.draft.read(cx).text.is_empty());
+        assert!(c.draft(cx).text.is_empty());
     });
-    ui.cx.simulate_keystrokes("up enter");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("up enter");
     ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Document("39.txt".into()))));
 }
 
@@ -817,33 +771,24 @@ fn retry_open_and_copy_unsaved_edits_after_a_disk_conflict(cx: &mut TestAppConte
                 cx.notify();
             });
             ui.advance_frame(300);
-            let dock = ui.cx.debug_bounds("workbench").unwrap();
+            let dock = ui.bounds("workbench");
             for action in ["view-details", "copy-details", "retry-file"] {
-                assert!(
-                    ui.cx
-                        .debug_bounds(action)
-                        .unwrap()
-                        .is_contained_within(&dock),
-                    "{action}"
-                );
+                assert!(ui.bounds(action).is_contained_within(&dock), "{action}");
             }
             click(&mut ui, "view-details");
-            let backdrop = ui.cx.debug_bounds("text-preview").unwrap();
-            let body = ui.cx.debug_bounds("preview-body").unwrap();
+            let backdrop = ui.bounds("text-preview");
+            let body = ui.bounds("preview-body");
             assert!((body.center().x - backdrop.center().x).abs() <= px(1.));
             assert!((body.center().y - backdrop.center().y).abs() <= px(1.));
             ui.step(|s, _, _| {
                 assert_eq!(s.text_preview.as_ref().unwrap().text.as_ref(), diagnostic)
             });
             ui.cx.simulate_keystrokes("escape");
-            assert!(ui.cx.debug_bounds("text-preview").is_none());
+            assert!(!ui.visible("text-preview"));
         }
     }
     click(&mut ui, "copy-details");
-    assert_eq!(
-        ui.cx.read_from_clipboard().unwrap().text(),
-        Some(diagnostic)
-    );
+    crate::ui::assert_clipboard(&ui.cx, &diagnostic);
     std::fs::write(&disk, [0]).unwrap();
     click(&mut ui, "retry-file");
     ui.cx.run_until_parked();
@@ -859,10 +804,9 @@ fn retry_open_and_copy_unsaved_edits_after_a_disk_conflict(cx: &mut TestAppConte
     let bounds = ui.session(|c, _, cx| c.dock.docs[Path::new(path)].field.read(cx).bounds());
     ui.cx.simulate_keystrokes("secondary-a n e w");
     ui.session(|c, _, cx| assert_eq!(c.dock.docs[Path::new(path)].field.read(cx).bounds(), bounds));
-    assert!(ui.cx.debug_bounds("workbench-dirty-0").is_some());
+    assert!(ui.visible("workbench-dirty-0"));
     std::fs::remove_file(&disk).unwrap();
-    ui.cx.simulate_keystrokes("secondary-s");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("secondary-s");
     ui.session(|c, _, cx| {
         let doc = &c.dock.docs[Path::new(path)];
         assert_eq!(
@@ -873,24 +817,17 @@ fn retry_open_and_copy_unsaved_edits_after_a_disk_conflict(cx: &mut TestAppConte
     });
     assert!(!disk.exists());
     click(&mut ui, "copy-edits");
-    assert_eq!(
-        ui.cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("new")
-    );
+    crate::ui::assert_clipboard(&ui.cx, "new");
     std::fs::write(&disk, "external").unwrap();
-    ui.cx.simulate_keystrokes("secondary-s");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("secondary-s");
     ui.session(|c, _, cx| {
         let doc = &c.dock.docs[Path::new(path)];
         assert_eq!(doc.error, Some(Key::FileConflict.into()));
         assert!(doc.dirty(cx));
     });
     click(&mut ui, "copy-edits");
-    assert!(ui.cx.debug_bounds("copied-toast").is_some());
-    assert_eq!(
-        ui.cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("new")
-    );
+    assert!(ui.visible("copied-toast"));
+    crate::ui::assert_clipboard(&ui.cx, "new");
     assert_eq!(std::fs::read_to_string(disk).unwrap(), "external");
 }
 
@@ -905,27 +842,22 @@ fn files_and_long_document_tabs_fit_together_in_a_narrow_workbench(cx: &mut Test
         c.root = dir.path().to_owned();
         c.dock.width = px(crate::ui::workbench::MIN_DOCK);
     });
-    ui.cx.simulate_keystrokes("secondary-shift-b f");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("secondary-shift-b f");
     click(&mut ui, "workbench-entry-0");
     ui.cx.run_until_parked();
     ui.cx.simulate_keystrokes("a");
-    let tabs = ui.cx.debug_bounds("workbench-tabs").unwrap();
-    let title = ui.cx.debug_bounds("workbench-title-1").unwrap();
-    let close = ui.cx.debug_bounds("workbench-close-1").unwrap();
+    let tabs = ui.bounds("workbench-tabs");
+    let title = ui.bounds("workbench-title-1");
+    let close = ui.bounds("workbench-close-1");
     assert!(title.size.width > px(0.) && title.right() + px(3.) <= close.left());
-    let dirty = ui.cx.debug_bounds("workbench-dirty-1").unwrap();
-    ui.cx
-        .simulate_mouse_move(title.center(), None, Default::default());
-    ui.advance_frame(1000);
-    assert!(ui.cx.debug_bounds("hint").is_none());
+    let dirty = ui.bounds("workbench-dirty-1");
+    ui.hover_for(title.center(), 1000);
+    assert!(!ui.visible("hint"));
     assert_eq!(ui.cx.debug_bounds("workbench-title-1"), Some(title));
     assert_eq!(ui.cx.debug_bounds("workbench-close-1"), Some(close));
     assert_eq!(ui.cx.debug_bounds("workbench-dirty-1"), Some(dirty));
-    ui.cx
-        .simulate_mouse_move(dirty.center(), None, Default::default());
-    ui.advance_frame(1000);
-    assert!(ui.cx.debug_bounds("hint").is_some());
+    ui.hover_for(dirty.center(), 1000);
+    assert!(ui.visible("hint"));
     for name in [
         "workbench-tab-0",
         "workbench-close-0",
@@ -933,7 +865,7 @@ fn files_and_long_document_tabs_fit_together_in_a_narrow_workbench(cx: &mut Test
         "workbench-dirty-1",
         "workbench-close-1",
     ] {
-        let item = ui.cx.debug_bounds(name).unwrap();
+        let item = ui.bounds(name);
         assert!(
             item.left() >= tabs.left() && item.right() <= tabs.right(),
             "{name} {item:?} {tabs:?}"
@@ -941,12 +873,12 @@ fn files_and_long_document_tabs_fit_together_in_a_narrow_workbench(cx: &mut Test
     }
     click(&mut ui, "workbench-add");
     ui.cx.simulate_keystrokes("k");
-    let checklist = ui.cx.debug_bounds("workbench-tab-2").unwrap();
+    let checklist = ui.bounds("workbench-tab-2");
     assert!(checklist.right() <= tabs.right());
     ui.cx.simulate_keystrokes("ctrl-tab");
-    let files = ui.cx.debug_bounds("workbench-tab-0").unwrap();
+    let files = ui.bounds("workbench-tab-0");
     assert!(files.left() >= tabs.left());
-    assert!(ui.cx.debug_bounds("workbench-tab-2").unwrap().size.width < checklist.size.width);
+    assert!(ui.bounds("workbench-tab-2").size.width < checklist.size.width);
     ui.cx.simulate_keystrokes("ctrl-tab");
     ui.session(|c, w, cx| {
         let field = c.dock.docs[Path::new(file)].field.read(cx);
@@ -967,10 +899,10 @@ fn browser_tabs_and_pause_preserve_manual_control(cx: &mut TestAppContext) {
             .address
             .update(cx, |field, cx| field.set("localhost:3000".into(), cx));
     });
-    assert!(ui.cx.debug_bounds("browser-tabs").is_none());
+    assert!(!ui.visible("browser-tabs"));
     click(&mut ui, "browser-new");
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    assert!(ui.cx.debug_bounds("browser-tabs").is_some());
+    assert!(ui.visible("browser-tabs"));
     ui.session(|session, _, cx| {
         let b = &mut session.dock.browser;
         assert_eq!(b.numbers(), [1, 2]);
@@ -1004,17 +936,12 @@ fn narrow_browser_reveals_the_active_tab(cx: &mut TestAppContext) {
         click(&mut ui, "browser-new");
     }
     ui.advance_frame(30);
-    let strip = ui.cx.debug_bounds("browser-tabs").unwrap();
-    assert!(
-        ui.cx
-            .debug_bounds("browser-close")
-            .unwrap()
-            .is_contained_within(&strip)
-    );
+    let strip = ui.bounds("browser-tabs");
+    assert!(ui.bounds("browser-close").is_contained_within(&strip));
     click(&mut ui, "browser-close");
     ui.advance_frame(30);
     ui.session(|session, _, _| assert_eq!(session.dock.browser.number, 7));
-    let active = ui.cx.debug_bounds("browser-tab-7").unwrap();
+    let active = ui.bounds("browser-tab-7");
     assert!(active.left() >= strip.left() && active.right() <= strip.right());
 }
 
@@ -1028,8 +955,8 @@ fn browser_capsule_and_escape_interrupt_without_moving_the_viewport(cx: &mut Tes
     });
     ui.cx.simulate_keystrokes("secondary-shift-b b");
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let viewport = ui.cx.debug_bounds("browser-viewport").unwrap();
-    let toolbar = ui.cx.debug_bounds("browser-toolbar").unwrap();
+    let viewport = ui.bounds("browser-viewport");
+    let toolbar = ui.bounds("browser-toolbar");
     assert!(toolbar.size.height <= px(48.));
     for control in [
         "browser-new",
@@ -1037,7 +964,7 @@ fn browser_capsule_and_escape_interrupt_without_moving_the_viewport(cx: &mut Tes
         "browser-pause",
         "browser-go",
     ] {
-        let bounds = ui.cx.debug_bounds(control).unwrap();
+        let bounds = ui.bounds(control);
         assert!(bounds.left() >= toolbar.left() && bounds.right() <= toolbar.right());
     }
     for escape in [true, false] {
@@ -1047,10 +974,10 @@ fn browser_capsule_and_escape_interrupt_without_moving_the_viewport(cx: &mut Tes
             session.dock.browser.running = Some(token.clone());
         });
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-        let capsule = ui.cx.debug_bounds("browser-stop").unwrap();
+        let capsule = ui.bounds("browser-stop");
         assert!(capsule.bottom() <= toolbar.top());
-        assert!(capsule.right() <= ui.cx.debug_bounds("workbench-add").unwrap().left());
-        assert!(ui.cx.debug_bounds("browser-glow").is_some());
+        assert!(capsule.right() <= ui.bounds("workbench-add").left());
+        assert!(ui.visible("browser-glow"));
         assert_eq!(ui.cx.debug_bounds("browser-viewport"), Some(viewport));
         if escape {
             ui.cx.simulate_keystrokes("escape");
@@ -1059,8 +986,7 @@ fn browser_capsule_and_escape_interrupt_without_moving_the_viewport(cx: &mut Tes
         }
         assert!(token.is_cancelled());
         ui.session(|session, _, _| assert!(session.dock.browser.paused));
-        assert!(ui.cx.debug_bounds("browser-stop").is_none());
-        assert!(ui.cx.debug_bounds("browser-glow").is_none());
+        ui.assert_hidden(&["browser-stop", "browser-glow"]);
     }
 }
 
@@ -1127,8 +1053,7 @@ fn browser_permissions_follow_settings_in_open_session(cx: &mut TestAppContext) 
     ui.cx.run_until_parked();
     assert!(!*watch.borrow());
     ui.step(|_, _, cx| assert!(!cx.global::<General>().browser_use));
-    ui.cx.simulate_keystrokes("tab enter");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("tab enter");
     assert!(*watch.borrow());
     ui.step(|s, _, cx| {
         assert!(!cx.global::<General>().browser_screenshots);
@@ -1148,8 +1073,7 @@ fn browser_permissions_follow_settings_in_open_session(cx: &mut TestAppContext) 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn workbench_slides_reverses_and_zooms(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1440.), px(860.)));
     let frame = |ui: &mut Ui, ms| {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(ms));
@@ -1157,24 +1081,21 @@ fn workbench_slides_reverses_and_zooms(cx: &mut TestAppContext) {
     };
     click(&mut ui, "toggle-workbench");
     frame(&mut ui, 48);
-    let moving = ui.cx.debug_bounds("workbench").unwrap();
+    let moving = ui.bounds("workbench");
     assert!(moving.left() > px(1040.) && moving.left() < px(1440.));
     ui.cx.simulate_keystrokes("secondary-shift-b");
     frame(&mut ui, 0);
     assert_eq!(ui.cx.debug_bounds("workbench"), Some(moving));
     frame(&mut ui, 300);
-    assert!(ui.cx.debug_bounds("workbench").is_none());
+    assert!(!ui.visible("workbench"));
     click(&mut ui, "toggle-workbench");
     frame(&mut ui, 300);
     click(&mut ui, "workbench-max");
     frame(&mut ui, 48);
-    let zoom = ui.cx.debug_bounds("workbench").unwrap().size.width;
+    let zoom = ui.bounds("workbench").size.width;
     assert!(zoom > px(400.) && zoom < px(1180.));
     frame(&mut ui, 300);
-    assert_eq!(
-        ui.cx.debug_bounds("workbench").unwrap().size.width,
-        px(1180.)
-    );
+    assert_eq!(ui.bounds("workbench").size.width, px(1180.));
 }
 
 #[cfg(debug_assertions)]
@@ -1183,7 +1104,7 @@ fn checklist_scrolls_under_the_workbench_header(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|s, w, cx| {
         cx.set_reduce_motion(true);
-        let session = s.sessions.get_mut(&s.active.unwrap()).unwrap();
+        let session = s.active_session_mut().unwrap();
         session.frame.levels.todos.items = (0..30)
             .map(|i| oven_app::TodoItem {
                 id: i.to_string(),
@@ -1193,24 +1114,18 @@ fn checklist_scrolls_under_the_workbench_header(cx: &mut TestAppContext) {
             .collect();
         s.select_tool(Some(Tool::Tasks), w, cx);
     });
-    let header = ui.cx.debug_bounds("workbench-header").unwrap();
-    let list = ui.cx.debug_bounds("checklist-items").unwrap();
-    let first = ui.cx.debug_bounds("checklist-item-0").unwrap();
+    let header = ui.bounds("workbench-header");
+    let list = ui.bounds("checklist-items");
+    let first = ui.bounds("checklist-item-0");
     assert_eq!(header.top(), list.top());
     assert!(first.top() >= header.bottom());
-    ui.cx.simulate_event(gpui::ScrollEvent {
-        position: list.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), -px(32.))),
-        ..Default::default()
-    });
+    ui.scroll(
+        list.center(),
+        gpui::ScrollDelta::Pixels(point(px(0.), -px(32.))),
+    );
     ui.step(|_, _, _| {});
     assert_eq!(ui.cx.debug_bounds("workbench-header"), Some(header));
-    assert!(
-        ui.cx
-            .debug_bounds("checklist-item-0")
-            .unwrap()
-            .intersects(&header)
-    );
+    assert!(ui.bounds("checklist-item-0").intersects(&header));
 }
 
 #[cfg(debug_assertions)]
@@ -1224,8 +1139,8 @@ fn empty_saved_session_has_no_trace_reload(cx: &mut TestAppContext) {
         session.dock.select(Some(Tool::Trace));
     });
     ui.advance_frame(30);
-    assert!(ui.cx.debug_bounds("workbench").is_some());
-    assert!(ui.cx.debug_bounds("reload-trace").is_none());
+    assert!(ui.visible("workbench"));
+    assert!(!ui.visible("reload-trace"));
 }
 
 #[cfg(debug_assertions)]
@@ -1283,10 +1198,10 @@ fn trace_layout_live_inspection_and_folding(cx: &mut TestAppContext) {
             cx.global_mut::<General>().appearance = appearance;
         });
         ui.advance_frame(300);
-        let workbench = ui.cx.debug_bounds("workbench").unwrap();
-        assert!(ui.cx.debug_bounds("reload-trace").is_none());
-        let strip = ui.cx.debug_bounds("trace-distribution").unwrap();
-        let row = ui.cx.debug_bounds("trace-event-2").unwrap();
+        let workbench = ui.bounds("workbench");
+        assert!(!ui.visible("reload-trace"));
+        let strip = ui.bounds("trace-distribution");
+        let row = ui.bounds("trace-event-2");
         assert!(
             row.is_contained_within(&workbench) && strip.is_contained_within(&workbench),
             "{workbench:?} {row:?} {strip:?}"
@@ -1301,19 +1216,15 @@ fn trace_layout_live_inspection_and_folding(cx: &mut TestAppContext) {
         );
         click(&mut ui, "trace-event-2");
         ui.advance_frame(30);
-        let inspector = ui.cx.debug_bounds("trace-inspector").unwrap();
+        let inspector = ui.bounds("trace-inspector");
         assert!(inspector.is_contained_within(&workbench));
         click(&mut ui, "trace-section-1");
         ui.session(|c, _, _| assert_eq!(c.trace.detail.as_ref().unwrap().tab, Key::TraceInput));
-        let handle = ui.cx.debug_bounds("resize-trace").unwrap().center();
+        let handle = ui.bounds("resize-trace").center();
         let end = handle + point(px(0.), px(28.));
-        let button = gpui::MouseButton::Left;
-        ui.cx
-            .simulate_mouse_down(handle, button, Default::default());
-        ui.cx.simulate_mouse_move(end, button, Default::default());
-        ui.cx.simulate_mouse_up(end, button, Default::default());
+        ui.drag(handle, end);
         ui.advance_frame(30);
-        assert!(ui.cx.debug_bounds("trace-inspector").unwrap().size.height < inspector.size.height);
+        assert!(ui.bounds("trace-inspector").size.height < inspector.size.height);
         click(&mut ui, "close-event");
         click(&mut ui, "trace-fold-0");
         ui.session(|c, _, _| assert_eq!(c.trace.rows.len(), 1));
@@ -1362,12 +1273,11 @@ fn trace_follows_the_tail_until_the_reader_scrolls_away(cx: &mut TestAppContext)
     ui.advance_frame(300);
     ui.session(|c, _, _| append(c, 40));
     ui.advance_frame(300);
-    let last = ui.cx.debug_bounds("trace-event-40").unwrap();
-    ui.cx.simulate_event(gpui::ScrollEvent {
-        position: last.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(300.))),
-        ..Default::default()
-    });
+    let last = ui.bounds("trace-event-40");
+    ui.scroll(
+        last.center(),
+        gpui::ScrollDelta::Pixels(point(px(0.), px(300.))),
+    );
     ui.advance_frame(30);
     let top = ui.session(|c, _, _| {
         assert_eq!(c.trace.scroll.is_scrolled_to_end(), Some(false));
@@ -1402,8 +1312,8 @@ fn trace_picker_is_an_overlay_and_preserves_the_current_run(cx: &mut TestAppCont
         c.dock.select(Some(Tool::Trace));
     });
     ui.advance_frame(300);
-    assert!(ui.cx.debug_bounds("single-trace").is_some());
-    assert!(ui.cx.debug_bounds("history-trace").is_none());
+    assert!(ui.visible("single-trace"));
+    assert!(!ui.visible("history-trace"));
     for width in [300., 400., 620.] {
         ui.cx.simulate_resize(gpui::size(px(1600.), px(760.)));
         ui.session(|c, _, _| {
@@ -1411,18 +1321,18 @@ fn trace_picker_is_an_overlay_and_preserves_the_current_run(cx: &mut TestAppCont
             c.trace = TracePanel::from_runs(vec![saved(0), saved(1)]);
         });
         ui.advance_frame(300);
-        let strip = ui.cx.debug_bounds("trace-distribution").unwrap();
-        let workbench = ui.cx.debug_bounds("workbench").unwrap();
+        let strip = ui.bounds("trace-distribution");
+        let workbench = ui.bounds("workbench");
         click(&mut ui, "history-trace");
         ui.advance_frame(30);
-        let picker = ui.cx.debug_bounds("trace-picker").unwrap();
+        let picker = ui.bounds("trace-picker");
         assert!(
             picker.is_contained_within(&workbench),
             "{picker:?} {workbench:?}"
         );
         assert_eq!(ui.cx.debug_bounds("trace-distribution"), Some(strip));
-        let newest = ui.cx.debug_bounds("pick-run-1").unwrap();
-        let older = ui.cx.debug_bounds("pick-run-0").unwrap();
+        let newest = ui.bounds("pick-run-1");
+        let older = ui.bounds("pick-run-0");
         assert!(newest.top() < older.top());
         assert_eq!(
             newest.size.height,
@@ -1465,28 +1375,25 @@ fn diff_layout_aligns_wrapped_rows_and_preserves_patch_copy(cx: &mut TestAppCont
         ui.cx.dispatch_action(ThemeChoice(appearance));
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
-            let panel = ui.cx.debug_bounds("workbench").unwrap();
+            let panel = ui.bounds("workbench");
             for id in ["diff-inline", "diff-split", "copy-patch"] {
-                assert!(ui.cx.debug_bounds(id).unwrap().is_contained_within(&panel));
+                assert!(ui.bounds(id).is_contained_within(&panel));
             }
-            let inline = ui.cx.debug_bounds("text-0-2-0").unwrap();
-            assert!(ui.cx.debug_bounds("text-0-3-0").unwrap().top() >= inline.bottom());
+            let inline = ui.bounds("text-0-2-0");
+            assert!(ui.bounds("text-0-3-0").top() >= inline.bottom());
             click(&mut ui, "diff-split");
-            let left = ui.cx.debug_bounds("text-0-2-0").unwrap();
-            let right = ui.cx.debug_bounds("text-0-2-1").unwrap();
+            let left = ui.bounds("text-0-2-0");
+            let right = ui.bounds("text-0-2-1");
             assert_eq!(left.top(), right.top());
             assert!(left.right() < right.left() && right.right() <= panel.right());
             assert!(left.size.height > right.size.height, "{left:?} {right:?}");
-            assert!(ui.cx.debug_bounds("text-0-3-0").is_none());
-            assert!(ui.cx.debug_bounds("text-0-3-1").unwrap().top() >= left.bottom());
-            assert_eq!(
-                ui.cx.debug_bounds("text-0-4-0").unwrap().top(),
-                ui.cx.debug_bounds("text-0-4-1").unwrap().top()
-            );
+            assert!(!ui.visible("text-0-3-0"));
+            assert!(ui.bounds("text-0-3-1").top() >= left.bottom());
+            assert_eq!(ui.bounds("text-0-4-0").top(), ui.bounds("text-0-4-1").top());
             click(&mut ui, "copy-patch");
-            assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), patch);
+            crate::ui::assert_clipboard(&ui.cx, &patch);
             click(&mut ui, "diff-inline");
-            assert!(ui.cx.debug_bounds("text-0-2-1").is_none());
+            assert!(!ui.visible("text-0-2-1"));
         }
     }
 }
@@ -1513,19 +1420,16 @@ fn diff_layout_is_shared_by_changes_and_git_in_one_session(cx: &mut TestAppConte
             .loaded(Ok(Diff::git("-old\n+new\n".repeat(48))), false);
     });
     click(&mut ui, "diff-split");
-    assert!(ui.cx.debug_bounds("text-1-0-1").is_some());
-    assert!(ui.cx.debug_bounds("text-2-0-1").is_none());
+    assert!(ui.visible("text-1-0-1"));
+    assert!(!ui.visible("text-2-0-1"));
     click(&mut ui, "text-1-0-1");
     ui.cx.simulate_keystrokes("secondary-a secondary-c");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("new")
-    );
+    crate::ui::assert_clipboard(&ui.cx, "new");
     ui.session(|c, _, _| {
         assert_eq!(c.patch.list.item_count(), 1);
         c.dock.select(Some(Tool::Patch));
     });
-    assert!(ui.cx.debug_bounds("text-0-0-1").is_some());
+    assert!(ui.visible("text-0-0-1"));
     click(&mut ui, "diff-inline");
     ui.session(|c, _, _| assert_eq!(c.patch.list.item_count(), 2));
 }
@@ -1534,8 +1438,7 @@ fn diff_layout_is_shared_by_changes_and_git_in_one_session(cx: &mut TestAppConte
 #[gpui::test]
 fn turn_cards_open_changes_and_preview_undo_without_writing(cx: &mut TestAppContext) {
     use crate::model::{FileChange, outcome::Outcome};
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1580.), px(940.)));
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(DOCUMENT);
@@ -1561,32 +1464,27 @@ fn turn_cards_open_changes_and_preview_undo_without_writing(cx: &mut TestAppCont
         let mut answer = Block::new(BlockKind::Assistant, "[P1] demo.txt:2");
         answer.outcome = Outcome::review(&answer.body).map(Arc::new);
         history.blocks = vec![
-            Arc::new(Block::new(BlockKind::User, "edit")),
+            Block::user("edit"),
             Arc::new(edit),
             Arc::new(answer),
-            Arc::new(Block::new(BlockKind::User, "hello")),
-            Arc::new(Block::new(BlockKind::Assistant, "hello")),
+            Block::user("hello"),
+            Block::assistant("hello"),
         ];
         c.update(frame, cx);
     });
-    let expanded = ui.cx.debug_bounds("turn-results-2").unwrap();
+    let expanded = ui.bounds("turn-results-2");
     click(&mut ui, "turn-toggle-2");
-    let compact = ui.cx.debug_bounds("turn-results-2").unwrap();
+    let compact = ui.bounds("turn-results-2");
     assert!(compact.size.height < expanded.size.height);
-    assert!(ui.cx.debug_bounds("turn-file-1").is_none());
-    assert!(ui.cx.debug_bounds("turn-undo-1").is_none());
-    assert!(ui.cx.debug_bounds("turn-finding-0").is_some());
-    assert!(ui.cx.debug_bounds("turn-changes-2").is_some());
+    ui.assert_hidden(&["turn-file-1", "turn-undo-1"]);
+    ui.assert_visible(&["turn-finding-0", "turn-changes-2"]);
     ui.session(|c, _, _| assert!(c.dock.active.is_none()));
     click(&mut ui, "turn-toggle-2");
-    assert_eq!(
-        ui.cx.debug_bounds("turn-results-2").unwrap().size,
-        expanded.size
-    );
-    assert!(ui.cx.debug_bounds("turn-results-4").is_none());
+    assert_eq!(ui.bounds("turn-results-2").size, expanded.size);
+    assert!(!ui.visible("turn-results-4"));
     ui.cx.simulate_resize(crate::minimum_size());
-    let card = ui.cx.debug_bounds("turn-results-2").unwrap();
-    assert!(ui.cx.debug_bounds("turn-undo-1").unwrap().right() <= card.right());
+    let card = ui.bounds("turn-results-2");
+    assert!(ui.bounds("turn-undo-1").right() <= card.right());
     click(&mut ui, "turn-changes-2");
     ui.step(|d, w, cx| {
         assert!(d.dock_overlay(w));
@@ -1605,12 +1503,7 @@ fn turn_cards_open_changes_and_preview_undo_without_writing(cx: &mut TestAppCont
         )
     });
     click(&mut ui, "turn-undo-1");
-    ui.cx.run_until_parked();
-    ui.session(|c, _, cx| {
-        let doc = &c.dock.docs[Path::new(DOCUMENT)];
-        assert!(doc.dirty(cx));
-        assert_eq!(doc.field.read(cx).text, "one\nbefore\n");
-    });
+    assert_loaded_document(&mut ui, "one\nbefore\n", true);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\nafter\n");
     click(&mut ui, "turn-undo-1");
     ui.step(|d, _, cx| {
@@ -1624,15 +1517,13 @@ fn turn_cards_open_changes_and_preview_undo_without_writing(cx: &mut TestAppCont
 #[gpui::test]
 fn turn_files_expand_all_paths_independently(cx: &mut TestAppContext) {
     use crate::model::outcome::Outcome;
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1400.), px(1280.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1400.), px(1280.)));
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
-    ui.session(|c, _, cx| {
-        let mut frame = c.frame.clone();
+    ui.update_frame(|frame| {
         let blocks = &mut Arc::make_mut(&mut frame.history).blocks;
         blocks.clear();
         for count in [1, 9] {
-            blocks.push(Arc::new(Block::new(BlockKind::User, "edit")));
+            blocks.push(Block::user("edit"));
             for n in 0..count {
                 let mut edit = Block::new(BlockKind::Tool("edit".into()), "ok");
                 edit.file = Some((format!("src/目录/file-{n}.rs"), true));
@@ -1644,20 +1535,18 @@ fn turn_files_expand_all_paths_independently(cx: &mut TestAppContext) {
                 }));
                 blocks.push(Arc::new(edit));
             }
-            blocks.push(Arc::new(Block::new(BlockKind::Assistant, "done")));
+            blocks.push(Block::assistant("done"));
         }
-        c.update(frame, cx);
     });
-    assert!(ui.cx.debug_bounds("turn-file-1").is_some());
-    assert!(ui.cx.debug_bounds("turn-file-4").is_none());
+    assert!(ui.visible("turn-file-1"));
+    assert!(!ui.visible("turn-file-4"));
     click(&mut ui, "turn-toggle-13");
-    assert!(ui.cx.debug_bounds("turn-file-4").is_some());
-    assert!(ui.cx.debug_bounds("turn-file-12").is_some());
+    ui.assert_visible(&["turn-file-4", "turn-file-12"]);
     click(&mut ui, "turn-toggle-2");
-    assert!(ui.cx.debug_bounds("turn-file-1").is_none());
-    assert!(ui.cx.debug_bounds("turn-file-12").is_some());
+    assert!(!ui.visible("turn-file-1"));
+    assert!(ui.visible("turn-file-12"));
     click(&mut ui, "turn-toggle-13");
-    assert!(ui.cx.debug_bounds("turn-file-12").is_none());
+    assert!(!ui.visible("turn-file-12"));
 }
 
 #[gpui::test]
@@ -1710,11 +1599,9 @@ fn background_browser_request_cannot_replace_document_under_search(cx: &mut Test
 fn turn_changes_keep_each_reply_scoped_and_hide_net_zero(cx: &mut TestAppContext) {
     use crate::model::{WorkspaceChanges, outcome::Outcome};
     use oven_app::{ChangeKind, ChangedFile, TurnChanges};
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1580.), px(940.)));
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
-    ui.session(|c, _, cx| {
-        let mut frame = c.frame.clone();
+    ui.update_frame(|frame| {
         let history = Arc::make_mut(&mut frame.history);
         history.blocks.clear();
         for (i, name) in ["first", "second", "zero"].iter().enumerate() {
@@ -1750,17 +1637,14 @@ fn turn_changes_keep_each_reply_scoped_and_hide_net_zero(cx: &mut TestAppContext
                 }),
                 None,
             ));
-            history.blocks.extend([
-                Arc::new(Block::new(BlockKind::User, "edit")),
-                Arc::new(edit),
-                Arc::new(reply),
-            ]);
+            history
+                .blocks
+                .extend([Block::user("edit"), Arc::new(edit), Arc::new(reply)]);
         }
-        c.update(frame, cx);
     });
-    assert!(ui.cx.debug_bounds("turn-results-8").is_none());
+    assert!(!ui.visible("turn-results-8"));
     // A tool result and a preview alone cannot authorize workspace undo.
-    assert!(ui.cx.debug_bounds("turn-undo-0").is_none());
+    assert!(!ui.visible("turn-undo-0"));
     for (button, text) in [
         ("turn-changes-2", "first"),
         ("turn-changes-5", "second"),
@@ -1781,8 +1665,7 @@ fn turn_changes_keep_each_reply_scoped_and_hide_net_zero(cx: &mut TestAppContext
 fn workspace_undo_reverses_partial_edits_across_path_aliases(cx: &mut TestAppContext) {
     use crate::model::{WorkspaceChanges, outcome::Outcome};
     use oven_app::{ChangeKind, ChangedFile, Incomplete, TurnChanges};
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1580.), px(940.)));
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(DOCUMENT);
@@ -1792,7 +1675,7 @@ fn workspace_undo_reverses_partial_edits_across_path_aliases(cx: &mut TestAppCon
         c.root = dir.path().to_owned();
         let mut frame = c.frame.clone();
         let history = Arc::make_mut(&mut frame.history);
-        history.blocks = vec![Arc::new(Block::new(BlockKind::User, "edit"))];
+        history.blocks = vec![Block::user("edit")];
         for (file, before, after) in [
             (DOCUMENT.to_owned(), "1", "2"),
             (format!("./{DOCUMENT}"), "3", "4"),
@@ -1840,17 +1723,12 @@ fn workspace_undo_reverses_partial_edits_across_path_aliases(cx: &mut TestAppCon
         c.update(frame, cx);
     });
     ui.cx.run_until_parked();
-    assert!(ui.cx.debug_bounds("turn-undo-1").is_none());
+    assert!(!ui.visible("turn-undo-1"));
     // Even a unique replacement must not undo edits against a newer file.
     let later = format!("{final_text}unrelated\n");
     std::fs::write(&path, &later).unwrap();
     click(&mut ui, "turn-undo-0");
-    ui.cx.run_until_parked();
-    ui.session(|c, _, cx| {
-        let doc = &c.dock.docs[Path::new(DOCUMENT)];
-        assert!(!doc.dirty(cx));
-        assert_eq!(doc.field.read(cx).text, later);
-    });
+    assert_loaded_document(&mut ui, &later, false);
     std::fs::write(&path, final_text).unwrap();
     // A matching end file is insufficient if history only provides one batch.
     ui.step(|s, w, cx| {
@@ -1864,19 +1742,9 @@ fn workspace_undo_reverses_partial_edits_across_path_aliases(cx: &mut TestAppCon
             cx,
         );
     });
-    ui.cx.run_until_parked();
-    ui.session(|c, _, cx| {
-        let doc = &c.dock.docs[Path::new(DOCUMENT)];
-        assert!(!doc.dirty(cx));
-        assert_eq!(doc.field.read(cx).text, final_text);
-    });
+    assert_loaded_document(&mut ui, final_text, false);
     click(&mut ui, "turn-undo-0");
-    ui.cx.run_until_parked();
-    ui.session(|c, _, cx| {
-        let doc = &c.dock.docs[Path::new(DOCUMENT)];
-        assert!(doc.dirty(cx));
-        assert_eq!(doc.field.read(cx).text, "let x = 1;\nlet y = 3;\n");
-    });
+    assert_loaded_document(&mut ui, "let x = 1;\nlet y = 3;\n", true);
     assert_eq!(std::fs::read_to_string(path).unwrap(), final_text);
 }
 
@@ -1888,8 +1756,7 @@ fn workspace_manifest_waits_for_expansion_and_panel_uses_the_latest_request(
     use crate::model::WorkspaceChanges;
     use oven_app::{ChangeKind, ChangedFile, TurnChanges, session::changes::Source};
 
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1580.), px(940.)));
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     let dir = tempfile::tempdir().unwrap();
     let source = Source::session(dir.path(), "history").unwrap();
@@ -1902,15 +1769,10 @@ fn workspace_manifest_waits_for_expansion_and_panel_uses_the_latest_request(
         ..Default::default()
     });
     let turn = WorkspaceChanges::new(&summary, Some(&source));
-    ui.session(|c, _, cx| {
-        let mut frame = c.frame.clone();
+    ui.update_frame(|frame| {
         let mut reply = Block::new(BlockKind::Assistant, "done");
         reply.workspace = Some(turn.clone());
-        Arc::make_mut(&mut frame.history).blocks = vec![
-            Arc::new(Block::new(BlockKind::User, "edit")),
-            Arc::new(reply),
-        ];
-        c.update(frame, cx);
+        Arc::make_mut(&mut frame.history).blocks = vec![Block::user("edit"), Arc::new(reply)];
     });
     ui.cx.run_until_parked();
     ui.session(|c, _, _| assert!(c.manifests.get(&turn).is_none()));
@@ -1959,7 +1821,7 @@ fn workspace_manifest_waits_for_expansion_and_panel_uses_the_latest_request(
 #[gpui::test]
 fn workspace_undo_stays_disabled_in_a_rewound_execution(cx: &mut TestAppContext) {
     use crate::model::Projection;
-    use oven_app::{HistoryEntry, TurnChanges};
+    use oven_app::TurnChanges;
     use oven_llm::{ContentBlock, Message};
 
     let mut ui = Ui::new(cx);
@@ -1980,12 +1842,7 @@ fn workspace_undo_stays_disabled_in_a_rewound_execution(cx: &mut TestAppContext)
         ]),
         Message::tool_result("script", "ok", false),
     ]
-    .map(|message| HistoryEntry {
-        message: Arc::new(message),
-        timestamp: 1,
-        model: None,
-        thinking_ms: None,
-    })
+    .map(fixture::history_entry)
     .into();
     let summary = TurnChanges {
         message_count: 7,
@@ -2002,8 +1859,8 @@ fn workspace_undo_stays_disabled_in_a_rewound_execution(cx: &mut TestAppContext)
             c.update(frame, cx);
         });
         ui.cx.run_until_parked();
-        assert!(ui.cx.debug_bounds("turn-results-2").is_some());
-        assert_eq!(ui.cx.debug_bounds("turn-undo-1").is_none(), truncated);
+        assert!(ui.visible("turn-results-2"));
+        assert_eq!(!ui.visible("turn-undo-1"), truncated);
     }
 }
 
@@ -2012,8 +1869,7 @@ fn workspace_undo_stays_disabled_in_a_rewound_execution(cx: &mut TestAppContext)
 fn workspace_undo_uses_the_execution_span_across_injected_inputs(cx: &mut TestAppContext) {
     use crate::model::{WorkspaceChanges, outcome::Outcome};
     use oven_app::{ChangeKind, ChangedFile, TurnChanges, session::changes::undo_fingerprint};
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1580.), px(940.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1580.), px(940.)));
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     let dir = tempfile::tempdir().unwrap();
     let original = "x=1\ny=3\n";
@@ -2075,15 +1931,9 @@ fn workspace_undo_uses_the_execution_span_across_injected_inputs(cx: &mut TestAp
     });
     ui.cx.run_until_parked();
     // The intermediate reply must never expose the unverified legacy action.
-    assert!(ui.cx.debug_bounds("turn-undo-1").is_none());
-    assert!(ui.cx.debug_bounds("turn-results-3").is_none());
+    ui.assert_hidden(&["turn-undo-1", "turn-results-3"]);
     click(&mut ui, "turn-undo-0");
-    ui.cx.run_until_parked();
-    ui.session(|c, _, cx| {
-        let doc = &c.dock.docs[Path::new(DOCUMENT)];
-        assert!(doc.dirty(cx));
-        assert_eq!(doc.field.read(cx).text, original);
-    });
+    assert_loaded_document(&mut ui, original, true);
     assert_eq!(
         std::fs::read_to_string(dir.path().join(DOCUMENT)).unwrap(),
         current

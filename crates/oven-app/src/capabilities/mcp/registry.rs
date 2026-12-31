@@ -56,8 +56,7 @@ impl McpRegistry {
         cfg: McpServerConfig,
     ) -> Result<(), McpError> {
         let id: String = id.into();
-        let has_url = cfg.url.as_deref().is_some_and(|u| !u.trim().is_empty());
-        if !has_url && cfg.command.trim().is_empty() {
+        if cfg.http_url().is_none() && cfg.command.trim().is_empty() {
             return Err(McpError::EmptyConfig(id));
         }
         if self.servers.contains_key(&id) {

@@ -1,18 +1,17 @@
 //! One child per approved snapshot. The parent owns permissions, cancellation
 //! and deadlines. Only the child loads the external source into QuickJS.
 use super::{Bridge, Call, JsRuntime};
-use crate::{TIMEOUT, err};
+use crate::{TIMEOUT, err, worker_command};
 use oven_plugin::{Host, Registration, Request, Result, Runtime};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    io::{BufRead, Read, Write},
-    process::Stdio,
+    io::BufRead,
     sync::atomic::{AtomicBool, Ordering},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    process::{ChildStdin, ChildStdout, Command},
+    process::{ChildStdin, ChildStdout},
     sync::{mpsc, oneshot},
 };
 use tokio_util::sync::CancellationToken;
@@ -58,21 +57,11 @@ fn size(len: usize) -> Result<usize> {
 }
 
 fn send(event: Event) -> Result<()> {
-    let bytes = serde_json::to_vec(&event).map_err(err)?;
-    let len = size(bytes.len())? as u32;
-    let mut out = std::io::stdout().lock();
-    out.write_all(&len.to_be_bytes()).map_err(err)?;
-    out.write_all(&bytes).map_err(err)?;
-    out.flush().map_err(err)
+    crate::send_frame(event, size)
 }
 
 fn receive<T: DeserializeOwned>() -> Result<T> {
-    let mut input = std::io::stdin().lock();
-    let mut len = [0; 4];
-    input.read_exact(&mut len).map_err(err)?;
-    let mut bytes = vec![0; size(u32::from_be_bytes(len) as usize)?];
-    input.read_exact(&mut bytes).map_err(err)?;
-    serde_json::from_slice(&bytes).map_err(err)
+    serde_json::from_slice(&crate::receive_frame(size)?).map_err(err)
 }
 
 struct RemoteHost;
@@ -189,15 +178,9 @@ pub(super) async fn supervise(
     ready: oneshot::Sender<Result<Vec<Registration>>>,
 ) {
     let _exit = stop.clone().drop_guard();
-    let spawn = std::env::current_exe().and_then(|exe| {
-        let mut cmd = Command::new(exe);
+    let spawn = worker_command(WORKER).and_then(|mut cmd| {
         oven_host::environment::configure(&mut cmd);
-        cmd.arg(WORKER)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
+        cmd.spawn()
     });
     let mut child = match spawn {
         Ok(child) => child,

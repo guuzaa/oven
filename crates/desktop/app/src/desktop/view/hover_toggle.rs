@@ -75,21 +75,20 @@ impl RenderOnce for HoverToggle {
                         t.muted
                     };
                     slot.child(
-                        icon.draw(size)
-                            .text_color(rgb(color))
+                        icon.tinted(size, color)
                             .debug_selector(move || format!("{name}-icon"))
                             .with_transformation(reveal(1. - amount)),
                     )
                 })
-                .when(amount > 0., |slot| {
-                    slot.child(div().absolute().inset_0().child(chevron(
+                .children((amount > 0.).then(|| {
+                    div().absolute().inset_0().child(chevron(
                         name,
                         t.ink,
                         size,
                         Turn::Branch(right),
                         amount,
-                    )))
-                })
+                    ))
+                }))
             },
         );
         self.button
@@ -130,7 +129,7 @@ fn chevron(
         Turn::Branch(right) => (right, -FRAC_PI_2, "right"),
         Turn::Menu(open) => (open, PI, "up"),
     };
-    Icon::Down.draw(size).text_color(rgb(color)).with_spring(
+    Icon::Down.tinted(size, color).with_spring(
         "arrow-turn",
         transition(target),
         move |svg, turn| {
@@ -237,9 +236,7 @@ pub(super) fn cycle(color: u32, opacity: f32) -> impl IntoElement {
                         )
                 };
                 el.child(layer(index, -6. * blend, 1. - blend))
-                    .when(blend > 0., |el| {
-                        el.child(layer(index + 1, 6. * (1. - blend), blend))
-                    })
+                    .children((blend > 0.).then(|| layer(index + 1, 6. * (1. - blend), blend)))
             },
         )
 }

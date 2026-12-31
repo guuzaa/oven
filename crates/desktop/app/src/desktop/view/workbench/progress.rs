@@ -40,9 +40,7 @@ impl Desktop {
                         )),
                 )
         });
-        column()
-            .id("checklist-items")
-            .debug_selector(|| "checklist-items".into())
+        ui::named(column(), "checklist-items")
             .scrollable()
             .pt(px(ui::HEADER + 12.))
             .pb_3()

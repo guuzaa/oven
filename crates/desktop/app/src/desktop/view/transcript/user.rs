@@ -145,13 +145,10 @@ fn attachments(body: &str, count: usize) -> Vec<(std::ops::Range<usize>, Part)> 
     parts
 }
 
-fn file_chip(
-    id: (usize, usize),
-    path: std::path::PathBuf,
-    style: TranscriptContext,
-    view: WeakEntity<crate::Desktop>,
-) -> Stateful<Div> {
-    let t = style.theme;
+fn file_chip(id: (usize, usize), path: std::path::PathBuf, pane: &TranscriptView) -> Stateful<Div> {
+    let TranscriptContext {
+        theme: t, target, ..
+    } = pane.style;
     let label = path
         .file_name()
         .unwrap_or_default()
@@ -174,14 +171,11 @@ fn file_chip(
         .tooltip(ui::hint(t, oven_host::display_path(&path)))
         .child(Icon::Files.draw(13.))
         .child(div().max_w(px(160.)).truncate().child(label))
-        .on_click(move |_, w, cx| {
-            let _ = view.update(cx, |app, cx| {
-                if style.current(app).is_some() {
-                    app.open_inline_file(style.session, &path, w, cx);
-                }
-            });
-            cx.stop_propagation();
-        })
+        .on_click(pane.attachment_click(move |app, w, cx| {
+            if target.current(app).is_some() {
+                app.open_inline_file(target.session, &path, w, cx);
+            }
+        }))
 }
 
 impl Reading {
@@ -249,10 +243,13 @@ impl Reading {
         row: &Block,
         slice: RenderSlice,
         bubble: Div,
-        view: &WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
+        pane: &TranscriptView,
     ) -> AnyElement {
-        let TranscriptContext { theme: t, lang, .. } = style;
+        let TranscriptContext {
+            theme: t,
+            lang,
+            target,
+        } = pane.style;
         let offset = slice.start;
         let body = &row.body[offset..slice.end];
         let parts = attachments(body, row.images.len());
@@ -261,9 +258,9 @@ impl Reading {
                 (index, offset, 0),
                 body.to_owned(),
                 syntax::user_message(body, t),
-                (style, false),
+                pane,
+                false,
                 bubble,
-                view.clone(),
             )
         } else {
             let gallery: std::sync::Arc<[_]> = row.images.clone().into();
@@ -274,8 +271,8 @@ impl Reading {
                     gallery[i].clone(),
                     size(px(16.), px(16.)),
                     lang,
-                    style.session,
-                    view.clone(),
+                    target.session,
+                    pane.owner.clone(),
                 )
                 .debug_selector(move || format!("history-image-{index}-{i}"));
                 images::image_label(tile, t, lang, i)
@@ -298,9 +295,9 @@ impl Reading {
                         (index, offset + start, 0),
                         value.to_owned(),
                         syntax::user_message(value, t),
-                        (style, false),
+                        pane,
+                        false,
                         div().min_w_0().max_w_full(),
-                        view.clone(),
                     ));
                 }
                 el
@@ -312,12 +309,9 @@ impl Reading {
                         shown += 1;
                         content.child(image_chip(i))
                     }
-                    Part::File(path) => content.child(file_chip(
-                        (index, offset + range.start),
-                        path,
-                        style,
-                        view.clone(),
-                    )),
+                    Part::File(path) => {
+                        content.child(file_chip((index, offset + range.start), path, pane))
+                    }
                 };
                 last = range.end;
             }
@@ -337,11 +331,10 @@ impl Session {
         (index, position): (usize, usize),
         row: &Block,
         slice: RenderSlice,
-        view: WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
+        pane: &TranscriptView,
         actions: impl IntoElement,
     ) -> Div {
-        let t = style.theme;
+        let t = pane.style.theme;
         let expanded = self.reading.user_slices.get(&index).copied();
         let editing = self.composer.edit.as_ref().is_some_and(|edit| {
             edit.index == index && edit.history.same_generation(&self.frame.history)
@@ -367,19 +360,16 @@ impl Session {
             .when_some(self.frame.waiting_at(index), |b, message| {
                 let number = position - self.activity.response_len();
                 b.debug_selector(move || format!("waiting-message-{number}"))
-                    .child(self.waiting_status(number, message, view.clone(), style))
+                    .child(self.waiting_status(number, message, pane))
             })
             .child(
                 column()
                     .flex_shrink(1.)
-                    .min_w_0()
                     .max_w(relative(BUBBLE_WIDTH))
                     .items_end()
                     .gap_2()
                     .when(!row.body.is_empty() || !row.images.is_empty(), |b| {
-                        let text = self
-                            .reading
-                            .user_content(index, row, slice, bubble, &view, style);
+                        let text = self.reading.user_content(index, row, slice, bubble, pane);
                         if expanded.is_some() && row.body.len() > PAGE_BYTES {
                             b.child(
                                 div()
@@ -393,16 +383,15 @@ impl Session {
                             b.child(text)
                         }
                     })
-                    .when(expanded.is_some() || slice.end < row.body.len(), |b| {
-                        b.child(user_controls(
+                    .children((expanded.is_some() || slice.end < row.body.len()).then(|| {
+                        user_controls(
                             index,
                             position,
                             expanded,
                             row.body.len().div_ceil(PAGE_BYTES),
-                            view,
-                            style,
-                        ))
-                    })
+                            pane,
+                        )
+                    }))
                     .map(|content| match self.bubble_start(row) {
                         Some(start) => SendingBubble {
                             index,
@@ -421,32 +410,25 @@ fn user_controls(
     position: usize,
     expanded: Option<usize>,
     count: usize,
-    view: WeakEntity<crate::Desktop>,
-    style: TranscriptContext,
+    pane: &TranscriptView,
 ) -> Div {
-    let TranscriptContext { theme: t, lang, .. } = style;
+    let TranscriptContext { theme: t, lang, .. } = pane.style;
     let change = |next: Option<usize>| {
-        let target = view.clone();
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let _ = target.update(cx, |app, cx| {
-                let Some(session) = style.current(app) else {
-                    return;
-                };
-                session.reading.clear_selection();
-                if session.frame.waiting_at(index).is_some() {
-                    session.pause_reply_follow();
-                    session.list.pause_following_tail();
-                }
-                if let Some(next) = next {
-                    session.reading.user_slices.insert(index, next);
-                } else {
-                    session.reading.user_slices.remove(&index);
-                }
-                session.reading.revision += 1;
-                session.list.remeasure_items(position..position + 1);
-                cx.notify();
-            });
-        }
+        pane.session_click(move |session, _, cx| {
+            session.reading.clear_selection();
+            if session.frame.waiting_at(index).is_some() {
+                session.pause_reply_follow();
+                session.list.pause_following_tail();
+            }
+            if let Some(next) = next {
+                session.reading.user_slices.insert(index, next);
+            } else {
+                session.reading.user_slices.remove(&index);
+            }
+            session.reading.revision += 1;
+            session.list.remeasure_items(position..position + 1);
+            cx.notify();
+        })
     };
     let (key, next) = if expanded.is_some() {
         (Key::Collapse, None)
@@ -457,35 +439,28 @@ fn user_controls(
         .gap_1()
         .text_color(rgb(t.muted))
         .when_some(expanded.filter(|_| count > 1), |b, n| {
-            b.when(n > 0, |b| {
-                b.child(
-                    t.icon_button(
-                        ("user-prev", index),
-                        lang.get(Key::PreviousPage),
-                        Icon::Back.draw(14.),
-                    )
-                    .w(px(28.))
-                    .debug_selector(move || format!("user-prev-{index}"))
-                    .on_click(change(Some(n - 1))),
+            b.children((n > 0).then(|| {
+                t.icon_button(
+                    ("user-prev", index),
+                    lang.get(Key::PreviousPage),
+                    Icon::Back.draw(14.),
                 )
-            })
+                .w(px(28.))
+                .on_click(change(Some(n - 1)))
+            }))
             .child(t.muted(format!("{} / {count}", n + 1)))
-            .when(n + 1 < count, |b| {
-                b.child(
-                    t.icon_button(
-                        ("user-next", index),
-                        lang.get(Key::NextPage),
-                        Icon::Forward.draw(14.),
-                    )
-                    .w(px(28.))
-                    .debug_selector(move || format!("user-next-{index}"))
-                    .on_click(change(Some(n + 1))),
+            .children((n + 1 < count).then(|| {
+                t.icon_button(
+                    ("user-next", index),
+                    lang.get(Key::NextPage),
+                    Icon::Forward.draw(14.),
                 )
-            })
+                .w(px(28.))
+                .on_click(change(Some(n + 1)))
+            }))
         })
         .child(
             t.control(("user-toggle", index))
-                .debug_selector(move || format!("user-toggle-{index}"))
                 .aria_expanded(expanded.is_some())
                 .aria_label(lang.get(key))
                 .px_2()

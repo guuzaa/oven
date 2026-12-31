@@ -77,13 +77,10 @@ impl Model {
 }
 
 impl SlashCommand for Model {
-    fn name(&self) -> &str {
-        Self::NAME
-    }
-
-    fn description(&self) -> &'static str {
+    command_metadata!(
+        Self::NAME,
         "Switch model and reasoning effort: /model <id> [default|on|none|minimal|low|medium|high|xhigh|max|budget]"
-    }
+    );
 
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError> {
         let agent = cx.agent()?;

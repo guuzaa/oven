@@ -1,12 +1,10 @@
 use super::{Arc, TestAppContext, Ui, point, px};
-use gpui::{MouseButton::Left, MouseDownEvent};
 
 #[gpui::test]
 fn scanning_the_outline_keeps_selection_and_does_not_fetch_deferred_history(
     cx: &mut TestAppContext,
 ) {
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(gpui::size(px(1500.), px(900.)));
+    let mut ui = Ui::with_size(cx, gpui::size(px(1500.), px(900.)));
     let (sender, requests) = tokio::sync::watch::channel(usize::MAX);
     let list = ui.session(|s, _, cx| {
         crate::desktop::sample_history::populate(s, cx);
@@ -24,15 +22,9 @@ fn scanning_the_outline_keeps_selection_and_does_not_fetch_deferred_history(
         s.update(frame, cx);
         s.list.clone()
     });
-    let before = ui.cx.debug_bounds("text-401-0-0").unwrap();
+    let before = ui.bounds("text-401-0-0");
     let position = before.origin + point(px(4.), px(8.));
-    ui.cx.simulate_event(MouseDownEvent {
-        position,
-        button: Left,
-        click_count: 2,
-        ..Default::default()
-    });
-    ui.cx.simulate_mouse_up(position, Left, Default::default());
+    ui.click_count(position, 2);
     ui.session(|s, _, _| assert_eq!(s.reading.selected(401), Some("alpha")));
     assert!(!requests.has_changed().unwrap());
     let offset = list.logical_scroll_top();
@@ -43,17 +35,13 @@ fn scanning_the_outline_keeps_selection_and_does_not_fetch_deferred_history(
         ("turn-marker-197", 750),
         ("turn-marker-188", 750),
     ] {
-        let target = ui.cx.debug_bounds(marker).unwrap();
-        ui.cx
-            .simulate_mouse_move(target.center(), None, Default::default());
+        let target = ui.bounds(marker);
+        ui.hover(target.center());
         ui.advance_frame(ms);
         ui.cx.run_until_parked();
         if ms > 16 {
-            assert!(ui.cx.debug_bounds("turn-preview").is_some(), "{marker}");
-            assert!(
-                ui.cx.debug_bounds("turn-preview-body").is_some(),
-                "{marker}"
-            );
+            assert!(ui.visible("turn-preview"), "{marker}");
+            assert!(ui.visible("turn-preview-body"), "{marker}");
         }
         assert!(!requests.has_changed().unwrap());
         assert_eq!(list.logical_scroll_top(), offset);
@@ -61,8 +49,6 @@ fn scanning_the_outline_keeps_selection_and_does_not_fetch_deferred_history(
         ui.session(|s, _, _| assert_eq!(s.reading.selected(401), Some("alpha")));
     }
     // Navigating there should request the missing page, unlike a hover.
-    let deferred = ui.cx.debug_bounds("turn-marker-188").unwrap();
-    ui.cx.simulate_click(deferred.center(), Default::default());
-    ui.advance_frame(16);
+    ui.click_and_wait("turn-marker-188", 16);
     assert_eq!(*requests.borrow(), 377);
 }

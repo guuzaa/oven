@@ -17,8 +17,7 @@ fn add_model(run: &mut Scenario) -> anyhow::Result<()> {
         |d, _, cx| {
             assert_eq!(d.sessions[&d.active?].root.canonicalize().unwrap(), project);
             assert!(d.sessions[&d.active?].frame.levels.provider.needs_setup());
-            d.show_settings(cx);
-            d.show_section(Section::Models, cx);
+            d.open_settings_section(Section::Models, cx);
             d.open_panel(Panel::Providers, cx);
             assert_eq!(d.sessions[&d.active?].panel(), Panel::Providers);
             Some(())
@@ -27,9 +26,8 @@ fn add_model(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
         "When they add their first model through custom provider setup",
         |d, w, cx| {
-            d.key(&key("up"), w, cx);
-            d.key(&key("enter"), w, cx);
-            let session = d.sessions.get_mut(&d.active?)?;
+            d.press_keys("up enter", w, cx);
+            let session = d.active_session_mut()?;
             assert_eq!(session.panel(), Panel::Setup);
             for (field, value) in [
                 (&session.setup.provider, "fixture"),
@@ -88,18 +86,11 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
         "When they send the question after the preview appears",
         |d, _, cx| {
             let session = &d.sessions[&d.active?];
-            if session.composer.draft.read(cx).importing() {
+            if session.draft(cx).importing() {
                 return None;
             }
-            assert_eq!(session.composer.draft.read(cx).images().count(), 1);
-            let image = session
-                .composer
-                .draft
-                .read(cx)
-                .images()
-                .next()
-                .unwrap()
-                .clone();
+            assert_eq!(session.draft(cx).images().count(), 1);
+            let image = session.draft(cx).images().next().unwrap().clone();
             assert!(session.can_submit_message(cx));
             d.session_action(d.active?, cx, crate::desktop::Session::send);
             Some(image)
@@ -113,8 +104,8 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
                 return None;
             }
             assert!(session.error().is_none());
-            assert!(session.composer.draft.read(cx).images().next().is_none());
-            assert!(session.composer.draft.read(cx).text.is_empty());
+            assert!(session.draft(cx).images().next().is_none());
+            assert!(session.draft(cx).text.is_empty());
             let rows = &session.frame.history.blocks;
             assert_eq!(rows[0].images.as_slice(), std::slice::from_ref(&image));
             assert_eq!(rows.last()?.body, "按钮文字对比度太低");
@@ -163,11 +154,8 @@ fn review_fix(run: &mut Scenario, saved_id: &str) -> anyhow::Result<()> {
     run.step(
         "Given a draft asking the model to check the fix",
         |d, _, cx| {
-            let session = d.sessions.get_mut(&d.active?)?;
-            session
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set(follow_up.into(), cx));
+            let session = d.active_session_mut()?;
+            session.set_draft(follow_up, cx);
             session.open_model_menu(cx);
             session.model.update(cx, |f, cx| f.set("second".into(), cx));
             d.refocus = true;
@@ -192,7 +180,7 @@ fn review_fix(run: &mut Scenario, saved_id: &str) -> anyhow::Result<()> {
                 return None;
             }
             assert_eq!(session.frame.levels.model, "fixture/second");
-            assert_eq!(session.composer.draft.read(cx).text, follow_up);
+            assert_eq!(session.draft(cx).text, follow_up);
             assert!(session.can_submit_message(cx));
             d.session_action(d.active?, cx, crate::desktop::Session::send);
             Some(())

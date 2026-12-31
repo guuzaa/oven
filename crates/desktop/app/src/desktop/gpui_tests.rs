@@ -40,7 +40,8 @@ mod visual_results;
 mod workbench;
 
 use crate::model::{Block, BlockKind};
-use events::{UNDO, key};
+use events::UNDO;
+pub(super) use events::key;
 use fixture::Ui;
 
 use oven_app::{AnswerResponse, AppPhase, Command, TurnId, UserRequestId, UserResponse};
@@ -510,14 +511,7 @@ fn usage_opens_outside_settings_and_preserves_the_session(cx: &mut TestAppContex
     ui.step(|d, w, cx| {
         assert!(d.usage.is_none());
         assert_eq!(d.active, active);
-        assert!(
-            d.sessions[&active.unwrap()]
-                .composer
-                .draft
-                .read(cx)
-                .focus
-                .is_focused(w)
-        );
+        assert!(d.sessions[&active.unwrap()].draft(cx).focus.is_focused(w));
     });
     ui.cx.simulate_keystrokes("secondary-shift-u");
     ui.step(|d, _, _| assert_eq!(PERIODS[d.usage.as_ref().unwrap().period], Key::UsageWeek));
@@ -526,15 +520,15 @@ fn usage_opens_outside_settings_and_preserves_the_session(cx: &mut TestAppContex
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
-    use crate::runtime::preferences::{Appearance, General};
+    use crate::runtime::preferences::Appearance;
     use oven_app::trace::{ModelUsage, UsageSummary};
     let mut ui = Ui::new(cx);
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let nav = ui.cx.debug_bounds("usage-nav").unwrap();
-    let settings = ui.cx.debug_bounds("settings-nav").unwrap();
+    let nav = ui.bounds("usage-nav");
+    let settings = ui.bounds("settings-nav");
     assert_eq!(settings.center().y, nav.center().y);
     assert!(settings.right() < nav.left());
-    let sidebar = ui.cx.debug_bounds("sidebar").unwrap();
+    let sidebar = ui.bounds("sidebar");
     assert!(settings.left() > sidebar.center().x);
     assert_eq!(nav.size, gpui::size(px(34.), px(34.)));
     assert_eq!(settings.size, nav.size);
@@ -576,30 +570,25 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
             sample(30, 12),
         ]));
     });
-    assert!(ui.cx.debug_bounds("usage-interval-6").is_some());
-    assert!(ui.cx.debug_bounds("usage-interval-7").is_none());
+    assert!(ui.visible("usage-interval-6"));
+    assert!(!ui.visible("usage-interval-7"));
     ui.cx.simulate_keystrokes("right");
     for appearance in [Appearance::Light, Appearance::Dark] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-            let dialog = ui.cx.debug_bounds("usage-dialog").unwrap();
-            let list = ui.cx.debug_bounds("usage-list").unwrap();
-            let last = ui.cx.debug_bounds("usage-interval-29").unwrap();
-            let date = ui.cx.debug_bounds("usage-x-29").unwrap();
-            let zero = ui.cx.debug_bounds("usage-y-0").unwrap();
-            let top = ui.cx.debug_bounds("usage-y-4").unwrap();
+            let dialog = ui.bounds("usage-dialog");
+            let list = ui.bounds("usage-list");
+            let last = ui.bounds("usage-interval-29");
+            let date = ui.bounds("usage-x-29");
+            let zero = ui.bounds("usage-y-0");
+            let top = ui.bounds("usage-y-4");
             assert!(date.top() > last.bottom() && date.bottom() < list.top());
             assert!((date.center().x - last.center().x).abs() <= px(1.));
             assert!((zero.center().y - last.bottom()).abs() <= px(1.));
             assert!((top.center().y - last.top()).abs() <= px(1.));
-            let rate = ui.cx.debug_bounds("usage-hit-rate").unwrap();
+            let rate = ui.bounds("usage-hit-rate");
             assert!(last.size.width > px(0.) && last.right() < rate.left());
             assert!(last.bottom() < list.top() && rate.bottom() < list.top());
             assert!(dialog.size.width <= size.width && dialog.size.height <= size.height);
@@ -609,7 +598,7 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
             );
         }
     }
-    let week = ui.cx.debug_bounds("usage-period-0").unwrap();
+    let week = ui.bounds("usage-period-0");
     ui.cx.simulate_click(week.center(), Default::default());
     ui.step(|d, _, _| {
         let panel = d.usage.as_ref().unwrap();
@@ -621,8 +610,8 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
         );
     });
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let dialog = ui.cx.debug_bounds("usage-dialog").unwrap();
-    let list = ui.cx.debug_bounds("usage-list").unwrap();
+    let dialog = ui.bounds("usage-dialog");
+    let list = ui.bounds("usage-list");
     assert_eq!(list.size.height, px(54.));
     assert!(dialog.bottom() - list.bottom() <= px(16.));
     ui.cx.simulate_keystrokes("right");
@@ -746,22 +735,11 @@ fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppConte
         let session = d.sessions.get_mut(&id).unwrap();
         let root = session.root.clone();
         session.frame.levels.session.id = Some("shared".into());
-        session.frame.levels.phase = AppPhase::Running {
-            turn_id: TurnId::next(),
-        };
+        session.frame.start_turn();
         session.visible = Some(tokio::sync::watch::channel(false).0);
         d.sidebar.activate(&root);
         let target = Target::Live(id);
-        let mut s = oven_client::Summary {
-            end: None,
-            message_count: 0,
-            root: root.clone(),
-            id: "shared".into(),
-            title: None,
-            active: true,
-            persisted: true,
-            waiting: false,
-        };
+        let mut s = fixture::summary(root.clone(), "shared");
         assert!(d.apply_directory(vec![s.clone()], cx).is_empty());
         assert_eq!(d.sidebar.status(&target, &d.sessions), Some(Key::Running));
         s.waiting = true;
@@ -792,14 +770,8 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
     let (desktop, mut cx) = desktop(cx);
     desktop.update(&mut cx, |d, cx| {
         let mut s = oven_client::Summary {
-            end: None,
-            message_count: 0,
-            root: "fixture".into(),
-            id: "terminal".into(),
-            title: None,
-            active: true,
             persisted: false,
-            waiting: false,
+            ..fixture::summary("fixture".into(), "terminal")
         };
         let root = s.root.clone();
         d.sidebar.activate(&root);
@@ -815,11 +787,7 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
             vec![root.clone()]
         );
         let scan = d.sidebar.begin_scan();
-        let row = runtime::SavedSession {
-            title: "terminal message".into(),
-            custom_title: None,
-            modified: std::time::SystemTime::now(),
-        };
+        let row = fixture::saved("terminal message", std::time::SystemTime::now());
         d.sidebar
             .finish_scan(scan, [(root.clone(), [(s.id.clone(), row)].into())].into());
         d.sidebar
@@ -844,8 +812,7 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
 fn schedule_ime_keys_do_not_discard_the_form(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     for selector in ["schedules-nav", "schedule-new"] {
-        let bounds = ui.cx.debug_bounds(selector).unwrap();
-        ui.cx.simulate_click(bounds.center(), Default::default());
+        ui.click(selector);
     }
     ui.step(|d, w, cx| {
         let name = d
@@ -877,7 +844,7 @@ fn schedule_ime_keys_do_not_discard_the_form(cx: &mut TestAppContext) {
 fn schedule_frequency_switches_preserve_inputs_and_validation_focus(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     for selector in ["schedules-nav", "schedule-new", "schedule-frequency-2"] {
-        let bounds = ui.cx.debug_bounds(selector).unwrap();
+        let bounds = ui.bounds(selector);
         ui.cx.simulate_click(bounds.center(), Default::default());
     }
     ui.step(|d, _, cx| {
@@ -890,7 +857,7 @@ fn schedule_frequency_switches_preserve_inputs_and_validation_focus(cx: &mut Tes
         ("schedule-frequency-1", "15"),
         ("schedule-frequency-2", "2000-01-01 11:07"),
     ] {
-        let bounds = ui.cx.debug_bounds(selector).unwrap();
+        let bounds = ui.bounds(selector);
         ui.cx.simulate_click(bounds.center(), Default::default());
         ui.step(|d, w, cx| {
             let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
@@ -903,8 +870,7 @@ fn schedule_frequency_switches_preserve_inputs_and_validation_focus(cx: &mut Tes
         });
     }
     for (index, input) in ["Task", "Instructions", ""].into_iter().enumerate() {
-        let save = ui.cx.debug_bounds("schedule-save").unwrap();
-        ui.cx.simulate_click(save.center(), Default::default());
+        ui.click("schedule-save");
         ui.step(|d, w, cx| {
             let panel = d.schedules.as_ref().unwrap();
             let form = panel.form.as_ref().unwrap();
@@ -927,8 +893,7 @@ fn schedule_frequency_switches_preserve_inputs_and_validation_focus(cx: &mut Tes
         ("schedule-frequency-0", "07:15"),
         ("schedule-frequency-1", "15"),
     ] {
-        let bounds = ui.cx.debug_bounds(selector).unwrap();
-        ui.cx.simulate_click(bounds.center(), Default::default());
+        ui.click(selector);
         ui.step(|d, _, cx| {
             let panel = d.schedules.as_ref().unwrap();
             assert!(panel.error.is_none());
@@ -941,16 +906,15 @@ fn schedule_frequency_switches_preserve_inputs_and_validation_focus(cx: &mut Tes
 #[gpui::test]
 fn schedules_open_above_workspaces_and_keep_the_active_draft(cx: &mut TestAppContext) {
     use crate::desktop::schedules::Frequency;
-    use crate::runtime::preferences::{Appearance, General};
+    use crate::runtime::preferences::Appearance;
     let mut ui = Ui::new(cx);
     ui.cx.simulate_input("keep this draft");
-    let nav = ui.cx.debug_bounds("schedules-nav").unwrap();
-    let title = ui.cx.debug_bounds("workspaces-title").unwrap();
+    let nav = ui.bounds("schedules-nav");
+    let title = ui.bounds("workspaces-title");
     assert!(nav.bottom() <= title.top());
     ui.cx.simulate_click(nav.center(), Default::default());
     ui.step(|d, _, _| assert!(d.schedules.is_some() && !d.menus_available()));
-    let new = ui.cx.debug_bounds("schedule-new").unwrap();
-    ui.cx.simulate_click(new.center(), Default::default());
+    ui.click("schedule-new");
     ui.step(|d, w, cx| {
         let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
         assert_eq!(form.root, d.active_session().unwrap().root);
@@ -965,8 +929,7 @@ fn schedules_open_above_workspaces_and_keep_the_active_draft(cx: &mut TestAppCon
         let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
         assert_eq!(form.time.read(cx).text, "07:15");
     });
-    let interval = ui.cx.debug_bounds("schedule-frequency-1").unwrap();
-    ui.cx.simulate_click(interval.center(), Default::default());
+    ui.click("schedule-frequency-1");
     ui.cx.simulate_input("15");
     ui.step(|d, w, cx| {
         let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
@@ -978,28 +941,22 @@ fn schedules_open_above_workspaces_and_keep_the_active_draft(cx: &mut TestAppCon
         form.time.update(cx, |f, cx| f.set("0".into(), cx));
     });
     for appearance in [Appearance::Light, Appearance::Dark] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-            let dialog = ui.cx.debug_bounds("schedules-dialog").unwrap();
-            let save = ui.cx.debug_bounds("schedule-save").unwrap();
+            let dialog = ui.bounds("schedules-dialog");
+            let save = ui.bounds("schedule-save");
             assert!(dialog.size.width <= size.width && dialog.size.height <= size.height);
             assert!(save.bottom() <= dialog.bottom() && save.top() > dialog.top());
         }
     }
-    let save = ui.cx.debug_bounds("schedule-save").unwrap();
-    ui.cx.simulate_click(save.center(), Default::default());
+    ui.click("schedule-save");
     ui.step(|d, _, _| assert!(d.schedules.as_ref().unwrap().error.is_some()));
     ui.cx.simulate_keystrokes("escape escape");
     ui.step(|d, w, cx| {
         assert!(d.schedules.is_none());
-        let draft = d.active_session().unwrap().composer.draft.read(cx);
+        let draft = d.active_session().unwrap().draft(cx);
         assert!(draft.focus.is_focused(w));
         assert_eq!(draft.text, "keep this draft");
     });

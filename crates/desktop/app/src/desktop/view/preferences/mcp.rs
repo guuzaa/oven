@@ -65,8 +65,7 @@ impl Desktop {
                         {
                             form.remote = remote;
                             ext.status = None;
-                            s.refocus = true;
-                            cx.notify();
+                            s.request_refocus(cx);
                         }
                     })),
             );
@@ -89,20 +88,17 @@ impl Desktop {
         let t = self.theme;
         let list = column().gap_3().child(
             buttons.child(div().flex_1()).child(
-                t.button("add-server", self.t(Key::McpAdd), true)
-                    .child(Icon::Plus.draw(15.).text_color(rgb(t.page)))
+                self.button("add-server", Key::McpAdd, true)
+                    .child(Icon::Plus.tinted(15., t.page))
                     .on_click(cx.listener(|s, _, _, cx| s.edit_server(None, cx))),
             ),
         );
         if ext.catalog.servers.is_empty() {
             return list.child(
-                column()
+                t.card()
                     .items_center()
                     .py_6()
                     .gap_2()
-                    .rounded(px(ui::RADIUS))
-                    .border_1()
-                    .border_color(rgb(t.line))
                     .child(Icon::Server.draw(24.))
                     .child(t.muted(self.t(Key::McpEmpty))),
             );
@@ -149,31 +145,31 @@ impl Desktop {
                 );
             if let Some(file) = server.workspace.clone() {
                 row = row.child(
-                    t.button(("workspace-mcp", i), self.t(Key::Edit), false)
+                    self.button(("workspace-mcp", i), Key::Edit, false)
                         .tooltip(ui::hint(t, oven_host::display_path(&file)))
                         .on_click(move |_, _, cx| cx.open_with_system(&file)),
                 );
             } else if ext.removing == Some(i) {
                 row = row
                     .child(
-                        t.button(("cancel-remove", i), self.t(Key::CancelDelete), false)
+                        self.button(("cancel-remove", i), Key::CancelDelete, false)
                             .on_click(cx.listener(|s, _, _, cx| s.cancel_server_removal(cx))),
                     )
                     .child(
-                        t.button(("confirm-remove", i), self.t(Key::McpConfirm), false)
+                        self.button(("confirm-remove", i), Key::McpConfirm, false)
                             .text_color(rgb(t.bad))
                             .on_click(cx.listener(move |s, _, _, cx| s.remove_server(i, cx))),
                     );
             } else {
                 row = row
                     .child(
-                        t.button(("edit-server", i), self.t(Key::Edit), false)
+                        self.button(("edit-server", i), Key::Edit, false)
                             .on_click(cx.listener(move |s, _, _, cx| s.edit_server(Some(i), cx))),
                     )
                     .child(
-                        t.icon_button(
+                        self.icon_button(
                             ("remove-server", i),
-                            self.t(Key::McpRemove),
+                            Key::McpRemove,
                             Icon::Trash.draw(16.),
                         )
                         .w(px(34.))

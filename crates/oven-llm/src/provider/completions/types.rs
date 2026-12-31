@@ -311,16 +311,10 @@ mod tests {
             stream_options: None,
         };
         let json = serde_json::to_value(&req).unwrap();
-        assert!(json.get("tools").is_none());
-        assert!(json.get("tool_choice").is_none());
-        assert!(json.get("temperature").is_none());
-        assert!(json.get("top_p").is_none());
-        assert!(json.get("max_tokens").is_none());
-        assert!(json.get("stop").is_none());
-        assert!(json.get("thinking").is_none());
-        assert!(json.get("reasoning_effort").is_none());
-        assert!(json.get("stream_options").is_none());
-        assert_eq!(json["stream"], false);
+        assert_eq!(
+            json,
+            serde_json::json!({"model":"gpt-4","messages":[],"stream":false})
+        );
     }
 
     #[test]

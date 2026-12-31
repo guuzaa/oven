@@ -178,11 +178,7 @@ impl MemoryStore {
         };
         let mut prefix = id.directory();
         loop {
-            let folder = self
-                .index
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .directory(scope, prefix);
+            let folder = self.read_index().directory(scope, prefix);
             if let Err(error) = update_directory(root, prefix, &folder).await {
                 warn!(%scope,%prefix,%error,"could not refresh memory index.md");
             }
@@ -238,10 +234,7 @@ impl MemoryStore {
             pending.extend(folder.children);
         }
         let count = fresh.notes.len();
-        self.index
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .replace_scope(scope, fresh);
+        self.write_index().replace_scope(scope, fresh);
         Ok(count)
     }
 }

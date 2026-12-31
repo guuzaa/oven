@@ -198,8 +198,7 @@ impl Desktop {
 
     pub(super) fn dismiss_project_review(&mut self, cx: &mut Context<Self>) {
         if self.project_review.take().is_some() {
-            self.refocus = true;
-            cx.notify();
+            self.request_refocus(cx);
         }
     }
 
@@ -321,8 +320,7 @@ impl Desktop {
         let Some(mut review) = self.project_review.take() else {
             return;
         };
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
         if !review.choices().contains(&choice) || choice == Choice::Cancel {
             return;
         }

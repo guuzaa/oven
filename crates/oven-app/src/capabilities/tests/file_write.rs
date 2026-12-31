@@ -1,12 +1,6 @@
 use super::*;
 use crate::FileReadTool;
 
-use serde_json::json;
-
-fn tmp_dir() -> tempdir::TempDir {
-    tempdir::TempDir::new("oven-test").unwrap()
-}
-
 #[test]
 fn view_shows_content_as_diff() {
     let view = FileWriteTool::view_input(&json!({
@@ -50,23 +44,16 @@ async fn file_write_then_read() {
     let tmp = tmp_dir();
     let root = tmp.path().canonicalize().unwrap();
     let write = FileWriteTool::new(&root);
-    let ToolOutcome { output: out, .. } = write
-        .run(
-            &json!({"path": "hello.txt", "content": "line one\nline two"}),
-            &test_context(),
-        )
-        .await
-        .unwrap();
+    let out = write
+        .output(&json!({"path": "hello.txt", "content": "line one\nline two"}))
+        .await;
     assert!(out.contains("wrote"));
     assert!(out.ends_with("hello.txt"));
     assert!(!out.contains(r"\\?\"));
     let read = FileReadTool::new(root);
     let ToolOutcome {
         output: content, ..
-    } = read
-        .run(&json!({"path": "hello.txt"}), &test_context())
-        .await
-        .unwrap();
+    } = read.run_ok(&json!({"path": "hello.txt"})).await;
     assert_eq!(
         content,
         "file: hello.txt\nlines: 1-2\n\n1:line one\n2:line two"

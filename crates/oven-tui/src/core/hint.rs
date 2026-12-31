@@ -156,17 +156,10 @@ pub(crate) fn fit(hint: &str, width: usize) -> Cow<'_, str> {
 mod tests {
     use super::*;
 
-    fn keys(busy: bool, esc_armed: bool, strip: Strip) -> Keys {
-        Keys::resting(
-            if busy {
-                EscAction::Cancel
-            } else {
-                EscAction::Ignore
-            },
-            esc_armed,
-            strip,
-        )
-    }
+    use EscAction::{Cancel, Ignore};
+
+    const OPEN: Strip = Strip::Open { settled: false };
+    const SETTLED: Strip = Strip::Open { settled: true };
 
     #[test]
     fn compact_hints_keep_both_decisions_and_never_exceed_the_row() {
@@ -186,42 +179,35 @@ mod tests {
 
     #[test]
     fn composer_hint_follows_focus_then_state() {
-        assert_eq!(composer(keys(true, false, Strip::Off)), Some(BUSY));
-        assert_eq!(composer(keys(false, false, Strip::Off)), Some(IDLE));
+        for (action, strip, expected) in [
+            (Cancel, Strip::Off, BUSY),
+            (Ignore, Strip::Off, IDLE),
+            (Cancel, Strip::Select, STRIP_SELECT_BUSY),
+            (Ignore, OPEN, STRIP),
+            (Cancel, SETTLED, STRIP_BUSY),
+            (Ignore, SETTLED, STRIP_DONE),
+        ] {
+            let keys = Keys::resting(action, false, strip);
+            assert_eq!(composer(keys), Some(expected), "{strip:?}");
+        }
         assert_eq!(
-            composer(keys(false, true, Strip::Open { settled: false })),
+            composer(Keys::resting(Ignore, true, OPEN)),
             Some(ESC_ARMED),
             "the armed Esc overrides the strip hint"
         );
         assert_eq!(
             composer(Keys {
                 overlay: Some("tab fill"),
-                ..keys(false, true, Strip::Open { settled: true })
+                ..Keys::resting(Ignore, true, SETTLED)
             }),
             Some("tab fill")
         );
         assert_eq!(
-            composer(keys(false, false, Strip::Select)),
+            composer(Keys::resting(Ignore, false, Strip::Select)),
             Some(STRIP_SELECT),
             "enter is not offered until a row is highlighted"
         );
         assert!(!STRIP_SELECT.contains("enter view"));
-        assert_eq!(
-            composer(keys(true, false, Strip::Select)),
-            Some(STRIP_SELECT_BUSY)
-        );
-        assert_eq!(
-            composer(keys(false, false, Strip::Open { settled: false })),
-            Some(STRIP)
-        );
-        assert_eq!(
-            composer(keys(true, false, Strip::Open { settled: true })),
-            Some(STRIP_BUSY)
-        );
-        assert_eq!(
-            composer(keys(false, false, Strip::Open { settled: true })),
-            Some(STRIP_DONE)
-        );
     }
 
     #[test]
@@ -229,7 +215,7 @@ mod tests {
         assert_eq!(
             composer(Keys {
                 prompt: Some(Prompt::Keys("enter")),
-                ..keys(false, true, Strip::Open { settled: true })
+                ..Keys::resting(Ignore, true, SETTLED)
             }),
             Some("enter")
         );
@@ -237,7 +223,7 @@ mod tests {
             composer(Keys {
                 overlay: Some("tab fill"),
                 prompt: Some(Prompt::Answer),
-                ..keys(true, true, Strip::Open { settled: true })
+                ..Keys::resting(Cancel, true, SETTLED)
             }),
             Some(ANSWER),
             "the composer answers for a typed answer, whatever else is open"

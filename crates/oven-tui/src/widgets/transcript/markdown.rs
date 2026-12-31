@@ -285,6 +285,7 @@ pub(super) fn render_markdown(text: &str) -> Vec<MdLine> {
 ///
 /// The lines that are already final are kept, so a growing reply is parsed
 /// once per line instead of once per frame.
+#[derive(Default)]
 pub(super) struct MarkdownStream {
     /// Rendered lines: the settled ones first, then the tail.
     lines: Vec<MdLine>,
@@ -300,13 +301,7 @@ pub(super) struct MarkdownStream {
 
 impl MarkdownStream {
     pub(super) fn new() -> Self {
-        Self {
-            lines: Vec::new(),
-            settled: 0,
-            settled_len: 0,
-            fence: None,
-            seen: 0,
-        }
+        Self::default()
     }
 
     /// Forgets the body; the next one starts from scratch.
@@ -1800,22 +1795,31 @@ mod tests {
         assert_eq!(show(&lines[2]), "1  2");
     }
 
-    #[test]
-    fn wide_table_wraps_inside_the_column() {
-        let lines = render_markdown("| k | value |\n| --- | --- |\n| a | 0123456789abcdef |");
-        let body = lines
-            .iter()
-            .find(|line| line.source.contains("0123456789"))
+    #[track_caller]
+    fn assert_table_wrap(markdown: &str, cell: &str, columns: usize, expected: &[&str]) {
+        let body = render_markdown(markdown)
+            .into_iter()
+            .find(|line| line.source.contains(cell))
             .expect("body row");
-        let laid = layout_table(body, 13).expect("column wrap");
+        let laid = layout_table(&body, columns).expect("wrapped row");
         let shown: Vec<String> = laid.iter().map(show).collect();
-        assert_eq!(shown, ["a  0123456789", "   abcdef"]);
+        assert_eq!(shown, expected);
         let mut ranges = Vec::new();
-        for line in &laid {
-            let width = show(line).width();
+        for (line, text) in laid.iter().zip(&shown) {
+            let width = text.width();
             ranges.extend(line.copy_window(0, 0, width, true).ranges_between(0, width));
         }
         assert_eq!(emit_ranges(&body.source, &ranges), body.source.as_ref());
+    }
+
+    #[test]
+    fn wide_table_wraps_inside_the_column() {
+        assert_table_wrap(
+            "| k | value |\n| --- | --- |\n| a | 0123456789abcdef |",
+            "0123456789",
+            13,
+            &["a  0123456789", "   abcdef"],
+        );
     }
 
     #[test]
@@ -1849,38 +1853,22 @@ mod tests {
 
     #[test]
     fn a_break_in_a_cell_stays_in_its_column() {
-        let lines = render_markdown("| k | hi |\n| --- | --- |\n| a | ab<br>cd |");
-        let body = lines
-            .iter()
-            .find(|line| line.source.contains("ab<br>cd"))
-            .expect("body row");
-        let laid = layout_table(body, 40).expect("cell break");
-        let shown: Vec<String> = laid.iter().map(show).collect();
-        assert_eq!(shown, ["a  ab", "   cd"]);
-        let mut ranges = Vec::new();
-        for line in &laid {
-            let width = show(line).width();
-            ranges.extend(line.copy_window(0, 0, width, true).ranges_between(0, width));
-        }
-        assert_eq!(emit_ranges(&body.source, &ranges), body.source.as_ref());
+        assert_table_wrap(
+            "| k | hi |\n| --- | --- |\n| a | ab<br>cd |",
+            "ab<br>cd",
+            40,
+            &["a  ab", "   cd"],
+        );
     }
 
     #[test]
     fn a_wrapped_escaped_pipe_keeps_its_source() {
-        let lines = render_markdown("| k | value |\n| --- | --- |\n| a | `0123456789\\|abcdef` |");
-        let body = lines
-            .iter()
-            .find(|line| line.source.contains("0123456789"))
-            .expect("body row");
-        let laid = layout_table(body, 13).expect("column wrap");
-        let shown: Vec<String> = laid.iter().map(show).collect();
-        assert_eq!(shown, ["a  0123456789", "   |abcdef"]);
-        let mut ranges = Vec::new();
-        for line in &laid {
-            let width = show(line).width();
-            ranges.extend(line.copy_window(0, 0, width, true).ranges_between(0, width));
-        }
-        assert_eq!(emit_ranges(&body.source, &ranges), body.source.as_ref());
+        assert_table_wrap(
+            "| k | value |\n| --- | --- |\n| a | `0123456789\\|abcdef` |",
+            "0123456789",
+            13,
+            &["a  0123456789", "   |abcdef"],
+        );
     }
 
     #[test]

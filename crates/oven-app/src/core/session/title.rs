@@ -20,21 +20,17 @@ impl SharedSession {
 
 impl SessionStore {
     pub(crate) fn title(&self) -> Option<String> {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .title
-            .clone()
+        self.lock_shared().title.clone()
     }
 
     pub(crate) fn set_title(&self, title: Option<String>) {
-        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut shared = self.lock_shared();
         shared.cancel_title();
         shared.title = title;
     }
 
     pub(crate) fn begin_title(&self, shutdown: &CancellationToken) -> Option<CancellationToken> {
-        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut shared = self.lock_shared();
         if shared.has_content || shared.title.is_some() || shared.session.writer.is_none() {
             return None;
         }
@@ -45,14 +41,11 @@ impl SessionStore {
     }
 
     pub(crate) fn cancel_title(&self) {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .cancel_title();
+        self.lock_shared().cancel_title();
     }
 
     pub(crate) fn initial_title(&self, cancel: &CancellationToken, title: String) {
-        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut shared = self.lock_shared();
         if !cancel.is_cancelled() && !shared.has_content && shared.title.is_none() {
             shared.title = Some(title);
             shared.pending_title = None;
@@ -71,7 +64,7 @@ impl SessionStore {
     ) -> Result<(), SessionError> {
         let guard = self.writes.clone().lock_owned().await;
         let session = {
-            let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut shared = self.lock_shared();
             if shared.session.id() != id || shared.session.writer.is_none() {
                 return Err(SessionError::ReadOnly);
             }
@@ -180,6 +173,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_meta;
 
     #[tokio::test]
     async fn rename_preserves_messages_metadata_and_activity_time() {
@@ -224,14 +218,10 @@ mod tests {
             .lock_writer()
             .await
             .unwrap();
-        let original = vec![Record::SessionMeta(SessionMeta {
-            archive: None,
-            title: None,
-            root: canonical_root(dir),
-            working_dir: Some(canonical_root(dir)),
-            created_at: 1,
-            format_version: SESSION_FORMAT_VERSION,
-        })];
+        let original = vec![Record::SessionMeta(test_meta(
+            canonical_root(dir),
+            Some(canonical_root(dir)),
+        ))];
         session.overwrite(&original).await.unwrap();
         let store = SessionStore::new(session.clone(), dir, true, SESSION_FORMAT_VERSION);
         assert!(matches!(

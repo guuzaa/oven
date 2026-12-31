@@ -232,7 +232,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::domain::message::{ImageSource, Message};
+    use crate::domain::message::{Message, test_blocks::remote_image};
     use crate::domain::options::CallOptions;
     use crate::domain::tool::ToolChoice;
     use crate::provider::model::ModelCapabilities;
@@ -246,26 +246,37 @@ mod tests {
             provider: crate::ProviderName::Custom("test".to_string()),
             context_window: 100_000,
             max_output_tokens: 4096,
-            capabilities: ModelCapabilities {
-                supports_vision: true,
-                supports_tools: true,
-                supports_streaming: true,
-                supports_json_mode: true,
-                supports_parallel_tool_calls: true,
-                supports_system_prompt: true,
-                max_declared_tools: None,
-                max_concurrent_tools: None,
-            },
+            capabilities: ModelCapabilities::supported(),
             effort_support: EffortSupport::default(),
             pricing: None,
             protocols: Vec::new(),
         }
     }
 
-    fn base_request() -> Request {
+    fn validate(req: &Request, model: &ModelInfo) -> Result<(), ValidationError> {
+        validate_request(req, &CallOptions::new("test-model"), model, false)
+    }
+
+    fn user_request(block: ContentBlock) -> Request {
         Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::text("hi")]))],
+            messages: vec![Arc::new(Message::user(vec![block]))],
             ..Default::default()
+        }
+    }
+
+    fn base_request() -> Request {
+        user_request(ContentBlock::text("hi"))
+    }
+
+    fn sample_image() -> ContentBlock {
+        remote_image("https://example.com/a.png")
+    }
+
+    fn weather_tool() -> Tool {
+        Tool {
+            name: "get_weather".into(),
+            description: None,
+            input_schema: Arc::new(serde_json::json!({})),
         }
     }
 
@@ -313,7 +324,7 @@ mod tests {
             ..base_request()
         };
         assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
+            validate(&req, &model),
             Err(ValidationError::SystemPromptUnsupported)
         );
     }
@@ -325,10 +336,7 @@ mod tests {
             system: Some("be helpful".to_string()),
             ..base_request()
         };
-        assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
-            Ok(())
-        );
+        assert_eq!(validate(&req, &model), Ok(()));
     }
 
     // --- tools (Requirement 9.3) ---
@@ -338,15 +346,11 @@ mod tests {
         let mut model = full_capability_model();
         model.capabilities.supports_tools = false;
         let req = Request {
-            tools: vec![Tool {
-                name: "get_weather".to_string(),
-                description: None,
-                input_schema: Arc::new(serde_json::json!({})),
-            }],
+            tools: vec![weather_tool()],
             ..base_request()
         };
         assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
+            validate(&req, &model),
             Err(ValidationError::ToolsUnsupported)
         );
     }
@@ -355,18 +359,11 @@ mod tests {
     fn tools_supported_passes() {
         let model = full_capability_model();
         let req = Request {
-            tools: vec![Tool {
-                name: "get_weather".to_string(),
-                description: None,
-                input_schema: Arc::new(serde_json::json!({})),
-            }],
+            tools: vec![weather_tool()],
             tool_choice: ToolChoice::Auto,
             ..base_request()
         };
-        assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
-            Ok(())
-        );
+        assert_eq!(validate(&req, &model), Ok(()));
     }
 
     // --- vision (Requirement 9.5) ---
@@ -375,16 +372,9 @@ mod tests {
     fn vision_unsupported_fails() {
         let mut model = full_capability_model();
         model.capabilities.supports_vision = false;
-        let req = Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::Image {
-                source: ImageSource::Url {
-                    url: "https://example.com/a.png".to_string(),
-                },
-            }]))],
-            ..base_request()
-        };
+        let req = user_request(sample_image());
         assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
+            validate(&req, &model),
             Err(ValidationError::VisionUnsupported)
         );
     }
@@ -393,21 +383,14 @@ mod tests {
     fn vision_unsupported_fails_for_nested_tool_result_image() {
         let mut model = full_capability_model();
         model.capabilities.supports_vision = false;
-        let req = Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::ToolResult {
-                tool_use_id: "tool_1".to_string(),
-                images: Vec::new(),
-                content: vec![ContentBlock::Image {
-                    source: ImageSource::Url {
-                        url: "https://example.com/a.png".to_string(),
-                    },
-                }],
-                is_error: false,
-            }]))],
-            ..base_request()
-        };
+        let req = user_request(ContentBlock::ToolResult {
+            tool_use_id: "tool_1".to_string(),
+            images: Vec::new(),
+            content: vec![sample_image()],
+            is_error: false,
+        });
         assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
+            validate(&req, &model),
             Err(ValidationError::VisionUnsupported)
         );
     }
@@ -415,32 +398,15 @@ mod tests {
     #[test]
     fn vision_supported_passes() {
         let model = full_capability_model();
-        let req = Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::Image {
-                source: ImageSource::Url {
-                    url: "https://example.com/a.png".to_string(),
-                },
-            }]))],
-            ..base_request()
-        };
-        assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
-            Ok(())
-        );
+        let req = user_request(sample_image());
+        assert_eq!(validate(&req, &model), Ok(()));
     }
 
     #[test]
     fn streaming_not_support() {
         let mut model = full_capability_model();
         model.capabilities.supports_streaming = false;
-        let req = Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::Image {
-                source: ImageSource::Url {
-                    url: "https://example.com/a.png".to_string(),
-                },
-            }]))],
-            ..base_request()
-        };
+        let req = user_request(sample_image());
         assert!(validate_request(&req, &CallOptions::new("test-model"), &model, true).is_err());
     }
 
@@ -450,16 +416,13 @@ mod tests {
     fn context_overflow_fails() {
         let mut model = full_capability_model();
         model.context_window = 1;
-        let req = Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::text(
-                "this is a much longer message than one token",
-            )]))],
-            ..base_request()
-        };
+        let req = user_request(ContentBlock::text(
+            "this is a much longer message than one token",
+        ));
         let estimated = estimate_input_tokens(&req);
         assert!(estimated > model.context_window);
         assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
+            validate(&req, &model),
             Err(ValidationError::ContextOverflow {
                 estimated,
                 window: model.context_window,
@@ -471,26 +434,17 @@ mod tests {
     fn context_within_window_passes() {
         let model = full_capability_model();
         let req = base_request();
-        assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
-            Ok(())
-        );
+        assert_eq!(validate(&req, &model), Ok(()));
     }
 
     #[test]
     fn context_window_skipped_when_unknown() {
         let mut model = full_capability_model();
         model.context_window = 0;
-        let req = Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::text(
-                "this message would overflow any small context window",
-            )]))],
-            ..base_request()
-        };
-        assert_eq!(
-            validate_request(&req, &CallOptions::new("test-model"), &model, false),
-            Ok(())
-        );
+        let req = user_request(ContentBlock::text(
+            "this message would overflow any small context window",
+        ));
+        assert_eq!(validate(&req, &model), Ok(()));
     }
 
     // --- Ok(()) when everything satisfied (Requirement 9.7) ---
@@ -502,11 +456,7 @@ mod tests {
             system: Some("be helpful".to_string()),
             messages: vec![Arc::new(Message::user(vec![
                 ContentBlock::text("hi"),
-                ContentBlock::Image {
-                    source: ImageSource::Url {
-                        url: "https://example.com/a.png".to_string(),
-                    },
-                },
+                sample_image(),
             ]))],
             tools: vec![Tool {
                 name: "get_weather".to_string(),
@@ -532,28 +482,10 @@ mod tests {
         model_unsupported.capabilities.supports_parallel_tool_calls = false;
 
         assert_eq!(
-            validate_request(
-                &req,
-                &CallOptions::new("test-model"),
-                &model_supported,
-                false
-            ),
-            validate_request(
-                &req,
-                &CallOptions::new("test-model"),
-                &model_unsupported,
-                false
-            )
+            validate(&req, &model_supported),
+            validate(&req, &model_unsupported)
         );
-        assert_eq!(
-            validate_request(
-                &req,
-                &CallOptions::new("test-model"),
-                &model_unsupported,
-                false
-            ),
-            Ok(())
-        );
+        assert_eq!(validate(&req, &model_unsupported), Ok(()));
     }
 
     // --- estimate_input_tokens ---
@@ -573,12 +505,7 @@ mod tests {
         // total chars = 3 + 3 + 3 + 2 = 11, ceil(11/3) = 4
         assert_eq!(estimate_input_tokens(&req), 4);
         let estimate = InputEstimate::new(&req);
-        let usage = Usage {
-            input_tokens: 11,
-            output_tokens: 4,
-            cache_read_tokens: Some(7),
-            reasoning_tokens: 2,
-        };
+        let usage = Usage::counts(11, 4, Some(7), 2);
         assert_eq!(
             estimate.calibrate(usage),
             Some(ContextBreakdown {

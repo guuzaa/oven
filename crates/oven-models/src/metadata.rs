@@ -152,15 +152,11 @@ impl ModelMetadata {
         if let Some(reasoning) = &self.reasoning {
             info.effort_support = reasoning.0.clone();
         }
-        if let Some(limit) = self.max_declared_tools {
-            info.capabilities.max_declared_tools = Some(limit);
-        }
-        if let Some(tokens) = self.context_window {
-            info.context_window = tokens;
-        }
-        if let Some(tokens) = self.max_output_tokens {
-            info.max_output_tokens = tokens;
-        }
+        info.capabilities.max_declared_tools = self
+            .max_declared_tools
+            .or(info.capabilities.max_declared_tools);
+        info.context_window = self.context_window.unwrap_or(info.context_window);
+        info.max_output_tokens = self.max_output_tokens.unwrap_or(info.max_output_tokens);
         info.capabilities = info.capabilities.with_overrides(
             self.supports_vision,
             self.supports_tools,

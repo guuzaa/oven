@@ -392,8 +392,8 @@ impl Desktop {
                             cx.listener(move |s, _, w, cx| s.choose_entry(depth, i, w, cx)),
                         )
                     })
-                    .child(icon.draw(16.).text_color(rgb(t.muted)))
-                    .child(div().flex_1().min_w_0().truncate().child(t.marquee(name)))
+                    .child(icon.tinted(16., t.muted))
+                    .child(t.row_label(name).flex_1())
                     .when(checked, |row| row.child(t.menu_check(true)))
                     .when(sub, |row| row.child(Icon::Forward.draw(14.)))
                     .when(!shortcut.is_empty(), |row| {
@@ -435,7 +435,6 @@ impl Desktop {
                     p.anchor.is_some() && p.path.first().is_some_and(|(index, _)| *index == i)
                 });
                 t.control(("window-menu", i))
-                    .debug_selector(move || format!("window-menu-{i}"))
                     .w(width)
                     .h(px(28.))
                     .rounded(px(5.))

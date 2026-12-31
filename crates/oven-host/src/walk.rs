@@ -33,34 +33,8 @@ pub struct WalkError {
     message: String,
 }
 
-pub(crate) trait Sealed {}
-impl Sealed for Files {}
-impl Sealed for All {}
-
-pub(crate) trait WalkMode: Sealed {
-    const FILES_ONLY: bool;
-}
-
-#[derive(Debug)]
-pub struct All;
-
-#[derive(Debug)]
-pub struct Files;
-
-impl WalkMode for Files {
-    const FILES_ONLY: bool = true;
-}
-
-impl WalkMode for All {
-    const FILES_ONLY: bool = false;
-}
-
 pub fn walk_dir(root: impl AsRef<Path>) -> impl Iterator<Item = Result<WalkEntry, WalkError>> {
-    walk::<Files>(root)
-}
-
-pub fn walk_all(root: impl AsRef<Path>) -> impl Iterator<Item = Result<WalkEntry, WalkError>> {
-    walk::<All>(root)
+    walk_all(root).filter(|entry| entry.as_ref().is_ok_and(WalkEntry::is_file))
 }
 
 pub fn walk_dir_stream(root: impl Into<PathBuf>) -> mpsc::Receiver<Result<WalkEntry, WalkError>> {
@@ -89,7 +63,7 @@ where
     rx
 }
 
-fn walk<M: WalkMode>(root: impl AsRef<Path>) -> impl Iterator<Item = Result<WalkEntry, WalkError>> {
+pub fn walk_all(root: impl AsRef<Path>) -> impl Iterator<Item = Result<WalkEntry, WalkError>> {
     let root = root.as_ref();
     let skip_dot_dirs = !root.join(".gitignore").is_file();
     WalkBuilder::new(root)
@@ -118,38 +92,35 @@ fn walk<M: WalkMode>(root: impl AsRef<Path>) -> impl Iterator<Item = Result<Walk
         .build()
         .map(|entry| {
             entry
-                .map(|entry| WalkEntry {
-                    is_file: entry
-                        .file_type()
-                        .is_some_and(|file_type| file_type.is_file()),
-                    is_dir: entry
-                        .file_type()
-                        .is_some_and(|file_type| file_type.is_dir()),
-                    path: entry.into_path(),
+                .map(|entry| {
+                    let kind = entry.file_type();
+                    WalkEntry {
+                        is_file: kind.is_some_and(|ty| ty.is_file()),
+                        is_dir: kind.is_some_and(|ty| ty.is_dir()),
+                        path: entry.into_path(),
+                    }
                 })
                 .map_err(|error| WalkError {
                     message: error.to_string(),
                 })
         })
-        .filter(|entry| !M::FILES_ONLY || entry.as_ref().is_ok_and(WalkEntry::is_file))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{walk_all, walk_all_stream, walk_dir, walk_dir_stream};
+    use super::{WalkEntry, WalkError, walk_all, walk_all_stream, walk_dir, walk_dir_stream};
     use std::fs;
     use std::path::Path;
+    use tokio::sync::mpsc;
 
-    fn tmp_dir() -> tempdir::TempDir {
-        tempdir::TempDir::new("oven-walk").unwrap()
-    }
-
-    fn write(root: &Path, rel: &str, content: &str) {
-        let path = root.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap();
+    fn tmp_dir(files: &[&str]) -> tempdir::TempDir {
+        let dir = tempdir::TempDir::new("oven-walk").unwrap();
+        for file in files {
+            let path = dir.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
         }
-        fs::write(path, content).unwrap();
+        dir
     }
 
     fn files(root: &Path) -> Vec<String> {
@@ -157,11 +128,11 @@ mod tests {
     }
 
     fn rel_paths(
-        entries: impl Iterator<Item = Result<super::WalkEntry, super::WalkError>>,
+        entries: impl Iterator<Item = Result<WalkEntry, WalkError>>,
         root: &Path,
     ) -> Vec<String> {
         let mut paths: Vec<_> = entries
-            .filter_map(Result::ok)
+            .map(Result::unwrap)
             .map(|entry| entry.path().strip_prefix(root).unwrap().to_owned())
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect();
@@ -170,26 +141,24 @@ mod tests {
     }
 
     fn dirs(root: &Path) -> Vec<String> {
-        let mut paths: Vec<_> = walk_all(root)
-            .filter_map(Result::ok)
-            .filter(super::WalkEntry::is_dir)
-            .map(|entry| entry.path().strip_prefix(root).unwrap().to_owned())
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .filter(|path| !path.is_empty())
-            .collect();
-        paths.sort();
-        paths
+        let subdirs = walk_all(root).filter(|entry| {
+            entry
+                .as_ref()
+                .is_ok_and(|entry| entry.is_dir() && entry.path() != root)
+        });
+        rel_paths(subdirs, root)
     }
 
     #[test]
     fn respects_gitignore_and_dot_file_policy() {
-        let tmp = tmp_dir();
-        write(tmp.path(), ".gitignore", "skip.txt\n");
-        write(tmp.path(), "keep.txt", "x");
-        write(tmp.path(), "skip.txt", "x");
-        write(tmp.path(), ".secret", "x");
-        write(tmp.path(), ".github/keep.txt", "x");
-        write(tmp.path(), ".git/config", "x");
+        let tmp = tmp_dir(&[
+            "keep.txt",
+            "skip.txt",
+            ".secret",
+            ".github/keep.txt",
+            ".git/config",
+        ]);
+        fs::write(tmp.path().join(".gitignore"), "skip.txt\n").unwrap();
         assert_eq!(
             files(tmp.path()),
             [".github/keep.txt", ".gitignore", ".secret", "keep.txt"]
@@ -198,17 +167,13 @@ mod tests {
 
     #[test]
     fn skips_dot_directories_without_gitignore() {
-        let tmp = tmp_dir();
-        write(tmp.path(), "keep.txt", "x");
-        write(tmp.path(), ".hidden/x.txt", "x");
+        let tmp = tmp_dir(&["keep.txt", ".hidden/x.txt"]);
         assert_eq!(files(tmp.path()), ["keep.txt"]);
     }
 
     #[test]
     fn walk_all_includes_directories_and_root() {
-        let tmp = tmp_dir();
-        write(tmp.path(), "keep.txt", "x");
-        write(tmp.path(), "src/nested/deep.rs", "x");
+        let tmp = tmp_dir(&["keep.txt", "src/nested/deep.rs"]);
         let root = tmp.path();
         assert_eq!(
             rel_paths(walk_all(root), root),
@@ -219,46 +184,39 @@ mod tests {
 
     #[test]
     fn walk_all_skips_dot_directories_without_gitignore() {
-        let tmp = tmp_dir();
-        write(tmp.path(), "keep.txt", "x");
-        write(tmp.path(), ".hidden/x.txt", "x");
+        let tmp = tmp_dir(&["keep.txt", ".hidden/x.txt"]);
         let root = tmp.path();
         assert_eq!(rel_paths(walk_all(root), root), ["", "keep.txt"]);
     }
 
-    async fn stream_rel_paths(root: &Path) -> Vec<String> {
-        let mut entries = walk_dir_stream(root);
-        let mut paths = Vec::new();
+    async fn stream_rel_paths(
+        mut entries: mpsc::Receiver<Result<WalkEntry, WalkError>>,
+        root: &Path,
+    ) -> Vec<String> {
+        let mut collected = Vec::new();
         while let Some(entry) = entries.recv().await {
-            let path = entry.unwrap().path().strip_prefix(root).unwrap().to_owned();
-            paths.push(path.to_string_lossy().replace('\\', "/"));
+            collected.push(entry);
         }
-        paths.sort();
-        paths
+        rel_paths(collected.into_iter(), root)
     }
 
     #[tokio::test]
     async fn stream_yields_the_same_entries_as_walk_dir() {
-        let tmp = tmp_dir();
-        write(tmp.path(), "keep.txt", "x");
-        write(tmp.path(), "src/nested/deep.rs", "x");
-        write(tmp.path(), ".hidden/x.txt", "x");
+        let tmp = tmp_dir(&["keep.txt", "src/nested/deep.rs", ".hidden/x.txt"]);
         let root = tmp.path();
-        assert_eq!(stream_rel_paths(root).await, files(root));
-        let mut streamed = Vec::new();
-        let mut entries = walk_all_stream(root);
-        while let Some(entry) = entries.recv().await {
-            let path = entry.unwrap().path().strip_prefix(root).unwrap().to_owned();
-            streamed.push(path.to_string_lossy().replace('\\', "/"));
-        }
-        streamed.sort();
-        assert_eq!(streamed, rel_paths(walk_all(root), root));
+        assert_eq!(
+            stream_rel_paths(walk_dir_stream(root), root).await,
+            files(root)
+        );
+        assert_eq!(
+            stream_rel_paths(walk_all_stream(root), root).await,
+            rel_paths(walk_all(root), root)
+        );
     }
 
     #[tokio::test]
     async fn stream_ends_after_the_last_entry() {
-        let tmp = tmp_dir();
-        write(tmp.path(), "keep.txt", "x");
+        let tmp = tmp_dir(&["keep.txt"]);
         let mut entries = walk_dir_stream(tmp.path());
         assert!(entries.recv().await.is_some());
         assert!(entries.recv().await.is_none());

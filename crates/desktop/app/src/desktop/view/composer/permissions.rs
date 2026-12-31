@@ -15,11 +15,11 @@ impl Desktop {
         let mode = mode_label(&c.frame.levels);
         let p = &c.frame.levels.permissions;
         let name = self.t(effective_key(p));
-        let policy = self.t(if p.settings.approval == ApprovalMode::Never {
-            Key::PermissionNever
-        } else {
-            Key::PermissionAsk
-        });
+        let policy = self.lang.choose(
+            p.settings.approval == ApprovalMode::Never,
+            Key::PermissionNever,
+            Key::PermissionAsk,
+        );
         let mut hint = format!("{mode} · {name} · {policy}");
         if p.settings.allow_host_exception {
             hint.push_str(&format!(" · {}", self.t(Key::PermissionHost)));
@@ -32,9 +32,7 @@ impl Desktop {
             PermissionProfile::FullAccess | PermissionProfile::Native
         ) || p.settings.allow_host_exception;
         let color = if elevated { t.bad } else { t.muted };
-        let button = bar()
-            .id("mode")
-            .debug_selector(|| "mode".into())
+        let button = ui::named(bar(), "mode")
             .aria_label(hint.clone())
             .aria_expanded(open)
             .when(!open, |b| b.tooltip(ui::hint(t, hint)))
@@ -46,27 +44,16 @@ impl Desktop {
             .when_else(compact, |b| b.px_1(), |b| b.px_2())
             .gap_1()
             .text_color(rgb(color))
-            .child(
-                Icon::Shield
-                    .draw(15.)
-                    .flex_shrink_0()
-                    .text_color(rgb(color)),
-            )
+            .child(Icon::Shield.draw(15.).text_color(rgb(color)))
             .when_else(
                 compact && elevated,
                 |b| b.child(name),
-                |b| {
-                    b.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(t.marquee(format!("{mode} · {name}"))),
-                    )
-                },
+                |b| b.child(t.row_label(format!("{mode} · {name}"))),
             )
-            .when(!compact && !p.web_origins.is_empty(), |b| {
-                b.child(format!("×{}", p.web_origins.len()))
-            })
+            .children(
+                (!compact && !p.web_origins.is_empty())
+                    .then(|| format!("×{}", p.web_origins.len())),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -75,8 +62,7 @@ impl Desktop {
                         && let Some(c) = s.active_session_mut()
                     {
                         c.open_permissions();
-                        s.refocus = true;
-                        cx.notify();
+                        s.request_refocus(cx);
                     }
                 }),
             );
@@ -115,7 +101,6 @@ impl Desktop {
                     | Action::Open(Page::Access | Page::Approval | Page::Grants | Page::Info)
             );
             let mut label = column()
-                .min_w_0()
                 .flex_1()
                 .child(div().min_w_0().child(row.label.clone()));
             if (page != Page::Access
@@ -158,8 +143,7 @@ impl Desktop {
                     && c.permission_menu.as_ref().is_some_and(|m| m.page == page)
                 {
                     s.permission_action(i, &action, cx);
-                    s.refocus = true;
-                    cx.notify();
+                    s.request_refocus(cx);
                 }
             });
             let item = if enabled {

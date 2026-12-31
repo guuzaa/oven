@@ -198,9 +198,8 @@ impl Desktop {
             "tab" if !k.modifiers.modified() || k.modifiers == Modifiers::shift() => {
                 preview.selected = Some(match preview.selected {
                     Some(Action::Copy) => Action::Close,
-                    Some(Action::Close) => Action::Copy,
                     None if k.modifiers.shift => Action::Close,
-                    None => Action::Copy,
+                    Some(Action::Close) | None => Action::Copy,
                 });
                 cx.notify();
                 return;
@@ -237,11 +236,7 @@ impl Desktop {
         preview: TextPreview,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let body = self
-            .theme
-            .modal_surface()
-            .id("preview-body")
-            .debug_selector(|| "preview-body".into())
+        let body = ui::named(self.theme.modal_surface(), "preview-body")
             .on_click(|_, _, cx| cx.stop_propagation())
             .max_w(px(PREVIEW_WIDTH))
             .w(relative(0.8))
@@ -254,9 +249,7 @@ impl Desktop {
         } else {
             self.attachment_body(body, preview, cx)
         };
-        ui::modal_backdrop()
-            .id("text-preview")
-            .debug_selector(|| "text-preview".into())
+        ui::named(ui::modal_backdrop(), "text-preview")
             .flex()
             .items_center()
             .justify_center()
@@ -293,7 +286,7 @@ impl Desktop {
         };
         let header = bar()
             .mr(px(-8.))
-            .child(Icon::About.draw(18.).text_color(rgb(color)))
+            .child(Icon::About.tinted(18., color))
             .child(
                 div()
                     .debug_selector(|| "details-title".into())
@@ -310,16 +303,16 @@ impl Desktop {
                     .px_2()
                     .gap_1()
                     .text_color(rgb(t.muted))
-                    .child(Icon::Copy.draw(15.).text_color(rgb(t.muted)))
+                    .child(Icon::Copy.tinted(15., t.muted))
                     .child(copy)
                     .on_click(cx.listener(|d, _, _, cx| d.copy_preview(cx))),
             )
             .child(
                 focus(
-                    t.icon_button(
+                    self.icon_button(
                         "close-preview",
-                        self.t(Key::Dismiss),
-                        Icon::Close.draw(17.).text_color(rgb(t.muted)),
+                        Key::Dismiss,
+                        Icon::Close.tinted(17., t.muted),
                     ),
                     Action::Close,
                 )
@@ -335,14 +328,12 @@ impl Desktop {
             .pb_5()
             .gap_3()
             .child(header)
-            .when_some(summary, |b, message| {
-                b.child(
-                    div()
-                        .debug_selector(|| "detail-summary".into())
-                        .flex_shrink_0()
-                        .child(message),
-                )
-            })
+            .children(summary.map(|message| {
+                div()
+                    .debug_selector(|| "detail-summary".into())
+                    .flex_shrink_0()
+                    .child(message)
+            }))
             .child(
                 column()
                     .debug_selector(|| "detail-content".into())
@@ -390,37 +381,27 @@ impl Desktop {
                     .when(status.is_none(), |bar| {
                         let reveal = path.clone();
                         bar.child(
-                            t.button("reveal-attachment", self.t(Key::Reveal), false)
+                            self.button("reveal-attachment", Key::Reveal, false)
                                 .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                         )
                     })
                     .when_some(retry, |bar, id| {
                         let path = path.clone();
-                        bar.child(
-                            t.button("retry-attachment", self.t(Key::Retry), false)
-                                .debug_selector(|| "retry-attachment".into())
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.open_inline_file(id, &path, w, cx)
-                                })),
-                        )
+                        bar.child(self.button("retry-attachment", Key::Retry, false).on_click(
+                            cx.listener(move |s, _, w, cx| s.open_inline_file(id, &path, w, cx)),
+                        ))
                     })
             })
-            .when_some(paste_at, |bar, at| {
-                bar.child(
-                    t.button("edit-paste", self.t(Key::EditPaste), false)
-                        .debug_selector(|| "edit-paste".into())
-                        .on_click(cx.listener(move |s, _, w, cx| s.edit_paste(at, w, cx))),
-                )
-            })
-            .when(file.is_none() || !preview.text.is_empty(), |bar| {
-                bar.child(
-                    t.icon_button("copy-preview", self.t(Key::Copy), Icon::Copy.draw(15.))
-                        .debug_selector(|| "copy-preview".into())
-                        .on_click(cx.listener(|d, _, _, cx| d.copy_preview(cx))),
-                )
-            })
+            .children(paste_at.map(|at| {
+                self.button("edit-paste", Key::EditPaste, false)
+                    .on_click(cx.listener(move |s, _, w, cx| s.edit_paste(at, w, cx)))
+            }))
+            .children((file.is_none() || !preview.text.is_empty()).then(|| {
+                self.icon_button("copy-preview", Key::Copy, Icon::Copy.draw(15.))
+                    .on_click(cx.listener(|d, _, _, cx| d.copy_preview(cx)))
+            }))
             .child(
-                t.icon_button("close-preview", self.t(Key::Dismiss), Icon::Close.draw(15.))
+                self.icon_button("close-preview", Key::Dismiss, Icon::Close.draw(15.))
                     .on_click(cx.listener(Self::close_preview)),
             );
         body.p_4()
@@ -429,20 +410,17 @@ impl Desktop {
             .when_some(file, |body, (path, status)| {
                 let location = oven_host::display_path(path.as_path());
                 body.child(t.muted(location).max_w_full())
-                    .when_some(status, |b, message| {
-                        b.child(
-                            div()
-                                .debug_selector(|| "attachment-status".into())
-                                .child(message.render(self.lang)),
-                        )
-                    })
-                    .when(status.is_none() && preview.text.is_empty(), |b| {
-                        b.child(t.muted(self.t(Key::EmptyAttachment)))
-                    })
+                    .children(status.map(|message| {
+                        div()
+                            .debug_selector(|| "attachment-status".into())
+                            .child(message.render(self.lang))
+                    }))
+                    .children(
+                        (status.is_none() && preview.text.is_empty())
+                            .then(|| t.muted(self.t(Key::EmptyAttachment))),
+                    )
             })
-            .when(!preview.text.is_empty() || file.is_none(), |b| {
-                b.child(preview.content())
-            })
+            .children((!preview.text.is_empty() || file.is_none()).then(|| preview.content()))
     }
 }
 

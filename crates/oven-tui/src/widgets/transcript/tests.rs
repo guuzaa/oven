@@ -8,7 +8,7 @@ use oven_app::{
     LocalShell, NOTICE_MARK, ShellEvent, StepStop, StreamEvent, ToolCallId, ToolEvent, ToolResult,
     ToolView, TurnEvent, UserRequestId, present_tool,
 };
-use oven_llm::{ContentBlock, Message, ToolUse};
+use oven_llm::{ContentBlock, Message};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::CellDiffOption;
@@ -19,6 +19,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::core::component::{Action, KeyResult, State};
 use crate::core::theme;
+use crate::widgets::test::{screen, screen_row};
 
 use super::collapsible::Section;
 use super::kinds::{
@@ -53,6 +54,153 @@ const NOTICE: &str = "explore#1: done · 3 steps, 6 tool calls · 1040 tokens ·
 /// Column where a row's body starts: the message indent, then the gutter.
 const BODY_COL: usize = MESSAGE_INDENT.len() + LINE_PREFIX_WIDTH;
 
+fn with_user_prompt(text: &str) -> Transcript {
+    let mut t = Transcript::new();
+    t.push_prompt(LineKind::User, text);
+    t
+}
+
+fn with_text(text: &str) -> Transcript {
+    let mut t = Transcript::new();
+    t.push_row(LineKind::Text, text);
+    t
+}
+
+fn seeded(messages: &[Message]) -> Transcript {
+    let mut t = Transcript::new();
+    t.seed(messages);
+    t
+}
+
+fn with_event(event: AppEvent) -> Transcript {
+    let mut t = Transcript::new();
+    t.on_event(&event);
+    t
+}
+
+fn scrollable() -> Transcript {
+    let mut t = Transcript::new();
+    wide(&mut t);
+    t.area.height = 3;
+    fill(&mut t, 10);
+    t
+}
+
+fn shown_text(rows: &[&str]) -> Transcript {
+    let mut t = Transcript::new();
+    for row in rows {
+        t.push_row(LineKind::Text, row);
+    }
+    ready(&mut t, Rect::new(0, 0, 80, 5));
+    t
+}
+
+impl Transcript {
+    fn select_all_rows(&mut self) {
+        let last = self.wrapped().len() - 1;
+        select_rows(self, 0, last);
+    }
+
+    #[track_caller]
+    fn assert_selection(&self, expected: &str) {
+        assert_eq!(self.selected_text().as_deref(), Some(expected));
+    }
+
+    fn edit_file(&mut self, call: u64) {
+        self.on_event(&tool_start(call, "file_edit", file_edit_input()));
+        self.on_event(&tool_end(call, true, EDIT_SUCCESS));
+    }
+
+    fn successful_bash(&mut self, call: u64, command: &str, output: &str) {
+        self.start_bash(call, command);
+        self.on_event(&tool_end(call, true, output));
+    }
+
+    #[track_caller]
+    fn assert_turn(&self, body: &[LineKind]) {
+        self.assert_kinds(&[&[LineKind::User], body, &[LineKind::Separator]].concat());
+    }
+
+    #[track_caller]
+    fn assert_kinds(&self, expected: &[LineKind]) {
+        assert_eq!(kinds_of(self), expected);
+    }
+
+    #[track_caller]
+    fn assert_diff(&self, title: &str, body: &str) {
+        assert_eq!(diff_items(self), [(title.to_owned(), body.to_owned())]);
+    }
+
+    #[track_caller]
+    fn detail(&self, index: usize) -> &super::collapsible::Collapsible {
+        self.rows[index]
+            .collapsible
+            .as_ref()
+            .unwrap_or_else(|| panic!("missing detail in row {index}"))
+    }
+
+    fn request_approval(&mut self, call: u64, summary: &str) {
+        self.on_event(&agent(AgentEvent::Tool(ToolEvent::ApprovalRequested {
+            spec: None,
+            request_id: UserRequestId(1),
+            call_id: ToolCallId(call),
+            name: "bash".into(),
+            view: request_view(summary),
+        })));
+    }
+
+    fn start_edit_at(&mut self, call: u64, path: &str) {
+        self.on_event(&tool_start(call, "file_edit", file_edit_input_at(path)));
+    }
+
+    fn has_text(&self, needle: &str) -> bool {
+        self.wrapped()
+            .iter()
+            .any(|line| line_text(line).contains(needle))
+    }
+
+    fn start_bash(&mut self, id: u64, command: impl AsRef<str>) {
+        self.on_event(&tool_start(
+            id,
+            "bash",
+            serde_json::json!({"command": command.as_ref()}),
+        ));
+    }
+
+    fn mouse_down(&mut self, column: u16, row: u16) -> KeyResult {
+        self.handle_mouse(
+            mouse(MouseEventKind::Down(MouseButton::Left), column, row),
+            &State::new(),
+        )
+    }
+
+    fn mouse_drag(&mut self, column: u16, row: u16) -> KeyResult {
+        self.handle_mouse(
+            mouse(MouseEventKind::Drag(MouseButton::Left), column, row),
+            &State::new(),
+        )
+    }
+
+    fn mouse_up(&mut self, column: u16, row: u16) -> KeyResult {
+        self.handle_mouse(
+            mouse(MouseEventKind::Up(MouseButton::Left), column, row),
+            &State::new(),
+        )
+    }
+
+    fn rendered(&mut self, width: u16, height: u16) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        self.repaint(&mut terminal);
+        terminal
+    }
+
+    fn repaint(&mut self, terminal: &mut Terminal<TestBackend>) {
+        terminal
+            .draw(|f| self.draw(f, f.area(), &State::new()))
+            .unwrap();
+    }
+}
+
 fn wide(t: &mut Transcript) {
     t.area.width = 80;
     t.rewrap_all();
@@ -79,20 +227,12 @@ fn request_view(summary: &str) -> ToolView {
 
 /// The rows a transcript paints, top to bottom.
 fn drawn_rows(t: &mut Transcript, width: u16, height: u16) -> Vec<String> {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..height)
-        .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
-        .collect()
+    screen(&t.rendered(width, height))
 }
 
 #[test]
 fn thinking_header_has_no_gutter() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("secret chain"));
+    let mut t = with_event(thinking("secret chain"));
     t.on_event(&text_delta("answer"));
     wide(&mut t);
     let header = line_text(&t.wrapped()[0]);
@@ -157,8 +297,7 @@ fn assistant_gutter_is_drawn_once() {
 
 #[test]
 fn wrapped_assistant_gutter_is_drawn_once() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "abcdefgh");
+    let mut t = with_text("abcdefgh");
     ready(&mut t, Rect::new(0, 0, 7, 5));
     let rows: Vec<String> = t.wrapped().iter().map(line_text).collect();
     assert_eq!(rows, vec![" ∙ abc", "   def", "   gh"]);
@@ -169,10 +308,7 @@ fn wrapped_streamed_assistant_gutter_is_drawn_once() {
     const WIDTH: u16 = 7;
     let mut t = Transcript::new();
     t.push_stream(LineKind::Text, "abcdefgh");
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 4)).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let terminal = t.rendered(WIDTH, 4);
     let buf = terminal.backend().buffer();
     let row = |y: u16| (0..WIDTH).map(|x| buf[(x, y)].symbol()).collect::<String>();
     assert!(row(0).starts_with(" ∙ abc"), "{:?}", row(0));
@@ -258,10 +394,7 @@ fn tool_result_gutters() {
 
 #[test]
 fn streaming_does_not_yank_scrolled_view() {
-    let mut t = Transcript::new();
-    wide(&mut t);
-    t.area.height = 3;
-    fill(&mut t, 10);
+    let mut t = scrollable();
     t.scroll_up(2);
     let anchored = t.top;
     assert!(anchored.is_some());
@@ -271,10 +404,7 @@ fn streaming_does_not_yank_scrolled_view() {
 
 #[test]
 fn streaming_follows_when_pinned() {
-    let mut t = Transcript::new();
-    wide(&mut t);
-    t.area.height = 3;
-    fill(&mut t, 10);
+    let mut t = scrollable();
     assert!(t.top.is_none());
     t.push_stream(LineKind::Text, "more");
     assert!(t.top.is_none());
@@ -287,10 +417,7 @@ fn streaming_follows_when_pinned() {
 
 #[test]
 fn scroll_down_returns_to_bottom() {
-    let mut t = Transcript::new();
-    wide(&mut t);
-    t.area.height = 3;
-    fill(&mut t, 10);
+    let mut t = scrollable();
     t.scroll_up(5);
     assert!(t.top.is_some());
     t.scroll_down(5);
@@ -299,10 +426,7 @@ fn scroll_down_returns_to_bottom() {
 
 #[test]
 fn starting_a_turn_pins_to_bottom_and_appends_its_prompt() {
-    let mut t = Transcript::new();
-    wide(&mut t);
-    t.area.height = 3;
-    fill(&mut t, 10);
+    let mut t = scrollable();
     t.scroll_up(5);
     assert!(t.top.is_some());
     t.start_user_turn("hello");
@@ -314,11 +438,7 @@ fn starting_a_turn_pins_to_bottom_and_appends_its_prompt() {
 #[test]
 fn tool_end_updates_summary_without_result_row() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     t.on_event(&tool_end(1, false, "boom\n"));
     let row = t.rows.last().unwrap();
     assert_eq!(row.kind, LineKind::Activity);
@@ -337,50 +457,33 @@ fn empty_ok_tool_end_renders_nothing() {
 #[test]
 fn seed_unknown_tool_failure_matches_the_live_burst() {
     const REASON: &str = "unknown tool: write";
-    let mut t = Transcript::new();
-    t.seed(&[
-        Message::assistant(vec![ContentBlock::ToolUse(ToolUse::new(
+    let t = seeded(&[
+        Message::assistant(vec![ContentBlock::tool_use(
             "c1",
             "write",
             serde_json::json!({}),
-        ))]),
+        )]),
         Message::tool_result("c1", REASON, true),
     ]);
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, "1 failed");
-    assert_eq!(
-        t.rows[0].collapsible.as_ref().expect("burst detail").body(),
-        format!("write\n{REASON}")
-    );
+    assert_eq!(t.detail(0).body(), format!("write\n{REASON}"));
 }
 
 #[test]
 fn refused_tool_lands_on_its_burst_row() {
     const REASON: &str = "unknown tool: write";
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "write", serde_json::json!({})));
+    let mut t = with_event(tool_start(1, "write", serde_json::json!({})));
     t.on_event(&tool_end(1, false, REASON));
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, "1 failed");
-    assert_eq!(
-        t.rows[0].collapsible.as_ref().expect("burst detail").body(),
-        format!("write\n{REASON}")
-    );
+    assert_eq!(t.detail(0).body(), format!("write\n{REASON}"));
 }
 
 #[test]
 fn a_failed_tool_leaves_its_name_out_of_the_activity_title() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "file_edit",
-        serde_json::json!({ "path": "src/main.rs" }),
-    ));
-    t.on_event(&tool_start(
-        2,
-        "edit",
-        serde_json::json!({ "path": "src/main.rs" }),
-    ));
+    let mut t = with_event(path_tool(1, "file_edit", "src/main.rs"));
+    t.on_event(&path_tool(2, "edit", "src/main.rs"));
     t.on_event(&tool_end(2, false, "unknown tool: edit"));
 
     assert_eq!(t.rows[0].text, "Edited 1 file, 1 failed");
@@ -390,11 +493,7 @@ fn a_failed_tool_leaves_its_name_out_of_the_activity_title() {
 fn rejected_tool_lands_on_its_burst_row() {
     const REASON: &str = "tool execution was not performed: the user declined permission";
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "rm -rf /" }),
-    ));
+    t.start_bash(1, "rm -rf /");
     t.on_event(&finished(
         1,
         ToolResult::Rejected {
@@ -402,12 +501,9 @@ fn rejected_tool_lands_on_its_burst_row() {
         },
         None,
     ));
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, "1 failed");
-    assert_eq!(
-        t.rows[0].collapsible.as_ref().expect("burst detail").body(),
-        format!("Ran rm -rf /\n{REASON}")
-    );
+    assert_eq!(t.detail(0).body(), format!("Ran rm -rf /\n{REASON}"));
 }
 
 #[test]
@@ -416,23 +512,13 @@ fn seed_renders_persisted_messages() {
     let messages = vec![
         Message::user_text("hello"),
         Message::assistant(vec![
-            ContentBlock::Thinking {
-                thinking: "hmm".into(),
-            },
-            ContentBlock::Text {
-                text: "hi there".into(),
-            },
-            ContentBlock::ToolUse(ToolUse::new(
-                "c1",
-                "bash",
-                serde_json::json!({ "command": "ls" }),
-            )),
+            ContentBlock::thinking("hmm"),
+            ContentBlock::text("hi there"),
+            ContentBlock::tool_use("c1", "bash", serde_json::json!({ "command": "ls" })),
         ]),
         Message::tool_result("c1", "done", false),
         Message::user(vec![
-            ContentBlock::Text {
-                text: "thanks".into(),
-            },
+            ContentBlock::text("thanks"),
             ContentBlock::ToolResult {
                 tool_use_id: "c1".into(),
                 images: Vec::new(),
@@ -461,15 +547,13 @@ fn seed_renders_persisted_messages() {
 
 #[test]
 fn seed_empty_history_is_empty() {
-    let mut t = Transcript::new();
-    t.seed(&[]);
+    let t = seeded(&[]);
     assert!(t.rows.is_empty());
 }
 
 #[test]
 fn reply_event_does_not_append_to_transcript() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "/model");
+    let mut t = with_user_prompt("/model");
     let n = t.rows.len();
     t.on_event(&AppEvent::notification("current model: gpt-4o"));
     assert_eq!(t.rows.len(), n);
@@ -477,17 +561,19 @@ fn reply_event_does_not_append_to_transcript() {
 
 #[test]
 fn seed_mirrors_empty_tool_result_handling() {
-    let mut t = Transcript::new();
-    t.seed(&[Message::tool_result("c1", "", false)]);
+    let t = seeded(&[Message::tool_result("c1", "", false)]);
     assert!(t.rows.is_empty(), "orphan ok result is dropped");
 
-    let mut t = Transcript::new();
-    t.seed(&[Message::tool_result("c1", "", true)]);
+    let t = seeded(&[Message::tool_result("c1", "", true)]);
     assert!(t.rows.is_empty(), "orphan error result is dropped");
 }
 
 fn agent(event: AgentEvent) -> AppEvent {
     crate::core::component::app_event(event)
+}
+
+fn path_tool(call: u64, name: &str, path: &str) -> AppEvent {
+    tool_start(call, name, serde_json::json!({ "path": path }))
 }
 
 fn tool_start(call_id: u64, name: &str, input: serde_json::Value) -> AppEvent {
@@ -512,6 +598,16 @@ fn tool_end(call_id: u64, ok: bool, output: &str) -> AppEvent {
             }
         },
         None,
+    )
+}
+
+fn landed_edit(call: u64, patch: &str) -> AppEvent {
+    finished(
+        call,
+        ToolResult::Success {
+            output: EDIT_SUCCESS.into(),
+        },
+        Some(patch),
     )
 }
 
@@ -604,60 +700,35 @@ fn all_details_collapsed(t: &Transcript) -> bool {
 
 #[test]
 fn tool_end_adds_no_extra_row() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(1, true, "done"));
-    assert_eq!(kinds_of(&t), vec![LineKind::User, LineKind::Activity]);
+    let mut t = with_user_prompt("q");
+    t.successful_bash(1, "ls", "done");
+    t.assert_kinds(&[LineKind::User, LineKind::Activity]);
     assert_eq!(t.rows[1].text, "Ran 1 command");
 }
 
 #[test]
 fn done_appends_elapsed_after_answer() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
+    let mut t = with_user_prompt("q");
     t.on_event(&text_delta("a"));
     t.on_event(&completed_in(1_500));
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::User, LineKind::Text, LineKind::Separator]
-    );
+    t.assert_turn(&[LineKind::Text]);
     assert_eq!(t.rows.last().map(|r| r.text.as_str()), Some(ELAPSED_1_5S));
 }
 
 #[test]
 fn separator_comes_after_tool_followup_not_between() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(1, true, "done"));
+    let mut t = with_user_prompt("q");
+    t.successful_bash(1, "ls", "done");
     t.on_event(&text_delta("ok"));
     t.on_event(&completed());
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::Activity,
-            LineKind::Text,
-            LineKind::Separator,
-        ]
-    );
+    t.assert_turn(&[LineKind::Activity, LineKind::Text]);
 }
 
 #[test]
 fn loop_limit_reached_appends_system_line() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
+    let mut t = with_user_prompt("q");
     t.on_event(&loop_limit_reached(100));
-    assert_eq!(kinds_of(&t), vec![LineKind::User, LineKind::System]);
+    t.assert_kinds(&[LineKind::User, LineKind::System]);
     let expected = format!("{LOOP_LIMIT_REACHED} (100 iterations)");
     assert_eq!(t.rows.last().unwrap().text, expected);
 }
@@ -666,19 +737,11 @@ fn loop_limit_reached_appends_system_line() {
 /// the transcript opens with the question the subagent was asked.
 #[test]
 fn a_raised_prompt_is_the_first_user_row() {
-    let mut t = Transcript::new();
-    t.on_event(&prompt("read note.txt and report what it says"));
+    let mut t = with_event(prompt("read note.txt and report what it says"));
     t.on_event(&text_delta("the file says hello"));
-    t.on_event(&tool_start(
-        1,
-        "read",
-        serde_json::json!({ "path": "note.txt" }),
-    ));
+    t.on_event(&path_tool(1, "read", "note.txt"));
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::User, LineKind::Text, LineKind::Activity]
-    );
+    t.assert_kinds(&[LineKind::User, LineKind::Text, LineKind::Activity]);
     assert_eq!(
         t.rows[0].text.as_str(),
         "read note.txt and report what it says"
@@ -689,30 +752,27 @@ fn a_raised_prompt_is_the_first_user_row() {
 /// the question is never answered before it is asked.
 #[test]
 fn a_raised_prompt_lands_after_the_streamed_text() {
-    let mut t = Transcript::new();
-    t.on_event(&text_delta("the file says hello"));
+    let mut t = with_event(text_delta("the file says hello"));
     t.on_event(&prompt("read note.txt"));
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Text, LineKind::User]);
+    t.assert_kinds(&[LineKind::Text, LineKind::User]);
     assert_eq!(t.rows[0].text.as_str(), "the file says hello");
     assert_eq!(t.rows[1].text.as_str(), "read note.txt");
 }
 
 #[test]
 fn a_subagent_notice_appends_system_line() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
+    let mut t = with_user_prompt("q");
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::NoticeAppended {
         text: NOTICE.into(),
     })));
-    assert_eq!(kinds_of(&t), vec![LineKind::User, LineKind::System]);
+    t.assert_kinds(&[LineKind::User, LineKind::System]);
     assert_eq!(t.rows.last().unwrap().text, NOTICE);
 }
 
 #[test]
 fn a_notice_draws_its_tally_not_its_report() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
+    let mut t = with_user_prompt("q");
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::NoticeAppended {
         text: format!("{NOTICE}\n\nthe file says hello"),
     })));
@@ -721,21 +781,12 @@ fn a_notice_draws_its_tally_not_its_report() {
 
 #[test]
 fn a_seeded_notice_is_a_system_line_not_a_prompt() {
-    let mut t = Transcript::new();
-    t.seed(&[
+    let t = seeded(&[
         Message::user_text("delegate it"),
         Message::user_text(format!("{NOTICE_MARK} {NOTICE}")),
         Message::assistant_text("all done"),
     ]);
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::System,
-            LineKind::Text,
-            LineKind::Separator
-        ]
-    );
+    t.assert_turn(&[LineKind::System, LineKind::Text]);
     assert_eq!(
         t.rows[1].text, NOTICE,
         "the mark is a wire detail, not text"
@@ -749,14 +800,12 @@ fn a_seeded_notice_is_a_system_line_not_a_prompt() {
 
 #[test]
 fn a_notice_reads_the_same_live_and_reloaded() {
-    let mut live = Transcript::new();
-    live.push_prompt(LineKind::User, "delegate it");
+    let mut live = with_user_prompt("delegate it");
     live.on_event(&agent(AgentEvent::Turn(TurnEvent::NoticeAppended {
         text: NOTICE.into(),
     })));
 
-    let mut reloaded = Transcript::new();
-    reloaded.seed(&[
+    let reloaded = seeded(&[
         Message::user_text("delegate it"),
         Message::user_text(format!("{NOTICE_MARK} {NOTICE}")),
     ]);
@@ -771,53 +820,36 @@ fn a_notice_reads_the_same_live_and_reloaded() {
 
 #[test]
 fn compaction_cancelled_appends_system_line() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
+    let mut t = with_user_prompt("q");
     t.on_event(&AppEvent::compaction(CompactionEvent::Cancelled));
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::User, LineKind::System, LineKind::Separator]
-    );
+    t.assert_turn(&[LineKind::System]);
     assert_eq!(t.rows[1].text.as_str(), COMPACTION_CANCELLED);
 }
 
 #[test]
 fn cancellation_without_a_duration_still_has_one_visible_label() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
+    let mut t = with_user_prompt("q");
     t.on_event(&cancelled());
-    assert_eq!(kinds_of(&t), vec![LineKind::User, LineKind::Separator]);
+    t.assert_turn(&[]);
     assert_eq!(t.rows[1].text.as_str(), "Cancelled");
 }
 
 #[test]
 fn an_error_seals_the_activity_before_the_next_tool() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(1, true, "ok"));
+    t.successful_bash(1, "ls", "ok");
     t.on_event(&AppEvent::reported(oven_errors::Report::new(
         oven_errors::Code::RequestFailed,
         "boom",
     )));
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "pwd" }),
-    ));
+    t.start_bash(2, "pwd");
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::Activity,
-            LineKind::Error,
-            LineKind::Separator,
-            LineKind::Activity,
-        ]
-    );
+    t.assert_kinds(&[
+        LineKind::Activity,
+        LineKind::Error,
+        LineKind::Separator,
+        LineKind::Activity,
+    ]);
     assert_eq!(
         row_texts(&t),
         vec![
@@ -827,62 +859,53 @@ fn an_error_seals_the_activity_before_the_next_tool() {
             "Ran 1 command"
         ]
     );
-    assert_eq!(t.rows[1].collapsible.as_ref().unwrap().body(), "boom");
+    assert_eq!(t.detail(1).body(), "boom");
 }
 
 #[test]
 fn a_folded_diff_stays_folded_when_thinking_continues() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    t.edit_file(1);
     ready(&mut t, Rect::new(0, 0, 80, 16));
 
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(has(&t, "Edited src/main.rs"), "the row says what it edited");
-    assert!(has(&t, "- old"), "the latest edit previews automatically");
+    assert!(
+        t.has_text("Edited src/main.rs"),
+        "the row says what it edited"
+    );
+    assert!(
+        t.has_text("- old"),
+        "the latest edit previews automatically"
+    );
     let diff_row = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, diff_row);
-    assert!(has(&t, "- old"), "the user opens the diff");
+    assert!(t.has_text("- old"), "the user opens the diff");
 
     double_click(&mut t, 2, diff_row);
-    assert!(!has(&t, "- old"), "the user folds the diff");
+    assert!(!t.has_text("- old"), "the user folds the diff");
 
     t.on_event(&thinking("more"));
-    assert!(!has(&t, "- old"), "a folded diff stays folded");
+    assert!(!t.has_text("- old"), "a folded diff stays folded");
 
     t.on_event(&completed());
 
     assert!(
-        has(&t, "Edited src/main.rs"),
+        t.has_text("Edited src/main.rs"),
         "the folded diff is still there"
     );
-    assert!(!has(&t, "- old"), "and it is still folded");
+    assert!(!t.has_text("- old"), "and it is still folded");
 }
 
 #[test]
 fn edits_across_steps_share_one_change_list() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("first"));
+    let mut t = with_event(thinking("first"));
     t.on_event(&thinking_done(1_000));
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    t.edit_file(1);
     t.on_event(&thinking("second"));
     t.on_event(&thinking_done(500));
-    t.on_event(&tool_start(
-        2,
-        "file_edit",
-        file_edit_input_at("src/lib.rs"),
-    ));
+    t.start_edit_at(2, "src/lib.rs");
     t.on_event(&tool_end(2, true, EDIT_SUCCESS));
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::Activity, LineKind::Changes, LineKind::Activity]
-    );
+    t.assert_kinds(&[LineKind::Activity, LineKind::Changes, LineKind::Activity]);
     assert_eq!(t.rows[0].text, "Thought for 1s");
     assert_eq!(t.rows[2].text, "Thought for 0.5s");
     assert_eq!(t.rows[1].text, "Edited 2 files  +2 -2");
@@ -895,15 +918,13 @@ fn edits_across_steps_share_one_change_list() {
 /// Two edit steps with thinking off: the agent emits step boundaries and, on
 /// some providers, a whitespace text delta. Neither may open a second row.
 fn two_edits_without_thinking(between: &[AppEvent]) -> Transcript {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "fix it");
-    t.on_event(&agent(AgentEvent::Turn(TurnEvent::Started)));
+    let mut t = with_user_prompt("fix it");
+    t.on_event(&started());
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::StepStarted {
         index: 1,
         model: None,
     })));
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    t.edit_file(1);
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::StepFinished {
         index: 1,
         stop: StepStop::ToolUse,
@@ -917,11 +938,7 @@ fn two_edits_without_thinking(between: &[AppEvent]) -> Transcript {
     for event in between {
         t.on_event(event);
     }
-    t.on_event(&tool_start(
-        2,
-        "file_edit",
-        file_edit_input_at("src\\lib.rs"),
-    ));
+    t.start_edit_at(2, "src\\lib.rs");
     t.on_event(&tool_end(2, true, EDIT_SUCCESS));
     t.on_event(&text_delta("done"));
     t.on_event(&completed());
@@ -931,15 +948,7 @@ fn two_edits_without_thinking(between: &[AppEvent]) -> Transcript {
 #[test]
 fn tool_steps_without_thinking_share_one_change_list() {
     let t = two_edits_without_thinking(&[]);
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::Changes,
-            LineKind::Text,
-            LineKind::Separator
-        ]
-    );
+    t.assert_turn(&[LineKind::Changes, LineKind::Text]);
     assert_eq!(t.rows[1].text, "Edited 2 files  +2 -2");
     assert_eq!(
         item_titles(&t, 1),
@@ -991,84 +1000,45 @@ fn visible_text_between_tool_steps_keeps_the_turn_change_list() {
 
 #[test]
 fn seeded_blank_text_between_edits_stays_one_activity() {
-    let mut t = Transcript::new();
-    t.seed(&[
+    let t = seeded(&[
         Message::user_text("fix it"),
-        Message::assistant(vec![ContentBlock::ToolUse(ToolUse::new(
+        Message::assistant(vec![ContentBlock::tool_use(
             "e1",
             "file_edit",
             file_edit_input(),
-        ))]),
+        )]),
         Message::tool_result("e1", EDIT_SUCCESS, false),
         Message::assistant(vec![
-            ContentBlock::Text {
-                text: "\r\n".into(),
-            },
-            ContentBlock::ToolUse(ToolUse::new(
-                "e2",
-                "file_edit",
-                file_edit_input_at("src\\lib.rs"),
-            )),
+            ContentBlock::text("\r\n"),
+            ContentBlock::tool_use("e2", "file_edit", file_edit_input_at("src\\lib.rs")),
         ]),
         Message::tool_result("e2", EDIT_SUCCESS, false),
         Message::assistant_text("done"),
     ]);
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::Changes,
-            LineKind::Text,
-            LineKind::Separator
-        ]
-    );
+    t.assert_turn(&[LineKind::Changes, LineKind::Text]);
     assert_eq!(t.rows[1].text, "Edited 2 files  +2 -2");
 }
 
 #[test]
 fn interleaved_work_keeps_changes_separate_from_folded_tools() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "fix it");
+    let mut t = with_user_prompt("fix it");
     t.on_event(&thinking("look around"));
     t.on_event(&thinking_done(1_500));
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(1, true, "src"));
+    t.successful_bash(1, "ls", "src");
     t.on_event(&thinking("now edit"));
     t.on_event(&thinking_done(300));
-    t.on_event(&tool_start(2, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(2, true, EDIT_SUCCESS));
+    t.edit_file(2);
     t.on_event(&text_delta("done"));
     t.on_event(&completed());
     ready(&mut t, Rect::new(0, 0, 80, 24));
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::Activity,
-            LineKind::Changes,
-            LineKind::Text,
-            LineKind::Separator
-        ]
-    );
+    t.assert_turn(&[LineKind::Activity, LineKind::Changes, LineKind::Text]);
     assert!(
-        !t.rows[1].collapsible.as_ref().unwrap().is_expanded(),
+        !t.detail(1).is_expanded(),
         "thinking and tools share one folded row"
     );
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("fix it"))
-    );
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("done"))
-    );
+    assert!(t.has_text("fix it"));
+    assert!(t.has_text("done"));
     assert!(
         t.wrapped()
             .iter()
@@ -1079,11 +1049,7 @@ fn interleaved_work_keeps_changes_separate_from_folded_tools() {
 
     toggle_row(&mut t, 1);
     assert!(item_titles(&t, 1).len() >= 2);
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(THOUGHT_1_5S))
-    );
+    assert!(t.has_text(THOUGHT_1_5S));
     assert!(
         t.wrapped()
             .iter()
@@ -1094,15 +1060,11 @@ fn interleaved_work_keeps_changes_separate_from_folded_tools() {
 
 #[test]
 fn thinking_delta_shows_label_not_content() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("secret chain of thought"));
+    let mut t = with_event(thinking("secret chain of thought"));
     t.on_event(&thinking(" more secrets"));
     t.on_event(&text_delta("answer"));
     t.on_event(&completed());
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::Activity, LineKind::Text, LineKind::Separator]
-    );
+    t.assert_kinds(&[LineKind::Activity, LineKind::Text, LineKind::Separator]);
     assert_eq!(t.rows[0].text, THOUGHT_LABEL);
     assert_eq!(t.rows[1].text, "answer");
     assert!(t.rows.iter().all(|r| !r.text.contains("secret")));
@@ -1110,20 +1072,18 @@ fn thinking_delta_shows_label_not_content() {
 
 #[test]
 fn thinking_label_until_the_agent_reports_the_duration() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("planning"));
+    let mut t = with_event(thinking("planning"));
     assert_eq!(t.rows[0].text, THINKING_LABEL);
 
     t.on_event(&thinking_done(1_500));
     assert_eq!(t.rows[0].text, THOUGHT_1_5S);
-    assert_eq!(t.rows[0].collapsible.as_ref().unwrap().body(), "planning");
+    assert_eq!(t.detail(0).body(), "planning");
 }
 
 #[test]
 fn thinking_duration_lands_on_its_own_row() {
     const NOTICE: &str = "approval required";
-    let mut t = Transcript::new();
-    t.on_event(&thinking("planning"));
+    let mut t = with_event(thinking("planning"));
     t.push_row(LineKind::System, NOTICE);
     t.on_event(&thinking_done(1_500));
 
@@ -1133,41 +1093,25 @@ fn thinking_duration_lands_on_its_own_row() {
 
 #[test]
 fn reported_thinking_duration_survives_the_answer() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
+    let mut t = with_user_prompt("q");
     t.on_event(&thinking("planning"));
     t.on_event(&thinking_done(1_500));
     t.on_event(&text_delta("answer"));
     t.on_event(&completed());
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::Activity,
-            LineKind::Text,
-            LineKind::Separator
-        ]
-    );
+    t.assert_turn(&[LineKind::Activity, LineKind::Text]);
     assert_eq!(t.rows[1].text, THOUGHT_1_5S);
 }
 
 #[test]
 fn reported_thinking_duration_survives_the_tool_it_led_to() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("planning"));
+    let mut t = with_event(thinking("planning"));
     t.on_event(&thinking_done(1_500));
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, BURST_SUMMARY);
-    let Section::Item { title, detail, .. } =
-        &t.rows[0].collapsible.as_ref().unwrap().sections()[0]
-    else {
+    let Section::Item { title, detail, .. } = &t.detail(0).sections()[0] else {
         panic!("thinking stays a nested item");
     };
     assert_eq!(title, THOUGHT_1_5S);
@@ -1181,27 +1125,15 @@ fn seeded_reasoning_renders_before_the_answer_it_precedes() {
         (Arc::new(Message::user_text("q")), 0, None),
         (
             Arc::new(Message::assistant(vec![
-                ContentBlock::Text {
-                    text: "answer".into(),
-                },
-                ContentBlock::Thinking {
-                    thinking: "reasoning".into(),
-                },
+                ContentBlock::text("answer"),
+                ContentBlock::thinking("reasoning"),
             ])),
             1_000,
             Some(1_500),
         ),
     ]);
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::Activity,
-            LineKind::Text,
-            LineKind::Separator
-        ]
-    );
+    t.assert_turn(&[LineKind::Activity, LineKind::Text]);
     assert_eq!(t.rows[1].text, THOUGHT_1_5S);
     assert_eq!(t.rows[2].text, "answer");
     assert_eq!(t.rows[3].text, ELAPSED_1S);
@@ -1211,20 +1143,14 @@ fn seeded_reasoning_renders_before_the_answer_it_precedes() {
 fn tool_result_double_click_toggles_detail() {
     const OUTPUT: &str = "updated\nmore lines of output";
 
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(10, "todo_write", todo_input()));
+    let mut t = with_event(tool_start(10, "todo_write", todo_input()));
     t.on_event(&tool_end(10, true, OUTPUT));
     ready(&mut t, Rect::new(0, 0, 80, 10));
 
     let detail = result_detail(&t, 0);
     assert_eq!(detail.body(), OUTPUT);
-    let has = |t: &Transcript| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("more lines of output"))
-    };
     assert!(
-        !has(&t),
+        !t.has_text("more lines of output"),
         "a finished result shows its title alone while the turn runs"
     );
 
@@ -1234,22 +1160,24 @@ fn tool_result_double_click_toggles_detail() {
         .position(|line| line_text(line).contains(RESULT_LABEL))
         .expect("result header") as u16;
     double_click(&mut t, 2, header_y);
-    assert!(has(&t), "the user opens the result: its output shows");
+    assert!(
+        t.has_text("more lines of output"),
+        "the user opens the result: its output shows"
+    );
 
     double_click(&mut t, 2, header_y);
-    assert!(!has(&t), "and closes it again");
+    assert!(!t.has_text("more lines of output"), "and closes it again");
 }
 
 #[test]
 fn thinking_double_click_toggles_detail() {
     const THINKING: &str = "inspect the implementation";
 
-    let mut t = Transcript::new();
-    t.on_event(&thinking(THINKING));
+    let mut t = with_event(thinking(THINKING));
     t.on_event(&completed());
     ready(&mut t, Rect::new(0, 0, 80, 8));
 
-    let detail = t.rows[0].collapsible.as_ref().expect("thinking detail");
+    let detail = t.detail(0);
     assert_eq!(detail.body(), THINKING);
     assert!(!detail.is_expanded());
     assert!(t.wrapped().iter().all(|line| {
@@ -1261,31 +1189,16 @@ fn thinking_double_click_toggles_detail() {
 
     double_click(&mut t, 2, 0);
 
-    assert!(
-        t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("thinking detail")
-            .is_expanded()
-    );
+    assert!(t.detail(0).is_expanded());
     assert!(t.wrapped().iter().any(|line| {
         line.spans
             .iter()
             .any(|span| span.content.contains(THINKING))
     }));
 
-    t.handle_mouse(
-        mouse(MouseEventKind::Up(MouseButton::Left), 2, 0),
-        &State::new(),
-    );
+    t.mouse_up(2, 0);
     double_click(&mut t, 2, 0);
-    assert!(
-        !t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("thinking detail")
-            .is_expanded()
-    );
+    assert!(!t.detail(0).is_expanded());
 }
 
 #[test]
@@ -1301,7 +1214,7 @@ fn expanding_a_block_grows_downward_and_keeps_its_header() {
         t.push_row(LineKind::Text, &format!("tail {i}"));
     }
     ready(&mut t, Rect::new(0, 0, 80, 6));
-    let detail = t.rows[8].collapsible.as_ref().expect("result detail");
+    let detail = t.detail(8);
     assert!(!detail.is_expanded(), "a later row collapsed it");
 
     let header = t.rows[8].headers[0].line;
@@ -1311,13 +1224,7 @@ fn expanding_a_block_grows_downward_and_keeps_its_header() {
 
     double_click(&mut t, 2, u16::try_from(header - top).expect("screen row"));
 
-    assert!(
-        t.rows[8]
-            .collapsible
-            .as_ref()
-            .expect("result detail")
-            .is_expanded()
-    );
+    assert!(t.detail(8).is_expanded());
     assert_eq!(
         t.current_top(),
         top,
@@ -1326,38 +1233,32 @@ fn expanding_a_block_grows_downward_and_keeps_its_header() {
     assert!(t.top.is_some(), "the anchor pins the view");
     let start = t.current_top();
     assert!(start <= header && header < start + 6);
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("body two"))
-    );
+    assert!(t.has_text("body two"));
 }
 
 #[test]
 fn answer_folds_thinking_and_keeps_the_file_list() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("plan"));
+    let mut t = with_event(thinking("plan"));
     assert!(
-        t.rows[0].collapsible.as_ref().unwrap().is_expanded(),
+        t.detail(0).is_expanded(),
         "the row opens while its turn runs"
     );
 
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&tool_end(1, true, "edited"));
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity, LineKind::Changes]);
-    assert!(t.rows[1].collapsible.as_ref().unwrap().is_expanded());
+    t.assert_kinds(&[LineKind::Activity, LineKind::Changes]);
+    assert!(t.detail(1).is_expanded());
     assert_eq!(t.rows[1].text, "Edited 1 file  +1 -1");
 
     t.on_event(&text_delta("done"));
     t.on_event(&completed());
-    assert!(!t.rows[0].collapsible.as_ref().unwrap().is_expanded());
+    assert!(!t.detail(0).is_expanded());
     assert_eq!(t.rows[2].text, "done");
 }
 
 #[test]
 fn a_row_the_user_closed_stays_closed() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("plan"));
+    let mut t = with_event(thinking("plan"));
     t.rows[0]
         .collapsible
         .as_mut()
@@ -1368,18 +1269,17 @@ fn a_row_the_user_closed_stays_closed() {
     t.on_event(&tool_end(1, true, "edited"));
     t.on_event(&thinking("more"));
     assert!(
-        !t.rows[0].collapsible.as_ref().unwrap().is_expanded(),
+        !t.detail(0).is_expanded(),
         "a closed row is not reopened by the next event"
     );
 
     t.on_event(&completed());
-    assert!(!t.rows[0].collapsible.as_ref().unwrap().is_expanded());
+    assert!(!t.detail(0).is_expanded());
 }
 
 #[test]
 fn a_row_the_user_opened_survives_the_end_of_the_turn() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("plan"));
+    let mut t = with_event(thinking("plan"));
     let body = t.rows[0].collapsible.as_mut().expect("activity body");
     body.toggle();
     body.toggle();
@@ -1387,38 +1287,31 @@ fn a_row_the_user_opened_survives_the_end_of_the_turn() {
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&completed());
     assert!(
-        t.rows[0].collapsible.as_ref().unwrap().is_expanded(),
+        t.detail(0).is_expanded(),
         "a row the user opened stays open once the turn moves on"
     );
 }
 
 #[test]
 fn ended_stream_collapses_its_details() {
-    let mut t = Transcript::new();
-    t.on_event(&thinking("plan"));
+    let mut t = with_event(thinking("plan"));
     t.on_event(&thinking_done(1_500));
     assert!(
-        t.rows[0].collapsible.as_ref().unwrap().is_expanded(),
+        t.detail(0).is_expanded(),
         "the row stays open while its turn runs"
     );
 
     t.on_event(&started());
     t.push_prompt(LineKind::User, "next");
-    assert!(
-        !t.rows[0].collapsible.as_ref().unwrap().is_expanded(),
-        "the next prompt folds it"
-    );
+    assert!(!t.detail(0).is_expanded(), "the next prompt folds it");
 }
 
 #[test]
 fn seed_collapsibles_stay_collapsed() {
-    let mut t = Transcript::new();
-    t.seed(&[
+    let t = seeded(&[
         Message::assistant(vec![
-            ContentBlock::Thinking {
-                thinking: "one".into(),
-            },
-            ContentBlock::ToolUse(ToolUse::new("e1", "file_edit", file_edit_input())),
+            ContentBlock::thinking("one"),
+            ContentBlock::tool_use("e1", "file_edit", file_edit_input()),
         ]),
         Message::tool_result(
             "e1",
@@ -1433,21 +1326,17 @@ fn seed_collapsibles_stay_collapsed() {
 fn thinking_hover_paints_gray_background() {
     let hover_bg = theme::hover().bg.expect("hover bg");
 
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "q");
+    let mut t = with_user_prompt("q");
     t.on_event(&thinking("secret"));
     t.on_event(&completed());
     let area = Rect::new(0, 0, 40, 8);
     ready(&mut t, area);
 
     let header_y = 4;
-    let backend = TestBackend::new(area.width, area.height);
-    let mut terminal = Terminal::new(backend).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
 
     t.handle_mouse(mouse(MouseEventKind::Moved, 3, header_y), &State::new());
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    t.repaint(&mut terminal);
     let buf = terminal.backend().buffer();
     assert_eq!(buf[(3, header_y)].style().bg, Some(hover_bg));
     assert_eq!(
@@ -1458,38 +1347,21 @@ fn thinking_hover_paints_gray_background() {
     assert_ne!(buf[(3, 0)].style().bg, Some(hover_bg));
 
     t.handle_mouse(mouse(MouseEventKind::Moved, 3, 0), &State::new());
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    t.repaint(&mut terminal);
     let buf = terminal.backend().buffer();
     assert_ne!(buf[(3, header_y)].style().bg, Some(hover_bg));
 }
 
 #[test]
 fn seed_collapses_consecutive_thinking() {
-    let mut t = Transcript::new();
-    t.seed(&[Message::assistant(vec![
-        ContentBlock::Thinking {
-            thinking: "one".into(),
-        },
-        ContentBlock::Thinking {
-            thinking: "two".into(),
-        },
-        ContentBlock::Text { text: "hi".into() },
+    let t = seeded(&[Message::assistant(vec![
+        ContentBlock::thinking("one"),
+        ContentBlock::thinking("two"),
+        ContentBlock::text("hi"),
     ])]);
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::Activity, LineKind::Text, LineKind::Separator]
-    );
+    t.assert_kinds(&[LineKind::Activity, LineKind::Text, LineKind::Separator]);
     assert_eq!(t.rows[0].text, THOUGHT_LABEL);
-    assert_eq!(
-        t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("thinking detail")
-            .body(),
-        "onetwo"
-    );
+    assert_eq!(t.detail(0).body(), "onetwo");
     assert_eq!(
         t.rows.last().map(|r| r.text.as_str()),
         Some(""),
@@ -1501,9 +1373,7 @@ fn seed_collapses_consecutive_thinking() {
 fn seed_without_thinking_record_keeps_thought_label() {
     let mut t = Transcript::new();
     t.seed_timed(&[(
-        Arc::new(Message::assistant(vec![ContentBlock::Thinking {
-            thinking: "plan".into(),
-        }])),
+        Arc::new(Message::assistant(vec![ContentBlock::thinking("plan")])),
         1_000,
         None,
     )]);
@@ -1515,10 +1385,8 @@ fn seed_timed_shows_thought_duration() {
     let mut t = Transcript::new();
     t.seed_timed(&[(
         Arc::new(Message::assistant(vec![
-            ContentBlock::Thinking {
-                thinking: "plan".into(),
-            },
-            ContentBlock::Text { text: "ok".into() },
+            ContentBlock::thinking("plan"),
+            ContentBlock::text("ok"),
         ])),
         2_500,
         Some(1_500),
@@ -1530,40 +1398,20 @@ fn seed_timed_shows_thought_duration() {
 #[test]
 fn live_tools_aggregate_counts_and_failures() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(1, true, "ok"));
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "pwd" }),
-    ));
+    t.successful_bash(1, "ls", "ok");
+    t.start_bash(2, "pwd");
     t.on_event(&tool_end(2, false, "boom"));
-    t.on_event(&tool_start(
-        3,
-        "file_read",
-        serde_json::json!({ "path": "a" }),
-    ));
+    t.on_event(&path_tool(3, "file_read", "a"));
     t.on_event(&tool_end(3, true, "hi"));
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, "Ran 1 command, Read 1 file, 1 failed");
-    assert_eq!(
-        t.rows[0].collapsible.as_ref().expect("burst detail").body(),
-        "Ran ls\nRan pwd\nboom\nRead a"
-    );
+    assert_eq!(t.detail(0).body(), "Ran ls\nRan pwd\nboom\nRead a");
 }
 
 #[test]
 fn live_tool_end_rewrites_same_summary_row() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     assert_eq!(t.rows.len(), 1);
     assert_eq!(t.rows[0].text, "Ran 1 command");
     t.on_event(&tool_end(1, false, "boom"));
@@ -1575,37 +1423,15 @@ fn live_tool_end_rewrites_same_summary_row() {
 #[test]
 fn an_approval_starts_a_new_activity_below_the_notice() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(1, true, "ok"));
-    t.on_event(&agent(AgentEvent::Tool(ToolEvent::ApprovalRequested {
-        spec: None,
-        request_id: UserRequestId(1),
-        call_id: ToolCallId(2),
-        name: "bash".into(),
-        view: request_view("run rm -rf /"),
-    })));
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "pwd" }),
-    ));
-    t.on_event(&tool_end(2, true, "ok"));
+    t.successful_bash(1, "ls", "ok");
+    t.request_approval(2, "run rm -rf /");
+    t.successful_bash(2, "pwd", "ok");
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::Activity, LineKind::Approval, LineKind::Activity]
-    );
+    t.assert_kinds(&[LineKind::Activity, LineKind::Approval, LineKind::Activity]);
     assert_eq!(t.rows[0].text, "Ran 1 command");
     assert_eq!(t.rows[1].text, "approval required · run rm -rf /");
     assert_eq!(t.rows[2].text, "Ran 1 command");
-    assert_eq!(
-        t.rows[2].collapsible.as_ref().expect("burst detail").body(),
-        "Ran pwd"
-    );
+    assert_eq!(t.detail(2).body(), "Ran pwd");
 }
 
 #[test]
@@ -1616,19 +1442,8 @@ fn an_approval_notice_is_drawn_above_the_call_it_asks_about() {
     wide(&mut t);
     t.start_user_turn("run it");
     t.on_event(&thinking("the shell needs a hand"));
-    t.on_event(&agent(AgentEvent::Tool(ToolEvent::ApprovalRequested {
-        spec: None,
-        request_id: UserRequestId(1),
-        call_id: ToolCallId(2),
-        name: "bash".into(),
-        view: request_view("run ls"),
-    })));
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(2, true, "ok"));
+    t.request_approval(2, "run ls");
+    t.successful_bash(2, "ls", "ok");
 
     let rows = drawn_rows(&mut t, WIDTH, HEIGHT);
     let notice = rows
@@ -1653,18 +1468,9 @@ fn an_approval_notice_wears_its_own_colour() {
     let mut t = Transcript::new();
     wide(&mut t);
     t.start_user_turn("run it");
-    t.on_event(&agent(AgentEvent::Tool(ToolEvent::ApprovalRequested {
-        spec: None,
-        request_id: UserRequestId(1),
-        call_id: ToolCallId(2),
-        name: "bash".into(),
-        view: request_view("run ls"),
-    })));
+    t.request_approval(2, "run ls");
 
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let terminal = t.rendered(WIDTH, HEIGHT);
     let buffer = terminal.backend().buffer();
     let row = (0..HEIGHT)
         .find(|y| {
@@ -1681,34 +1487,18 @@ fn an_approval_notice_wears_its_own_colour() {
 #[test]
 fn a_loop_limit_notice_starts_a_new_activity_below_it() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(1, true, "ok"));
+    t.successful_bash(1, "ls", "ok");
     t.on_event(&loop_limit_reached(5));
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "pwd" }),
-    ));
-    t.on_event(&tool_end(2, true, "ok"));
+    t.successful_bash(2, "pwd", "ok");
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::Activity, LineKind::System, LineKind::Activity]
-    );
+    t.assert_kinds(&[LineKind::Activity, LineKind::System, LineKind::Activity]);
     assert_eq!(t.rows[0].text, "Ran 1 command");
     assert_eq!(
         t.rows[1].text,
         format!("{LOOP_LIMIT_REACHED} (5 iterations)")
     );
     assert_eq!(t.rows[2].text, "Ran 1 command");
-    assert_eq!(
-        t.rows[2].collapsible.as_ref().expect("burst detail").body(),
-        "Ran pwd"
-    );
+    assert_eq!(t.detail(2).body(), "Ran pwd");
 }
 
 #[test]
@@ -1720,12 +1510,7 @@ fn a_loop_limit_notice_is_drawn_above_the_work_it_asks_about() {
     t.start_user_turn("run it");
     t.on_event(&thinking("the shell needs a hand"));
     t.on_event(&loop_limit_reached(5));
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(2, true, "ok"));
+    t.successful_bash(2, "ls", "ok");
 
     let rows = drawn_rows(&mut t, WIDTH, HEIGHT);
     let notice = rows
@@ -1745,40 +1530,24 @@ fn a_loop_limit_notice_is_drawn_above_the_work_it_asks_about() {
 
 #[test]
 fn burst_collapses_once_the_next_row_arrives() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(
+    let mut t = with_event(tool_start(
         1,
         "grep",
         serde_json::json!({ "pattern": "todo", "path": "src" }),
     ));
     t.on_event(&tool_end(1, true, "src/main.rs:1:todo"));
     assert!(
-        t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("burst detail")
-            .is_expanded(),
+        t.detail(0).is_expanded(),
         "a tool run opens while its turn runs"
     );
 
     t.on_event(&text_delta("done"));
-    assert!(
-        !t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("burst detail")
-            .is_expanded()
-    );
+    assert!(!t.detail(0).is_expanded());
 }
 
 #[test]
 fn burst_double_click_toggles_call_list() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "file_read",
-        serde_json::json!({ "path": "src/main.rs" }),
-    ));
+    let mut t = with_event(path_tool(1, "file_read", "src/main.rs"));
     t.on_event(&tool_end(1, true, "hi"));
     t.on_event(&text_delta("done"));
     ready(&mut t, Rect::new(0, 0, 80, 10));
@@ -1795,11 +1564,7 @@ fn burst_double_click_toggles_call_list() {
         .expect("burst header") as u16;
     double_click(&mut t, 2, header_y);
 
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("Read src/main.rs"))
-    );
+    assert!(t.has_text("Read src/main.rs"));
 }
 
 #[test]
@@ -1807,11 +1572,6 @@ fn live_thinking_body_shows_only_the_line_it_is_on() {
     let mut t = Transcript::new();
     stream_thinking(&mut t, 12);
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
 
     assert_eq!(
         t.wrapped().len(),
@@ -1820,28 +1580,26 @@ fn live_thinking_body_shows_only_the_line_it_is_on() {
         t.wrapped()
     );
     assert!(
-        has(&t, "t12"),
+        t.has_text("t12"),
         "the open row shows the line the thought is on"
     );
-    assert!(!has(&t, "t11"), "the lines before it are not drawn");
+    assert!(!t.has_text("t11"), "the lines before it are not drawn");
 
     toggle_row(&mut t, 0);
-    assert!(!has(&t, "t12"), "the user closes the row");
+    assert!(!t.has_text("t12"), "the user closes the row");
 
     t.on_event(&thinking_done(1_500));
-    assert!(!has(&t, "t12"), "a closed row stays closed");
+    assert!(!t.has_text("t12"), "a closed row stays closed");
 
     t.on_event(&completed());
-    assert!(!has(&t, "t12"), "the row folds once the turn moves on");
+    assert!(!t.has_text("t12"), "the row folds once the turn moves on");
 
     toggle_row(&mut t, 0);
-    let has = |needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(has("t01"), "the whole thought shows once the turn is over");
-    assert!(has("t12"));
+    assert!(
+        t.has_text("t01"),
+        "the whole thought shows once the turn is over"
+    );
+    assert!(t.has_text("t12"));
 }
 
 /// A row the user opened shows its whole body, even while the turn runs.
@@ -1850,22 +1608,17 @@ fn an_opened_activity_row_shows_the_line_the_thought_is_on() {
     let mut t = Transcript::new();
     stream_thinking(&mut t, 6);
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(!has(&t, "t01"), "the live row shows one line");
+    assert!(!t.has_text("t01"), "the live row shows one line");
 
     toggle_row(&mut t, 0);
     toggle_row(&mut t, 0);
 
     assert!(
-        has(&t, "t06"),
+        t.has_text("t06"),
         "the user opened the row: the thought shows the line it is on"
     );
     assert!(
-        !has(&t, "t01"),
+        !t.has_text("t01"),
         "a thought is never released in full while the turn runs"
     );
 }
@@ -1874,29 +1627,18 @@ fn an_opened_activity_row_shows_the_line_the_thought_is_on() {
 fn open_tool_burst_body_shows_only_the_newest_call() {
     let mut t = Transcript::new();
     for i in 1..=10 {
-        t.on_event(&tool_start(
-            i as u64,
-            "bash",
-            serde_json::json!({ "command": format!("c{i:02}") }),
-        ));
+        t.start_bash(i as u64, format!("c{i:02}"));
     }
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
 
-    assert!(has(&t, "c10"), "the open row shows the newest call");
-    assert!(!has(&t, "c01"), "the calls before it are not drawn");
+    assert!(t.has_text("c10"), "the open row shows the newest call");
+    assert!(!t.has_text("c01"), "the calls before it are not drawn");
 
     t.on_event(&completed());
-    let has = |needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(!has("c10"), "the burst closes once the turn moves on");
+    assert!(
+        !t.has_text("c10"),
+        "the burst closes once the turn moves on"
+    );
 
     let header = t
         .wrapped()
@@ -1904,39 +1646,31 @@ fn open_tool_burst_body_shows_only_the_newest_call() {
         .position(|line| line_text(line).contains("Ran 10 commands"))
         .expect("burst header") as u16;
     double_click(&mut t, 2, header);
-    let has = |needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(has("c01"));
-    assert!(has("c10"));
+    assert!(t.has_text("c01"));
+    assert!(t.has_text("c10"));
 }
 
 #[test]
 fn turn_end_keeps_the_file_list_and_closes_the_preview() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    t.edit_file(1);
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
     assert!(
-        has(&t, "Edited src/main.rs"),
+        t.has_text("Edited src/main.rs"),
         "the running turn says what it edited"
     );
-    assert!(has(&t, "- old"), "the latest edit previews automatically");
+    assert!(
+        t.has_text("- old"),
+        "the latest edit previews automatically"
+    );
 
     t.on_event(&completed());
     assert_eq!(t.rows[0].headers.len(), 2, "the file list remains");
 
-    assert!(!has(&t, "- old"));
+    assert!(!t.has_text("- old"));
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
-    assert!(has(&t, "- old"), "the user opens it again");
+    assert!(t.has_text("- old"), "the user opens it again");
 }
 
 /// A call that already reported a result keeps the row on its newest call: the
@@ -1945,11 +1679,7 @@ fn turn_end_keeps_the_file_list_and_closes_the_preview() {
 fn a_settled_burst_shows_only_its_newest_call() {
     let mut t = Transcript::new();
     for i in 1..=10 {
-        t.on_event(&tool_start(
-            i as u64,
-            "bash",
-            serde_json::json!({ "command": format!("c{i:02}") }),
-        ));
+        t.start_bash(i as u64, format!("c{i:02}"));
         t.on_event(&tool_end(i as u64, true, "ok"));
     }
     ready(&mut t, Rect::new(0, 0, 80, 24));
@@ -1963,9 +1693,7 @@ fn a_settled_burst_shows_only_its_newest_call() {
     t.on_event(&completed());
     toggle_row(&mut t, 0);
     assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("c01")),
+        t.has_text("c01"),
         "the whole body renders once the turn is over"
     );
 }
@@ -1975,21 +1703,12 @@ fn a_settled_burst_shows_only_its_newest_call() {
 #[test]
 fn a_live_failed_call_shows_the_command_it_ran() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     t.on_event(&tool_end(1, false, "no such file"));
     ready(&mut t, Rect::new(0, 0, 80, 24));
 
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(has(&t, "ls"), "the call names itself: {:?}", t.wrapped());
-    assert!(has(&t, "no such file"), "and says why it failed");
+    assert!(t.has_text("ls"), "the call names itself: {:?}", t.wrapped());
+    assert!(t.has_text("no such file"), "and says why it failed");
 }
 
 /// The marker of a live section opens it for good: the thought keeps the line
@@ -1997,39 +1716,30 @@ fn a_live_failed_call_shows_the_command_it_ran() {
 #[test]
 fn a_live_section_opens_for_good() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     t.on_event(&thinking("first\n"));
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
     assert!(
-        has(&t, "first"),
+        t.has_text("first"),
         "the live row shows the line the thought is on"
     );
 
     let thought_row = wrapped_row_of(&t, THINKING_LABEL);
     double_click(&mut t, 2, thought_row);
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    assert!(has(&t, "first"), "the opened thought keeps its line");
+    assert!(t.has_text("first"), "the opened thought keeps its line");
 
     t.on_event(&thinking("second\n"));
     ready(&mut t, Rect::new(0, 0, 80, 24));
     assert!(
-        has(&t, "second"),
+        t.has_text("second"),
         "the opened thought keeps what arrives after it"
     );
 
     t.on_event(&completed());
     ready(&mut t, Rect::new(0, 0, 80, 24));
     assert!(
-        has(&t, "first"),
+        t.has_text("first"),
         "the turn is over: the thought shows its whole text"
     );
 }
@@ -2039,39 +1749,26 @@ fn a_live_section_opens_for_good() {
 #[test]
 fn an_opened_live_section_keeps_its_place_as_more_arrives() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     t.on_event(&thinking("first\nsecond\n"));
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
 
     let thought_row = wrapped_row_of(&t, THINKING_LABEL);
     double_click(&mut t, 2, thought_row);
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    assert!(has(&t, "second"), "the thought shows the line it is on");
+    assert!(t.has_text("second"), "the thought shows the line it is on");
     assert!(
-        !has(&t, "first"),
+        !t.has_text("first"),
         "an opened thought is never released in full"
     );
 
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "pwd" }),
-    ));
+    t.start_bash(2, "pwd");
     ready(&mut t, Rect::new(0, 0, 80, 24));
     assert!(
-        has(&t, "second"),
+        t.has_text("second"),
         "the opened thought stays while the next call lands"
     );
-    assert!(has(&t, "pwd"), "and the new call shows its own title");
+    assert!(t.has_text("pwd"), "and the new call shows its own title");
 }
 
 /// The live row grows as the thought runs: the view keeps following the tail,
@@ -2107,18 +1804,9 @@ fn a_live_row_keeps_following_the_tail_when_a_section_opens() {
 #[test]
 fn an_opened_section_survives_the_end_of_the_turn() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     t.on_event(&thinking("first\n"));
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
 
     let thought_row = wrapped_row_of(&t, THINKING_LABEL);
     double_click(&mut t, 2, thought_row);
@@ -2127,7 +1815,7 @@ fn an_opened_section_survives_the_end_of_the_turn() {
     t.on_event(&completed());
     ready(&mut t, Rect::new(0, 0, 80, 24));
     assert!(
-        has(&t, "first"),
+        t.has_text("first"),
         "the thought the user opened stays when the turn ends"
     );
 }
@@ -2136,25 +1824,25 @@ fn an_opened_section_survives_the_end_of_the_turn() {
 #[test]
 fn a_live_diff_folds_and_opens_again() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    t.edit_file(1);
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(has(&t, "Edited src/main.rs"), "the live row names the file");
-    assert!(has(&t, "- old"), "the latest edit previews automatically");
+    assert!(
+        t.has_text("Edited src/main.rs"),
+        "the live row names the file"
+    );
+    assert!(
+        t.has_text("- old"),
+        "the latest edit previews automatically"
+    );
 
     let diff_row = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, diff_row);
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    assert!(has(&t, "- old"), "the user opens the diff");
+    assert!(t.has_text("- old"), "the user opens the diff");
 
     double_click(&mut t, 2, diff_row);
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    assert!(!has(&t, "- old"), "the user folds it again");
+    assert!(!t.has_text("- old"), "the user folds it again");
 }
 
 #[test]
@@ -2172,14 +1860,9 @@ fn live_diff_burst_shows_all_titles_and_only_the_newest_preview() {
         t.on_event(&tool_end(i as u64, true, EDIT_SUCCESS));
     }
     ready(&mut t, Rect::new(0, 0, 80, 40));
-    let has = |t: &Transcript, needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
 
     assert!(
-        has(&t, "Edited src/f10.rs"),
+        t.has_text("Edited src/f10.rs"),
         "the open row shows the newest edit"
     );
     assert_eq!(t.rows[0].headers.len(), 11);
@@ -2191,11 +1874,11 @@ fn live_diff_burst_shows_all_titles_and_only_the_newest_preview() {
         1
     );
     t.on_event(&completed());
-    assert!(has(&t, "Edited src/f01.rs") && has(&t, "Edited src/f10.rs"));
-    assert!(!has(&t, "- old"));
+    assert!(t.has_text("Edited src/f01.rs") && t.has_text("Edited src/f10.rs"));
+    assert!(!t.has_text("- old"));
     t.push_prompt(LineKind::User, "next");
-    assert!(has(&t, "Edited 10 files"));
-    assert!(!has(&t, "Edited src/f10.rs"));
+    assert!(t.has_text("Edited 10 files"));
+    assert!(!t.has_text("Edited src/f10.rs"));
 }
 
 /// Columns an 80-wide body has under its 3-column prefix.
@@ -2261,10 +1944,7 @@ fn file_write_input() -> serde_json::Value {
 }
 
 fn item_titles(t: &Transcript, row: usize) -> Vec<String> {
-    t.rows[row]
-        .collapsible
-        .as_ref()
-        .expect("activity body")
+    t.detail(row)
         .sections()
         .iter()
         .filter_map(|section| match section {
@@ -2275,10 +1955,7 @@ fn item_titles(t: &Transcript, row: usize) -> Vec<String> {
 }
 
 fn result_detail(t: &Transcript, row: usize) -> &super::collapsible::Collapsible {
-    t.rows[row]
-        .collapsible
-        .as_ref()
-        .expect("activity body")
+    t.detail(row)
         .sections()
         .iter()
         .find_map(|section| match section {
@@ -2294,10 +1971,7 @@ fn result_detail(t: &Transcript, row: usize) -> &super::collapsible::Collapsible
 
 /// Diff calls of a burst row as `(item title, item body)` pairs.
 fn diff_items(t: &Transcript) -> Vec<(String, String)> {
-    t.rows[0]
-        .collapsible
-        .as_ref()
-        .expect("burst detail")
+    t.detail(0)
         .sections()
         .iter()
         .filter_map(|section| match section {
@@ -2333,15 +2007,8 @@ const EDIT_ERROR: &str = "old_string not found";
 
 #[test]
 fn a_landed_edit_diff_wears_its_sign_first() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&finished(
-        1,
-        ToolResult::Success {
-            output: EDIT_SUCCESS.into(),
-        },
-        Some(EDIT_LANDED),
-    ));
+    let mut t = with_event(tool_start(1, "file_edit", file_edit_input()));
+    t.on_event(&landed_edit(1, EDIT_LANDED));
     ready(&mut t, Rect::new(0, 0, 80, 10));
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
@@ -2362,21 +2029,14 @@ fn a_landed_edit_diff_wears_its_sign_first() {
 #[test]
 fn file_edit_aggregates_with_a_nested_diff() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    t.edit_file(1);
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Changes]);
+    t.assert_kinds(&[LineKind::Changes]);
     assert_eq!(t.rows[0].text, "Edited 1 file  +1 -1");
-    let burst = t.rows[0].collapsible.as_ref().expect("burst detail");
+    let burst = t.detail(0);
     assert!(burst.is_expanded(), "the edit shows while its turn runs");
     assert_eq!(burst.body(), "");
-    assert_eq!(
-        diff_items(&t),
-        [(
-            "Edited src/main.rs  +1 -1".to_string(),
-            "- old\n+ new".to_string()
-        )]
-    );
+    t.assert_diff("Edited src/main.rs  +1 -1", "- old\n+ new");
     assert!(
         t.wrapped()
             .iter()
@@ -2386,12 +2046,7 @@ fn file_edit_aggregates_with_a_nested_diff() {
 
 #[test]
 fn file_edit_with_broken_arguments_still_reads_as_an_edit() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "file_edit",
-        serde_json::json!({ "path": "src/main.rs" }),
-    ));
+    let mut t = with_event(path_tool(1, "file_edit", "src/main.rs"));
     t.on_event(&tool_start(
         2,
         "file_edit",
@@ -2402,209 +2057,139 @@ fn file_edit_with_broken_arguments_still_reads_as_an_edit() {
 
     assert_eq!(t.rows[0].text, "2 failed");
     assert_eq!(
-        t.rows[0].collapsible.as_ref().expect("burst detail").body(),
+        t.detail(0).body(),
         format!("Edited src/main.rs\n{EDIT_ERROR}")
     );
-    assert_eq!(
-        diff_items(&t),
-        [("Edited".to_string(), format!("- old\n+ new\n{EDIT_ERROR}"))]
-    );
+    t.assert_diff("Edited", &format!("- old\n+ new\n{EDIT_ERROR}"));
 }
 
 #[test]
 fn file_write_aggregates_with_a_nested_diff() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(2, "file_write", file_write_input()));
+    let mut t = with_event(tool_start(2, "file_write", file_write_input()));
     t.on_event(&tool_end(2, true, "wrote 17 bytes to out.txt"));
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Changes]);
+    t.assert_kinds(&[LineKind::Changes]);
     assert_eq!(t.rows[0].text, "Wrote 1 file  +2 -0");
-    assert_eq!(
-        diff_items(&t),
-        [(
-            "Wrote out.txt  +2 -0".to_string(),
-            "+ line one\n+ line two".to_string()
-        )]
-    );
+    t.assert_diff("Wrote out.txt  +2 -0", "+ line one\n+ line two");
 }
 
 #[test]
 fn a_command_after_an_edit_gets_its_own_activity() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "cargo test" }),
-    ));
+    let mut t = with_event(tool_start(1, "file_edit", file_edit_input()));
+    t.start_bash(2, "cargo test");
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
     t.on_event(&tool_end(2, true, "ok"));
 
     assert_eq!(t.rows[0].text, "Edited 1 file  +1 -1");
-    assert_eq!(
-        diff_items(&t),
-        [(
-            "Edited src/main.rs  +1 -1".to_string(),
-            "- old\n+ new".to_string()
-        )]
-    );
-    assert_eq!(
-        t.rows[1].collapsible.as_ref().expect("burst detail").body(),
-        "Ran cargo test"
-    );
+    t.assert_diff("Edited src/main.rs  +1 -1", "- old\n+ new");
+    assert_eq!(t.detail(1).body(), "Ran cargo test");
 }
 
 #[test]
 fn failed_edit_counts_and_explains_itself() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
+    let mut t = with_event(tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&tool_end(1, false, EDIT_ERROR));
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Changes]);
+    t.assert_kinds(&[LineKind::Changes]);
     assert_eq!(t.rows[0].text, "Changes · 1 failed");
-    assert_eq!(
-        diff_items(&t),
-        [(
-            "Edited src/main.rs · 1 failed".to_string(),
-            format!("- old\n+ new\n{EDIT_ERROR}")
-        )]
+    t.assert_diff(
+        "Edited src/main.rs · 1 failed",
+        &format!("- old\n+ new\n{EDIT_ERROR}"),
     );
 }
 
 #[test]
 fn seed_file_edit_aggregates_with_a_nested_diff() {
-    let mut t = Transcript::new();
-    t.seed(&[
-        Message::assistant(vec![ContentBlock::ToolUse(ToolUse::new(
+    let t = seeded(&[
+        Message::assistant(vec![ContentBlock::tool_use(
             "e1",
             "file_edit",
             file_edit_input(),
-        ))]),
+        )]),
         Message::tool_result("e1", EDIT_SUCCESS, false),
     ]);
-    assert_eq!(kinds_of(&t), vec![LineKind::Changes]);
+    t.assert_kinds(&[LineKind::Changes]);
     assert_eq!(t.rows[0].text, "Edited 1 file  +1 -1");
-    assert_eq!(
-        diff_items(&t),
-        [(
-            "Edited src/main.rs  +1 -1".to_string(),
-            "- old\n+ new".to_string()
-        )]
-    );
-    assert!(!t.rows[0].collapsible.as_ref().unwrap().is_expanded());
+    t.assert_diff("Edited src/main.rs  +1 -1", "- old\n+ new");
+    assert!(!t.detail(0).is_expanded());
 }
 
 #[test]
 fn diff_double_click_toggles_burst_detail() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    t.edit_file(1);
     t.on_event(&text_delta("done"));
     ready(&mut t, Rect::new(0, 0, 80, 10));
-    let has = |t: &Transcript| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("- old"))
-    };
-    assert!(has(&t), "preview persists while the answer streams");
+    assert!(
+        t.has_text("- old"),
+        "preview persists while the answer streams"
+    );
     t.on_event(&completed());
-    assert!(!has(&t));
+    assert!(!t.has_text("- old"));
     toggle_row(&mut t, 0);
 
     let row = wrapped_row_of(&t, "Edited 1 file");
     double_click(&mut t, 2, row);
+    assert!(t.detail(0).is_expanded());
     assert!(
-        t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("burst detail")
-            .is_expanded()
-    );
-    assert!(
-        !has(&t),
+        !t.has_text("- old"),
         "a reopened burst lists its diffs as titles, not their contents"
     );
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("Edited src/main.rs"))
-    );
+    assert!(t.has_text("Edited src/main.rs"));
 
     let row = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, row);
-    assert!(has(&t));
+    assert!(t.has_text("- old"));
 
     let row = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, row);
-    assert!(!has(&t));
-    assert!(
-        t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("burst detail")
-            .is_expanded(),
-        "the burst itself stays expanded"
-    );
+    assert!(!t.has_text("- old"));
+    assert!(t.detail(0).is_expanded(), "the burst itself stays expanded");
 }
 
 #[test]
 fn nested_item_double_click_toggles_only_its_own_diff() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_start(
-        2,
-        "file_edit",
-        file_edit_input_at("src/lib.rs"),
-    ));
+    let mut t = with_event(tool_start(1, "file_edit", file_edit_input()));
+    t.start_edit_at(2, "src/lib.rs");
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
     t.on_event(&tool_end(2, true, EDIT_SUCCESS));
     t.on_event(&text_delta("done"));
     t.on_event(&completed());
     ready(&mut t, Rect::new(0, 0, 80, 12));
-    let has = |needle: &str, t: &Transcript| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(!has("- old", &t) && !has("- libold", &t));
+    assert!(!t.has_text("- old") && !t.has_text("- libold"));
 
     toggle_row(&mut t, 0);
     let row = wrapped_row_of(&t, "Edited 2 files");
     double_click(&mut t, 2, row);
     assert!(
-        !has("- old", &t) && !has("- libold", &t),
+        !t.has_text("- old") && !t.has_text("- libold"),
         "items stay folded"
     );
-    assert!(has("Edited src/main.rs", &t) && has("Edited src/lib.rs", &t));
+    assert!(t.has_text("Edited src/main.rs") && t.has_text("Edited src/lib.rs"));
 
     let row = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, row);
-    assert!(has("- old", &t), "the clicked item expands");
-    assert!(!has("- libold", &t), "its sibling keeps its own state");
-    assert!(
-        t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("burst detail")
-            .is_expanded(),
-        "the burst itself stays expanded"
-    );
+    assert!(t.has_text("- old"), "the clicked item expands");
+    assert!(!t.has_text("- libold"), "its sibling keeps its own state");
+    assert!(t.detail(0).is_expanded(), "the burst itself stays expanded");
 
     let row = item_row_of(&t, 0, "Edited src/lib.rs");
     double_click(&mut t, 2, row);
-    assert!(has("- old", &t) && has("- libold", &t));
+    assert!(t.has_text("- old") && t.has_text("- libold"));
 
     let row = wrapped_row_of(&t, "Edited 2 files");
     double_click(&mut t, 2, row);
-    assert!(!has("- old", &t) && !has("- libold", &t), "the burst folds");
+    assert!(
+        !t.has_text("- old") && !t.has_text("- libold"),
+        "the burst folds"
+    );
     assert_eq!(t.rows[0].headers.len(), 1, "the items are gone");
 }
 
 #[test]
 fn nested_diff_lines_are_indented_past_their_item_title() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    t.edit_file(1);
     ready(&mut t, Rect::new(0, 0, 80, 10));
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
@@ -2629,10 +2214,9 @@ fn nested_diff_lines_are_indented_past_their_item_title() {
 
 #[test]
 fn todo_write_keeps_detail_and_result() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(10, "todo_write", todo_input()));
+    let mut t = with_event(tool_start(10, "todo_write", todo_input()));
     t.on_event(&tool_end(10, true, "updated"));
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, TODO_SUMMARY);
     let result = result_detail(&t, 0);
     assert_eq!(result.body(), "updated");
@@ -2641,8 +2225,7 @@ fn todo_write_keeps_detail_and_result() {
 
 #[test]
 fn an_answer_row_ends_on_the_answer_the_user_picked() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(
+    let mut t = with_event(tool_start(
         1,
         "answer",
         serde_json::json!({
@@ -2658,17 +2241,16 @@ fn an_answer_row_ends_on_the_answer_the_user_picked() {
         Some("postgres"),
     ));
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Question, LineKind::Answer]);
+    t.assert_kinds(&[LineKind::Question, LineKind::Answer]);
     assert_eq!(row_texts(&t), vec!["which database?", "postgres"]);
     assert!(t.rewind_text().is_none());
 
-    let mut restored = Transcript::new();
-    restored.seed(&[
-        Message::assistant(vec![ContentBlock::ToolUse(ToolUse::new(
+    let restored = seeded(&[
+        Message::assistant(vec![ContentBlock::tool_use(
             "c1",
             "answer",
             serde_json::json!({"question": "which database?"}),
-        ))]),
+        )]),
         Message::tool_result("c1", "the user answered: postgres", false),
     ]);
     assert_eq!(kinds_of(&restored), kinds_of(&t));
@@ -2677,19 +2259,10 @@ fn an_answer_row_ends_on_the_answer_the_user_picked() {
 
 #[test]
 fn questions_in_one_history_message_keep_their_own_replies() {
-    let mut t = Transcript::new();
-    t.seed(&[
+    let t = seeded(&[
         Message::assistant(vec![
-            ContentBlock::ToolUse(ToolUse::new(
-                "a",
-                "answer",
-                serde_json::json!({"question": "First?"}),
-            )),
-            ContentBlock::ToolUse(ToolUse::new(
-                "b",
-                "answer",
-                serde_json::json!({"question": "Second?"}),
-            )),
+            ContentBlock::tool_use("a", "answer", serde_json::json!({"question": "First?"})),
+            ContentBlock::tool_use("b", "answer", serde_json::json!({"question": "Second?"})),
         ]),
         Message::tool_result("a", "the user answered: one", false),
         Message::tool_result("b", "the user answered: two", false),
@@ -2699,15 +2272,8 @@ fn questions_in_one_history_message_keep_their_own_replies() {
 
 #[test]
 fn an_edit_row_ends_on_the_lines_the_edit_moved() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
-    t.on_event(&finished(
-        1,
-        ToolResult::Success {
-            output: EDIT_SUCCESS.into(),
-        },
-        Some(EDIT_LANDED),
-    ));
+    let mut t = with_event(tool_start(1, "file_edit", file_edit_input()));
+    t.on_event(&landed_edit(1, EDIT_LANDED));
 
     assert_eq!(
         diff_items(&t),
@@ -2721,8 +2287,7 @@ fn an_edit_row_ends_on_the_lines_the_edit_moved() {
 
 #[test]
 fn a_running_tool_row_shimmers_and_settles_on_its_result() {
-    let mut t = Transcript::new();
-    t.on_event(&tool_start(1, "todo_write", todo_input()));
+    let mut t = with_event(tool_start(1, "todo_write", todo_input()));
     let area = Rect::new(0, 0, 60, 6);
     ready(&mut t, area);
     assert_shimmer_then_settles(&mut t, area, TODO_SUMMARY);
@@ -2731,11 +2296,7 @@ fn a_running_tool_row_shimmers_and_settles_on_its_result() {
 #[test]
 fn a_running_tool_burst_shimmers_and_settles_on_its_result() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     let area = Rect::new(0, 0, 40, 6);
     ready(&mut t, area);
     assert_shimmer_then_settles(&mut t, area, BURST_SUMMARY);
@@ -2744,11 +2305,7 @@ fn a_running_tool_burst_shimmers_and_settles_on_its_result() {
 #[test]
 fn the_activity_title_waves_beside_a_live_thought() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     t.on_event(&thinking("planning"));
     let area = Rect::new(0, 0, 40, 6);
     ready(&mut t, area);
@@ -2792,26 +2349,13 @@ fn the_activity_title_waves_beside_a_live_thought() {
 #[test]
 fn todo_write_splits_tool_bursts() {
     let mut t = Transcript::new();
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    t.on_event(&tool_end(1, true, "ok"));
+    t.successful_bash(1, "ls", "ok");
     t.on_event(&tool_start(10, "todo_write", todo_input()));
     t.on_event(&tool_end(10, true, "updated"));
-    t.on_event(&tool_start(
-        2,
-        "bash",
-        serde_json::json!({ "command": "pwd" }),
-    ));
-    t.on_event(&tool_end(2, true, "ok"));
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.successful_bash(2, "pwd", "ok");
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, format!("Ran 2 commands, {TODO_SUMMARY}"));
-    assert_eq!(
-        t.rows[0].collapsible.as_ref().unwrap().body(),
-        "Ran ls\nRan pwd"
-    );
+    assert_eq!(t.detail(0).body(), "Ran ls\nRan pwd");
     assert_eq!(
         item_titles(&t, 0),
         vec![TODO_SUMMARY.to_string(), RESULT_LABEL.to_string()]
@@ -2827,53 +2371,38 @@ fn restored_tool_trajectory_matches_live_presentation() {
     });
     let glob = serde_json::json!({ "pattern": "**/*.rs", "path": "crates" });
 
-    let mut live = Transcript::new();
-    live.on_event(&tool_start(1, "grep", grep.clone()));
+    let mut live = with_event(tool_start(1, "grep", grep.clone()));
     live.on_event(&tool_end(1, true, "event.rs:1:ToolEvent"));
     live.on_event(&tool_start(2, "glob", glob.clone()));
     live.on_event(&tool_end(2, true, "crates/oven-agent/src/agent.rs"));
 
-    let mut restored = Transcript::new();
-    restored.seed(&[
+    let restored = seeded(&[
         Message::assistant(vec![
-            ContentBlock::ToolUse(ToolUse::new("c1", "grep", grep)),
-            ContentBlock::ToolUse(ToolUse::new("c2", "glob", glob)),
+            ContentBlock::tool_use("c1", "grep", grep),
+            ContentBlock::tool_use("c2", "glob", glob),
         ]),
         Message::tool_result("c1", "event.rs:1:ToolEvent", false),
         Message::tool_result("c2", "crates/oven-agent/src/agent.rs", false),
     ]);
 
     assert_eq!(kinds_of(&live), kinds_of(&restored));
-    let live_rows: Vec<_> = live.rows.iter().map(|row| row.text.as_str()).collect();
-    let restored_rows: Vec<_> = restored.rows.iter().map(|row| row.text.as_str()).collect();
-    assert_eq!(live_rows, restored_rows);
+    let live_rows = row_texts(&live);
+    assert_eq!(live_rows, row_texts(&restored));
     assert_eq!(live_rows, vec!["Searched 2 patterns"]);
-    assert_eq!(
-        live.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("burst detail")
-            .body(),
-        restored.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("burst detail")
-            .body()
-    );
+    assert_eq!(live.detail(0).body(), restored.detail(0).body());
 }
 
 #[test]
 fn seed_todo_write_keeps_result() {
-    let mut t = Transcript::new();
-    t.seed(&[
-        Message::assistant(vec![ContentBlock::ToolUse(ToolUse::new(
+    let t = seeded(&[
+        Message::assistant(vec![ContentBlock::tool_use(
             "t1",
             "todo_write",
             todo_input(),
-        ))]),
+        )]),
         Message::tool_result("t1", "updated", false),
     ]);
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, TODO_SUMMARY);
     let result = result_detail(&t, 0);
     assert_eq!(result.body(), "updated");
@@ -2882,30 +2411,17 @@ fn seed_todo_write_keeps_result() {
 
 #[test]
 fn seed_failed_tool_counts_without_result() {
-    let mut t = Transcript::new();
-    t.seed(&[
+    let t = seeded(&[
         Message::assistant(vec![
-            ContentBlock::ToolUse(ToolUse::new(
-                "c1",
-                "bash",
-                serde_json::json!({ "command": "ls" }),
-            )),
-            ContentBlock::ToolUse(ToolUse::new(
-                "c2",
-                "bash",
-                serde_json::json!({ "command": "pwd" }),
-            )),
-            ContentBlock::ToolUse(ToolUse::new(
-                "c3",
-                "file_read",
-                serde_json::json!({ "path": "a" }),
-            )),
+            ContentBlock::tool_use("c1", "bash", serde_json::json!({ "command": "ls" })),
+            ContentBlock::tool_use("c2", "bash", serde_json::json!({ "command": "pwd" })),
+            ContentBlock::tool_use("c3", "file_read", serde_json::json!({ "path": "a" })),
         ]),
         Message::tool_result("c1", "ok", false),
         Message::tool_result("c2", "boom", true),
         Message::tool_result("c3", "hi", false),
     ]);
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
+    t.assert_kinds(&[LineKind::Activity]);
     assert_eq!(t.rows[0].text, "Ran 1 command, Read 1 file, 1 failed");
 }
 
@@ -2941,41 +2457,31 @@ fn textless_separator_is_a_blank_line() {
 
 #[test]
 fn seed_separates_complete_turns_not_tool_followup() {
-    let mut t = Transcript::new();
-    t.seed(&[
+    let t = seeded(&[
         Message::user_text("one"),
-        Message::assistant(vec![ContentBlock::Text {
-            text: "first".into(),
-        }]),
+        Message::assistant_text("first"),
         Message::user_text("two"),
         Message::assistant(vec![
-            ContentBlock::Text {
-                text: "checking".into(),
-            },
-            ContentBlock::ToolUse(ToolUse::new(
+            ContentBlock::text("checking"),
+            ContentBlock::tool_use(
                 "c1",
                 "bash".to_string(),
                 serde_json::json!({ "command": "ls" }),
-            )),
+            ),
         ]),
         Message::tool_result("c1", "out", false),
-        Message::assistant(vec![ContentBlock::Text {
-            text: "second".into(),
-        }]),
+        Message::assistant_text("second"),
     ]);
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::Text,
-            LineKind::Separator,
-            LineKind::User,
-            LineKind::Text,
-            LineKind::Activity,
-            LineKind::Text,
-            LineKind::Separator,
-        ]
-    );
+    t.assert_kinds(&[
+        LineKind::User,
+        LineKind::Text,
+        LineKind::Separator,
+        LineKind::User,
+        LineKind::Text,
+        LineKind::Activity,
+        LineKind::Text,
+        LineKind::Separator,
+    ]);
 }
 
 #[test]
@@ -2983,21 +2489,9 @@ fn seed_timed_shows_turn_elapsed_from_timestamps() {
     let mut t = Transcript::new();
     t.seed_timed(&[
         (Arc::new(Message::user_text("one")), 1_000, None),
-        (
-            Arc::new(Message::assistant(vec![ContentBlock::Text {
-                text: "first".into(),
-            }])),
-            2_500,
-            None,
-        ),
+        (Arc::new(Message::assistant_text("first")), 2_500, None),
         (Arc::new(Message::user_text("two")), 3_000, None),
-        (
-            Arc::new(Message::assistant(vec![ContentBlock::Text {
-                text: "second".into(),
-            }])),
-            4_200,
-            None,
-        ),
+        (Arc::new(Message::assistant_text("second")), 4_200, None),
     ]);
     let elapsed: Vec<&str> = t
         .rows
@@ -3032,8 +2526,7 @@ fn format_elapsed_units() {
 
 #[test]
 fn rewind_text_returns_most_recent_user_row() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "first");
+    let mut t = with_user_prompt("first");
     t.push_row(LineKind::Text, "one");
     t.push_prompt(LineKind::User, "second");
     assert_eq!(t.rewind_text(), Some("second".into()));
@@ -3041,15 +2534,11 @@ fn rewind_text_returns_most_recent_user_row() {
 
 #[test]
 fn persisted_history_keeps_user_messages_in_the_transcript() {
-    let mut t = Transcript::new();
-    t.seed(&[
+    let t = seeded(&[
         Message::user_text("question one"),
         Message::assistant_text("answer one"),
     ]);
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::User, LineKind::Text, LineKind::Separator]
-    );
+    t.assert_turn(&[LineKind::Text]);
     assert_eq!(row_texts(&t), vec!["question one", "answer one", ""]);
 }
 
@@ -3063,17 +2552,14 @@ fn turn_prompt_precedes_its_response() {
     t.start_user_turn("second");
     t.on_event(&text_delta("answer two"));
     t.on_event(&completed());
-    assert_eq!(
-        kinds_of(&t),
-        vec![
-            LineKind::User,
-            LineKind::Text,
-            LineKind::Separator,
-            LineKind::User,
-            LineKind::Text,
-            LineKind::Separator,
-        ]
-    );
+    t.assert_kinds(&[
+        LineKind::User,
+        LineKind::Text,
+        LineKind::Separator,
+        LineKind::User,
+        LineKind::Text,
+        LineKind::Separator,
+    ]);
     assert_eq!(
         row_texts(&t),
         vec!["first", "answer one", "", "second", "answer two", ""]
@@ -3085,10 +2571,7 @@ fn active_turn_projects_its_prompt_inside_the_transcript() {
     let mut t = Transcript::new();
     t.start_user_turn("question");
     t.on_event(&text_delta("answer"));
-    let mut terminal = Terminal::new(TestBackend::new(40, 4)).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let mut terminal = t.rendered(40, 4);
     let buffer = terminal.backend().buffer();
     let row = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
     assert!(row(0).starts_with('╭'));
@@ -3096,9 +2579,7 @@ fn active_turn_projects_its_prompt_inside_the_transcript() {
     assert!(t.has_sticky_prompt());
 
     t.on_event(&completed());
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    t.repaint(&mut terminal);
     let buffer = terminal.backend().buffer();
     let row = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
     assert!(row(1).contains("question"));
@@ -3114,31 +2595,20 @@ fn scrolling_between_turns_swaps_the_pinned_prompt() {
     t.start_user_turn("second question");
     fill(&mut t, 12);
 
-    let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
-    let row = |terminal: &Terminal<TestBackend>, y| {
-        let buffer = terminal.backend().buffer();
-        (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>()
-    };
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
-    assert!(row(&terminal, 1).contains("second question"));
-    assert!(!row(&terminal, 1).contains("first question"));
+    let mut terminal = t.rendered(80, 10);
+    assert!(screen_row(&terminal, 1).contains("second question"));
+    assert!(!screen_row(&terminal, 1).contains("first question"));
 
     // Stay inside the second turn: its prompt remains the header.
     t.scroll_up(1);
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
-    assert!(row(&terminal, 1).contains("second question"));
+    t.repaint(&mut terminal);
+    assert!(screen_row(&terminal, 1).contains("second question"));
 
     // Cross into the first turn: that prompt takes the header.
     t.scroll_up(30);
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
-    assert!(row(&terminal, 1).contains("first question"));
-    assert!(!row(&terminal, 1).contains("second question"));
+    t.repaint(&mut terminal);
+    assert!(screen_row(&terminal, 1).contains("first question"));
+    assert!(!screen_row(&terminal, 1).contains("second question"));
 }
 
 #[test]
@@ -3153,45 +2623,33 @@ fn wheel_up_while_thinking_is_shorter_than_the_viewport_sticks() {
     t.start_user_turn("current question");
     stream_thinking(&mut t, 3);
 
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    let row = |terminal: &Terminal<TestBackend>, y| {
-        let buffer = terminal.backend().buffer();
-        (0..WIDTH)
-            .map(|x| buffer[(x, y)].symbol())
-            .collect::<String>()
-    };
-    let paint = |t: &mut Transcript, terminal: &mut Terminal<TestBackend>| {
-        terminal
-            .draw(|f| t.draw(f, f.area(), &State::new()))
-            .unwrap();
-    };
-    paint(&mut t, &mut terminal);
-    assert!(row(&terminal, 1).contains("current question"));
+    let mut terminal = t.rendered(WIDTH, HEIGHT);
+    assert!(screen_row(&terminal, 1).contains("current question"));
 
     let thinking_row = (0..HEIGHT)
-        .find(|y| row(&terminal, *y).contains(THINKING_LABEL))
+        .find(|y| screen_row(&terminal, *y).contains(THINKING_LABEL))
         .expect("thinking header on screen");
     t.handle_mouse(
         mouse(MouseEventKind::ScrollUp, 4, thinking_row),
         &State::new(),
     );
     let scrolled = t.top;
-    paint(&mut t, &mut terminal);
+    t.repaint(&mut terminal);
 
     assert_eq!(t.top, scrolled, "the redraw must keep the wheel step");
     assert!(t.top.is_some());
     assert!(
-        row(&terminal, 1).contains("earlier question"),
+        screen_row(&terminal, 1).contains("earlier question"),
         "scrolling off the short turn pins the turn above it: {:?}",
-        row(&terminal, 1)
+        screen_row(&terminal, 1)
     );
 
     t.scroll_down(u16::MAX);
-    paint(&mut t, &mut terminal);
+    t.repaint(&mut terminal);
     assert!(t.top.is_none(), "scrolling down returns to the tail");
-    assert!(row(&terminal, 1).contains("current question"));
+    assert!(screen_row(&terminal, 1).contains("current question"));
     assert!(
-        (0..HEIGHT).any(|y| row(&terminal, y).contains(THINKING_LABEL)),
+        (0..HEIGHT).any(|y| screen_row(&terminal, y).contains(THINKING_LABEL)),
         "the thinking row is back on screen"
     );
 }
@@ -3206,33 +2664,16 @@ fn wheel_up_with_nothing_above_the_turn_keeps_following_the_tail() {
     t.start_user_turn("only question");
     stream_thinking(&mut t, 3);
 
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    let screen = |terminal: &Terminal<TestBackend>| -> Vec<String> {
-        let buffer = terminal.backend().buffer();
-        (0..HEIGHT)
-            .map(|y| {
-                (0..WIDTH)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .collect()
-    };
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let mut terminal = t.rendered(WIDTH, HEIGHT);
     let before = screen(&terminal);
     t.handle_mouse(mouse(MouseEventKind::ScrollUp, 4, 4), &State::new());
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    t.repaint(&mut terminal);
 
     assert!(t.top.is_none(), "a no-op wheel must not freeze the tail");
     assert_eq!(screen(&terminal), before);
 
     t.on_event(&thinking("still going\n"));
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    t.repaint(&mut terminal);
     assert!(t.top.is_none());
     assert!(
         screen(&terminal)
@@ -3253,7 +2694,7 @@ fn shell_turn_uses_shell_row_and_rewinds_with_bang_prefix() {
     let mut t = Transcript::new();
     wide(&mut t);
     t.start_shell_turn("ls -la");
-    assert_eq!(kinds_of(&t), vec![LineKind::Shell]);
+    t.assert_kinds(&[LineKind::Shell]);
     assert_eq!(t.rewind_text(), Some("! ls -la".into()));
 }
 
@@ -3276,19 +2717,17 @@ fn finish_response_settles_thinking_and_stream() {
     t.on_event(&thinking("secret plan"));
     t.on_event(&text_delta("half an answer"));
     t.finish_response();
-    assert!(t.wrapped_stream.is_empty());
+    assert!(t.stream_layout.lines.is_empty());
     assert_eq!(t.rows[0].text, THOUGHT_LABEL);
     assert_eq!(t.rows.last().unwrap().kind, LineKind::Text);
 }
 
 #[test]
 fn finish_response_matches_a_completed_turn() {
-    let mut completed_turn = Transcript::new();
-    completed_turn.on_event(&thinking("secret plan"));
+    let mut completed_turn = with_event(thinking("secret plan"));
     completed_turn.on_event(&text_delta("half an answer"));
     completed_turn.on_event(&completed());
-    let mut closed = Transcript::new();
-    closed.on_event(&thinking("secret plan"));
+    let mut closed = with_event(thinking("secret plan"));
     closed.on_event(&text_delta("half an answer"));
     closed.finish_response();
     let answers = |rows: &[Row]| {
@@ -3302,8 +2741,7 @@ fn finish_response_matches_a_completed_turn() {
 
 #[test]
 fn replace_from_rebuilds_rows() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "old");
+    let mut t = with_user_prompt("old");
     t.replace_from(&[Message::user_text("resumed")]);
     assert_eq!(t.rows[0].text, "resumed");
     assert_eq!(t.rows.len(), 1);
@@ -3434,25 +2872,16 @@ fn extract_skips_gutter() {
 
 #[test]
 fn mouse_drag_selects_body_without_gutter() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 8, 0),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some("hello"));
+    let mut t = shown_text(&["hello"]);
+    t.mouse_down(3, 0);
+    t.mouse_drag(8, 0);
+    t.assert_selection("hello");
 }
 
 #[test]
 fn user_prompt_is_framed_like_the_composer() {
     const PROMPT: &str = "hello";
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, PROMPT);
+    let mut t = with_user_prompt(PROMPT);
     ready(&mut t, Rect::new(0, 0, 20, 5));
     let text = |idx: usize| -> String {
         t.wrapped()[idx]
@@ -3471,8 +2900,7 @@ fn user_prompt_is_framed_like_the_composer() {
 
 #[test]
 fn framed_prompt_wraps_inside_its_border() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "abcdefgh");
+    let mut t = with_user_prompt("abcdefgh");
     ready(&mut t, Rect::new(0, 0, 8, 5));
     let bodies: Vec<String> = t.wrapped()[1..t.wrapped().len() - 1]
         .iter()
@@ -3498,51 +2926,26 @@ fn shell_command_is_framed_with_its_marker() {
 
 #[test]
 fn mouse_drag_reverse_selects_same_text() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 8, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some("hello"));
+    let mut t = shown_text(&["hello"]);
+    t.mouse_down(8, 0);
+    t.mouse_drag(3, 0);
+    t.assert_selection("hello");
 }
 
 #[test]
 fn mouse_drag_selects_across_rows() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    t.push_row(LineKind::Text, "world");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 8, 2),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some("hello\n\nworld"));
+    let mut t = shown_text(&["hello", "world"]);
+    t.mouse_down(3, 0);
+    t.mouse_drag(8, 2);
+    t.assert_selection("hello\n\nworld");
 }
 
 #[test]
 fn mouse_click_without_drag_is_empty() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
+    let mut t = shown_text(&["hello"]);
+    t.mouse_down(3, 0);
     assert_eq!(t.selected_text(), None);
-    let up = t.handle_mouse(
-        mouse(MouseEventKind::Up(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
+    let up = t.mouse_up(3, 0);
     assert!(matches!(up, KeyResult::Handled));
     assert!(t.select_anchor.is_none());
     assert!(!t.dragging);
@@ -3550,21 +2953,14 @@ fn mouse_click_without_drag_is_empty() {
 
 #[test]
 fn drag_survives_events_that_rewrap_the_transcript() {
-    let mut t = Transcript::new();
-    t.on_event(&text_delta("first answer"));
+    let mut t = with_event(text_delta("first answer"));
     t.on_event(&completed());
     t.on_event(&tool_start(1, "todo_write", todo_input()));
     t.on_event(&tool_end(1, true, "ok"));
     ready(&mut t, Rect::new(0, 0, 80, 10));
 
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 12, 0),
-        &State::new(),
-    );
+    t.mouse_down(3, 0);
+    t.mouse_drag(12, 0);
     let selected = t.selected_text();
     assert!(selected.is_some());
 
@@ -3573,71 +2969,39 @@ fn drag_survives_events_that_rewrap_the_transcript() {
     assert!(t.dragging);
     assert_eq!(t.selected_text(), selected);
 
-    let up = t.handle_mouse(
-        mouse(MouseEventKind::Up(MouseButton::Left), 12, 0),
-        &State::new(),
-    );
+    let up = t.mouse_up(12, 0);
     assert!(matches!(up, KeyResult::Action(Action::Notify(text)) if text == "Copied!"));
 }
 
 #[test]
 fn up_copies_when_drag_state_was_lost() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 8, 0),
-        &State::new(),
-    );
+    let mut t = shown_text(&["hello"]);
+    t.mouse_down(3, 0);
+    t.mouse_drag(8, 0);
     t.dragging = false;
-    let up = t.handle_mouse(
-        mouse(MouseEventKind::Up(MouseButton::Left), 8, 0),
-        &State::new(),
-    );
+    let up = t.mouse_up(8, 0);
     assert!(matches!(up, KeyResult::Action(Action::Notify(text)) if text == "Copied!"));
 }
 
 #[test]
 fn mouse_up_after_selection_emits_copied_reply() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 8, 0),
-        &State::new(),
-    );
-    let up = t.handle_mouse(
-        mouse(MouseEventKind::Up(MouseButton::Left), 8, 0),
-        &State::new(),
-    );
+    let mut t = shown_text(&["hello"]);
+    t.mouse_down(3, 0);
+    t.mouse_drag(8, 0);
+    let up = t.mouse_up(8, 0);
     assert!(matches!(up, KeyResult::Action(Action::Notify(text)) if text == "Copied!"));
-    assert_eq!(t.selected_text().as_deref(), Some("hello"));
+    t.assert_selection("hello");
 }
 
 #[test]
 fn selection_maps_coordinates_below_an_offset_transcript_area() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello world");
+    let mut t = with_text("hello world");
     // The transcript may begin below another top-level region; a drag inside
     // it must still select the row it shows.
     ready(&mut t, Rect::new(0, 1, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 1),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 8, 1),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some("hello"));
+    t.mouse_down(3, 1);
+    t.mouse_drag(8, 1);
+    t.assert_selection("hello");
 }
 
 #[test]
@@ -3659,22 +3023,12 @@ fn scroll_outside_the_transcript_does_not_scroll_it() {
 
 #[test]
 fn drag_released_above_the_transcript_still_copies() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello world");
+    let mut t = with_text("hello world");
     ready(&mut t, Rect::new(0, 1, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 1),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 8, 1),
-        &State::new(),
-    );
+    t.mouse_down(3, 1);
+    t.mouse_drag(8, 1);
     // The pointer leaves the transcript into another region above it.
-    let up = t.handle_mouse(
-        mouse(MouseEventKind::Up(MouseButton::Left), 8, 0),
-        &State::new(),
-    );
+    let up = t.mouse_up(8, 0);
     assert!(matches!(up, KeyResult::Action(Action::Notify(text)) if text == "Copied!"));
     assert!(!t.dragging);
 }
@@ -3683,28 +3037,15 @@ fn drag_released_above_the_transcript_still_copies() {
 fn collapsible_header_in_an_offset_transcript_toggles() {
     const THINKING: &str = "inspect the implementation";
 
-    let mut t = Transcript::new();
-    t.on_event(&thinking(THINKING));
+    let mut t = with_event(thinking(THINKING));
     t.on_event(&completed());
     ready(&mut t, Rect::new(0, 1, 80, 8));
 
-    assert!(
-        !t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("thinking detail")
-            .is_expanded()
-    );
+    assert!(!t.detail(0).is_expanded());
 
     double_click(&mut t, 2, 1);
 
-    assert!(
-        t.rows[0]
-            .collapsible
-            .as_ref()
-            .expect("thinking detail")
-            .is_expanded()
-    );
+    assert!(t.detail(0).is_expanded());
     assert!(
         t.wrapped()
             .iter()
@@ -3714,45 +3055,25 @@ fn collapsible_header_in_an_offset_transcript_toggles() {
 
 #[test]
 fn mouse_selects_wide_chars() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "你好");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 2, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 4, 0),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some("你"));
+    let mut t = shown_text(&["你好"]);
+    t.mouse_down(2, 0);
+    t.mouse_drag(4, 0);
+    t.assert_selection("你");
 }
 
 #[test]
 fn mouse_selects_wide_chars_from_trailing_cell() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "你好");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 4, 0),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some("你"));
+    let mut t = shown_text(&["你好"]);
+    t.mouse_down(3, 0);
+    t.mouse_drag(4, 0);
+    t.assert_selection("你");
 }
 
 #[test]
 fn selecting_cjk_does_not_expand_drawn_line() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "你好世界");
+    let mut t = with_text("你好世界");
     ready(&mut t, Rect::new(0, 0, 20, 3));
-    let mut terminal = Terminal::new(TestBackend::new(20, 3)).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let mut terminal = t.rendered(20, 3);
     let glyphs = |row: String| {
         row.chars()
             .filter(|c| !c.is_whitespace() && *c != '∙')
@@ -3762,17 +3083,9 @@ fn selecting_cjk_does_not_expand_drawn_line() {
         let buf = terminal.backend().buffer();
         glyphs((0..20).map(|x| buf[(x, 0)].symbol().to_string()).collect())
     };
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 8, 0),
-        &State::new(),
-    );
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    t.mouse_down(3, 0);
+    t.mouse_drag(8, 0);
+    t.repaint(&mut terminal);
     let after = {
         let buf = terminal.backend().buffer();
         glyphs((0..20).map(|x| buf[(x, 0)].symbol().to_string()).collect())
@@ -3783,49 +3096,29 @@ fn selecting_cjk_does_not_expand_drawn_line() {
 
 #[test]
 fn mouse_selects_wrapped_lines() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "abcdefgh");
+    let mut t = with_text("abcdefgh");
     ready(&mut t, Rect::new(0, 0, 7, 5));
     let last = u16::try_from(t.wrapped().len() - 1).unwrap();
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 7, last),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some("abcdefgh"));
+    t.mouse_down(3, 0);
+    t.mouse_drag(7, last);
+    t.assert_selection("abcdefgh");
 }
 
 #[test]
 fn mouse_down_outside_is_ignored() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    let r = t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 0, 20),
-        &State::new(),
-    );
+    let mut t = shown_text(&["hello"]);
+    let r = t.mouse_down(0, 20);
     assert!(matches!(r, KeyResult::Ignored));
     assert!(t.select_anchor.is_none());
 }
 
 #[test]
 fn mouse_drag_outside_extends_to_end() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 2, 0),
-        &State::new(),
-    );
-    let r = t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 0, 20),
-        &State::new(),
-    );
+    let mut t = shown_text(&["hello"]);
+    t.mouse_down(2, 0);
+    let r = t.mouse_drag(0, 20);
     assert!(matches!(r, KeyResult::Handled));
-    assert_eq!(t.selected_text().as_deref(), Some("hello"));
+    t.assert_selection("hello");
 }
 
 #[test]
@@ -3871,8 +3164,7 @@ fn stream_text_caret_blinks() {
     let mut t = Transcript::new();
     t.push_stream(LineKind::Text, "hello");
     let mut state = State::new();
-    let backend = TestBackend::new(20, 2);
-    let mut terminal = Terminal::new(backend).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(20, 2)).unwrap();
     terminal.draw(|f| t.draw(f, f.area(), &state)).unwrap();
     let on: String = {
         let buf = terminal.backend().buffer();
@@ -3898,15 +3190,9 @@ fn scrolled_stream_does_not_draw_caret_on_history() {
         t.push_row(LineKind::Text, &format!("line {i}"));
     }
     t.push_stream(LineKind::Text, "hello");
-    let backend = TestBackend::new(20, 3);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let mut terminal = t.rendered(20, 3);
     t.scroll_up(2);
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    t.repaint(&mut terminal);
 
     let visible: String = terminal
         .backend()
@@ -3923,16 +3209,9 @@ fn scrolled_stream_does_not_draw_caret_on_history() {
 
 #[test]
 fn thinking_stream_does_not_draw_text_caret() {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
     let mut t = Transcript::new();
     t.push_stream(LineKind::Thinking, THINKING_LABEL);
-    let backend = TestBackend::new(20, 2);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let terminal = t.rendered(20, 2);
     let row: String = {
         let buf = terminal.backend().buffer();
         (0..20).map(|x| buf[(x, 0)].symbol().to_string()).collect()
@@ -3942,19 +3221,10 @@ fn thinking_stream_does_not_draw_text_caret() {
 
 #[test]
 fn draw_repaints_every_cell_after_shorter_cjk_line() {
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    let mut t = with_text("你好世界你好世界");
+    let mut terminal = t.rendered(20, 3);
 
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "你好世界你好世界");
-    let backend = TestBackend::new(20, 3);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
-
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "好");
+    let mut t = with_text("好");
     let frame = terminal
         .draw(|f| t.draw(f, f.area(), &State::new()))
         .unwrap();
@@ -3986,17 +3256,9 @@ fn draw_repaints_every_cell_after_shorter_cjk_line() {
 
 #[test]
 fn replace_from_clears_selection() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "hello");
-    ready(&mut t, Rect::new(0, 0, 80, 5));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 2, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 7, 0),
-        &State::new(),
-    );
+    let mut t = shown_text(&["hello"]);
+    t.mouse_down(2, 0);
+    t.mouse_drag(7, 0);
     assert!(t.selected_text().is_some());
     t.replace_from(&[Message::user_text("resumed")]);
     assert!(t.select_anchor.is_none());
@@ -4032,10 +3294,7 @@ fn seed_shell_envelope_renders_command_and_output() {
     assert_eq!(t.rows[0].text, "ls");
     assert_eq!(t.rows[1].kind, LineKind::ShellResult(true));
     assert_eq!(t.rows[1].text, "a.rs\nb.rs");
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::Shell, LineKind::ShellResult(true)]
-    );
+    t.assert_kinds(&[LineKind::Shell, LineKind::ShellResult(true)]);
 }
 
 #[test]
@@ -4063,8 +3322,7 @@ fn a_shell_result_without_colour_codes_stays_plain() {
 
 #[test]
 fn seed_does_not_treat_bang_user_text_as_shell() {
-    let mut t = Transcript::new();
-    t.seed(&[Message::user_text("! ls")]);
+    let t = seeded(&[Message::user_text("! ls")]);
     assert_eq!(t.rows[0].kind, LineKind::User);
     assert_eq!(t.rows[0].text, "! ls");
     assert_eq!(t.rows.len(), 1);
@@ -4145,17 +3403,8 @@ fn expanding_a_block_in_a_pinned_turn_keeps_its_screen_row() {
     t.push_row(LineKind::ToolResult(true), BODY);
     t.push_row(LineKind::Text, "the answer");
 
-    let mut terminal = Terminal::new(TestBackend::new(80, 14)).unwrap();
-    let rows = |terminal: &Terminal<TestBackend>| -> Vec<String> {
-        let buffer = terminal.backend().buffer();
-        (0..14)
-            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>())
-            .collect()
-    };
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
-    let before = rows(&terminal);
+    let mut terminal = t.rendered(80, 14);
+    let before = screen(&terminal);
     assert!(before[1].contains("second question"));
     let clicked = before
         .iter()
@@ -4163,10 +3412,8 @@ fn expanding_a_block_in_a_pinned_turn_keeps_its_screen_row() {
         .expect("result header on screen");
 
     double_click(&mut t, 2, u16::try_from(clicked).expect("screen row"));
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
-    let after = rows(&terminal);
+    t.repaint(&mut terminal);
+    let after = screen(&terminal);
 
     assert_eq!(after[1], before[1], "the pinned prompt stays on top");
     assert_eq!(
@@ -4204,11 +3451,7 @@ fn marker_lines(t: &Transcript) -> Vec<Vec<usize>> {
 fn a_tool_event_leaves_the_rows_above_the_burst_wrapped() {
     let mut t = Transcript::new();
     fill(&mut t, 6);
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     ready(&mut t, Rect::new(0, 0, 80, 10));
     let header = t.rows.last().expect("burst row").headers[0].line;
     let above = line_texts(&t.wrapped()[..header]);
@@ -4228,11 +3471,7 @@ fn a_row_rewrapped_in_place_wraps_like_the_whole_transcript() {
     let mut t = Transcript::new();
     fill(&mut t, 4);
     t.on_event(&thinking("reasoning\n"));
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
+    t.start_bash(1, "ls");
     ready(&mut t, Rect::new(0, 0, 80, 24));
 
     let matches_a_full_rewrap = |t: &mut Transcript| {
@@ -4250,11 +3489,7 @@ fn a_row_rewrapped_in_place_wraps_like_the_whole_transcript() {
     t.on_event(&thinking_done(1_500));
     matches_a_full_rewrap(&mut t);
 
-    t.on_event(&tool_start(
-        2,
-        "file_read",
-        serde_json::json!({ "path": "a" }),
-    ));
+    t.on_event(&path_tool(2, "file_read", "a"));
     matches_a_full_rewrap(&mut t);
 
     t.push_row(LineKind::Text, "the answer");
@@ -4279,39 +3514,26 @@ fn a_streaming_body_keeps_one_row_without_a_full_rewrap() {
 fn a_retitled_burst_keeps_its_newest_call() {
     let mut t = Transcript::new();
     for i in 1..=10 {
-        t.on_event(&tool_start(
-            i as u64,
-            "bash",
-            serde_json::json!({ "command": format!("c{i:02}") }),
-        ));
+        t.start_bash(i as u64, format!("c{i:02}"));
     }
     ready(&mut t, Rect::new(0, 0, 80, 24));
 
     t.on_event(&tool_end(1, false, "boom"));
 
-    let has = |needle: &str| {
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
     assert!(
-        has("c10"),
+        t.has_text("c10"),
         "the newest call is the one on screen: {:?}",
         t.wrapped()
     );
-    assert!(!has("c01"));
-    assert!(!has("boom"), "the failed call is not the newest one");
+    assert!(!t.has_text("c01"));
+    assert!(!t.has_text("boom"), "the failed call is not the newest one");
 }
 
 #[test]
 fn a_drag_survives_a_row_that_grows_under_it() {
     let mut t = Transcript::new();
     for i in 1..=3 {
-        t.on_event(&tool_start(
-            i,
-            "bash",
-            serde_json::json!({ "command": format!("c{i}") }),
-        ));
+        t.start_bash(i, format!("c{i}"));
     }
     t.push_row(LineKind::Text, "the answer");
     ready(&mut t, Rect::new(0, 0, 80, 24));
@@ -4327,21 +3549,11 @@ fn a_drag_survives_a_row_that_grows_under_it() {
         .position(|line| line_text(line).contains("the answer"))
         .expect("the answer is on screen");
     let answer_row = u16::try_from(answer - top).expect("screen row");
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 4, answer_row),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 11, answer_row),
-        &State::new(),
-    );
+    t.mouse_down(4, answer_row);
+    t.mouse_drag(11, answer_row);
     let selected = t.selected_text().expect("a selection");
 
-    t.on_event(&tool_start(
-        4,
-        "bash",
-        serde_json::json!({ "command": "c4" }),
-    ));
+    t.start_bash(4, "c4");
 
     assert_eq!(
         t.selected_text().as_deref(),
@@ -4380,27 +3592,14 @@ fn scrolling_a_long_prompt_does_not_grow_its_frame() {
         "lines past the cap are dropped, not wrapped into a taller box"
     );
 
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    let paint = |t: &mut Transcript, terminal: &mut Terminal<TestBackend>| {
-        terminal
-            .draw(|f| t.draw(f, f.area(), &State::new()))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        (0..HEIGHT)
-            .map(|y| {
-                (0..WIDTH)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-    };
-
-    let pinned = paint(&mut t, &mut terminal);
+    let mut terminal = t.rendered(WIDTH, HEIGHT);
+    let pinned = screen(&terminal);
     assert!(pinned.iter().any(|row| row.contains("prompt 1")));
     assert!(pinned.iter().all(|row| !row.contains("prompt 12")));
 
     t.scroll_up(1);
-    let scrolled = paint(&mut t, &mut terminal);
+    t.repaint(&mut terminal);
+    let scrolled = screen(&terminal);
     let frame = prompt_frame_text(&scrolled, "prompt 1");
     assert_eq!(
         frame.len(),
@@ -4448,10 +3647,7 @@ fn a_long_sticky_prompt_still_closes_its_frame() {
     t.push_prompt(LineKind::User, &prompt);
     t.push_row(LineKind::Text, "response");
 
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let terminal = t.rendered(WIDTH, HEIGHT);
     let buffer = terminal.backend().buffer();
     let row = |y| {
         (0..WIDTH)
@@ -4478,29 +3674,16 @@ fn selecting_a_sent_prompt_highlights_every_line() {
     const WIDTH: u16 = 40;
     const HEIGHT: u16 = 12;
     const PROMPT: &str = "alpha\nbeta";
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, PROMPT);
+    let mut t = with_user_prompt(PROMPT);
     t.push_row(LineKind::Text, "answer");
 
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    let paint = |t: &mut Transcript, terminal: &mut Terminal<TestBackend>| {
-        terminal
-            .draw(|f| t.draw(f, f.area(), &State::new()))
-            .unwrap();
-    };
-    paint(&mut t, &mut terminal);
+    let mut terminal = t.rendered(WIDTH, HEIGHT);
 
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 4, 1),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 8, 2),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some(PROMPT));
+    t.mouse_down(4, 1);
+    t.mouse_drag(8, 2);
+    t.assert_selection(PROMPT);
 
-    paint(&mut t, &mut terminal);
+    t.repaint(&mut terminal);
     let buf = terminal.backend().buffer();
     let reversed = |y: u16, text: &str| {
         let row: String = (0..WIDTH).map(|x| buf[(x, y)].symbol()).collect();
@@ -4539,23 +3722,7 @@ fn wheel_scrolls_a_long_sent_prompt_inside_its_frame() {
     t.push_prompt(LineKind::User, &prompt);
     fill(&mut t, 30);
 
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    let screen = |terminal: &Terminal<TestBackend>| -> Vec<String> {
-        let buffer = terminal.backend().buffer();
-        (0..HEIGHT)
-            .map(|y| {
-                (0..WIDTH)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .collect()
-    };
-    let paint = |t: &mut Transcript, terminal: &mut Terminal<TestBackend>| {
-        terminal
-            .draw(|f| t.draw(f, f.area(), &State::new()))
-            .unwrap();
-    };
-    paint(&mut t, &mut terminal);
+    let mut terminal = t.rendered(WIDTH, HEIGHT);
     let pinned = screen(&terminal);
     assert!(pinned.iter().any(|row| row.contains("prompt 1")));
     assert!(pinned.iter().all(|row| !row.contains("prompt 12")));
@@ -4566,11 +3733,11 @@ fn wheel_scrolls_a_long_sent_prompt_inside_its_frame() {
         "a wheel at the top of the prompt scrolls the transcript"
     );
     t.scroll_down(u16::MAX);
-    paint(&mut t, &mut terminal);
+    t.repaint(&mut terminal);
     assert!(t.top.is_none());
 
     t.scroll_up(1);
-    paint(&mut t, &mut terminal);
+    t.repaint(&mut terminal);
     let anchored = t.top;
     assert!(anchored.is_some());
     assert!(screen(&terminal).iter().any(|row| row.contains("prompt 1")));
@@ -4582,7 +3749,7 @@ fn wheel_scrolls_a_long_sent_prompt_inside_its_frame() {
     {
         t.handle_mouse(mouse(MouseEventKind::ScrollDown, 4, 1), &State::new());
         assert_eq!(t.top, anchored, "the prompt scrolls inside its frame");
-        paint(&mut t, &mut terminal);
+        t.repaint(&mut terminal);
         guard += 1;
         assert!(guard < 20, "the prompt never revealed its last line");
     }
@@ -4596,16 +3763,10 @@ fn wheel_scrolls_a_long_sent_prompt_inside_its_frame() {
         .position(|row| row.contains("prompt 12"))
         .expect("prompt 12 is on screen");
     let row = u16::try_from(row).unwrap();
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 4, row),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 13, row),
-        &State::new(),
-    );
-    assert_eq!(t.selected_text().as_deref(), Some("prompt 12"));
-    paint(&mut t, &mut terminal);
+    t.mouse_down(4, row);
+    t.mouse_drag(13, row);
+    t.assert_selection("prompt 12");
+    t.repaint(&mut terminal);
     let buf = terminal.backend().buffer();
     let text = "prompt 12";
     let line: String = (0..WIDTH).map(|x| buf[(x, row)].symbol()).collect();
@@ -4692,8 +3853,8 @@ fn streamed_chunks_match_rendering_the_whole_message() {
             WIDTH,
         );
         assert_eq!(
-            span_fingerprint(&streamed.wrapped_stream),
-            span_fingerprint(&whole.wrapped_stream),
+            span_fingerprint(&streamed.stream_layout.lines),
+            span_fingerprint(&whole.stream_layout.lines),
             "split at byte {point}"
         );
     }
@@ -4701,8 +3862,8 @@ fn streamed_chunks_match_rendering_the_whole_message() {
     let refs: Vec<&str> = chars.iter().map(String::as_str).collect();
     let streamed = stream_markdown(&refs, WIDTH);
     assert_eq!(
-        span_fingerprint(&streamed.wrapped_stream),
-        span_fingerprint(&whole.wrapped_stream)
+        span_fingerprint(&streamed.stream_layout.lines),
+        span_fingerprint(&whole.stream_layout.lines)
     );
 
     let mut sealed = streamed;
@@ -4730,8 +3891,7 @@ fn nested_markdown_keeps_source_indent_when_lines_wrap() {
 
   > quote wraps
 ";
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, SRC);
+    let mut t = with_text(SRC);
     const WIDTH: u16 = 16;
     ready(&mut t, Rect::new(0, 0, WIDTH, 40));
     // Gutter is 3 columns. Wrapped tails hang under the item text: the outer
@@ -4781,15 +3941,13 @@ See [docs](https://example.com).
 | --- | --- |
 | c | d |
 ";
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, SRC);
+    let mut t = with_text(SRC);
     ready(&mut t, Rect::new(0, 0, 80, 40));
     let shown = line_texts(&t.wrapped()).join("\n");
     assert!(shown.contains('•'), "{shown}");
     assert!(shown.contains('│'), "{shown}");
     assert!(!shown.contains("# Title"), "{shown}");
-    let last = t.wrapped().len() - 1;
-    select_rows(&mut t, 0, last);
+    t.select_all_rows();
     let copied = t.selected_text().expect("selection");
     assert_eq!(copied, SRC.trim_end_matches('\n'));
     assert!(!copied.contains('•'));
@@ -4803,17 +3961,10 @@ See [docs](https://example.com).
 #[test]
 fn selecting_inside_a_table_cell_does_not_copy_the_row() {
     const SRC: &str = "| left | right |\n| --- | --- |\n| L | R |\n";
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, SRC);
+    let mut t = with_text(SRC);
     ready(&mut t, Rect::new(0, 0, 40, 8));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), 7, 0),
-        &State::new(),
-    );
+    t.mouse_down(3, 0);
+    t.mouse_drag(7, 0);
     let copied = t.selected_text().expect("selection");
     assert!(copied.contains("left"), "{copied}");
     assert!(!copied.contains("right"), "{copied}");
@@ -4822,8 +3973,7 @@ fn selecting_inside_a_table_cell_does_not_copy_the_row() {
 #[test]
 fn wrapped_table_stays_inside_its_columns_and_copies_the_source() {
     const SRC: &str = "| k | value |\n| --- | --- |\n| a | 0123456789abcdef |\n";
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, SRC);
+    let mut t = with_text(SRC);
     ready(&mut t, Rect::new(0, 0, 16, 12));
     let shown = line_texts(&t.wrapped());
     let head = shown
@@ -4841,19 +3991,14 @@ fn wrapped_table_stays_inside_its_columns_and_copies_the_source() {
         tail.find("9abcdef"),
         "continuation stays in the value column: {shown:?}"
     );
-    let last = t.wrapped().len() - 1;
-    select_rows(&mut t, 0, last);
-    assert_eq!(
-        t.selected_text().as_deref(),
-        Some(SRC.trim_end_matches('\n'))
-    );
+    t.select_all_rows();
+    t.assert_selection(SRC.trim_end_matches('\n'));
 }
 
 #[test]
 fn an_escaped_pipe_stays_in_its_cell_and_shows_as_a_pipe() {
     const SRC: &str = "| k | v |\n| --- | --- |\n| 85 | `a\\|b` |\n";
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, SRC);
+    let mut t = with_text(SRC);
     ready(&mut t, Rect::new(0, 0, 40, 10));
     let shown = line_texts(&t.wrapped());
     let row = shown
@@ -4862,19 +4007,14 @@ fn an_escaped_pipe_stays_in_its_cell_and_shows_as_a_pipe() {
         .expect("row with the escaped pipe");
     assert!(!row.contains('\\'), "the backslash is dropped: {shown:?}");
     assert_eq!(shown.len(), 3, "the row keeps its two cells: {shown:?}");
-    let last = t.wrapped().len() - 1;
-    select_rows(&mut t, 0, last);
-    assert_eq!(
-        t.selected_text().as_deref(),
-        Some(SRC.trim_end_matches('\n'))
-    );
+    t.select_all_rows();
+    t.assert_selection(SRC.trim_end_matches('\n'));
 }
 
 #[test]
 fn an_escaped_pipe_in_a_code_span_keeps_its_closure() {
     const SRC: &str = "| now | then |\n| --- | --- |\n| `.find(\\|(m, _)\\| m)` | `.find(\\|(m, _, _)\\| ...)` |\n";
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, SRC);
+    let mut t = with_text(SRC);
     ready(&mut t, Rect::new(0, 0, 60, 10));
     let shown = line_texts(&t.wrapped());
     let row = shown
@@ -4888,8 +4028,7 @@ fn an_escaped_pipe_in_a_code_span_keeps_its_closure() {
 #[test]
 fn a_cell_break_stays_in_the_column_and_copies_the_source() {
     const SRC: &str = "| k | hi |\n| --- | --- |\n| a | ab<br>cd |\n";
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, SRC);
+    let mut t = with_text(SRC);
     ready(&mut t, Rect::new(0, 0, 40, 10));
     let shown = line_texts(&t.wrapped());
     let head = shown
@@ -4905,26 +4044,20 @@ fn a_cell_break_stays_in_the_column_and_copies_the_source() {
         tail.find("cd"),
         "the break stays in the column: {shown:?}"
     );
-    let last = t.wrapped().len() - 1;
-    select_rows(&mut t, 0, last);
-    assert_eq!(
-        t.selected_text().as_deref(),
-        Some(SRC.trim_end_matches('\n'))
-    );
+    t.select_all_rows();
+    t.assert_selection(SRC.trim_end_matches('\n'));
 }
 
 #[test]
 fn copying_a_wrapped_markdown_line_omits_the_soft_break() {
     const SRC: &str = "**abcdef**";
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, SRC);
+    let mut t = with_text(SRC);
     ready(&mut t, Rect::new(0, 0, 7, 5));
     let shown = line_texts(&t.wrapped());
     assert!(shown.len() > 1, "{shown:?}");
     assert!(shown.iter().all(|line| !line.contains('*')), "{shown:?}");
-    let last = t.wrapped().len() - 1;
-    select_rows(&mut t, 0, last);
-    assert_eq!(t.selected_text().as_deref(), Some(SRC));
+    t.select_all_rows();
+    t.assert_selection(SRC);
 }
 
 #[test]
@@ -4951,10 +4084,7 @@ fn stream_caret_stays_off_the_last_column() {
     const WIDTH: u16 = 20;
     let mut t = Transcript::new();
     t.push_stream(LineKind::Text, &format!("{}xy", "abcdefghij".repeat(8)));
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 8)).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
+    let terminal = t.rendered(WIDTH, 8);
     let buf = terminal.backend().buffer();
     let mut saw_caret = false;
     for y in 0..8 {
@@ -4976,14 +4106,7 @@ const STREAM_PARAGRAPH: &str = "The on_power_changed is in haier_camera_manager.
 fn painted_rows(text: &str, width: u16, height: u16) -> Vec<String> {
     let mut t = Transcript::new();
     t.push_stream(LineKind::Text, text);
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|f| t.draw(f, f.area(), &State::new()))
-        .unwrap();
-    let buf = terminal.backend().buffer();
-    (0..height)
-        .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect())
-        .collect()
+    screen(&t.rendered(width, height))
 }
 
 fn caret_and_text_rows(rows: &[String]) -> (u16, u16) {
@@ -5049,8 +4172,7 @@ fn stream_caret_wraps_to_the_next_row_without_a_blank() {
 #[test]
 fn thinking_and_tool_output_stay_literal() {
     const RAW: &str = "keep **stars** and `ticks`";
-    let mut t = Transcript::new();
-    t.on_event(&thinking(RAW));
+    let mut t = with_event(thinking(RAW));
     t.push_row(LineKind::ToolResult(true), RAW);
     for row in &mut t.rows {
         if let Some(body) = row.collapsible.as_mut()
@@ -5068,14 +4190,8 @@ fn select_rows(t: &mut Transcript, from: usize, to: usize) {
     let end_col = t.area.width;
     let from = u16::try_from(from).unwrap_or(u16::MAX);
     let to = u16::try_from(to).unwrap_or(u16::MAX);
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 0, from),
-        &State::new(),
-    );
-    t.handle_mouse(
-        mouse(MouseEventKind::Drag(MouseButton::Left), end_col, to),
-        &State::new(),
-    );
+    t.mouse_down(0, from);
+    t.mouse_drag(end_col, to);
 }
 
 #[test]
@@ -5089,15 +4205,12 @@ fn a_failed_turn_says_it_failed_and_how_long_it_ran() {
     })));
     wide(&mut t);
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::User, LineKind::Error, LineKind::Failed]
-    );
+    t.assert_kinds(&[LineKind::User, LineKind::Error, LineKind::Failed]);
     assert_eq!(
         t.rows[1].text.as_str(),
         crate::errors::message(oven_errors::Code::ReplyEmpty)
     );
-    let detail = t.rows[1].collapsible.as_ref().unwrap();
+    let detail = t.detail(1);
     assert!(!detail.is_expanded());
     assert_eq!(detail.body(), REASON);
     assert_eq!(t.rows[2].text.as_str(), FAILED_1_5S);
@@ -5106,16 +4219,12 @@ fn a_failed_turn_says_it_failed_and_how_long_it_ran() {
 #[test]
 fn structured_errors_keep_safe_details_and_hide_authentication_bodies() {
     use oven_errors::{Code, Report};
-    let mut t = Transcript::new();
-    t.on_event(&AppEvent::reported(Report::new(
+    let mut t = with_event(AppEvent::reported(Report::new(
         Code::SessionLocked,
         "opaque reason",
     )));
     assert_eq!(t.rows[0].text, crate::errors::message(Code::SessionLocked));
-    assert_eq!(
-        t.rows[0].collapsible.as_ref().unwrap().body(),
-        "opaque reason"
-    );
+    assert_eq!(t.detail(0).body(), "opaque reason");
     t.on_event(&AppEvent::reported(Report::new(
         Code::CredentialRejected,
         "private-value",
@@ -5138,12 +4247,10 @@ fn structured_errors_keep_safe_details_and_hide_authentication_bodies() {
         )));
         assert_eq!(t.rows[0].text, crate::errors::message(Code::SessionLocked));
     }
-    let mut t = Transcript::new();
-    t.on_event(&AppEvent::reported(Report::unclassified()));
+    let t = with_event(AppEvent::reported(Report::unclassified()));
     assert_eq!(t.rows[0].text, crate::errors::message(Code::RequestFailed));
     assert!(t.rows[0].collapsible.is_none());
-    let mut t = Transcript::new();
-    t.on_event(&AppEvent::new(AppEventKind::ImagesRejected {
+    let t = with_event(AppEvent::new(AppEventKind::ImagesRejected {
         text: "draft".into(),
         images: vec![],
         report: Report::unclassified(),
@@ -5193,7 +4300,7 @@ fn a_cancelled_turn_says_it_was_cancelled_and_how_long_it_ran() {
     t.on_event(&cancelled_in(1_547));
     wide(&mut t);
 
-    assert_eq!(kinds_of(&t), vec![LineKind::User, LineKind::Separator]);
+    t.assert_turn(&[]);
     assert_eq!(t.rows[1].text.as_str(), CANCELLED_1_5S);
 }
 
@@ -5216,11 +4323,7 @@ fn a_turn_that_stopped_early_marks_the_partial_answer_as_cut_off() {
 fn a_call_whose_arguments_do_not_fit_keeps_its_row_one_line_tall() {
     let mut t = Transcript::new();
     let command = format!("echo {}", "x".repeat(400));
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": command }),
-    ));
+    t.start_bash(1, command);
     wide(&mut t);
 
     let rows: Vec<String> = t.wrapped().iter().map(line_text).collect();
@@ -5233,11 +4336,7 @@ fn a_call_whose_arguments_do_not_fit_keeps_its_row_one_line_tall() {
 fn the_whole_command_shows_once_the_turn_is_over() {
     let mut t = Transcript::new();
     let command = format!("echo {}", "x".repeat(400));
-    t.on_event(&tool_start(
-        1,
-        "bash",
-        serde_json::json!({ "command": command }),
-    ));
+    t.start_bash(1, command);
     t.on_event(&completed());
     ready(&mut t, Rect::new(0, 0, 80, 24));
     toggle_row(&mut t, 0);
@@ -5251,8 +4350,7 @@ fn the_whole_command_shows_once_the_turn_is_over() {
 
 #[test]
 fn a_wait_the_user_felt_is_a_line_of_its_own() {
-    let mut t = Transcript::new();
-    t.on_event(&agent(AgentEvent::Turn(TurnEvent::ProviderRetried {
+    let t = with_event(agent(AgentEvent::Turn(TurnEvent::ProviderRetried {
         retry: 1,
         waited_ms: 30_000,
         status: Some(429),
@@ -5267,8 +4365,7 @@ fn a_wait_the_user_felt_is_a_line_of_its_own() {
 
 #[test]
 fn a_wait_the_user_did_not_felt_is_not_a_line() {
-    let mut t = Transcript::new();
-    t.on_event(&agent(AgentEvent::Turn(TurnEvent::ProviderRetried {
+    let t = with_event(agent(AgentEvent::Turn(TurnEvent::ProviderRetried {
         retry: 1,
         waited_ms: 200,
         status: Some(429),
@@ -5291,13 +4388,7 @@ fn bench_activity_stream() {
             .flat_map(|id| {
                 [
                     tool_start(id, "file_edit", file_edit_input()),
-                    finished(
-                        id,
-                        ToolResult::Success {
-                            output: EDIT_SUCCESS.into(),
-                        },
-                        Some(&landed),
-                    ),
+                    landed_edit(id, &landed),
                 ]
             })
             .collect();
@@ -5335,13 +4426,7 @@ fn bench_activity_stream_long_diff() {
     ready(&mut t, Rect::new(0, 0, 80, 24));
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     let line = format!("+ 1:{}", "a".repeat(100_000));
-    t.on_event(&finished(
-        1,
-        ToolResult::Success {
-            output: EDIT_SUCCESS.into(),
-        },
-        Some(&line),
-    ));
+    t.on_event(&landed_edit(1, &line));
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
     let mut samples = Vec::new();
@@ -5360,19 +4445,9 @@ fn wrapped_diff_title_opens_from_its_last_line_and_shows_the_start() {
     let mut t = Transcript::new();
     let area = Rect::new(0, 0, 24, 10);
     ready(&mut t, area);
-    t.on_event(&tool_start(
-        1,
-        "file_edit",
-        file_edit_input_at("src/long_directory_name/main.rs"),
-    ));
+    t.start_edit_at(1, "src/long_directory_name/main.rs");
     let patch = format!("- 8:first\n{}", "+ 8:more\n".repeat(40));
-    t.on_event(&finished(
-        1,
-        ToolResult::Success {
-            output: EDIT_SUCCESS.into(),
-        },
-        Some(&patch),
-    ));
+    t.on_event(&landed_edit(1, &patch));
     t.top = Some(0);
     let header = &t.rows[0].headers[1];
     assert!(header.height > 1);
@@ -5384,11 +4459,7 @@ fn wrapped_diff_title_opens_from_its_last_line_and_shows_the_start() {
             .any(|line| line.contains("- 8:first"))
     );
     double_click(&mut t, 2, last);
-    assert!(
-        !t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("first"))
-    );
+    assert!(!t.has_text("first"));
 }
 
 #[test]
@@ -5399,19 +4470,9 @@ fn pinned_diff_receives_its_own_late_result_across_a_thought() {
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
     t.on_event(&thinking("next step"));
-    t.on_event(&tool_start(
-        2,
-        "file_edit",
-        file_edit_input_at("src/lib.rs"),
-    ));
+    t.start_edit_at(2, "src/lib.rs");
     for (id, patch) in [(2, "+ 7:second"), (1, "+ 1:first")] {
-        t.on_event(&finished(
-            id,
-            ToolResult::Success {
-                output: EDIT_SUCCESS.into(),
-            },
-            Some(patch),
-        ));
+        t.on_event(&landed_edit(id, patch));
     }
     assert_eq!(
         diff_items(&t),
@@ -5420,16 +4481,8 @@ fn pinned_diff_receives_its_own_late_result_across_a_thought() {
             ("Edited src/lib.rs  +1 -0".into(), "+ 7:second".into()),
         ]
     );
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("+ 1:first"))
-    );
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("+ 7:second"))
-    );
+    assert!(t.has_text("+ 1:first"));
+    assert!(t.has_text("+ 7:second"));
 }
 
 #[test]
@@ -5438,13 +4491,7 @@ fn wrapped_landed_diff_aligns_chinese_code_and_keeps_its_color() {
     ready(&mut t, Rect::new(0, 0, 26, 20));
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     let patch = "+ 123:这是一段很长的中文代码，应该完整保留";
-    t.on_event(&finished(
-        1,
-        ToolResult::Success {
-            output: EDIT_SUCCESS.into(),
-        },
-        Some(patch),
-    ));
+    t.on_event(&landed_edit(1, patch));
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
     let lines = &t.wrapped()[item as usize + t.rows[0].headers[1].height..];
@@ -5466,18 +4513,8 @@ fn pinned_edits(count: u64, pairs: usize) -> Transcript {
     ready(&mut t, Rect::new(0, 0, 80, 6000));
     let patch = "- 42:let before = 1;\n+ 42:let after = 2;\n".repeat(pairs);
     for id in 1..=count {
-        t.on_event(&tool_start(
-            id,
-            "file_edit",
-            file_edit_input_at(&format!("pin{id}.rs")),
-        ));
-        t.on_event(&finished(
-            id,
-            ToolResult::Success {
-                output: EDIT_SUCCESS.into(),
-            },
-            Some(&patch),
-        ));
+        t.start_edit_at(id, &format!("pin{id}.rs"));
+        t.on_event(&landed_edit(id, &patch));
         let y = t.rows[0].headers.last().unwrap().line as u16;
         double_click(&mut t, 2, y);
     }
@@ -5592,23 +4629,11 @@ fn file_preview_survives_thinking_commands_and_prose_until_turn_end() {
         text_delta("done"),
     ] {
         t.on_event(&event);
-        assert!(
-            t.wrapped()
-                .iter()
-                .any(|line| line_text(line).contains("+ new"))
-        );
+        assert!(t.has_text("+ new"));
     }
     t.on_event(&completed());
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("Edited src/main.rs  +1 -1"))
-    );
-    assert!(
-        !t.wrapped()
-            .iter()
-            .any(|line| line_text(line).contains("+ new"))
-    );
+    assert!(t.has_text("Edited src/main.rs  +1 -1"));
+    assert!(!t.has_text("+ new"));
 }
 
 #[test]
@@ -5616,34 +4641,16 @@ fn repeated_edits_preserve_invocation_order_and_count_only_successes() {
     let mut t = Transcript::new();
     ready(&mut t, Rect::new(0, 0, 80, 30));
     for id in 1..=3 {
-        t.on_event(&tool_start(
-            id,
-            "file_edit",
-            file_edit_input_at("path with spaces.rs"),
-        ));
+        t.start_edit_at(id, "path with spaces.rs");
     }
     for (id, patch) in [(3, "+ 20:third"), (1, "- 7:first\n+ 7:changed")] {
-        t.on_event(&finished(
-            id,
-            ToolResult::Success {
-                output: EDIT_SUCCESS.into(),
-            },
-            Some(patch),
-        ));
+        t.on_event(&landed_edit(id, patch));
     }
     t.on_event(&tool_end(2, false, EDIT_ERROR));
     assert_eq!(t.rows[0].text, "Edited 1 file · 2 edits  +2 -1 · 1 failed");
     assert_eq!(t.rows[0].headers.len(), 2);
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|l| line_text(l).contains("+ 20:third"))
-    );
-    assert!(
-        !t.wrapped()
-            .iter()
-            .any(|l| line_text(l).contains("- 7:first"))
-    );
+    assert!(t.has_text("+ 20:third"));
+    assert!(!t.has_text("- 7:first"));
     let file = item_row_of(&t, 0, "path with spaces.rs");
     double_click(&mut t, 2, file);
     assert_eq!(t.rows[0].headers.len(), 5);
@@ -5652,21 +4659,13 @@ fn repeated_edits_preserve_invocation_order_and_count_only_successes() {
     let third = item_row_of(&t, 0, "Edit 3 · L20");
     assert!(first < failed && failed < third);
     double_click(&mut t, 2, failed);
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|l| line_text(l).contains(EDIT_ERROR))
-    );
-    t.on_event(&tool_start(4, "file_edit", file_edit_input_at("other.rs")));
+    assert!(t.has_text(EDIT_ERROR));
+    t.start_edit_at(4, "other.rs");
     t.on_event(&tool_end(4, true, EDIT_SUCCESS));
     assert_matches_full_layout(&mut t);
     t.on_event(&completed());
     t.push_prompt(LineKind::User, "next");
-    assert!(
-        t.wrapped()
-            .iter()
-            .any(|l| line_text(l).contains(EDIT_ERROR))
-    );
+    assert!(t.has_text(EDIT_ERROR));
 }
 
 #[test]
@@ -5706,8 +4705,7 @@ fn reading_a_diff_tracks_the_same_line_when_work_above_it_folds() {
     let mut t = Transcript::new();
     let area = Rect::new(0, 0, 60, 18);
     ready(&mut t, area);
-    t.on_event(&tool_start(1, "bash", serde_json::json!({"command":"ls"})));
-    t.on_event(&tool_end(1, true, "ok"));
+    t.successful_bash(1, "ls", "ok");
     let content: String = (0..100).map(|n| format!("line {n}\n")).collect();
     t.on_event(&tool_start(
         2,
@@ -5724,10 +4722,7 @@ fn reading_a_diff_tracks_the_same_line_when_work_above_it_folds() {
     let rows = drawn_rows(&mut t, area.width, area.height);
     assert_eq!(rows[0], first);
     assert!(rows.last().unwrap().contains("End"));
-    t.handle_mouse(
-        mouse(MouseEventKind::Down(MouseButton::Left), 2, area.height - 1),
-        &State::new(),
-    );
+    t.mouse_down(2, area.height - 1);
     assert!(t.top.is_none());
     assert!(
         drawn_rows(&mut t, area.width, area.height)
@@ -5804,10 +4799,10 @@ fn bench_transcript_stream() {
             for _ in 0..10 {
                 t.push_stream(LineKind::Text, " more");
                 t.rewrap_stream();
-                std::hint::black_box(&t.wrapped_stream);
+                std::hint::black_box(&t.stream_layout.lines);
             }
             samples.push(start.elapsed() / 10);
-            assert_eq!(t.wrapped_stream.len(), lines + 1);
+            assert_eq!(t.stream_layout.lines.len(), lines + 1);
         }
         samples.sort();
         eprintln!("{lines} lines, tail update: {:?}", samples[3]);
@@ -5824,7 +4819,7 @@ fn bench_transcript_long_line() {
             let start = std::time::Instant::now();
             let t = stream_markdown(&[&text], 80);
             samples.push(start.elapsed());
-            assert!(t.wrapped_stream.len() > bytes / 80);
+            assert!(t.stream_layout.lines.len() > bytes / 80);
         }
         samples.sort();
         eprintln!("{bytes} bytes, single line: {:?}", samples[3]);
@@ -5833,8 +4828,7 @@ fn bench_transcript_long_line() {
 
 #[test]
 fn streaming_reuses_settled_lines_across_blanks_and_resizes() {
-    let mut t = Transcript::new();
-    t.push_prompt(LineKind::User, "question");
+    let mut t = with_user_prompt("question");
     let mut body = String::new();
     for (width, chunk) in [
         (44, "## Heading\n\n- **bold** 中文\n- two\n"),
@@ -5857,14 +4851,14 @@ fn streaming_reuses_settled_lines_across_blanks_and_resizes() {
         fresh.push_stream(LineKind::Text, &body);
         ready(&mut fresh, t.area);
         assert_eq!(
-            span_fingerprint(&t.wrapped_stream),
-            span_fingerprint(&fresh.wrapped_stream)
+            span_fingerprint(&t.stream_layout.lines),
+            span_fingerprint(&fresh.stream_layout.lines)
         );
     }
     let start = t.wrapped().len() + 1;
     let end = t.total_lines() - 1;
     select_rows(&mut t, start, end);
-    assert_eq!(t.selected_text().as_deref(), Some(body.as_str()));
+    t.assert_selection(body.as_str());
 }
 
 #[test]
@@ -5894,30 +4888,23 @@ fn review_hook_separates_intermediate_and_discarded_answers() {
 
 #[test]
 fn double_click_copies_a_word_across_soft_wraps_and_preserves_markdown() {
-    let mut t = Transcript::new();
-    t.push_row(LineKind::Text, "中文 **long_identifier** tail");
+    let mut t = with_text("中文 **long_identifier** tail");
     ready(&mut t, Rect::new(0, 1, 14, 10));
     let release = |t: &mut Transcript, col, row| {
-        let up = t.handle_mouse(
-            mouse(MouseEventKind::Up(MouseButton::Left), col, row),
-            &State::new(),
-        );
+        let up = t.mouse_up(col, row);
         assert!(matches!(up, KeyResult::Action(Action::Notify(_))));
     };
     double_click(&mut t, 6, 1);
     release(&mut t, 6, 1);
-    assert_eq!(t.selected_text().as_deref(), Some("中文"));
+    t.assert_selection("中文");
 
     double_click(&mut t, 4, 2);
     release(&mut t, 4, 2);
-    assert_eq!(t.selected_text().as_deref(), Some("**long_identifier**"));
+    t.assert_selection("**long_identifier**");
 
     double_click(&mut t, 4, 2);
     release(&mut t, 3, 1);
-    assert_eq!(
-        t.selected_text().as_deref(),
-        Some("中文 **long_identifier**")
-    );
+    t.assert_selection("中文 **long_identifier**");
 }
 
 #[test]

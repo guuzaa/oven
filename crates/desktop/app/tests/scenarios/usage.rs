@@ -60,10 +60,7 @@ fn usage_period_matches_saved_trace_totals_and_resets_on_reopen(cx: &mut TestApp
     isolated(cx, module_path!(), common::project, |run| {
         seed_usage()?;
         run.app.update(|_, cx| commands::install(cx));
-        run.step("open usage", |d, _, cx| {
-            d.show_usage(cx);
-            Some(())
-        })?;
+        run.perform("open usage", |d, _, cx| d.show_usage(cx))?;
         check_panel(run, 11, 7)?;
         run.app.simulate_keystrokes("right");
         check_panel(run, 33, 30)?;
@@ -72,10 +69,9 @@ fn usage_period_matches_saved_trace_totals_and_resets_on_reopen(cx: &mut TestApp
         run.app.simulate_keystrokes("left left");
         check_panel(run, 110, 29)?;
         run.app.simulate_keystrokes("escape");
-        run.step("reopen usage", |d, _, cx| {
+        run.perform("reopen usage", |d, _, cx| {
             assert!(d.usage.is_none());
             d.show_usage(cx);
-            Some(())
         })?;
         check_panel(run, 11, 7)
     });

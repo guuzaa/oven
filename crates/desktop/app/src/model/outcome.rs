@@ -226,6 +226,19 @@ mod tests {
         assert!(Outcome::shell("git commit", "[main not-a-hash] Fix rendering", false).is_none());
     }
 
+    fn test_counts(command: &str, output: &str) -> (usize, usize, usize, bool) {
+        let Some(Outcome::Tests {
+            passed,
+            failed,
+            skipped,
+            error,
+        }) = Outcome::shell(command, output, false)
+        else {
+            panic!("expected a test outcome for {command}");
+        };
+        (passed, failed, skipped, error)
+    }
+
     #[test]
     fn cargo_counts_isolated_tests_once_across_parallel_children_and_suites() {
         let output = "running 2 tests
@@ -236,38 +249,20 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 1 filtered out
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 filtered out
 running 1 test
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 filtered out";
-        assert!(matches!(
-            Outcome::shell("cargo test", output, false),
-            Some(Outcome::Tests {
-                passed: 2,
-                failed: 1,
-                skipped: 0,
-                error: true
-            })
-        ));
+        assert_eq!(test_counts("cargo test", output), (2, 1, 0, true));
     }
 
     #[test]
     fn combines_test_suites_without_counting_filtered_tests() {
         let output = "test result: ok. 2 passed; 0 failed; 1 ignored; 2 filtered out\ntest result: FAILED. 3 passed; 1 failed; 0 ignored; 0 filtered out\n[exit code: 101]";
-        assert!(matches!(
-            Outcome::shell("cargo test --workspace", output, false),
-            Some(Outcome::Tests {
-                passed: 5,
-                failed: 1,
-                skipped: 1,
-                error: true
-            })
-        ));
-        assert!(matches!(
-            Outcome::shell("pytest -q", "==== 5 passed, 1 skipped in 0.42s ====", false),
-            Some(Outcome::Tests {
-                passed: 5,
-                failed: 0,
-                skipped: 1,
-                error: false
-            })
-        ));
+        assert_eq!(
+            test_counts("cargo test --workspace", output),
+            (5, 1, 1, true)
+        );
+        assert_eq!(
+            test_counts("pytest -q", "==== 5 passed, 1 skipped in 0.42s ===="),
+            (5, 0, 1, false)
+        );
         assert!(Outcome::shell("cargo test", "compile error", true).is_none());
     }
 

@@ -6,24 +6,17 @@ pub use policy::{
 #[cfg(not(windows))]
 mod sandbox;
 
-use crate::{Budget, engine, err};
+use crate::{Vm, err, worker_command};
 use futures::{StreamExt, stream};
 use oven_plugin::{MAX_HOST_REQUESTS, Result};
 use rquickjs::{CatchResultExt, CaughtError, Function, Object, Promise};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    cell::RefCell,
-    io::{Read, Write},
-    process::Stdio,
-    rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 pub const SUPPORTED: bool = cfg!(any(
@@ -66,21 +59,11 @@ fn size(n: usize, limit: usize) -> Result<usize> {
 }
 
 fn send(message: Message) -> Result<()> {
-    let bytes = serde_json::to_vec(&message).map_err(err)?;
-    let len = size(bytes.len(), MAX_FRAME)? as u32;
-    let mut out = std::io::stdout().lock();
-    out.write_all(&len.to_be_bytes()).map_err(err)?;
-    out.write_all(&bytes).map_err(err)?;
-    out.flush().map_err(err)
+    crate::send_frame(message, |n| size(n, MAX_FRAME))
 }
 
 fn receive() -> Result<String> {
-    let mut input = std::io::stdin().lock();
-    let mut len = [0; 4];
-    input.read_exact(&mut len).map_err(err)?;
-    let mut bytes = vec![0; size(u32::from_be_bytes(len) as usize, MAX_TOTAL)?];
-    input.read_exact(&mut bytes).map_err(err)?;
-    String::from_utf8(bytes).map_err(err)
+    String::from_utf8(crate::receive_frame(|n| size(n, MAX_TOTAL))?).map_err(err)
 }
 
 fn tool_error(error: CaughtError<'_>) -> String {
@@ -105,9 +88,8 @@ fn tool_error(error: CaughtError<'_>) -> String {
 fn evaluate() -> Result<(String, bool)> {
     let (code, allowed): (String, Vec<String>) = serde_json::from_str(&receive()?).map_err(err)?;
     size(code.len(), MAX_CODE)?;
-    let budget = Rc::new(RefCell::new(Budget::new(CancellationToken::new())));
-    let (_rt, vm) = engine(budget.clone())?;
-    let result = vm.with(|ctx| {
+    let vm = Vm::new(CancellationToken::new())?;
+    let result = vm.context.with(|ctx| {
         let init: Function = ctx
             .eval(include_str!("../../../runtime/js/ptc.js"))
             .catch(&ctx)
@@ -118,7 +100,7 @@ fn evaluate() -> Result<(String, bool)> {
         let resume: Function = api.get("resume").map_err(err)?;
         loop {
             let result = promise.finish::<String>();
-            if budget.borrow().expired() {
+            if vm.clock.borrow().expired() {
                 return Err("PTC JavaScript time limit exceeded".into());
             }
             let calls: String = take.call(()).catch(&ctx).map_err(tool_error)?;
@@ -126,7 +108,7 @@ fn evaluate() -> Result<(String, bool)> {
             let batch: Vec<(String, Value)> = serde_json::from_str(&calls).map_err(err)?;
             if !matches!(result, Err(rquickjs::Error::WouldBlock)) {
                 let text = result.catch(&ctx).map_err(tool_error)?;
-                if !batch.is_empty() || budget.borrow().rejected {
+                if !batch.is_empty() || vm.clock.borrow().rejected {
                     return Err("PTC unawaited call or unhandled rejection".into());
                 }
                 if text.len() > MAX_RESULT {
@@ -146,14 +128,14 @@ fn evaluate() -> Result<(String, bool)> {
             send(Message::Batch(batch))?;
             let wait = Instant::now();
             let replies = receive()?;
-            budget.borrow_mut().deadline += wait.elapsed();
+            vm.clock.borrow_mut().deadline += wait.elapsed();
             resume
                 .call::<_, ()>((replies,))
                 .catch(&ctx)
                 .map_err(tool_error)?;
         }
     });
-    if budget.borrow().expired() {
+    if vm.clock.borrow().expired() {
         return Err("PTC JavaScript time limit exceeded".into());
     }
     result
@@ -190,14 +172,10 @@ where
     }
     #[cfg(windows)]
     let consent = ProcessConsent::read().map_err(|_| UNAVAILABLE)?;
-    let mut child = Command::new(std::env::current_exe().map_err(err)?)
-        .arg(WORKER)
+    let mut child = worker_command(WORKER)
+        .map_err(err)?
         .current_dir(std::env::temp_dir())
         .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
         .spawn()
         .map_err(err)?;
     let mut input = child.stdin.take().ok_or("PTC stdin unavailable")?;

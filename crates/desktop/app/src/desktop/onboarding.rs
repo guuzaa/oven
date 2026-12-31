@@ -143,7 +143,7 @@ impl Desktop {
             self.error = None;
         }
         if g.step == Step::Setup {
-            g.form.key.update(cx, |f, cx| f.set(String::new(), cx));
+            g.form.key.update(cx, Field::clear);
         }
         g.step = step;
         g.issue = None;
@@ -158,8 +158,7 @@ impl Desktop {
         if step != Step::Setup {
             self.remember_guide(state, cx);
         }
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn toggle_guide_language(&mut self, cx: &mut Context<Self>) {
@@ -238,8 +237,7 @@ impl Desktop {
             self.error = None;
         }
         self.remember_guide(Onboarding::Done, cx);
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn guide_provider(&mut self, provider: ProviderName, cx: &mut Context<Self>) {

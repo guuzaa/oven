@@ -808,6 +808,17 @@ impl HistoryCache {
 mod tests {
     use super::*;
     use oven_llm::Message;
+    use serde_json::json;
+
+    fn tool_call(id: &str, name: &str, input: serde_json::Value) -> Arc<Message> {
+        Arc::new(Message::assistant([ContentBlock::tool_use(
+            id, name, input,
+        )]))
+    }
+
+    fn tool_result(id: &str, text: impl Into<String>, failed: bool) -> Arc<Message> {
+        Arc::new(Message::tool_result(id, text, failed))
+    }
 
     #[test]
     fn workspace_history_projection_keeps_only_the_summary_until_requested() {
@@ -833,12 +844,7 @@ mod tests {
             std::fs::write(&asset, serde_json::to_vec(&files).unwrap()).unwrap();
         };
         write(&"x".repeat(1 << 20));
-        let entries = [HistoryEntry {
-            message: Arc::new(Message::assistant_text("done")),
-            model: None,
-            timestamp: 1,
-            thinking_ms: None,
-        }];
+        let entries = [crate::model::history_entry(Message::assistant_text("done"))];
         let changes = Arc::new([(0, summary)].into());
         let mut cache = HistoryCache::default();
         let history = cache.project(&entries, &Arc::default(), false, &changes, Some(&source));
@@ -865,12 +871,8 @@ mod tests {
         let mut messages = vec![Arc::new(Message::user_text("start"))];
         cache.project_test(&messages, &[500]);
         messages.push(Arc::new(Message::assistant(vec![
-            ContentBlock::Text {
-                text: "part one".into(),
-            },
-            ContentBlock::Text {
-                text: "part two".into(),
-            },
+            ContentBlock::text("part one"),
+            ContentBlock::text("part two"),
         ])));
         let history = cache.project_test(&messages, &[500, 181_500]);
         assert_eq!(history.blocks.len(), 3);
@@ -951,16 +953,12 @@ mod tests {
     fn declined_shell_command_is_not_presented_as_executed() {
         let mut cache = HistoryCache::default();
         let messages = [
-            Arc::new(Message::assistant(vec![ContentBlock::tool_use(
-                "check",
-                "bash",
-                serde_json::json!({"command":"echo hello"}),
-            )])),
-            Arc::new(Message::tool_result(
+            tool_call("check", "bash", json!({"command":"echo hello"})),
+            tool_result(
                 "check",
                 "tool execution was not performed: the user declined permission",
                 true,
-            )),
+            ),
         ];
         let history = cache.project_test(&messages, &[]);
         assert_eq!(history.blocks[0].kind, BlockKind::Tool("echo hello".into()));
@@ -979,8 +977,8 @@ mod tests {
             (oven_app::APPLY_EDITS, true),
         ] {
             let messages = [
-                Arc::new(Message::assistant(vec![ContentBlock::tool_use("batch",name,serde_json::json!({"proposal":"edit_1","code":"return await applyEdits(p)"}))])),
-                Arc::new(Message::tool_result("batch",serde_json::json!({"changes":[{"paths":["a.rs","b.rs"],"old_string":"before","new_string":"after"}]}).to_string(),failed))
+                tool_call("batch",name,json!({"proposal":"edit_1","code":"return await applyEdits(p)"})),
+                tool_result("batch", json!({"changes":[{"paths":["a.rs","b.rs"],"old_string":"before","new_string":"after"}]}).to_string(), failed)
             ];
             let history = HistoryCache::default().project_test(&messages, &[]);
             if failed {
@@ -1017,13 +1015,13 @@ mod tests {
         let call = ContentBlock::tool_use(
             "edit",
             "file_edit",
-            serde_json::json!({
+            json!({
                 "path": "a.rs", "edit": [{"old_string":"a", "new_string":"b"}]
             }),
         );
-        let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
+        let mut messages = vec![Arc::new(Message::assistant([call]))];
         let before = cache.project_test(&messages, &[]);
-        messages.push(Arc::new(Message::tool_result("edit", "ok", false)));
+        messages.push(tool_result("edit", "ok", false));
         let after = cache.project_test(&messages, &[]);
         assert!(matches!(&after.blocks[0].kind, BlockKind::Tool(label) if !label.is_empty()));
         assert!(before.files.is_empty());
@@ -1050,12 +1048,8 @@ mod tests {
             ),
         ] {
             let messages = [
-                Arc::new(Message::assistant(vec![ContentBlock::tool_use(
-                    "query",
-                    "bash",
-                    serde_json::json!({"command":command}),
-                )])),
-                Arc::new(Message::tool_result("query", output, false)),
+                tool_call("query", "bash", json!({"command":command})),
+                tool_result("query", output, false),
             ];
             let history = HistoryCache::default().project_test(&messages, &[]);
             assert_eq!(history.blocks[0].body, output);
@@ -1066,9 +1060,8 @@ mod tests {
     #[test]
     fn execution_results_stay_attached_to_their_calls() {
         let mut cache = HistoryCache::default();
-        let call = |id, command: &str| {
-            ContentBlock::tool_use(id, "bash", serde_json::json!({"command":command}))
-        };
+        let call =
+            |id, command: &str| ContentBlock::tool_use(id, "bash", json!({"command":command}));
         let history = cache.project_test(
             &[
                 Arc::new(Message::user_text("check")),
@@ -1076,19 +1069,13 @@ mod tests {
                     call("a", "git commit -m 'Fix title'"),
                     call("b", "cargo test"),
                 ])),
-                Arc::new(Message::tool_result(
+                tool_result(
                     "b",
                     "test result: ok. 1 passed; 0 failed; 0 ignored;",
                     false,
-                )),
-                Arc::new(Message::tool_result(
-                    "a",
-                    "[main aabbccdd] Fix title",
-                    false,
-                )),
-                Arc::new(Message::assistant(vec![ContentBlock::Text {
-                    text: "[P1] src/lib.rs:10".into(),
-                }])),
+                ),
+                tool_result("a", "[main aabbccdd] Fix title", false),
+                Arc::new(Message::assistant_text("[P1] src/lib.rs:10")),
             ],
             &[],
         );
@@ -1111,16 +1098,12 @@ mod tests {
         let mut cache = HistoryCache::default();
         let mut messages = Vec::new();
         for (id, failed) in [("first", false), ("second", true), ("third", false)] {
-            messages.push(Arc::new(Message::assistant(vec![ContentBlock::tool_use(
+            messages.push(tool_call(
                 id,
                 "file_write",
-                serde_json::json!({"path":"中文 文件","content":id}),
-            )])));
-            messages.push(Arc::new(Message::tool_result(
-                id,
-                "- denied\n+ retry",
-                failed,
-            )));
+                json!({"path":"中文 文件","content":id}),
+            ));
+            messages.push(tool_result(id, "- denied\n+ retry", failed));
         }
         let history = cache.project_test(&messages, &[]);
         let file = &history.files[0];
@@ -1149,15 +1132,15 @@ mod tests {
             let call = ContentBlock::tool_use(
                 "q",
                 "answer",
-                serde_json::json!({
+                json!({
                     "question":prompt,"options":[{"label":"7","description":"整数"}]
                 }),
             );
             let mut cache = HistoryCache::default();
-            let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
+            let mut messages = vec![Arc::new(Message::assistant([call]))];
             let pending = cache.project_test(&messages, &[]);
             assert_eq!(pending.blocks[0].body, prompt);
-            messages.push(Arc::new(Message::tool_result("q", output, false)));
+            messages.push(tool_result("q", output, false));
             let history = cache.project_test(&messages, &[]);
             assert_eq!(history.blocks.len(), 2);
             assert!(matches!(&history.blocks[0].kind, BlockKind::Question(opts)

@@ -27,7 +27,7 @@ const DEFAULT_PROTOCOL_TEXT: &str = "completions";
 /// The wire protocols a provider can speak.
 const PROTOCOLS: [&str; 5] = ["completions", "responses", "messages", "llamacpp", "ollama"];
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, ClapArgs, Default)]
 pub(crate) struct Args {
     /// Provider slug to configure; asked when omitted
     provider: Option<String>,
@@ -164,11 +164,10 @@ async fn plan(p: &mut dyn Prompter, ctx: &Context, args: &Args) -> Result<Plan, 
         Some(_) => Vec::new(),
         None => remote_ids(p, ctx, &provider).await,
     };
-    let id = resolve_model(p, &provider, args, &remote)?;
-    let shipped = provider_catalog(&provider)
-        .into_iter()
-        .find(|info| info.id == id);
-    if let Some(metadata) = resolve_metadata(p, &provider, &id, args, shipped.as_ref())? {
+    let catalog = provider_catalog(&provider);
+    let id = resolve_model(p, &provider, args, remote, &catalog)?;
+    let shipped = catalog.iter().find(|info| info.id == id);
+    if let Some(metadata) = resolve_metadata(p, &provider, &id, args, shipped)? {
         provider.models.insert(id.clone(), metadata);
     }
 
@@ -365,12 +364,8 @@ fn resolve_base_url(
     if preset {
         return Ok(None);
     }
-    Ok(Some(check_url(&required_text(
-        p,
-        "base_url",
-        None,
-        "--base-url",
-    )?)?))
+    let url = required_text(p, "base_url", None, "--base-url")?;
+    check_url(&url).map(Some)
 }
 
 fn check_url(raw: &str) -> Result<String, AppError> {
@@ -451,7 +446,7 @@ fn connection_key(
     } else {
         match p.secret("api_key for this connection") {
             Ok(Some(entered)) => check_key(&entered),
-            Err(PromptError::Cancelled) => return Err(AppError::Runtime("cancelled".into())),
+            Err(error @ PromptError::Cancelled) => return Err(error.into()),
             _ => String::new(),
         }
     };
@@ -488,19 +483,13 @@ fn resolve_key(
     };
     match p.secret(prompt) {
         Ok(Some(entered)) if !entered.trim().is_empty() => Ok(Some(check_key(&entered))),
-        Ok(_) => Ok(saved.map(str::to_string)),
-        Err(PromptError::Cancelled) => Err(AppError::Runtime("cancelled".into())),
-        Err(_) => {
-            if saved.is_some() {
-                Ok(saved.map(str::to_string))
-            } else if preset && running.effective_api_key().is_empty() {
-                Err(AppError::Runtime(
-                    "--api-key is required for a preset vendor (or --api-key-env)".into(),
-                ))
-            } else {
-                Ok(None)
-            }
+        Err(error @ PromptError::Cancelled) => Err(error.into()),
+        Err(_) if saved.is_none() && preset && running.effective_api_key().is_empty() => {
+            Err(AppError::Runtime(
+                "--api-key is required for a preset vendor (or --api-key-env)".into(),
+            ))
         }
+        _ => Ok(saved.map(str::to_owned)),
     }
 }
 
@@ -531,19 +520,25 @@ fn resolve_model(
     p: &mut dyn Prompter,
     provider: &ProviderConfig,
     args: &Args,
-    remote: &[String],
+    mut items: Vec<String>,
+    catalog: &[ModelInfo],
 ) -> Result<String, AppError> {
     if let Some(raw) = &args.model {
         return check_model(raw, provider);
     }
-    let mut items = remote.to_vec();
-    for info in provider_catalog(provider) {
+    for info in catalog {
         if !items.contains(&info.id) {
-            items.push(info.id);
+            items.push(info.id.clone());
         }
     }
-    let default = provider.model.clone().or_else(|| items.first().cloned());
-    let answer = choose(p, "model id", &items, default.as_deref(), "--model")?;
+    let default = provider.model.as_ref().or_else(|| items.first());
+    let answer = choose(
+        p,
+        "model id",
+        &items,
+        default.map(String::as_str),
+        "--model",
+    )?;
     check_model(&answer, provider)
 }
 
@@ -623,8 +618,7 @@ fn resolve_metadata(
 
 fn optional(p: &mut dyn Prompter, prompt: &str) -> Result<Option<String>, AppError> {
     match p.text(prompt, None) {
-        Ok(Some(value)) => Ok(Some(value).filter(|value| !value.is_empty())),
-        Ok(None) => Ok(None),
+        Ok(value) => Ok(value.filter(|value| !value.is_empty())),
         // No more input means no more answers, not a failure of the walk.
         Err(PromptError::Ended) => Ok(None),
         Err(error) => Err(error.into()),
@@ -660,38 +654,23 @@ fn parse_effort(raw: &str) -> Result<ReasoningEffort, AppError> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
+    use super::super::context;
     use super::*;
     use crate::commands::prompt::scripted::Scripted;
 
-    fn context(config: &str) -> Context {
-        let config: AppConfig = toml::from_str(config).unwrap();
-        Context {
-            user_path: Some(PathBuf::from("/tmp/does-not-exist/config.toml")),
-            project_path: PathBuf::from("/tmp/does-not-exist/.oven.toml"),
-            user_config: config.clone(),
-            config,
+    fn args(provider: &str, model: Option<&str>) -> Args {
+        Args {
+            provider: Some(provider.to_string()),
+            model: model.map(str::to_owned),
+            no_verify: true,
+            yes: true,
+            ..Default::default()
         }
     }
 
-    fn args(provider: &str) -> Args {
-        Args {
-            provider: Some(provider.to_string()),
-            base_url: None,
-            protocol: None,
-            api_key: None,
-            api_key_env: false,
-            model: None,
-            context_window: None,
-            max_output_tokens: None,
-            no_tools: false,
-            no_vision: false,
-            reasoning_effort: None,
-            activate: false,
-            no_verify: true,
-            yes: true,
-        }
+    async fn silent_plan(ctx: &Context, args: &Args) -> Result<Plan, AppError> {
+        plan(&mut Scripted::silent(), ctx, args).await
     }
 
     #[tokio::test]
@@ -699,8 +678,7 @@ mod tests {
         let ctx = context(
             "[providers.zhipu-coding]\napi_key = 'saved'\nbase_url = 'https://local.example/v1'\n",
         );
-        let mut args = args("zhipu-coding");
-        args.model = Some("glm-5.4".into());
+        let mut args = args("zhipu-coding", Some("glm-5.4"));
         let mut p = Scripted::silent();
         let unchanged = plan(&mut p, &ctx, &args).await.unwrap();
         assert_eq!(unchanged.provider.api_key.as_deref(), Some("saved"));
@@ -717,8 +695,7 @@ mod tests {
         let ctx = context(
             "active = 'zhipu'\n[providers.zhipu]\napi_key = 'api-key'\nmodel = 'glm-5.3'\n",
         );
-        let mut args = args("zhipu-coding");
-        args.model = Some("glm-5.4".into());
+        let args = args("zhipu-coding", Some("glm-5.4"));
         let mut p = Scripted::new()
             .secrets(["plan-key"])
             .texts(["", ""])
@@ -741,8 +718,7 @@ mod tests {
     #[tokio::test]
     async fn a_preset_vendor_only_needs_a_key_and_a_model() {
         let ctx = context("");
-        let mut args = args("grok");
-        args.model = Some("grok-4.6".into());
+        let args = args("grok", Some("grok-4.6"));
         let mut p = Scripted::new().secrets(["xai-key"]);
         let plan = plan(&mut p, &ctx, &args).await.unwrap();
         assert_eq!(plan.slug(), "xai");
@@ -757,8 +733,7 @@ mod tests {
     #[tokio::test]
     async fn a_custom_vendor_asks_for_the_endpoint_and_the_limits() {
         let ctx = context("");
-        let mut args = args("my-proxy");
-        args.model = Some("my-model".into());
+        let args = args("my-proxy", Some("my-model"));
         let mut p = Scripted::new()
             .texts(["https://proxy.example/v1", "1", "200k", "8k"])
             .secrets(["sk-gw"])
@@ -780,11 +755,9 @@ mod tests {
     #[tokio::test]
     async fn a_scripted_custom_vendor_defaults_to_completions() {
         let ctx = context("");
-        let mut args = args("my-proxy");
+        let mut args = args("my-proxy", Some("my-model"));
         args.base_url = Some("https://proxy.example/v1".into());
-        args.model = Some("my-model".into());
-        let mut p = Scripted::silent();
-        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        let plan = silent_plan(&ctx, &args).await.unwrap();
         assert_eq!(plan.provider.protocol, Some(ProviderKind::Completions));
     }
 
@@ -797,7 +770,9 @@ mod tests {
         };
         let mut p = Scripted::new().texts(["2"]);
         let remote = vec!["my-model".to_string(), "my-model-mini".to_string()];
-        let id = resolve_model(&mut p, &provider, &args("my-proxy"), &remote).unwrap();
+        let catalog = provider_catalog(&provider);
+        let id =
+            resolve_model(&mut p, &provider, &args("my-proxy", None), remote, &catalog).unwrap();
         assert_eq!(id, "my-model-mini");
         assert!(p.said.iter().any(|line| line.contains("my-model")));
     }
@@ -810,8 +785,7 @@ api_key = "shared"
 base_url = "https://proxy.example/v1"
 model = "deepseek-v4-flash""#,
         );
-        let mut args = args("deepseek");
-        args.model = Some("deepseek-v4-pro".into());
+        let mut args = args("deepseek", Some("deepseek-v4-pro"));
         let mut p = Scripted::new();
         let saved = plan(&mut p, &ctx, &args).await.unwrap();
         assert_eq!(saved.provider.api_key.as_deref(), Some("shared"));
@@ -828,11 +802,9 @@ model = "deepseek-v4-flash""#,
         let ctx = context(
             "active = \"deepseek\"\n\n[providers.deepseek]\napi_key = \"k\"\nmodel = \"deepseek-v4-flash\"\n",
         );
-        let mut args = args("deepseek");
+        let mut args = args("deepseek", Some("deepseek-v4-pro"));
         args.api_key_env = true;
-        args.model = Some("deepseek-v4-pro".into());
-        let mut p = Scripted::silent();
-        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        let plan = silent_plan(&ctx, &args).await.unwrap();
         assert!(!plan.activate);
         assert_eq!(
             plan.provider.model.as_deref(),
@@ -849,12 +821,10 @@ model = "deepseek-v4-flash""#,
     #[tokio::test]
     async fn overriding_a_shipped_model_keeps_the_rest_of_its_catalog_entry() {
         let ctx = context("");
-        let mut args = args("deepseek");
+        let mut args = args("deepseek", Some("deepseek-v4-flash"));
         args.api_key = Some("k".into());
-        args.model = Some("deepseek-v4-flash".into());
         args.context_window = Some("500k".into());
-        let mut p = Scripted::silent();
-        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        let plan = silent_plan(&ctx, &args).await.unwrap();
         let metadata = &plan.provider.models["deepseek-v4-flash"];
         assert_eq!(metadata.context_window, Some(500_000));
         assert_eq!(metadata.max_output_tokens, Some(384_000));
@@ -866,11 +836,9 @@ model = "deepseek-v4-flash""#,
         let ctx = context(
             "active = \"deepseek\"\n\n[providers.deepseek]\napi_key = \"k\"\nmodel = \"deepseek-v4-flash\"\n",
         );
-        let mut args = args("xai");
+        let mut args = args("xai", Some("grok-4.6"));
         args.api_key = Some("xai-key".into());
-        args.model = Some("grok-4.6".into());
-        let mut p = Scripted::silent();
-        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        let plan = silent_plan(&ctx, &args).await.unwrap();
         assert!(!plan.activate);
         assert_eq!(plan.provider.model.as_deref(), Some("grok-4.6"));
     }
@@ -878,19 +846,18 @@ model = "deepseek-v4-flash""#,
     #[tokio::test]
     async fn a_script_must_pass_every_required_flag() {
         let ctx = context("");
-        let mut p = Scripted::silent();
-        let error = plan(&mut p, &ctx, &args("my-proxy")).await.unwrap_err();
+        let error = silent_plan(&ctx, &args("my-proxy", None))
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("--base-url"), "{error}");
     }
 
     #[tokio::test]
     async fn a_model_of_another_provider_is_rejected() {
         let ctx = context("");
-        let mut args = args("my-proxy");
+        let mut args = args("my-proxy", Some("xai/grok-4.6"));
         args.base_url = Some("https://proxy.example/v1".into());
-        args.model = Some("xai/grok-4.6".into());
-        let mut p = Scripted::silent();
-        let error = plan(&mut p, &ctx, &args).await.unwrap_err();
+        let error = silent_plan(&ctx, &args).await.unwrap_err();
         assert!(
             error.to_string().contains("names provider 'xai'"),
             "{error}"
@@ -905,12 +872,10 @@ model = "deepseek-v4-flash""#,
         if !ctx.config.needs_setup() {
             return;
         }
-        let mut args = args("my-proxy");
+        let mut args = args("my-proxy", Some("my-model"));
         args.base_url = Some("https://proxy.example/v1".into());
-        args.model = Some("my-model".into());
         args.api_key = Some("sk".into());
-        let mut p = Scripted::silent();
-        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        let plan = silent_plan(&ctx, &args).await.unwrap();
         assert!(
             plan.activate,
             "deepseek has no key, so it cannot stay active"
@@ -976,7 +941,7 @@ model = "deepseek-v4-flash""#,
     #[tokio::test]
     async fn a_missing_provider_names_the_argument() {
         let ctx = context("");
-        let mut args = args("openai");
+        let mut args = args("openai", None);
         args.provider = None;
         let mut p = Scripted::silent();
         let error = resolve_slug(&mut p, &ctx, &args).unwrap_err();
@@ -989,12 +954,10 @@ model = "deepseek-v4-flash""#,
     #[tokio::test]
     async fn a_protocol_flag_is_refused_for_a_known_vendor() {
         let ctx = context("");
-        let mut args = args("grok");
-        args.model = Some("grok-4.6".into());
+        let mut args = args("grok", Some("grok-4.6"));
         args.protocol = Some("responses".into());
         args.api_key = Some("sk-user".into());
-        let mut p = Scripted::silent();
-        let error = plan(&mut p, &ctx, &args).await.unwrap_err();
+        let error = silent_plan(&ctx, &args).await.unwrap_err();
         assert!(
             error
                 .to_string()
@@ -1006,13 +969,11 @@ model = "deepseek-v4-flash""#,
     #[tokio::test]
     async fn a_protocol_flag_reaches_a_custom_vendor() {
         let ctx = context("");
-        let mut args = args("my-proxy");
-        args.model = Some("my-model".into());
+        let mut args = args("my-proxy", Some("my-model"));
         args.base_url = Some("https://proxy.example/v1".into());
         args.protocol = Some("responses".into());
         args.api_key = Some("sk-user".into());
-        let mut p = Scripted::silent();
-        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        let plan = silent_plan(&ctx, &args).await.unwrap();
         assert_eq!(plan.provider.protocol, Some(ProviderKind::Responses));
     }
 
@@ -1048,48 +1009,47 @@ model = "deepseek-v4-flash""#,
         }
     }
 
+    async fn plan_with_project_key(
+        tmp: &tempdir::TempDir,
+        user_config: AppConfig,
+    ) -> (Context, Plan) {
+        let ctx = Context {
+            user_path: Some(tmp.path().join("config.toml")),
+            project_path: tmp.path().join(".oven.toml"),
+            user_config,
+            config: toml::from_str("[providers.openai]\napi_key = \"sk-project\"\n").unwrap(),
+        };
+        let args = args("openai", Some("gpt-4"));
+        let plan = silent_plan(&ctx, &args).await.unwrap();
+        (ctx, plan)
+    }
+
     #[tokio::test]
     async fn a_project_key_stays_in_the_project_file() {
         let tmp = tempdir::TempDir::new("oven-add").unwrap();
-        let user = tmp.path().join("config.toml");
-        let ctx = Context {
-            user_path: Some(user.clone()),
-            project_path: tmp.path().join(".oven.toml"),
-            user_config: AppConfig::empty(),
-            config: toml::from_str("[providers.openai]\napi_key = \"sk-project\"\n").unwrap(),
-        };
-        let mut args = args("openai");
-        args.model = Some("gpt-4".into());
-        let mut p = Scripted::silent();
-        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        let (ctx, plan) = plan_with_project_key(&tmp, AppConfig::empty()).await;
         assert_eq!(
             plan.provider.api_key, None,
             "the project key must not be saved"
         );
 
         apply(&ctx, &plan).await.unwrap();
-        let written = AppConfig::load_file(&user).await.unwrap().unwrap();
+        let written = ctx.written().await;
         assert_eq!(written.providers["openai"].api_key, None);
     }
 
     #[tokio::test]
     async fn the_user_key_survives_a_project_that_declares_the_same_provider() {
         let tmp = tempdir::TempDir::new("oven-add").unwrap();
-        let user = tmp.path().join("config.toml");
-        let ctx = Context {
-            user_path: Some(user.clone()),
-            project_path: tmp.path().join(".oven.toml"),
-            user_config: toml::from_str("[providers.openai]\napi_key = \"sk-user\"\n").unwrap(),
-            config: toml::from_str("[providers.openai]\napi_key = \"sk-project\"\n").unwrap(),
-        };
-        let mut args = args("openai");
-        args.model = Some("gpt-4".into());
-        let mut p = Scripted::silent();
-        let plan = plan(&mut p, &ctx, &args).await.unwrap();
+        let (ctx, plan) = plan_with_project_key(
+            &tmp,
+            toml::from_str("[providers.openai]\napi_key = \"sk-user\"\n").unwrap(),
+        )
+        .await;
         assert_eq!(plan.provider.api_key.as_deref(), Some("sk-user"));
 
         apply(&ctx, &plan).await.unwrap();
-        let written = AppConfig::load_file(&user).await.unwrap().unwrap();
+        let written = ctx.written().await;
         assert_eq!(
             written.providers["openai"].api_key.as_deref(),
             Some("sk-user")

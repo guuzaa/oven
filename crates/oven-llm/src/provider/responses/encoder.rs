@@ -88,11 +88,7 @@ fn request<M>(
     stream: bool,
     input: Option<M>,
 ) -> ResponseRequest<M> {
-    let tools = if req.tools.is_empty() {
-        None
-    } else {
-        Some(req.tools.iter().map(encode_tool).collect())
-    };
+    let tools = (!req.tools.is_empty()).then(|| req.tools.iter().map(encode_tool).collect());
 
     ResponseRequest {
         model: options.model.wire_id().to_owned(),
@@ -279,11 +275,13 @@ fn encode_tool_choice(choice: &ToolChoice) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
     use crate::domain::message::ToolUse;
+    use crate::domain::message::test_blocks::{png, remote_image, tool_result};
     use crate::domain::options::CallOptions;
+    use serde_json::{Value, json};
 
     #[test]
     fn incremental_json_matches_full_encoding_including_errors() {
-        let options = sample_options();
+        let options = CallOptions::sample();
         for req in crate::provider::message::serialization_cases() {
             for stream in [false, true] {
                 let expected = encode_request(&req, &options, Channels::default(), stream)
@@ -301,46 +299,66 @@ mod tests {
         }
     }
 
-    fn sample_options() -> CallOptions {
-        CallOptions::new("gpt-4")
+    fn wire(req: Request) -> ResponseRequest {
+        encode_request(&req, &CallOptions::sample(), Channels::default(), false).unwrap()
+    }
+
+    fn encoded_choice(choice: ToolChoice) -> Option<Value> {
+        wire(Request::builder().tool_choice(choice).build()).tool_choice
+    }
+
+    fn encode(message: Message) -> Vec<ResponseInputItem> {
+        let mut out = Vec::new();
+        encode_message(&message, &mut out).unwrap();
+        out
+    }
+
+    fn text_item(role: &str, text: &str) -> ResponseInputItem {
+        ResponseInputItem::Message {
+            role: role.into(),
+            content: InputMessageContent::Text(text.into()),
+        }
+    }
+
+    #[track_caller]
+    fn call_output(item: &ResponseInputItem) -> &str {
+        let ResponseInputItem::FunctionCallOutput { call_id, output } = item else {
+            panic!("expected FunctionCallOutput, got {item:?}");
+        };
+        assert_eq!(call_id, "call_1");
+        output
+    }
+
+    #[track_caller]
+    fn assert_user_parts(blocks: Vec<ContentBlock>, parts: Vec<InputContentPart>) {
+        assert_eq!(
+            encode(Message::user(blocks)),
+            [ResponseInputItem::Message {
+                role: "user".into(),
+                content: InputMessageContent::Parts(parts),
+            }]
+        );
     }
 
     // --- 纯文本请求 ---
 
     #[test]
     fn system_field_becomes_instructions() {
-        let req = Request {
-            system: Some("be helpful".to_string()),
-            messages: vec![Arc::new(Message::user_text("hi"))],
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let req = Request::builder().system("be helpful").prompt("hi").build();
+        let wire = wire(req);
         assert_eq!(wire.instructions.as_deref(), Some("be helpful"));
         assert_eq!(wire.input.as_ref().unwrap().len(), 1);
     }
 
     #[test]
     fn user_text_message_encodes_as_string_content() {
-        let req = Request {
-            messages: vec![Arc::new(Message::user_text("hello"))],
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
-        let input = wire.input.unwrap();
-        assert_eq!(input.len(), 1);
-        match &input[0] {
-            ResponseInputItem::Message { role, content } => {
-                assert_eq!(role, "user");
-                assert_eq!(*content, InputMessageContent::Text("hello".to_string()));
-            }
-            other => panic!("expected Message input item, got {other:?}"),
-        }
+        let wire = wire(Request::builder().prompt("hello").build());
+        assert_eq!(wire.input.unwrap(), [text_item("user", "hello")]);
     }
 
     #[test]
     fn empty_messages_omit_input() {
-        let req = Request::default();
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(Request::default());
         assert!(wire.input.is_none());
         assert!(wire.instructions.is_none());
     }
@@ -358,7 +376,7 @@ mod tests {
             )]))],
             ..Default::default()
         };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(req);
         let input = wire.input.unwrap();
         match &input[0] {
             ResponseInputItem::FunctionCall { arguments, .. } => assert_eq!(arguments, raw),
@@ -374,71 +392,48 @@ mod tests {
                 Arc::new(Message::assistant(vec![
                     ContentBlock::thinking("let me check"),
                     ContentBlock::text("I'll check."),
-                    ContentBlock::tool_use(
-                        "call_1".to_string(),
-                        "get_weather".to_string(),
-                        serde_json::json!({"city": "Hangzhou"}),
-                    ),
+                    ContentBlock::tool_use("call_1", "get_weather", json!({"city": "Hangzhou"})),
                 ])),
                 Arc::new(Message::tool_result("call_1", "sunny", false)),
             ],
             ..Default::default()
         };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(req);
         let input = wire.input.unwrap();
         assert_eq!(input.len(), 4);
 
         // 1. user message
-        assert!(
-            matches!(&input[0], ResponseInputItem::Message { role, content }
-            if role == "user" && *content == InputMessageContent::Text("what's the weather?".to_string()))
-        );
+        assert_eq!(input[0], text_item("user", "what's the weather?"));
 
         // 2. assistant message（Thinking 丢弃，文本 → output_text parts）
-        match &input[1] {
-            ResponseInputItem::Message { role, content } => {
-                assert_eq!(role, "assistant");
-                match content {
-                    InputMessageContent::Parts(parts) => {
-                        assert_eq!(parts.len(), 1);
-                        assert_eq!(
-                            parts[0],
-                            InputContentPart::OutputText {
-                                text: "I'll check.".to_string()
-                            }
-                        );
-                    }
-                    other => panic!("expected Parts content, got {other:?}"),
-                }
+        assert_eq!(
+            input[1],
+            ResponseInputItem::Message {
+                role: "assistant".into(),
+                content: InputMessageContent::Parts(vec![InputContentPart::OutputText {
+                    text: "I'll check.".into()
+                }])
             }
-            other => panic!("expected assistant Message item, got {other:?}"),
-        }
+        );
 
         // 3. assistant function_call
-        match &input[2] {
-            ResponseInputItem::FunctionCall {
-                call_id,
-                name,
-                arguments,
-            } => {
-                assert_eq!(call_id, "call_1");
-                assert_eq!(name, "get_weather");
-                assert_eq!(
-                    serde_json::from_str::<serde_json::Value>(arguments).unwrap(),
-                    serde_json::json!({"city": "Hangzhou"})
-                );
-            }
-            other => panic!("expected FunctionCall item, got {other:?}"),
-        }
+        let ResponseInputItem::FunctionCall {
+            call_id,
+            name,
+            arguments,
+        } = &input[2]
+        else {
+            panic!("expected FunctionCall, got {:?}", input[2]);
+        };
+        assert_eq!(call_id, "call_1");
+        assert_eq!(name, "get_weather");
+        assert_eq!(
+            serde_json::from_str::<Value>(arguments).unwrap(),
+            json!({"city": "Hangzhou"})
+        );
 
         // 4. function_call_output
-        match &input[3] {
-            ResponseInputItem::FunctionCallOutput { call_id, output } => {
-                assert_eq!(call_id, "call_1");
-                assert_eq!(output, "sunny");
-            }
-            other => panic!("expected FunctionCallOutput item, got {other:?}"),
-        }
+        assert_eq!(call_output(&input[3]), "sunny");
     }
 
     #[test]
@@ -463,30 +458,17 @@ mod tests {
 
     #[test]
     fn system_message_encodes_as_system_input_item() {
-        let req = Request {
-            messages: vec![Arc::new(Message::system("be terse"))],
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
-        let input = wire.input.unwrap();
-        match &input[0] {
-            ResponseInputItem::Message { role, content } => {
-                assert_eq!(role, "system");
-                assert_eq!(*content, InputMessageContent::Text("be terse".to_string()));
-            }
-            other => panic!("expected Message item, got {other:?}"),
-        }
+        let req = Request::builder()
+            .push_message(Message::system("be terse"))
+            .build();
+        assert_eq!(wire(req).input.unwrap(), [text_item("system", "be terse")]);
     }
 
     #[test]
     fn system_message_with_non_text_block_errors() {
         let message = Message {
             role: Role::System,
-            content: vec![ContentBlock::tool_use(
-                "id1".to_string(),
-                "f".to_string(),
-                serde_json::json!({}),
-            )],
+            content: vec![ContentBlock::tool_use("id1", "f", json!({}))],
         };
         let err = encode_system_message(&message).unwrap_err();
         assert!(matches!(err, EncodeError::InvalidContent(_)));
@@ -496,103 +478,47 @@ mod tests {
 
     #[test]
     fn user_text_and_image_become_parts() {
-        use crate::domain::message::ImageSource;
-        let message = Message::user(vec![
-            ContentBlock::text("what is this?"),
-            ContentBlock::Image {
-                source: ImageSource::Base64 {
-                    media_type: "image/png".to_string(),
-                    data: "AAAA".to_string(),
+        let image = png("AAAA");
+        assert_user_parts(
+            vec![ContentBlock::text("what is this?"), image],
+            vec![
+                InputContentPart::InputText {
+                    text: "what is this?".into(),
                 },
-            },
-        ]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
-        assert_eq!(out.len(), 1);
-        match &out[0] {
-            ResponseInputItem::Message { content, .. } => match content {
-                InputMessageContent::Parts(parts) => {
-                    assert_eq!(parts.len(), 2);
-                    assert_eq!(
-                        parts[0],
-                        InputContentPart::InputText {
-                            text: "what is this?".to_string()
-                        }
-                    );
-                    assert_eq!(
-                        parts[1],
-                        InputContentPart::InputImage {
-                            image_url: "data:image/png;base64,AAAA".to_string()
-                        }
-                    );
-                }
-                other => panic!("expected Parts content, got {other:?}"),
-            },
-            other => panic!("expected Message item, got {other:?}"),
-        }
+                InputContentPart::InputImage {
+                    image_url: "data:image/png;base64,AAAA".into(),
+                },
+            ],
+        );
     }
 
     #[test]
     fn user_url_image_passes_through() {
-        use crate::domain::message::ImageSource;
-        let message = Message::user(vec![ContentBlock::Image {
-            source: ImageSource::Url {
-                url: "https://example.com/a.png".to_string(),
-            },
-        }]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
-        match &out[0] {
-            ResponseInputItem::Message { content, .. } => match content {
-                InputMessageContent::Parts(parts) => {
-                    assert_eq!(
-                        parts[0],
-                        InputContentPart::InputImage {
-                            image_url: "https://example.com/a.png".to_string()
-                        }
-                    );
-                }
-                other => panic!("expected Parts content, got {other:?}"),
-            },
-            other => panic!("expected Message item, got {other:?}"),
-        }
+        assert_user_parts(
+            vec![remote_image("https://example.com/a.png")],
+            vec![InputContentPart::InputImage {
+                image_url: "https://example.com/a.png".into(),
+            }],
+        );
     }
 
     #[test]
     fn user_tool_result_expands_to_function_call_output() {
         let message = Message::user(vec![
             ContentBlock::text("here is the result:"),
-            ContentBlock::ToolResult {
-                tool_use_id: "call_1".to_string(),
-                images: Vec::new(),
-                content: vec![ContentBlock::text("42")],
-                is_error: false,
-            },
+            tool_result("call_1", "42", false),
         ]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
+        let out = encode(message);
         assert_eq!(out.len(), 2);
         assert!(matches!(&out[0], ResponseInputItem::Message { .. }));
-        match &out[1] {
-            ResponseInputItem::FunctionCallOutput { call_id, output } => {
-                assert_eq!(call_id, "call_1");
-                assert_eq!(output, "42");
-            }
-            other => panic!("expected FunctionCallOutput item, got {other:?}"),
-        }
+        assert_eq!(call_output(&out[1]), "42");
     }
 
     #[test]
     fn tool_result_error_prefixes_output() {
         let message = Message::tool_result("call_1", "boom", true);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
-        match &out[0] {
-            ResponseInputItem::FunctionCallOutput { output, .. } => {
-                assert_eq!(output, "Error: boom");
-            }
-            other => panic!("expected FunctionCallOutput item, got {other:?}"),
-        }
+        let out = encode(message);
+        assert_eq!(call_output(&out[0]), "Error: boom");
     }
 
     #[test]
@@ -600,32 +526,18 @@ mod tests {
         let message = Message::tool(vec![ContentBlock::ToolResult {
             tool_use_id: "call_1".to_string(),
             images: Vec::new(),
-            content: vec![ContentBlock::tool_use(
-                "inner".to_string(),
-                "nested".to_string(),
-                serde_json::json!({"a": 1}),
-            )],
+            content: vec![ContentBlock::tool_use("inner", "nested", json!({"a": 1}))],
             is_error: false,
         }]);
-        let mut out = Vec::new();
-        encode_message(&message, &mut out).unwrap();
-        match &out[0] {
-            ResponseInputItem::FunctionCallOutput { output, .. } => {
-                let parsed: serde_json::Value = serde_json::from_str(output).unwrap();
-                assert_eq!(parsed["name"], "nested");
-                assert_eq!(parsed["input"]["a"], 1);
-            }
-            other => panic!("expected FunctionCallOutput item, got {other:?}"),
-        }
+        let out = encode(message);
+        let parsed: Value = serde_json::from_str(call_output(&out[0])).unwrap();
+        assert_eq!(parsed["name"], "nested");
+        assert_eq!(parsed["input"]["a"], 1);
     }
 
     #[test]
     fn user_message_with_tool_use_errors() {
-        let message = Message::user(vec![ContentBlock::tool_use(
-            "id1".to_string(),
-            "f".to_string(),
-            serde_json::json!({}),
-        )]);
+        let message = Message::user(vec![ContentBlock::tool_use("id1", "f", json!({}))]);
         let mut out = Vec::new();
         let err = encode_message(&message, &mut out).unwrap_err();
         assert!(matches!(err, EncodeError::InvalidContent(_)));
@@ -639,20 +551,17 @@ mod tests {
             tools: vec![Tool {
                 name: "get_weather".to_string(),
                 description: Some("query weather".to_string()),
-                input_schema: Arc::new(serde_json::json!({"type": "object"})),
+                input_schema: Arc::new(json!({"type": "object"})),
             }],
             ..Default::default()
         };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(req);
         let tools = wire.tools.unwrap();
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].kind, "function");
         assert_eq!(tools[0].name, "get_weather");
         assert_eq!(tools[0].description.as_deref(), Some("query weather"));
-        assert_eq!(
-            tools[0].parameters,
-            Arc::new(serde_json::json!({"type": "object"}))
-        );
+        assert_eq!(tools[0].parameters, Arc::new(json!({"type": "object"})));
 
         let json = serde_json::to_value(&tools[0]).unwrap();
         assert!(json.get("parameters").is_some());
@@ -661,44 +570,24 @@ mod tests {
 
     #[test]
     fn tool_choice_auto_is_omitted() {
-        let req = Request {
-            tool_choice: ToolChoice::Auto,
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
-        assert!(wire.tool_choice.is_none());
+        assert!(encoded_choice(ToolChoice::Auto).is_none());
     }
 
     #[test]
     fn tool_choice_none_is_none_string() {
-        let req = Request {
-            tool_choice: ToolChoice::None,
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
-        assert_eq!(wire.tool_choice, Some(serde_json::json!("none")));
+        assert_eq!(encoded_choice(ToolChoice::None), Some(json!("none")));
     }
 
     #[test]
     fn tool_choice_any_is_required_string() {
-        let req = Request {
-            tool_choice: ToolChoice::Any,
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
-        assert_eq!(wire.tool_choice, Some(serde_json::json!("required")));
+        assert_eq!(encoded_choice(ToolChoice::Any), Some(json!("required")));
     }
 
     #[test]
     fn tool_choice_tool_is_function_object() {
-        let req = Request {
-            tool_choice: ToolChoice::Tool("get_weather".to_string()),
-            ..Default::default()
-        };
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
         assert_eq!(
-            wire.tool_choice,
-            Some(serde_json::json!({"type": "function", "name": "get_weather"}))
+            encoded_choice(ToolChoice::Tool("get_weather".to_string())),
+            Some(json!({"type": "function", "name": "get_weather"}))
         );
     }
 
@@ -710,7 +599,7 @@ mod tests {
             let req = Request::default();
             let wire = encode_request(
                 &req,
-                &sample_options(),
+                &CallOptions::sample(),
                 Channels {
                     budget_tokens: None,
                     level: Some(word),
@@ -725,8 +614,7 @@ mod tests {
 
     #[test]
     fn unset_sends_no_reasoning_field() {
-        let req = Request::default();
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(Request::default());
         assert!(wire.reasoning.is_none());
     }
 
@@ -734,10 +622,8 @@ mod tests {
 
     #[test]
     fn sampling_maps_temperature_top_p_max_output_tokens() {
-        let req = Request {
-            ..Default::default()
-        };
-        let options = sample_options()
+        let req = Request::default();
+        let options = CallOptions::sample()
             .temperature(0.5)
             .top_p(0.9)
             .max_tokens(100)
@@ -758,19 +644,13 @@ mod tests {
 
     #[test]
     fn stream_false_by_default() {
-        let req = Request::default();
-        let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
+        let wire = wire(Request::default());
         assert!(!wire.stream);
     }
 
     #[test]
     fn assistant_message_with_image_errors() {
-        use crate::domain::message::ImageSource;
-        let message = Message::assistant(vec![ContentBlock::Image {
-            source: ImageSource::Url {
-                url: "https://example.com/a.png".to_string(),
-            },
-        }]);
+        let message = Message::assistant(vec![remote_image("https://example.com/a.png")]);
         let mut out = Vec::new();
         let err = encode_assistant_message(&message, &mut out).unwrap_err();
         assert!(matches!(err, EncodeError::InvalidContent(_)));

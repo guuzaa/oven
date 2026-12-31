@@ -24,9 +24,11 @@ impl Desktop {
             .pb_3()
             .gap_3()
             .debug_selector(|| "market-panel".into())
-            .when_some(skills.status, |panel, key| {
-                panel.child(t.muted(self.t(key)).text_color(rgb(t.bad)).flex_shrink_0())
-            });
+            .children(
+                skills
+                    .status
+                    .map(|key| t.muted(self.t(key)).text_color(rgb(t.bad)).flex_shrink_0()),
+            );
         if let Some(review) = &market.review {
             let exists = skills
                 .rows
@@ -45,16 +47,13 @@ impl Desktop {
                 .child(
                     t.button(
                         "market-submit",
-                        self.t(
-                            if skills.status == Some(Key::MarketNetwork) && market.page.is_none() {
-                                Key::Retry
-                            } else {
-                                Key::TraceSearch
-                            },
+                        self.lang.choose(
+                            skills.status == Some(Key::MarketNetwork) && market.page.is_none(),
+                            Key::Retry,
+                            Key::TraceSearch,
                         ),
                         true,
                     )
-                    .debug_selector(|| "market-submit".into())
                     .on_click(cx.listener(|s, _, _, cx| s.market_action(Action::Search(1), cx))),
                 ),
         );
@@ -62,10 +61,8 @@ impl Desktop {
             return panel;
         };
         if page.items.is_empty() {
-            return panel.child(t.empty_state(
-                Icon::Search.draw(22.).text_color(rgb(t.muted)),
-                self.t(Key::MarketEmpty),
-            ));
+            return panel
+                .child(t.empty_state(Icon::Search.tinted(22., t.muted), self.t(Key::MarketEmpty)));
         }
         let number = page.number;
         let rows = page
@@ -88,24 +85,19 @@ impl Desktop {
                         t.muted(format!("{} · {}", self.t(Key::Skills), page.total))
                             .flex_1(),
                     )
-                    .when(number > 1, |row| {
-                        row.child(
-                            t.button("market-prev", self.t(Key::PreviousPage), false)
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.market_action(Action::Search(number - 1), cx)
-                                })),
-                        )
-                    })
+                    .children((number > 1).then(|| {
+                        self.button("market-prev", Key::PreviousPage, false)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.market_action(Action::Search(number - 1), cx)
+                            }))
+                    }))
                     .child(t.muted(format!("{number} / {}", page.pages)))
-                    .when(number < page.pages, |row| {
-                        row.child(
-                            t.button("market-next", self.t(Key::NextPage), false)
-                                .debug_selector(|| "market-next".into())
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.market_action(Action::Search(number + 1), cx)
-                                })),
-                        )
-                    }),
+                    .children((number < page.pages).then(|| {
+                        self.button("market-next", Key::NextPage, false)
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.market_action(Action::Search(number + 1), cx)
+                            }))
+                    })),
             )
     }
 
@@ -117,9 +109,7 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
-        column()
-            .id(("market-skill", i))
-            .debug_selector(move || format!("market-skill-{i}"))
+        ui::named(column(), ("market-skill", i))
             .role(Role::Button)
             .aria_label(format!("{} · {}", item.id, self.t(Key::NoticeDetails)))
             .aria_selected(focused)
@@ -137,19 +127,16 @@ impl Desktop {
             .child(
                 bar()
                     .child(
-                        div()
-                            .min_w_0()
+                        t.row_label(item.title.clone())
                             .flex_1()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(t.marquee(item.title.clone())),
+                            .font_weight(FontWeight::MEDIUM),
                     )
                     .child(t.muted(format!(
                         "{} · {}",
                         self.t(Key::MarketDownloads),
                         item.downloads
                     )))
-                    .child(Icon::Forward.draw(15.).text_color(rgb(t.muted))),
+                    .child(Icon::Forward.tinted(15., t.muted)),
             )
             .child(t.muted_marquee(item.id.clone()).truncate())
             .child(
@@ -164,58 +151,58 @@ impl Desktop {
         let t = self.theme;
         let url = review.item.url.clone();
         let files = review.package.attachments();
-        let body = column()
-            .id("market-instructions")
-            .flex_1()
-            .gap_2()
-            .scrollable_with(&review.scroll)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(review.item.title.clone()),
-            )
-            .when_some(review.item.license.as_ref(), |body, license| {
-                body.child(t.muted(format!("{} · {license}", self.t(Key::MarketLicense))))
-            })
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(ui::BODY))
-                    .child(review.item.description.clone()),
-            )
-            .child(t.muted(SKILL_FILE))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .rounded(px(ui::RADIUS))
-                    .p_3()
-                    .bg(rgb(t.surface))
-                    .text_size(px(ui::LABEL))
-                    .child(review.package.document().to_owned()),
-            )
-            .when(files.len() > 0, |body| {
-                body.child(t.muted(format!("{} · {}", self.t(Key::MarketFiles), files.len())))
-                    .child(
-                        t.muted(files.collect::<Vec<_>>().join("\n"))
-                            .flex_shrink_0(),
-                    )
-            });
+        let body =
+            column()
+                .id("market-instructions")
+                .flex_1()
+                .gap_2()
+                .scrollable_with(&review.scroll)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(review.item.title.clone()),
+                )
+                .children(
+                    review.item.license.as_ref().map(|license| {
+                        t.muted(format!("{} · {license}", self.t(Key::MarketLicense)))
+                    }),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(ui::BODY))
+                        .child(review.item.description.clone()),
+                )
+                .child(t.muted(SKILL_FILE))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .rounded(px(ui::RADIUS))
+                        .p_3()
+                        .bg(rgb(t.surface))
+                        .text_size(px(ui::LABEL))
+                        .child(review.package.document().to_owned()),
+                )
+                .when(files.len() > 0, |body| {
+                    body.child(t.muted(format!("{} · {}", self.t(Key::MarketFiles), files.len())))
+                        .child(
+                            t.muted(files.collect::<Vec<_>>().join("\n"))
+                                .flex_shrink_0(),
+                        )
+                });
         column()
             .flex_1()
             .gap_3()
             .child(
                 bar()
                     .child(
-                        div()
+                        t.row_label(review.item.id.clone())
                             .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t.marquee(review.item.id.clone())),
+                            .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(
-                        t.button("market-source", self.t(Key::NoteSource), false)
+                        self.button("market-source", Key::NoteSource, false)
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
             )
@@ -231,18 +218,15 @@ impl Desktop {
                             .truncate(),
                     )
                     .when(exists, |row| row.child(t.muted(self.t(Key::MarketExists))))
-                    .when(!exists && !busy, |row| {
-                        row.child(
-                            t.button("market-install", self.t(Key::MarketInstall), true)
-                                .debug_selector(|| "market-install".into())
-                                .when(review.install_focused, |b| {
-                                    b.border_2().border_color(rgb(t.focus))
-                                })
-                                .on_click(
-                                    cx.listener(|s, _, _, cx| s.market_action(Action::Install, cx)),
-                                ),
-                        )
-                    }),
+                    .children((!exists && !busy).then(|| {
+                        self.button("market-install", Key::MarketInstall, true)
+                            .when(review.install_focused, |b| {
+                                b.border_2().border_color(rgb(t.focus))
+                            })
+                            .on_click(
+                                cx.listener(|s, _, _, cx| s.market_action(Action::Install, cx)),
+                            )
+                    })),
             )
     }
 }

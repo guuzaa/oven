@@ -62,32 +62,19 @@ fn hit_rate(input: u64, cached: Option<u64>, partial: bool) -> (String, Option<f
 impl Desktop {
     pub(super) fn usage_overlay(&self, panel: &UsagePanel, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let header = bar()
-            .px_4()
-            .h(px(ui::HEADER))
-            .border_b_1()
-            .border_color(rgb(t.line))
-            .child(Icon::Usage.draw(18.))
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(16.))
-                    .child(self.t(Key::TraceUsage)),
-            )
-            .child(t.muted(self.t(Key::UsageScope)).flex_1())
-            .when(panel.data.is_some(), |b| {
-                b.child(
-                    t.icon_button(
-                        "usage-reload",
-                        format!("{} · R", self.t(Key::Reload)),
-                        Icon::Refresh.draw(17.),
-                    )
-                    .w(px(32.))
-                    .on_click(cx.listener(|s, _, _, cx| s.show_usage(cx))),
+        let header = self
+            .dialog_header(Icon::Usage, Key::TraceUsage, Some(Key::UsageScope))
+            .children(panel.data.is_some().then(|| {
+                t.icon_button(
+                    "usage-reload",
+                    format!("{} · R", self.t(Key::Reload)),
+                    Icon::Refresh.draw(17.),
                 )
-            })
+                .w(px(32.))
+                .on_click(cx.listener(|s, _, _, cx| s.show_usage(cx)))
+            }))
             .child(
-                t.icon_button("usage-close", self.t(Key::Dismiss), Icon::Close.draw(18.))
+                self.icon_button("usage-close", Key::Dismiss, Icon::Close.draw(18.))
                     .w(px(32.))
                     .on_click(cx.listener(|s, _, _, cx| s.close_usage(cx))),
             );
@@ -96,7 +83,6 @@ impl Desktop {
             .children(PERIODS.into_iter().enumerate().map(|(i, key)| {
                 let active = i == panel.period;
                 t.segment(("usage-period", i), self.t(key), active)
-                    .debug_selector(move || format!("usage-period-{i}"))
                     .flex_1()
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if let Some(panel) = &mut s.usage {
@@ -115,7 +101,7 @@ impl Desktop {
         let body = match &panel.data {
             None => message(t.muted(self.t(Key::UsageLoading))),
             Some(Err(e)) => message(self.inline_error(e, cx).w_full()).child(
-                t.button("usage-retry", self.t(Key::Retry), false)
+                self.button("usage-retry", Key::Retry, false)
                     .on_click(cx.listener(|s, _, _, cx| s.show_usage(cx))),
             ),
             Some(Ok(data)) => {
@@ -138,9 +124,7 @@ impl Desktop {
                     .on_click(cx.listener(|s, _, _, cx| s.close_usage(cx))),
             )
             .child(
-                t.modal_surface()
-                    .id("usage-dialog")
-                    .debug_selector(|| "usage-dialog".into())
+                ui::named(t.modal_surface(), "usage-dialog")
                     .max_w(px(800.))
                     .max_h(relative(1.))
                     .overflow_hidden()
@@ -227,9 +211,7 @@ impl Desktop {
                 exact(p.tokens)
             );
             let show_tick = (0..ticks).any(|j| j * (count - 1) / (ticks - 1).max(1) == i);
-            column()
-                .id(("usage-interval", i))
-                .debug_selector(move || format!("usage-interval-{i}"))
+            ui::named(column(), ("usage-interval", i))
                 .relative()
                 .flex_1()
                 .h_full()
@@ -238,18 +220,16 @@ impl Desktop {
                 .items_center()
                 .tooltip(ui::hint(t, hint))
                 .hover(|b| b.bg(rgb(t.hover)))
-                .when(p.tokens > 0, |b| {
-                    b.child(
-                        div()
-                            .w_full()
-                            .max_w(px(28.))
-                            .rounded_t(px(3.))
-                            .bg(rgb(t.accent))
-                            .h(px(
-                                (plot_height * (p.tokens as f64 / ceiling) as f32).max(1.)
-                            )),
-                    )
-                })
+                .children((p.tokens > 0).then(|| {
+                    div()
+                        .w_full()
+                        .max_w(px(28.))
+                        .rounded_t(px(3.))
+                        .bg(rgb(t.accent))
+                        .h(px(
+                            (plot_height * (p.tokens as f64 / ceiling) as f32).max(1.)
+                        ))
+                }))
                 .when(show_tick, |b| {
                     b.child(
                         div()
@@ -284,15 +264,12 @@ impl Desktop {
             .border_color(rgb(t.muted))
             .children(grid)
             .children(bars);
-        column()
+        t.card()
             .flex_1()
             .h_full()
             .px_3()
             .py_2()
             .gap_3()
-            .rounded(px(ui::RADIUS))
-            .border_1()
-            .border_color(rgb(t.line))
             .child(
                 bar()
                     .justify_between()
@@ -322,14 +299,11 @@ impl Desktop {
                 .child(div().size(px(8.)).rounded_full().bg(rgb(color)))
                 .child(format!("{} {:.1}%", self.t(key), percent * 100.))
         };
-        column()
+        t.card()
             .w(relative(0.42))
             .h_full()
             .justify_between()
             .p_3()
-            .rounded(px(ui::RADIUS))
-            .border_1()
-            .border_color(rgb(t.line))
             .child(
                 bar()
                     .justify_between()
@@ -338,9 +312,7 @@ impl Desktop {
             )
             .child(track(input as f32, t.focus))
             .child(
-                bar()
-                    .id("usage-hit-rate")
-                    .debug_selector(|| "usage-hit-rate".into())
+                ui::named(bar(), "usage-hit-rate")
                     .justify_between()
                     .tooltip(ui::hint(t, self.rate_hint(data.missing_cache)))
                     .child(self.t(Key::UsageHitRate))
@@ -362,18 +334,15 @@ impl Desktop {
             .into_iter()
             .map(|(key, icon, value)| {
                 let (text, hint) = self.usage_count(key, value, data.missing_cache);
-                column()
+                t.card()
                     .flex_1()
                     .gap_1()
                     .px_3()
                     .py_2()
-                    .rounded(px(ui::RADIUS))
-                    .border_1()
-                    .border_color(rgb(t.line))
                     .child(
                         bar()
                             .gap_1()
-                            .child(icon.draw(16.).text_color(rgb(t.muted)))
+                            .child(icon.tinted(16., t.muted))
                             .child(t.muted(self.t(key))),
                     )
                     .child(
@@ -445,14 +414,11 @@ impl Desktop {
                     .gap_1()
                     .child(
                         bar()
-                            .child(Icon::model(&row.model).draw(17.).text_color(rgb(t.ink)))
+                            .child(Icon::model(&row.model).tinted(17., t.ink))
                             .child(
-                                div()
+                                t.row_label(row.model.clone())
                                     .id(("usage-name", i))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(t.marquee(row.model.clone())),
+                                    .flex_1(),
                             )
                             .child(t.muted(percent)),
                     )

@@ -28,9 +28,10 @@ pub(in crate::desktop) fn inline_error(
                 .flex_1()
                 .text_color(rgb(t.bad)),
         )
-        .when(matches!(message, Caption::Diagnostic(..)), |b| {
-            b.child(error_actions(t, lang, owner, "copy-details", message))
-        })
+        .children(
+            (matches!(message, Caption::Diagnostic(..)))
+                .then(|| error_actions(t, lang, owner, "copy-details", message)),
+        )
 }
 
 fn error_actions(
@@ -52,7 +53,6 @@ fn error_actions(
             actions.child(
                 t.button("view-details", lang.get(Key::Details), false)
                     .aria_label(lang.get(Key::ErrorDetails))
-                    .debug_selector(|| "view-details".into())
                     .text_color(rgb(t.ink))
                     .bg(rgb(t.faint))
                     .h(px(28.))
@@ -70,9 +70,8 @@ fn error_actions(
             t.icon_button(
                 copy_id,
                 lang.get(Key::CopyError),
-                Icon::Copy.draw(15.).text_color(rgb(t.muted)),
+                Icon::Copy.tinted(15., t.muted),
             )
-            .debug_selector(move || copy_id.into())
             .size(px(30.))
             .on_click(move |_, _, cx| {
                 let _ = owner.update(cx, |app, cx| app.copy_text(details.to_string(), cx));
@@ -133,9 +132,7 @@ impl Desktop {
             })
             .items_center()
             .child(
-                bar()
-                    .id("copied-toast")
-                    .debug_selector(|| "copied-toast".into())
+                ui::named(bar(), "copied-toast")
                     .role(Role::Status)
                     .aria_label(self.t(Key::Copied))
                     .px_3()
@@ -146,7 +143,7 @@ impl Desktop {
                     .border_1()
                     .border_color(rgb(t.line))
                     .shadow_md()
-                    .child(Icon::Check.draw(15.).text_color(rgb(t.good)))
+                    .child(Icon::Check.tinted(15., t.good))
                     .child(self.t(Key::Copied)),
             )
     }
@@ -270,9 +267,8 @@ impl Desktop {
             bar()
                 .px_3()
                 .py_1()
-                .gap_2()
                 .bg(rgb(t.page))
-                .child(Icon::Shield.draw(16.).text_color(rgb(t.muted)))
+                .child(Icon::Shield.tinted(16., t.muted))
                 .child(
                     div()
                         .debug_selector(|| "permission-tip".into())
@@ -281,31 +277,27 @@ impl Desktop {
                         .line_clamp(2)
                         .child(label),
                 )
-                .when(elevated, |bar| {
-                    bar.child(
-                        self.action(
-                            "permission-receipt-revoke",
-                            self.t(Key::PermissionRevoke),
-                            false,
-                            cx,
-                            move |c, _| {
-                                if current(c) && c.slash("permissions", "workspace".into()) {
-                                    c.dismiss_notice();
-                                }
-                            },
-                        )
-                        .debug_selector(|| "permission-receipt-revoke".into())
-                        .flex_shrink_0(),
+                .children(elevated.then(|| {
+                    self.action(
+                        "permission-receipt-revoke",
+                        self.t(Key::PermissionRevoke),
+                        false,
+                        cx,
+                        move |c, _| {
+                            if current(c) && c.slash("permissions", "workspace".into()) {
+                                c.dismiss_notice();
+                            }
+                        },
                     )
-                })
-                .when(
-                    c.pending().is_none()
+                    .debug_selector(|| "permission-receipt-revoke".into())
+                }))
+                .children(
+                    (c.pending().is_none()
                         && (receipt.is_some()
                             || !c.saved_sandbox()
                             || p.host_exception_allowed
-                            || !p.sandbox_unsupported),
-                    |bar| {
-                        bar.child(
+                            || !p.sandbox_unsupported))
+                        .then(|| {
                             self.action(
                                 details,
                                 self.t(Key::PermissionInfo),
@@ -318,16 +310,14 @@ impl Desktop {
                                 },
                             )
                             .debug_selector(move || details.into())
-                            .flex_shrink_0(),
-                        )
-                    },
+                        }),
                 )
                 .child(
                     self.bind_action(
-                        t.icon_button(
+                        self.icon_button(
                             "dismiss-permission-tip",
-                            self.t(Key::Dismiss),
-                            Icon::Close.draw(15.).text_color(rgb(t.muted)),
+                            Key::Dismiss,
+                            Icon::Close.tinted(15., t.muted),
                         )
                         .size(px(ui::CONTROL)),
                         cx,
@@ -356,21 +346,15 @@ impl Desktop {
         let t = self.theme;
         let message = self.permission_tip(c, None, cx)?;
         let select = |selector: &'static str, label, environment| {
-            t.button(selector, self.t(label), false)
-                .debug_selector(move || selector.into())
-                .on_click(
-                    cx.listener(move |s, _, _, cx| s.recover_project(id, epoch, environment, cx)),
-                )
+            self.button(selector, label, false).on_click(
+                cx.listener(move |s, _, _, cx| s.recover_project(id, epoch, environment, cx)),
+            )
         };
         Some(
-            column()
+            t.panel()
                 .debug_selector(|| "sandbox-recovery".into())
-                .bg(rgb(t.page))
                 .py_1()
                 .text_size(px(ui::LABEL))
-                .rounded(px(ui::PANEL_RADIUS))
-                .border_1()
-                .border_color(rgb(t.line))
                 .occlude()
                 .child(message)
                 .child(
@@ -380,13 +364,9 @@ impl Desktop {
                         .gap_1()
                         .flex_wrap()
                         .justify_end()
-                        .when(p.native_allowed, |row| {
-                            row.child(select(
-                                "sandbox-native",
-                                Key::ProjectUseNative,
-                                Environment::Native,
-                            ))
-                        })
+                        .children(p.native_allowed.then(|| {
+                            select("sandbox-native", Key::ProjectUseNative, Environment::Native)
+                        }))
                         .child(select(
                             "sandbox-limited",
                             if p.limited_review_allowed {
@@ -430,14 +410,13 @@ impl Desktop {
         let t = self.theme;
         let summary = notice::summary(raw)?;
         let text = localized(self.lang, summary).unwrap_or_else(|| summary.to_owned());
-        let dismiss = t
+        let dismiss = self
             .icon_button(
                 "dismiss-notice",
-                self.t(Key::Dismiss),
-                Icon::Close.draw(15.).text_color(rgb(t.muted)),
+                Key::Dismiss,
+                Icon::Close.tinted(15., t.muted),
             )
             .size(px(ui::CONTROL))
-            .debug_selector(|| "dismiss-notice".into())
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.can_show_notice(cx)
                     && s.active == Some(expected.0)
@@ -452,15 +431,13 @@ impl Desktop {
             bar()
                 .px_3()
                 .py_1()
-                .gap_2()
                 .bg(rgb(t.page))
-                .child(Icon::About.draw(16.).text_color(rgb(t.muted)))
+                .child(Icon::About.tinted(16., t.muted))
                 .child({
                     let body = div().min_w_0().flex_shrink(1.);
                     if PermissionSettings::notice_duration(raw).is_some() {
-                        body.id("permission-report")
+                        ui::named(body, "permission-report")
                             .role(Role::Status)
-                            .debug_selector(|| "permission-report".into())
                             .scrollable()
                             .max_h(px(168.))
                             .child(text)
@@ -479,13 +456,11 @@ impl Desktop {
                     bar.child(
                         t.control("notice-details")
                             .aria_label(title)
-                            .gap_2()
                             .bg(rgb(t.faint))
                             .h(px(28.))
                             .px_2()
                             .child(title)
                             .when(show_key, |b| b.child(t.muted("F6")))
-                            .debug_selector(|| "notice-details".into())
                             .flex_shrink_0()
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.open_notice_details(Some(expected), cx);
@@ -516,7 +491,7 @@ impl Desktop {
             .bg(rgb(t.page))
             .text_color(rgb(t.ink))
             .gap(px(6.))
-            .child(Icon::About.draw(16.).text_color(rgb(t.bad)))
+            .child(Icon::About.tinted(16., t.bad))
             .child(
                 div()
                     .id(id)
@@ -545,26 +520,20 @@ impl Desktop {
                 .pl_3()
                 .pr_1()
                 .py_1()
-                .when(error.retry.is_some(), |b| {
-                    b.child(
-                        t.button("retry", self.t(Key::Retry), false)
-                            .font_weight(FontWeight::MEDIUM)
-                            .px_2()
-                            .debug_selector(|| "retry-open".into())
-                            .on_click(cx.listener(|s, _, _, cx| s.retry_open(cx))),
-                    )
-                })
+                .children(error.retry.is_some().then(|| {
+                    self.button("retry", Key::Retry, false)
+                        .font_weight(FontWeight::MEDIUM)
+                        .px_2()
+                        .debug_selector(|| "retry-open".into())
+                        .on_click(cx.listener(|s, _, _, cx| s.retry_open(cx)))
+                }))
                 .child(
-                    t.icon_button(
-                        "dismiss",
-                        self.t(Key::Dismiss),
-                        Icon::Close.draw(15.).text_color(rgb(t.muted)),
-                    )
-                    .size(px(ui::CONTROL))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.error = None;
-                        cx.notify()
-                    })),
+                    self.icon_button("dismiss", Key::Dismiss, Icon::Close.tinted(15., t.muted))
+                        .size(px(ui::CONTROL))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.error = None;
+                            cx.notify()
+                        })),
                 ),
         )
     }
@@ -579,10 +548,7 @@ impl Desktop {
             && matches!(c.error(), Some(Caption::Local(Key::DraftLoadFailed)))
             && c.can_retry_draft(cx))
         .then(|| {
-            self.theme
-                .button("retry-draft", self.t(Key::Retry), false)
-                .debug_selector(|| "retry-draft".into())
-                .flex_shrink_0()
+            self.button("retry-draft", Key::Retry, false)
                 .on_click(cx.listener(move |d, _, _, cx| d.retry_draft(id, cx)))
         })
     }
@@ -613,12 +579,8 @@ impl Desktop {
         let close = if c.error().is_some() {
             let t = self.theme;
             self.bind_action(
-                t.icon_button(
-                    "clear",
-                    self.t(Key::Dismiss),
-                    Icon::Close.draw(15.).text_color(rgb(t.muted)),
-                )
-                .size(px(ui::CONTROL)),
+                self.icon_button("clear", Key::Dismiss, Icon::Close.tinted(15., t.muted))
+                    .size(px(ui::CONTROL)),
                 cx,
                 |c, _| c.dismiss_error(),
             )

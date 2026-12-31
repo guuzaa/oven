@@ -88,10 +88,10 @@ impl Router {
     /// 同一厂商的 Completions 和 Responses 是两条，互不影响。
     pub fn upsert(&mut self, provider: impl Provider + 'static) -> &mut Self {
         let provider: Box<dyn Provider> = Box::new(provider);
-        let slug = provider.provider_name().slug().to_string();
+        let name = provider.provider_name();
         let protocol = provider.protocol();
         if let Some(index) = self.providers.iter().position(|existing| {
-            existing.provider_name().slug() == slug && existing.protocol() == protocol
+            existing.provider_name().slug() == name.slug() && existing.protocol() == protocol
         }) {
             self.providers[index] = provider;
         } else {
@@ -105,13 +105,7 @@ impl Router {
         let mut models = Vec::new();
         let mut seen = HashSet::new();
         for provider in &self.providers {
-            for mut model in provider.known_models() {
-                let slug = model.slug();
-                if seen.insert(slug.clone()) {
-                    model.id = slug;
-                    models.push(model);
-                }
-            }
+            models.extend(unique_models(provider.known_models(), &mut seen));
         }
         models
     }
@@ -135,8 +129,8 @@ impl Router {
 
     /// 裸 id 在只注册了一家 vendor 时补上前缀；已有 vendor 则规范别名。
     pub fn qualify(&self, model: &ModelId) -> ModelId {
-        if model.vendor().is_some() {
-            return model.qualify(model.vendor().expect("vendor present"));
+        if let Some(vendor) = model.vendor() {
+            return model.qualify(vendor);
         }
         if let Some(vendor) = self.single_vendor_slug() {
             return model.qualify(&vendor);
@@ -172,25 +166,26 @@ impl Router {
     }
 
     fn single_vendor_slug(&self) -> Option<String> {
-        let mut slugs = self
-            .providers
-            .iter()
-            .map(|provider| provider.provider_name().slug().to_string())
-            .collect::<Vec<_>>();
-        slugs.sort();
-        slugs.dedup();
-        if slugs.len() == 1 { slugs.pop() } else { None }
+        let (first, rest) = self.providers.split_first()?;
+        let name = first.provider_name();
+        rest.iter()
+            .all(|p| p.provider_name().slug() == name.slug())
+            .then(|| name.slug().to_owned())
     }
 
     fn provider_for_vendor(&self, vendor: &str, model: &ModelId) -> Option<&dyn Provider> {
         let protocol = self.resolve_protocol(model);
-        let matches: Vec<&dyn Provider> = self
-            .providers
+        let vendor = crate::canonical_vendor(vendor);
+        // Prefer an exact protocol, then an unspecified one. Ties keep registration order.
+        self.providers
             .iter()
-            .filter(|provider| provider.provider_name().matches_vendor(vendor))
-            .map(|provider| provider.as_ref())
-            .collect();
-        pick_protocol(matches, protocol)
+            .filter(|p| p.provider_name().slug() == vendor)
+            .min_by_key(|p| match p.protocol() {
+                Some(kind) if kind == protocol => 0,
+                None => 1,
+                Some(_) => 2,
+            })
+            .map(Box::as_ref)
     }
 
     fn resolve_protocol(&self, model: &ModelId) -> ProviderKind {
@@ -201,47 +196,26 @@ impl Router {
                 _ => ProviderKind::Completions,
             };
         }
-        if let Some(info) = self.lookup_catalog(model) {
+        if let Some(info) = self.resolve_model(model) {
             return info.default_protocol();
         }
-        ProviderKind::Completions
-    }
-
-    fn lookup_catalog(&self, model: &ModelId) -> Option<ModelInfo> {
-        if let Some(info) = self.resolve_model(model) {
-            return Some(info.clone());
-        }
-        let models = catalog::all_models();
-        models
+        let wire = model.wire_id();
+        catalog::MODELS
             .iter()
-            .find(|info| {
-                info.id == model.wire_id()
-                    && info.provider.matches_vendor(model.vendor().unwrap_or(""))
-            })
-            .or_else(|| models.iter().find(|info| info.id == model.wire_id()))
-            .cloned()
+            .filter(|info| info.id == wire)
+            .min_by_key(|info| !info.provider.matches_vendor(model.vendor().unwrap_or("")))
+            .map_or(ProviderKind::Completions, ModelInfo::default_protocol)
     }
 }
 
-fn pick_protocol(matches: Vec<&dyn Provider>, protocol: ProviderKind) -> Option<&dyn Provider> {
-    if matches.is_empty() {
-        return None;
-    }
-    if let Some(exact) = matches
-        .iter()
-        .copied()
-        .find(|provider| provider.protocol() == Some(protocol))
-    {
-        return Some(exact);
-    }
-    if matches.len() == 1 {
-        return Some(matches[0]);
-    }
-    matches
-        .iter()
-        .copied()
-        .find(|provider| provider.protocol().is_none())
-        .or_else(|| matches.first().copied())
+fn unique_models(
+    batch: Vec<ModelInfo>,
+    seen: &mut HashSet<String>,
+) -> impl Iterator<Item = ModelInfo> {
+    batch.into_iter().filter_map(|mut model| {
+        model.id = model.slug();
+        seen.insert(model.id.clone()).then_some(model)
+    })
 }
 
 /// 厂商表上的调用入口。[`Provider`] 的 `complete` / `stream` 是唯一的调用方法。
@@ -346,13 +320,7 @@ impl Provider for Client {
         let mut models = Vec::new();
         let mut seen = HashSet::new();
         for provider in &self.router.providers {
-            for mut model in provider.list_models().await? {
-                let slug = model.slug();
-                if seen.insert(slug.clone()) {
-                    model.id = slug;
-                    models.push(model);
-                }
-            }
+            models.extend(unique_models(provider.list_models().await?, &mut seen));
         }
         Ok(models)
     }
@@ -394,19 +362,12 @@ mod tests {
     use futures::StreamExt;
 
     use crate::domain::message::Role;
-    use crate::provider::model::{ModelCapabilities, ModelInfo};
-    use crate::provider::vendor::EffortSupport;
 
     fn model_info(id: &str, provider: ProviderName) -> ModelInfo {
         ModelInfo {
-            id: id.to_string(),
-            provider,
             context_window: 1000,
             max_output_tokens: 100,
-            capabilities: ModelCapabilities::default(),
-            effort_support: EffortSupport::default(),
-            pricing: None,
-            protocols: Vec::new(),
+            ..ModelInfo::minimal(id, provider)
         }
     }
 
@@ -434,15 +395,32 @@ mod tests {
             }
         }
 
+        fn client(self) -> Client {
+            let mut router = Router::new();
+            router.register(self);
+            Client::from(router)
+        }
+
         fn with_protocol(mut self, protocol: ProviderKind) -> Self {
             self.protocol = Some(protocol);
             self
         }
 
-        fn failing(name: ProviderName, models: &[&str]) -> Self {
-            let mut provider = Self::new(name, models);
-            provider.fail = true;
-            provider
+        fn deepseek() -> Self {
+            Self::new(ProviderName::DeepSeek, &["deepseek-v4-flash"])
+        }
+
+        fn failing(mut self) -> Self {
+            self.fail = true;
+            self
+        }
+
+        fn record_call(&self) -> Result<(), ProviderError> {
+            if self.fail {
+                return Err(ProviderError::Auth("stub auth failure".to_string()));
+            }
+            self.calls.lock().unwrap().push(self.name.clone());
+            Ok(())
         }
 
         fn calls(&self) -> Arc<Mutex<Vec<ProviderName>>> {
@@ -457,10 +435,7 @@ mod tests {
             _req: &Request,
             options: &CallOptions,
         ) -> Result<Response, ProviderError> {
-            if self.fail {
-                return Err(ProviderError::Auth("stub auth failure".to_string()));
-            }
-            self.calls.lock().unwrap().push(self.name.clone());
+            self.record_call()?;
             Ok(Response {
                 id: "stub-response".to_string(),
                 model: options.model.as_str().to_owned(),
@@ -476,10 +451,7 @@ mod tests {
             _req: &Request,
             _options: &CallOptions,
         ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            if self.fail {
-                return Err(ProviderError::Auth("stub auth failure".to_string()));
-            }
-            self.calls.lock().unwrap().push(self.name.clone());
+            self.record_call()?;
             let events = futures::stream::iter(vec![Ok(StreamEvent::MessageStop)]);
             Ok(Box::pin(events))
         }
@@ -501,6 +473,19 @@ mod tests {
         }
     }
 
+    fn model_ids(router: &Router) -> Vec<String> {
+        router
+            .known_models()
+            .into_iter()
+            .map(|model| model.id)
+            .collect()
+    }
+
+    #[track_caller]
+    fn resolved<'a>(router: &'a Router, id: &str) -> &'a dyn Provider {
+        router.provider(&ModelId::from(id)).unwrap()
+    }
+
     fn request() -> Request {
         Request::builder().build()
     }
@@ -518,13 +503,10 @@ mod tests {
     fn catalog_dispatch_picks_matching_provider() {
         let mut router = Router::new();
         router
-            .register(StubProvider::new(
-                ProviderName::DeepSeek,
-                &["deepseek-v4-flash"],
-            ))
+            .register(StubProvider::deepseek())
             .register(StubProvider::new(ProviderName::Zhipu, &["glm-5.2"]));
 
-        let provider = router.provider(&ModelId::from("glm-5.2")).unwrap();
+        let provider = resolved(&router, "glm-5.2");
         assert_eq!(provider.provider_name(), ProviderName::Zhipu);
     }
 
@@ -535,17 +517,14 @@ mod tests {
             .register(StubProvider::new(ProviderName::DeepSeek, &["shared-model"]))
             .register(StubProvider::new(ProviderName::Zhipu, &["shared-model"]));
 
-        let provider = router.provider(&ModelId::from("shared-model")).unwrap();
+        let provider = resolved(&router, "shared-model");
         assert_eq!(provider.provider_name(), ProviderName::DeepSeek);
     }
 
     #[test]
     fn unknown_model_is_error() {
         let mut router = Router::new();
-        router.register(StubProvider::new(
-            ProviderName::DeepSeek,
-            &["deepseek-v4-flash"],
-        ));
+        router.register(StubProvider::deepseek());
 
         let result = router.provider(&ModelId::from("xai/unknown"));
         assert!(matches!(
@@ -556,12 +535,10 @@ mod tests {
 
     #[tokio::test]
     async fn complete_delegates_to_resolved_provider() {
-        let mut router = Router::new();
-        let deepseek = StubProvider::new(ProviderName::DeepSeek, &["deepseek-v4-flash"]);
+        let deepseek = StubProvider::deepseek();
         let calls = deepseek.calls();
-        router.register(deepseek);
-
-        let response = Client::from(router)
+        let response = deepseek
+            .client()
             .complete(&request(), &CallOptions::new("deepseek-v4-flash"))
             .await
             .unwrap();
@@ -571,12 +548,10 @@ mod tests {
 
     #[tokio::test]
     async fn stream_delegates_to_resolved_provider() {
-        let mut router = Router::new();
         let zhipu = StubProvider::new(ProviderName::Zhipu, &["glm-5.2"]);
         let calls = zhipu.calls();
-        router.register(zhipu);
-
-        let stream = Client::from(router)
+        let stream = zhipu
+            .client()
             .stream(&request(), &CallOptions::new("glm-5.2"))
             .await
             .unwrap();
@@ -588,13 +563,9 @@ mod tests {
 
     #[tokio::test]
     async fn provider_errors_pass_through_complete() {
-        let mut router = Router::new();
-        router.register(StubProvider::failing(
-            ProviderName::DeepSeek,
-            &["deepseek-v4-flash"],
-        ));
-
-        let err = Client::from(router)
+        let err = StubProvider::deepseek()
+            .failing()
+            .client()
             .complete(&request(), &CallOptions::new("deepseek-v4-flash"))
             .await
             .unwrap_err();
@@ -603,13 +574,9 @@ mod tests {
 
     #[tokio::test]
     async fn stream_start_failure_is_an_error_not_a_stream() {
-        let mut router = Router::new();
-        router.register(StubProvider::failing(
-            ProviderName::DeepSeek,
-            &["deepseek-v4-flash"],
-        ));
-
-        let result = Client::from(router)
+        let result = StubProvider::deepseek()
+            .failing()
+            .client()
             .stream(&request(), &CallOptions::new("deepseek-v4-flash"))
             .await;
         assert!(matches!(result, Err(ProviderError::Auth(_))));
@@ -617,13 +584,8 @@ mod tests {
 
     #[tokio::test]
     async fn stream_routing_failure_returns_err() {
-        let mut router = Router::new();
-        router.register(StubProvider::new(
-            ProviderName::DeepSeek,
-            &["deepseek-v4-flash"],
-        ));
-
-        let result = Client::from(router)
+        let result = StubProvider::deepseek()
+            .client()
             .stream(&request(), &CallOptions::new("xai/grok-4.6"))
             .await;
         assert!(matches!(result, Err(ProviderError::UnknownModel(_))));
@@ -633,44 +595,45 @@ mod tests {
     fn slug_vendor_dispatches_and_variant_picks_protocol() {
         let mut router = Router::new();
         router
-            .register(
-                StubProvider::new(ProviderName::DeepSeek, &["deepseek-v4-flash"])
-                    .with_protocol(ProviderKind::Completions),
-            )
-            .register(
-                StubProvider::new(ProviderName::DeepSeek, &["deepseek-v4-flash"])
-                    .with_protocol(ProviderKind::Responses),
-            )
+            .register(StubProvider::deepseek().with_protocol(ProviderKind::Completions))
+            .register(StubProvider::deepseek().with_protocol(ProviderKind::Responses))
             .register(
                 StubProvider::new(ProviderName::Grok, &["grok-4.6"])
                     .with_protocol(ProviderKind::Responses),
             );
 
         assert_eq!(
-            router
-                .provider(&ModelId::from("deepseek/deepseek-v4-flash"))
-                .unwrap()
-                .protocol(),
+            resolved(&router, "deepseek/deepseek-v4-flash").protocol(),
             Some(ProviderKind::Completions)
         );
         assert_eq!(
-            router
-                .provider(&ModelId::from("deepseek/deepseek-v4-flash:responses"))
-                .unwrap()
-                .protocol(),
+            resolved(&router, "deepseek/deepseek-v4-flash:responses").protocol(),
             Some(ProviderKind::Responses)
         );
         assert_eq!(
-            router
-                .provider(&ModelId::from("xai/grok-4.6"))
-                .unwrap()
-                .provider_name(),
+            resolved(&router, "xai/grok-4.6").provider_name(),
             ProviderName::Grok
         );
         assert_eq!(
             router.qualify(&ModelId::from("grok/grok-4.6")).as_str(),
             "xai/grok-4.6"
         );
+    }
+
+    #[test]
+    fn unmatched_protocol_prefers_an_unspecified_provider_then_registration_order() {
+        let mut router = Router::new();
+        router
+            .register(StubProvider::deepseek().with_protocol(ProviderKind::Responses))
+            .register(StubProvider::deepseek().with_protocol(ProviderKind::Completions));
+        let id = "deepseek/deepseek-v4-flash:messages";
+        assert_eq!(
+            resolved(&router, id).protocol(),
+            Some(ProviderKind::Responses)
+        );
+        router.register(StubProvider::deepseek());
+        assert_eq!(resolved(&router, id).protocol(), None);
+        assert_eq!(model_ids(&router), ["deepseek/deepseek-v4-flash"]);
     }
 
     #[test]
@@ -682,10 +645,7 @@ mod tests {
             "moonshot/kimi-k3"
         );
         assert_eq!(
-            router
-                .provider(&ModelId::from("kimi-k3"))
-                .unwrap()
-                .provider_name(),
+            resolved(&router, "kimi-k3").provider_name(),
             ProviderName::Moonshot
         );
     }
@@ -698,14 +658,7 @@ mod tests {
             .register(StubProvider::new(ProviderName::Zhipu, &["glm-5.2"]));
         router.upsert(StubProvider::new(ProviderName::DeepSeek, &["new-model"]));
 
-        let ids: Vec<_> = router
-            .known_models()
-            .into_iter()
-            .map(|model| model.id)
-            .collect();
-        assert!(ids.iter().any(|id| id.contains("new-model")));
-        assert!(!ids.iter().any(|id| id.contains("old-model")));
-        assert!(ids.iter().any(|id| id.contains("glm-5.2")));
+        assert_eq!(model_ids(&router), ["deepseek/new-model", "zhipu/glm-5.2"]);
     }
 
     #[test]
@@ -725,19 +678,12 @@ mod tests {
                 .with_protocol(ProviderKind::Completions),
         );
 
-        let ids: Vec<_> = router
-            .known_models()
-            .into_iter()
-            .map(|model| model.id)
-            .collect();
-        assert!(ids.iter().any(|id| id.contains("replaced")));
-        assert!(!ids.iter().any(|id| id.contains("completions-model")));
-        assert!(ids.iter().any(|id| id.contains("responses-model")));
         assert_eq!(
-            router
-                .provider(&ModelId::from("deepseek/responses-model:responses"))
-                .unwrap()
-                .protocol(),
+            model_ids(&router),
+            ["deepseek/replaced", "deepseek/responses-model"]
+        );
+        assert_eq!(
+            resolved(&router, "deepseek/responses-model:responses").protocol(),
             Some(ProviderKind::Responses)
         );
     }
@@ -760,11 +706,7 @@ mod tests {
             Err(RouterError::NoProviderRegistered)
         ));
         assert_eq!(
-            handle
-                .load()
-                .provider(&ModelId::from("glm-5.2"))
-                .unwrap()
-                .provider_name(),
+            resolved(&handle.load(), "glm-5.2").provider_name(),
             ProviderName::Zhipu
         );
     }

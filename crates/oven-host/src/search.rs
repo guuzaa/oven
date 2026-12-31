@@ -21,13 +21,7 @@ impl Workspace {
         let matcher =
             compile_glob(pattern).map_err(|e| format!("glob: invalid pattern {pattern:?}: {e}"))?;
 
-        let base_str = args
-            .get("path")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(".");
-        let base = self.resolve(base_str).await?;
+        let base = self.resolve(non_empty(args, "path").unwrap_or(".")).await?;
         let is_dir = tokio::fs::metadata(&base)
             .await
             .is_ok_and(|meta| meta.is_dir());
@@ -81,23 +75,13 @@ impl Workspace {
         )
         .map_err(|e| format!("grep: invalid regex {pattern:?}: {e}"))?;
 
-        let include = args
-            .get("include")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let include = non_empty(args, "include")
             .map(|p| {
                 compile_glob(p).map_err(|e| format!("grep: invalid include pattern {p:?}: {e}"))
             })
             .transpose()?;
 
-        let base_str = args
-            .get("path")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(".");
-        let base = self.resolve(base_str).await?;
+        let base = self.resolve(non_empty(args, "path").unwrap_or(".")).await?;
         let meta = match tokio::fs::metadata(&base).await {
             Ok(meta) => meta,
             Err(_) => {
@@ -132,6 +116,10 @@ impl Workspace {
         )
     }
 }
+fn non_empty<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
 fn number(args: &Value, key: &str) -> Result<usize, String> {
     args[key]
         .as_u64()

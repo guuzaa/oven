@@ -30,7 +30,6 @@ impl Desktop {
                     .aria_label(self.t(key))
                     .tooltip(ui::hint(t, self.t(key)))
                     .child(icon)
-                    .debug_selector(move || id.into())
                     .w(px(30.))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.active != Some(session) {
@@ -69,19 +68,13 @@ impl Desktop {
 
     pub(in crate::desktop::view) fn patch_panel(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let style = TranscriptContext {
-            session: self.active.unwrap(),
-            panel: Panel::Patch,
-            lang: self.lang,
-            theme: t,
-        };
+        let style = self.transcript_context(self.active.unwrap(), Panel::Patch);
         let mut head = bar()
             .px_2()
             .py_1()
             .gap_1()
             .child(
-                self.theme
-                    .button("session-diff", self.t(Key::Changes), false)
+                self.button("session-diff", Key::Changes, false)
                     .px_2()
                     .min_w_0()
                     .on_click(cx.listener(|s, _, w, cx| {
@@ -96,21 +89,24 @@ impl Desktop {
             .child(self.diff_layout(c, cx));
         if c.patch.result.is_some() {
             head = head.child(
-                t.icon_button("reload-patch", self.t(Key::Reload), Icon::Refresh.draw(15.))
+                self.icon_button("reload-patch", Key::Reload, Icon::Refresh.draw(15.))
                     .size(px(28.))
-                    .on_click(cx.listener(move |s, _, _, cx| s.load_patch(style.session, cx))),
+                    .on_click(
+                        cx.listener(move |s, _, _, cx| s.load_patch(style.target.session, cx)),
+                    ),
             );
         }
         if let Some(Ok(diff)) = &c.patch.result
             && !diff.raw.is_empty()
         {
             head = head.child(
-                t.icon_button("copy-patch", self.t(Key::Copy), Icon::Copy.draw(15.))
-                    .debug_selector(|| "copy-patch".into())
+                self.icon_button("copy-patch", Key::Copy, Icon::Copy.draw(15.))
                     .size(px(28.))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        if let Some(Ok(diff)) =
-                            style.current(s).and_then(|c| c.patch.result.as_ref())
+                        if let Some(Ok(diff)) = style
+                            .target
+                            .current(s)
+                            .and_then(|c| c.patch.result.as_ref())
                         {
                             let text = diff.raw.clone();
                             s.copy_text(text, cx);
@@ -134,16 +130,17 @@ impl Desktop {
                 panel.child(t.muted(self.t(Key::NoChanges)).px_3())
             }
             Some(Ok(_)) => {
-                let view = cx.weak_entity();
+                let pane = style.bind(cx.weak_entity());
                 let rows = list(c.patch.list.clone(), move |i, _, cx| {
-                    if let Some(entity) = view.upgrade()
-                        && let Some(session) = entity.read(cx).sessions.get(&style.session)
+                    if let Some(entity) = pane.owner.upgrade()
+                        && let Some(session) =
+                            entity.read(cx).sessions.get(&pane.style.target.session)
                         && let Some(Ok(diff)) = &session.patch.result
                     {
                         return session
                             .patch
                             .reading
-                            .comparison(i, (diff, i), session.files.split, style, view.clone())
+                            .comparison(i, (diff, i), session.files.split, &pane)
                             .into_any_element();
                     }
                     div().into_any_element()

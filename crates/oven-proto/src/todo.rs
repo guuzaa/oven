@@ -113,16 +113,14 @@ impl TodoList {
 
     pub fn summary(&self) -> String {
         let n = self.items.len();
-        let in_progress = self
-            .items
-            .iter()
-            .filter(|i| i.status == TodoStatus::InProgress)
-            .count();
-        let completed = self
-            .items
-            .iter()
-            .filter(|i| i.status == TodoStatus::Completed)
-            .count();
+        let count = |status| {
+            self.items
+                .iter()
+                .filter(|item| item.status == status)
+                .count()
+        };
+        let in_progress = count(TodoStatus::InProgress);
+        let completed = count(TodoStatus::Completed);
         format!("{n} todos ({in_progress} in_progress, {completed} completed)")
     }
 
@@ -158,18 +156,10 @@ impl TodoList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oven_llm::{Role, ToolUse};
     use serde_json::json;
 
     fn todo_use(id: &str, input: serde_json::Value) -> Message {
-        Message {
-            role: Role::Assistant,
-            content: vec![ContentBlock::ToolUse(ToolUse::new(
-                id,
-                TODO_WRITE_TOOL,
-                input,
-            ))],
-        }
+        Message::assistant(vec![ContentBlock::tool_use(id, TODO_WRITE_TOOL, input)])
     }
 
     #[test]
@@ -181,8 +171,7 @@ mod tests {
                 status: TodoStatus::InProgress,
             }],
         };
-        let json = serde_json::to_string(&list).unwrap();
-        assert_eq!(serde_json::from_str::<TodoList>(&json).unwrap(), list);
+        crate::assert_wire_round_trip(&list);
     }
 
     #[test]

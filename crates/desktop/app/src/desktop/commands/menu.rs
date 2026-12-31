@@ -210,7 +210,7 @@ impl Desktop {
                                         t,
                                         oven_host::display_path(&session.root),
                                     ))
-                                    .child(Icon::Folder.draw(15.).text_color(rgb(t.muted))),
+                                    .child(Icon::Folder.tinted(15., t.muted)),
                             )
                             .child(
                                 t.muted_marquee(crate::desktop::sidebar::name(&session.root))

@@ -24,14 +24,12 @@ impl Theme {
         icon: Icon,
         open: bool,
     ) -> Stateful<Div> {
-        self.icon_button(selector, label, icon.draw(18.).text_color(rgb(self.muted)))
-            .debug_selector(move || selector.into())
+        self.icon_button(selector, label, icon.tinted(18., self.muted))
             .aria_expanded(open)
     }
 
     pub fn base_control(self, id: impl Into<ElementId>, hover: u32) -> Stateful<Div> {
-        bar()
-            .id(id)
+        named(bar(), id)
             .role(Role::Button)
             .cursor_pointer()
             .justify_center()
@@ -56,7 +54,7 @@ impl Theme {
                     .text_color(rgb(self.page))
                     .font_weight(FontWeight::MEDIUM)
             })
-            .child(div().min_w_0().truncate().child(self.marquee(label)))
+            .child(self.row_label(label))
     }
 
     pub fn segmented(self) -> Div {
@@ -85,7 +83,7 @@ impl Theme {
         self.segment_control(id, selected)
             .aria_label(label)
             .px(px(10.))
-            .child(div().min_w_0().truncate().child(self.marquee(label)))
+            .child(self.row_label(label))
     }
 
     pub fn nav(
@@ -100,13 +98,7 @@ impl Theme {
             .justify_start()
             .px_2()
             .gap_3()
-            .child(icon.draw(16.).text_color(rgb(self.ink)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.marquee(label)),
-            )
+            .child(icon.tinted(16., self.ink))
+            .child(self.row_label(label).flex_1())
     }
 }

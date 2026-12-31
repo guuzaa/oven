@@ -43,20 +43,17 @@ fn stage(t: Theme, label: &'static str, state: Stage) -> Div {
         Stage::Done => (
             marker
                 .debug_selector(|| "loop-done".into())
-                .child(Icon::Check.draw(MARKER).text_color(rgb(t.good))),
+                .child(Icon::Check.tinted(MARKER, t.good)),
             t.muted,
         ),
         Stage::Active => {
-            let dot = Icon::Dot
-                .draw(6.)
-                .text_color(rgb(t.ink))
-                .with_timed_transformation(
-                    TimedTransformation::new(PULSE)
-                        .to(Transformation::default().with_alpha(0.45))
-                        .with_easing(Easing::EaseInOut)
-                        .alternate()
-                        .with_max_fps(16.),
-                );
+            let dot = Icon::Dot.tinted(6., t.ink).with_timed_transformation(
+                TimedTransformation::new(PULSE)
+                    .to(Transformation::default().with_alpha(0.45))
+                    .with_easing(Easing::EaseInOut)
+                    .alternate()
+                    .with_max_fps(16.),
+            );
             (
                 marker.debug_selector(|| "loop-active".into()).child(
                     ring.border_color(rgb(t.ink))
@@ -105,11 +102,9 @@ impl Desktop {
         } else {
             Icon::Plug
         };
-        let row = bar()
-            .id(("workflow", index))
-            .debug_selector(move || format!("workflow-{index}"))
+        let row = ui::named(bar(), ("workflow", index))
             .h(px(ROW))
-            .child(icon.draw(14.).text_color(rgb(t.muted)));
+            .child(icon.tinted(14., t.muted));
         if id == "loop"
             && let Some((phase, round)) = loop_phase(status)
         {
@@ -137,14 +132,12 @@ impl Desktop {
                     stage(t, self.t(Key::LoopReview), review)
                         .debug_selector(|| "loop-review".into()),
                 )
-                .when_some(detail, |b, text| {
-                    b.child(
-                        t.muted_marquee(text.to_owned())
-                            .flex_1()
-                            .min_w_0()
-                            .truncate(),
-                    )
-                });
+                .children(detail.map(|text| {
+                    t.muted_marquee(text.to_owned())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                }));
         }
         let label = describe(format!("{id} · {status}"));
         let tally = progress.map(|p| format!("{} / {}", p.current, p.total));
@@ -200,23 +193,19 @@ impl Desktop {
             .debug_selector(move || format!("watch-{id}"))
             .h(px(ROW))
             .aria_label(label.clone())
-            .child(Icon::Clock.draw(14.).text_color(rgb(t.muted)))
+            .child(Icon::Clock.tinted(14., t.muted))
             .child(t.muted_marquee(label).flex_1().min_w_0().truncate())
-            .when(!c.read_only() && !c.detached(), |b| {
-                b.child(
-                    t.icon_button(("watch-stop", id), hint, Icon::Close.draw(14.))
-                        .size(px(24.))
-                        .flex_shrink_0()
-                        .debug_selector(move || format!("watch-stop-{id}"))
-                        .on_click(cx.listener(move |desktop, _, _, cx| {
-                            if desktop.reading_id() != Some(session) {
-                                return;
-                            }
-                            desktop.session_action(session, cx, |c, _| c.stop_watch(id));
-                            cx.notify();
-                        })),
-                )
-            })
+            .children((!c.read_only() && !c.detached()).then(|| {
+                t.icon_button(("watch-stop", id), hint, Icon::Close.draw(14.))
+                    .size(px(24.))
+                    .on_click(cx.listener(move |desktop, _, _, cx| {
+                        if desktop.reading_id() != Some(session) {
+                            return;
+                        }
+                        desktop.session_action(session, cx, |c, _| c.stop_watch(id));
+                        cx.notify();
+                    }))
+            }))
     }
 
     pub(in crate::desktop::view) fn composer_activity(
@@ -276,13 +265,11 @@ impl Desktop {
                 .debug_selector(|| "command-hint".into())
                 .h(px(ROW))
                 .pr(px(30.))
-                .child(icon.draw(14.).text_color(rgb(t.muted)))
+                .child(icon.tinted(14., t.muted))
                 .child(t.muted_marquee(self.t(hint)).flex_1().min_w_0().truncate())
                 .child(
                     t.icon_button("remove-command", label, Icon::Close.draw(14.))
-                        .debug_selector(|| "remove-command".into())
                         .size(px(22.))
-                        .flex_shrink_0()
                         .on_click(cx.listener(move |desktop, _, w, cx| {
                             if desktop.reading_id() != Some(id) {
                                 return;

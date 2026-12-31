@@ -340,7 +340,7 @@ mod tests {
         ui.cx.simulate_keystrokes("secondary-a backspace");
         flush(&mut ui);
         ui.session(|c, _, cx| {
-            assert!(c.composer.draft.read(cx).text.is_empty());
+            assert!(c.draft(cx).text.is_empty());
             assert!(c.can_retry_draft(cx));
         });
         retry(&mut ui);
@@ -348,7 +348,7 @@ mod tests {
         ui.session(|c, _, cx| {
             assert!(c.error().is_none());
             assert!(!c.draft_unsaved(cx));
-            assert_eq!(c.composer.draft.read(cx).text, "original");
+            assert_eq!(c.draft(cx).text, "original");
         });
     }
 
@@ -357,7 +357,7 @@ mod tests {
     fn restored_draft_uses_the_same_space_as_typed_text(cx: &mut TestAppContext) {
         let mut ui = Ui::new(cx);
         ui.cx.simulate_input("follow up");
-        let typed = ui.cx.debug_bounds("composer").unwrap();
+        let typed = ui.bounds("composer");
         ui.step(|d, _, cx| {
             let c = d.sessions.get_mut(&d.active.unwrap()).unwrap();
             let key = DraftKey {
@@ -367,11 +367,9 @@ mod tests {
             };
             let mut recovery = Recovery::default();
             recovery.data.text = "follow up".into();
-            c.composer
-                .draft
-                .update(cx, |f, cx| f.set(String::new(), cx));
+            c.set_draft("", cx);
             c.restore_draft(key, Some(recovery), d.theme, cx);
-            assert_eq!(c.composer.draft.read(cx).text, "follow up");
+            assert_eq!(c.draft(cx).text, "follow up");
             assert!(!c.draft_unsaved(cx));
         });
         assert_eq!(ui.cx.debug_bounds("composer"), Some(typed));
@@ -413,7 +411,7 @@ mod tests {
                 c.backup.as_ref().unwrap().key.session.as_deref(),
                 Some("saved")
             );
-            assert_eq!(c.composer.draft.read(cx).text, "follow up");
+            assert_eq!(c.draft(cx).text, "follow up");
         });
     }
 
@@ -443,16 +441,14 @@ mod tests {
             c.restore_draft(key, Some(recovery), d.theme, cx);
             d.forget_links("parent");
             let c = &d.sessions[&id];
-            assert_eq!(c.composer.draft.read(cx).text, "side");
+            assert_eq!(c.draft(cx).text, "side");
             assert!(c.draft_unsaved(cx));
             d.sidebar.activate(&c.root);
             assert_eq!(
                 d.sidebar.groups(&d.sessions, d.lang, cx)[0].sessions.len(),
                 1
             );
-            c.composer
-                .draft
-                .update(cx, |f, cx| f.set("edited".into(), cx));
+            c.set_draft("edited", cx);
             d.backup_draft(id, cx);
             let c = &d.sessions[&id];
             assert!(c.backup.as_ref().unwrap().task.is_none());

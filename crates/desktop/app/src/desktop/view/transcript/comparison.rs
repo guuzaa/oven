@@ -1,15 +1,14 @@
 use super::{
-    BlockId, Key, Reading, Session, Styles, Theme, TranscriptContext, markdown::RichText,
-    passage::Passage, syntax,
+    BlockId, Key, Reading, Session, Styles, Theme, TranscriptContext, TranscriptView,
+    markdown::RichText, passage::Passage, syntax,
 };
 use crate::{
-    desktop::{Desktop, Panel},
+    desktop::Panel,
     model::diff::{Diff, Kind, Line},
     ui::{Icon, bar, column},
 };
 use gpui::{
-    Div, FontWeight, HighlightStyle, WeakEntity, combine_highlights, div, pattern_slash,
-    prelude::*, px, rgb,
+    Div, FontWeight, HighlightStyle, combine_highlights, div, pattern_slash, prelude::*, px, rgb,
 };
 
 const HEIGHT: f32 = 21.;
@@ -58,8 +57,8 @@ impl Session {
     }
 }
 
-pub(super) fn headings(style: TranscriptContext, attempt: Option<usize>) -> Div {
-    let TranscriptContext { theme: t, lang, .. } = style;
+pub(super) fn headings(style: &TranscriptContext, attempt: Option<usize>) -> Div {
+    let TranscriptContext { theme: t, lang, .. } = *style;
     let before = lang.get(Key::DiffBefore);
     let label = attempt.map_or_else(|| before.to_owned(), |i| format!("#{i} · {before}"));
     let heading = |label: String| {
@@ -107,14 +106,13 @@ fn styles(diff: &Diff, line: &Line, t: Theme) -> Styles {
 struct Comparison<'a> {
     diff: &'a Diff,
     split: bool,
-    style: TranscriptContext,
-    view: WeakEntity<Desktop>,
+    pane: &'a TranscriptView,
     reading: &'a Reading,
 }
 
 impl Comparison<'_> {
     fn cell(&self, id: BlockId, line: Option<&Line>) -> Div {
-        let t = self.style.theme;
+        let t = self.pane.style.theme;
         let cell = div()
             .flex()
             .flex_1()
@@ -161,16 +159,16 @@ impl Comparison<'_> {
                 styles: styles(self.diff, line, t),
                 ..Default::default()
             },
-            (self.style, false),
+            self.pane,
+            false,
             div().w_full().min_h(px(HEIGHT)).px_1().bg(rgb(bg)),
-            self.view.clone(),
         );
         cell.child(gutter)
             .child(column().flex_1().bg(hatch).child(code))
     }
 
     fn row(&self, item: usize, row: usize, line: &Line) -> Div {
-        let TranscriptContext { theme: t, lang, .. } = self.style;
+        let TranscriptContext { theme: t, lang, .. } = self.pane.style;
         let label = self.diff.text(line);
         match line.kind {
             Kind::File => column()
@@ -181,25 +179,20 @@ impl Comparison<'_> {
                         .bg(rgb(t.faint))
                         .border_y_1()
                         .border_color(rgb(t.line))
-                        .child(Icon::Diff.draw(15.).text_color(rgb(t.muted)))
+                        .child(Icon::Diff.tinted(15., t.muted))
                         .child(
-                            div()
+                            t.row_label(label.to_owned())
                                 .id(format!("diff-file-{item}-{row}"))
                                 .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(t.marquee(label.to_owned())),
+                                .font_weight(FontWeight::MEDIUM),
                         ),
                 )
-                .when(self.split, |d| d.child(headings(self.style, None))),
+                .when(self.split, |d| d.child(headings(&self.pane.style, None))),
             Kind::Hunk(gap) => bar()
                 .px_3()
                 .py_1()
                 .bg(rgb(t.surface))
-                .when(gap > 0, |d| {
-                    d.child(t.muted(lang.hidden_lines(gap)).flex_shrink_0())
-                })
+                .children((gap > 0).then(|| t.muted(lang.hidden_lines(gap)).flex_shrink_0()))
                 .child(
                     t.muted_marquee(label.to_owned())
                         .id(format!("diff-hunk-{item}-{row}"))
@@ -228,19 +221,17 @@ impl Reading {
         item: usize,
         (diff, page): (&Diff, usize),
         split: bool,
-        style: TranscriptContext,
-        view: WeakEntity<Desktop>,
+        pane: &TranscriptView,
     ) -> Div {
         let layout = Comparison {
             diff,
             split,
-            style,
-            view,
+            pane,
             reading: self,
         };
         column()
             .w_full()
-            .bg(rgb(style.theme.page))
+            .bg(rgb(pane.style.theme.page))
             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
             .text_size(px(13.))
             .line_height(px(HEIGHT))

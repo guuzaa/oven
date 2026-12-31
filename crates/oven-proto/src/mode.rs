@@ -122,11 +122,7 @@ mod tests {
 
     #[test]
     fn the_mode_survives_the_wire() {
-        let json = serde_json::to_string(&AgentMode::Plan).unwrap();
+        let json = crate::assert_wire_round_trip(&AgentMode::Plan);
         assert_eq!(json, "\"plan\"");
-        assert_eq!(
-            serde_json::from_str::<AgentMode>(&json).unwrap(),
-            AgentMode::Plan
-        );
     }
 }

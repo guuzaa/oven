@@ -1,8 +1,8 @@
 //! A fresh VM per execution keeps profile callbacks independent. The caller
 //! owns the host future, so dropping the caller also closes the reply channel.
-use crate::{Budget, LIMIT, engine, envelope, err, initialize, tool_error};
+use crate::{Budget, LIMIT, Vm, envelope, err, initialize, tool_error};
 use oven_plugin::{MAX_HOST_REQUESTS, Result};
-use rquickjs::{CatchResultExt, Context, Function, Object, Promise};
+use rquickjs::{CatchResultExt, Function, Object, Promise};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -78,21 +78,7 @@ fn bundled_request(
     reply
 }
 
-struct Vm {
-    clock: Rc<RefCell<Budget>>,
-    runtime: rquickjs::Runtime,
-    context: Context,
-}
 impl Vm {
-    fn new(cancel: CancellationToken) -> Result<Self> {
-        let clock = Rc::new(RefCell::new(Budget::new(cancel)));
-        let (runtime, context) = engine(clock.clone())?;
-        Ok(Self {
-            clock,
-            runtime,
-            context,
-        })
-    }
     fn bundled(cancel: CancellationToken) -> Result<Self> {
         let vm = Self::new(cancel)?;
         // Only these immutable scripts process large file snapshots.

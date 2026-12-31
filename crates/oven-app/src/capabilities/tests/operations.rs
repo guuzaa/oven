@@ -18,10 +18,7 @@ async fn profile_can_compose_versioned_writes_without_builtin_tools() {
             .await
             .is_err()
     );
-    assert_eq!(
-        tool.run(&args, &test_context()).await.unwrap().output,
-        "Appended 6 bytes"
-    );
+    assert_eq!(tool.output(&args).await, "Appended 6 bytes");
     assert_eq!(
         std::fs::read_to_string(root.join("a")).unwrap(),
         "before after"
@@ -55,7 +52,7 @@ disable=["file_write"]
         .await;
     assert_eq!(app.tools().names(), ["bad"]);
     let tool = app.tools().merged_tools().remove(0);
-    let error = tool.run(&json!({}), &test_context()).await.unwrap_err();
+    let error = tool.run_err(&json!({})).await;
     assert!(
         error.message.contains("undeclared operation fs.write"),
         "{error}"
@@ -89,7 +86,7 @@ oven.registerTool({
         .await;
     std::fs::write(dir.path().join("a"), "original").unwrap();
     let tool = app.tools().merged_tools().remove(0);
-    let error = tool.run(&json!({}), &test_context()).await.unwrap_err();
+    let error = tool.run_err(&json!({})).await;
     assert!(error.message.contains("file changed since read"), "{error}");
     assert_eq!(
         std::fs::read_to_string(dir.path().join("a")).unwrap(),
@@ -105,12 +102,8 @@ async fn workspace_links_cannot_reach_outside_files() {
     std::os::unix::fs::symlink(other.path(), dir.path().join("link")).unwrap();
     let tool = FileWriteTool::new(dir.path());
     let error = tool
-        .run(
-            &json!({"path":"link/file","content":"bad"}),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
+        .run_err(&json!({"path":"link/file","content":"bad"}))
+        .await;
     assert!(error.message.contains("escapes root"), "{error}");
     assert!(!other.path().join("file").exists());
 }
@@ -140,10 +133,7 @@ oven.registerTool({
     let tools = app.tools().merged_tools();
     let tool = tools.iter().find(|t| t.name() == "file_read").unwrap();
     assert_eq!(tool.description(), "First line");
-    let result = tool
-        .run(&json!({"path":"a"}), &test_context())
-        .await
-        .unwrap();
+    let result = tool.run_ok(&json!({"path":"a"})).await;
     assert_eq!(result.output, "line one example");
 }
 
@@ -163,10 +153,7 @@ async fn ordered_large_edit_uses_the_batch_result_and_landed_line_numbers() {
     let path = dir.path().join("file");
     std::fs::write(&path, source).unwrap();
     let tool = FileEditTool::new(dir.path());
-    let out = tool
-        .run(&json!({"path":"file","edit":edits}), &test_context())
-        .await
-        .unwrap();
+    let out = tool.run_ok(&json!({"path":"file","edit":edits})).await;
     assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
     assert!(
         out.detail
@@ -196,7 +183,7 @@ async fn profile_errors_and_request_budget_stop_before_later_side_effects() {
         (json!({"missing":true}), "not a file"),
         (json!({}), "host request limit exceeded"),
     ] {
-        let error = tool.run(&args, &test_context()).await.unwrap_err();
+        let error = tool.run_err(&args).await;
         assert!(error.message.contains(message), "{error}");
         assert!(!dir.path().join("bad").exists());
     }
@@ -271,18 +258,11 @@ async fn js_profile_checks_operations_and_renders_direct_reads() {
         .await;
     assert_eq!(app.tools().names(), ["bad", "read"]);
     let tools = app.tools().merged_tools();
-    let error = tools[0].run(&json!({}), &test_context()).await.unwrap_err();
+    let error = tools[0].run_err(&json!({})).await;
     assert!(
         error.message.contains("undeclared operation fs.write"),
         "{error}"
     );
     assert!(!dir.path().join("bad").exists());
-    assert_eq!(
-        tools[1]
-            .run(&json!({"path":"a"}), &test_context())
-            .await
-            .unwrap()
-            .output,
-        "first\nsecond"
-    );
+    assert_eq!(tools[1].output(&json!({"path":"a"})).await, "first\nsecond");
 }

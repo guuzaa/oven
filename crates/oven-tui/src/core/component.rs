@@ -24,6 +24,7 @@ impl State {
     }
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum Action {
     Quit,
     Cancel,
@@ -35,6 +36,7 @@ pub enum Action {
     Notify(String),
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum KeyResult {
     Ignored,
     Handled,

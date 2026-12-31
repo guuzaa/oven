@@ -9,6 +9,7 @@ use oven_proto::TurnId;
 
 use crate::commands::CommandContext;
 use crate::core::event::BusSink;
+use crate::images::attachment_error;
 use crate::platform::shell;
 
 use oven_proto::{AppEventKind, HistoryChangeReason, ShellEvent};
@@ -38,7 +39,7 @@ impl Runtime {
         let bytes = images.iter().map(|i| i.bytes).sum::<usize>();
         self.agent
             .check_image_budget(bytes)
-            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+            .map_err(attachment_error)?;
         let Some(store) = &self.session else {
             return Ok(images);
         };
@@ -47,7 +48,7 @@ impl Runtime {
             self.control
                 .drive(Self::prepare_session(Some(store)))
                 .await
-                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?
+                .map_err(attachment_error)?
         } else {
             None
         };
@@ -59,13 +60,13 @@ impl Runtime {
                 Ok::<_, Report>(images)
             }))
             .await
-            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))??;
+            .map_err(attachment_error)??;
         if let Some(session) = next {
             let mut records = self
                 .control
                 .drive(store.current().load_records())
                 .await
-                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+                .map_err(attachment_error)?;
             if !matches!(records.first(), Some(oven_proto::Record::SessionMeta(_))) {
                 records.insert(
                     0,
@@ -93,7 +94,7 @@ impl Runtime {
                     session.overwrite(&records).await
                 })
                 .await
-                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
+                .map_err(attachment_error)?;
             self.switch_session(Some(session));
             store.set_title(crate::session::session_title(&records));
             store.mark_content(true);

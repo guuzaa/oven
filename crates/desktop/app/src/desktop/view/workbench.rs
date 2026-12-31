@@ -46,7 +46,7 @@ fn tab_icon(t: Theme, i: usize, icon: Icon, dirty: bool, path: Option<&str>) -> 
                     .text_center()
                     .child("●")
             },
-            |b| b.child(icon.draw(14.).text_color(rgb(t.muted))),
+            |b| b.child(icon.tinted(14., t.muted)),
         )
 }
 
@@ -272,11 +272,11 @@ impl Desktop {
                         .py_1()
                         .child(t.muted(format!(
                                 "{} · {}",
-                                self.t(if c.workspace_changes.is_some() {
-                                    Key::TurnWorkspace
-                                } else {
+                                self.lang.choose(
+                                    c.workspace_changes.is_some(),
+                                    Key::TurnWorkspace,
                                     Key::ToolEdits
-                                }),
+                                ),
                                 c.workspace_changes.as_ref().map_or_else(
                                     || c.shown_files().len(),
                                     |w| w.turn.summary.files
@@ -308,7 +308,7 @@ impl Desktop {
                         bar()
                             .py_2()
                             .child(t.muted_marquee(label.clone()).flex_1().min_w_0().truncate())
-                            .child(t.button("copy-output", self.t(Key::Copy), false).on_click(
+                            .child(self.button("copy-output", Key::Copy, false).on_click(
                                 cx.listener(move |s, _, _, cx| s.copy_text(text.to_string(), cx)),
                             )),
                     )
@@ -341,9 +341,7 @@ impl Desktop {
                 .overflow_hidden()
                 .when(overlay, |b| b.absolute().top_0().right_0().occlude())
                 .child(panel)
-                .when(!dock.open, |b| {
-                    b.child(div().absolute().inset_0().occlude())
-                })
+                .children((!dock.open).then(|| div().absolute().inset_0().occlude()))
                 .into_any_element(),
         )
     }
@@ -392,9 +390,7 @@ impl Desktop {
         };
         let available = width - inset - px(TAB_HEADER_ACTIONS);
         let compact = available < px((MIN_TAB_WIDTH + 4.) * dock.tabs.len() as f32);
-        let mut tabs = bar()
-            .id("workbench-tabs")
-            .debug_selector(|| "workbench-tabs".into())
+        let mut tabs = ui::named(bar(), "workbench-tabs")
             .min_w_0()
             .flex_1()
             .flex_shrink(1.)
@@ -447,7 +443,6 @@ impl Desktop {
                                 .min_w_0()
                                 .aria_selected(active)
                                 .aria_label(label.clone())
-                                .debug_selector(move || format!("workbench-tab-{i}"))
                                 .when(icon_only, |b| b.tooltip(ui::hint(t, label.clone())))
                                 .h(px(30.))
                                 .rounded_full()
@@ -472,9 +467,8 @@ impl Desktop {
                             t.icon_button(
                                 ("workbench-close", i),
                                 format!("{} · {label}", self.t(Key::CloseTab)),
-                                Icon::Close.draw(12.).text_color(rgb(t.muted)),
+                                Icon::Close.tinted(12., t.muted),
                             )
-                            .debug_selector(move || format!("workbench-close-{i}"))
                             .size(px(22.))
                             .mr_1()
                             .on_click(cx.listener(
@@ -485,12 +479,11 @@ impl Desktop {
         }
         self.workbench_tabs(c, inset, available, tabs, cx)
             .child(
-                t.icon_button(
+                self.icon_button(
                     "workbench-add",
-                    self.t(Key::OpenTool),
-                    Icon::Plus.draw(18.).text_color(rgb(t.muted)),
+                    Key::OpenTool,
+                    Icon::Plus.tinted(18., t.muted),
                 )
-                .debug_selector(|| "workbench-add".into())
                 .w(px(32.))
                 .h(px(30.))
                 .on_click(cx.listener(|s, _, w, cx| s.select_tool(None, w, cx))),
@@ -505,16 +498,9 @@ impl Desktop {
             .child(
                 t.icon_button(
                     "workbench-max",
-                    self.t(if max {
-                        Key::RestoreTool
-                    } else {
-                        Key::MaximizeTool
-                    }),
-                    (if max { Icon::Restore } else { Icon::Maximize })
-                        .draw(18.)
-                        .text_color(rgb(t.muted)),
+                    self.lang.choose(max, Key::RestoreTool, Key::MaximizeTool),
+                    (if max { Icon::Restore } else { Icon::Maximize }).tinted(18., t.muted),
                 )
-                .debug_selector(|| "workbench-max".into())
                 .w(px(32.))
                 .h(px(30.))
                 .on_click(cx.listener(move |s, _, w, cx| {
@@ -561,27 +547,22 @@ impl Desktop {
         });
         let mut b = column().flex_1().px_3().py_2().gap_1().child(
             bar()
-                .when_some(e.dir.parent().map(PathBuf::from), |b, parent| {
-                    b.child(
-                        t.icon_button("parent-dir", self.t(Key::GoBack), Icon::Back.draw(15.))
-                            .w(px(28.))
-                            .on_click(
-                                cx.listener(move |s, _, w, cx| s.browse_dir(parent.clone(), w, cx)),
-                            ),
-                    )
-                })
+                .children(e.dir.parent().map(PathBuf::from).map(|parent| {
+                    self.icon_button("parent-dir", Key::GoBack, Icon::Back.draw(15.))
+                        .w(px(28.))
+                        .on_click(
+                            cx.listener(move |s, _, w, cx| s.browse_dir(parent.clone(), w, cx)),
+                        )
+                }))
                 .child(
-                    div()
+                    t.row_label(location)
                         .id("workbench-directory")
                         .text_size(px(12.))
                         .text_color(rgb(t.muted))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(t.marquee(location)),
+                        .flex_1(),
                 )
                 .child(
-                    t.icon_button("refresh-dir", self.t(Key::Reload), Icon::Refresh.draw(15.))
+                    self.icon_button("refresh-dir", Key::Reload, Icon::Refresh.draw(15.))
                         .w(px(28.))
                         .on_click(cx.listener(move |s, _, w, cx| s.browse_dir(dir.clone(), w, cx))),
                 ),
@@ -636,12 +617,8 @@ impl Desktop {
             .justify_start()
             .px_2()
             .gap_3()
-            .child(
-                if *folder { Icon::Folder } else { Icon::Files }
-                    .draw(16.)
-                    .text_color(rgb(t.ink)),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(t.marquee(name)));
+            .child(if *folder { Icon::Folder } else { Icon::Files }.tinted(16., t.ink))
+            .child(t.row_label(name).flex_1());
         #[cfg(any(windows, target_os = "macos"))]
         let row = if *folder {
             row
@@ -654,10 +631,8 @@ impl Desktop {
                     self.t(Key::OpenWith),
                     Icon::External.draw(14.),
                 )
-                .debug_selector(move || format!("open-with-entry-{index}"))
                 .occlude()
                 .size(px(24.))
-                .flex_shrink_0()
                 .on_click(move |_, w, cx| {
                     cx.stop_propagation();
                     let _ = target.update(cx, |s, cx| s.open_with(id, path.clone(), w, cx));
@@ -691,8 +666,7 @@ impl Desktop {
             } else {
                 Key::ReportPreview
             };
-            self.theme
-                .button("switch-report", self.t(key), false)
+            self.button("switch-report", key, false)
                 .debug_selector(move || {
                     if source {
                         "report-source".into()
@@ -724,14 +698,10 @@ impl Desktop {
             let button = t
                 .icon_button(
                     "open-with-document",
-                    self.t(if blocked {
-                        Key::SaveBeforeOpen
-                    } else {
-                        Key::OpenWith
-                    }),
+                    self.lang
+                        .choose(blocked, Key::SaveBeforeOpen, Key::OpenWith),
                     Icon::External.draw(16.),
                 )
-                .debug_selector(|| "open-with-document".into())
                 .size(px(28.));
             if blocked {
                 button.opacity(0.5).cursor_default()
@@ -746,14 +716,11 @@ impl Desktop {
             bar()
                 .h(px(ui::CONTROL))
                 .child(
-                    div()
+                    t.row_label(location)
                         .id("document-path")
                         .text_size(px(12.))
                         .text_color(rgb(t.muted))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(t.marquee(location)),
+                        .flex_1(),
                 )
                 .when(doc.saving, |b| b.child(t.muted(self.t(Key::SavingFile))))
                 .children(self.report_switch(path, report.is_some(), cx))
@@ -761,26 +728,17 @@ impl Desktop {
                 .when(report.is_none() && doc.can_reload(cx), |b| {
                     let reload = path.clone();
                     b.child(
-                        t.icon_button(
-                            "reload-document",
-                            self.t(Key::Reload),
-                            Icon::Refresh.draw(15.),
-                        )
-                        .debug_selector(|| "reload-document".into())
-                        .size(px(28.))
-                        .on_click(
-                            cx.listener(move |s, _, w, cx| s.read_document(reload.clone(), w, cx)),
-                        ),
+                        self.icon_button("reload-document", Key::Reload, Icon::Refresh.draw(15.))
+                            .size(px(28.))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.read_document(reload.clone(), w, cx)
+                            })),
                     )
                 })
-                .when(doc.dirty(cx) && !doc.saving, |b| {
-                    b.child(
-                        t.button("save-document", self.t(Key::NoteSave), false)
-                            .on_click(
-                                cx.listener(move |s, _, _, cx| s.save_document(save.clone(), cx)),
-                            ),
-                    )
-                }),
+                .children((doc.dirty(cx) && !doc.saving).then(|| {
+                    self.button("save-document", Key::NoteSave, false)
+                        .on_click(cx.listener(move |s, _, _, cx| s.save_document(save.clone(), cx)))
+                })),
         );
         if let Some(report) = report {
             let panel = panel.debug_selector(|| "report-panel".into());
@@ -803,14 +761,14 @@ impl Desktop {
                 b.child(t.muted(self.t(Key::UnsavedEdits))).child(
                     bar()
                         .child(
-                            t.button("discard-edits", self.t(Key::DiscardEdits), false)
+                            self.button("discard-edits", Key::DiscardEdits, false)
                                 .text_color(rgb(t.bad))
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.close_tool(close.clone(), true, w, cx)
                                 })),
                         )
                         .child(
-                            t.button("keep-editing", self.t(Key::CancelDelete), false)
+                            self.button("keep-editing", Key::CancelDelete, false)
                                 .on_click(cx.listener(move |s, _, _, cx| {
                                     s.active_session_mut().unwrap().dock.cancel_discard();
                                     cx.notify()
@@ -822,28 +780,23 @@ impl Desktop {
                 let b = b.child(self.inline_error(msg, cx));
                 if doc.original.is_some() {
                     let field = doc.field.clone();
-                    b.child(
-                        t.button("copy-edits", self.t(Key::CopyEdits), false)
-                            .debug_selector(|| "copy-edits".into())
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.copy_text(field.read(cx).text.clone(), cx)
-                            })),
-                    )
+                    b.child(self.button("copy-edits", Key::CopyEdits, false).on_click(
+                        cx.listener(move |s, _, _, cx| {
+                            s.copy_text(field.read(cx).text.clone(), cx)
+                        }),
+                    ))
                 } else {
                     let retry = path.clone();
-                    b.child(
-                        t.button("retry-file", self.t(Key::Retry), false)
-                            .debug_selector(|| "retry-file".into())
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.read_document(retry.clone(), w, cx)
-                            })),
-                    )
+                    b.child(self.button("retry-file", Key::Retry, false).on_click(
+                        cx.listener(move |s, _, w, cx| s.read_document(retry.clone(), w, cx)),
+                    ))
                 }
             })
             .when(doc.original.is_some(), |b| b.child(doc.field.clone()))
-            .when(doc.original.is_none() && doc.error.is_none(), |b| {
-                b.child(self.dock_empty(Key::FileLoading))
-            })
+            .children(
+                (doc.original.is_none() && doc.error.is_none())
+                    .then(|| self.dock_empty(Key::FileLoading)),
+            )
     }
 
     fn plugin_tool(&self, c: &Session, id: &str, command: &str, cx: &Context<Self>) -> Div {
@@ -876,9 +829,9 @@ impl Desktop {
                             .child(t.muted(description.clone())),
                     )
                     .child(
-                        t.icon_button(
+                        self.icon_button(
                             SharedString::from(format!("insert-{name}")),
-                            self.t(Key::InsertCommand),
+                            Key::InsertCommand,
                             Icon::Plus.draw(16.),
                         )
                         .w(px(30.))
@@ -908,8 +861,7 @@ impl Desktop {
                                     .dock
                                     .set_open(false);
                             }
-                            s.refocus = true;
-                            cx.notify();
+                            s.request_refocus(cx);
                         })),
                     ),
             );
@@ -919,9 +871,12 @@ impl Desktop {
             .p_4()
             .gap_3()
             .child(t.muted(id.to_owned()))
-            .when_some(c.frame.plugin_status.get(id), |b, status| {
-                b.child(div().text_color(rgb(t.accent)).child(status.clone()))
-            })
+            .children(
+                c.frame
+                    .plugin_status
+                    .get(id)
+                    .map(|status| div().text_color(rgb(t.accent)).child(status.clone())),
+            )
             .child(rows)
     }
 }

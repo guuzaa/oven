@@ -174,11 +174,7 @@ impl Subagents {
     /// command can say so instead of silently doing nothing.
     pub(crate) fn cancel(&self, id: AgentId) -> bool {
         let mut registry = self.lock();
-        let Some(entry) = registry
-            .entries
-            .iter_mut()
-            .find(|e| e.info.id == id && e.info.status.is_active())
-        else {
+        let Some(entry) = registry.active_entry(id) else {
             return false;
         };
         entry.stop();
@@ -382,20 +378,13 @@ impl Subagents {
                 .position(|e| e.info.id == id)
                 .ok_or_else(|| AgentError::from("subagent no longer available"))?,
         };
-        let parent = registry.parent.clone();
-        let entry = &mut registry.entries[index];
+        let entry = &registry.entries[index];
         let read_only = self
             .roles
             .iter()
             .any(|role| role.name() == entry.info.role && role.spec.read_only);
-        if parent.as_ref().is_some_and(|s| {
-            s.ask()
-                || ((s.planning()
-                    || s.permissions().profile == oven_proto::PermissionProfile::ReadOnly)
-                    && !read_only)
-        }) {
-            return Err("subagent role exceeds parent permissions".into());
-        }
+        let parent = registry.parent_for(read_only)?;
+        let entry = &mut registry.entries[index];
         if cx.planning() && !read_only {
             return Err(AgentError::from("role not allowed in plan mode"));
         }
@@ -460,15 +449,7 @@ impl SubagentSpawner for Subagents {
         if self.root.is_cancelled() || request.cancellation.is_cancelled() {
             return Err(AgentError::cancelled());
         }
-        let parent = registry.parent.clone();
-        if parent.as_ref().is_some_and(|s| {
-            s.ask()
-                || ((s.planning()
-                    || s.permissions().profile == oven_proto::PermissionProfile::ReadOnly)
-                    && !role.spec.read_only)
-        }) {
-            return Err("subagent role exceeds parent permissions".into());
-        }
+        let parent = registry.parent_for(role.spec.read_only)?;
         let name = registry.next_name(&request.role);
         let (done, outcome) = oneshot::channel();
         let handle = NodeHandle::new(id, name.clone(), outcome);
@@ -557,11 +538,7 @@ impl SubagentSpawner for Subagents {
 
     fn detach_turn(&self, id: AgentId, turn: TurnId) -> bool {
         let mut registry = self.lock();
-        let Some(entry) = registry
-            .entries
-            .iter_mut()
-            .find(|e| e.info.id == id && e.info.status.is_active())
-        else {
+        let Some(entry) = registry.active_entry(id) else {
             return false;
         };
         if entry.turn_id == turn {
@@ -603,6 +580,24 @@ struct Registry {
 }
 
 impl Registry {
+    fn active_entry(&mut self, id: AgentId) -> Option<&mut Entry> {
+        self.entries
+            .iter_mut()
+            .find(|entry| entry.info.id == id && entry.info.status.is_active())
+    }
+
+    // Both new children and queued follow-ups take their selection under the same lock.
+    fn parent_for(&self, read_only: bool) -> Result<Option<oven_agent::Selection>, AgentError> {
+        if let Some(parent) = &self.parent {
+            let restricted = parent.planning()
+                || parent.permissions().profile == oven_proto::PermissionProfile::ReadOnly;
+            if parent.ask() || (restricted && !read_only) {
+                return Err("subagent role exceeds parent permissions".into());
+            }
+        }
+        Ok(self.parent.clone())
+    }
+
     fn next_name(&mut self, role: &str) -> String {
         let counter = self.counters.entry(role.to_string()).or_default();
         *counter += 1;

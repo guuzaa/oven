@@ -1,4 +1,4 @@
-use super::{Dropdown, Section, TestAppContext, desktop};
+use super::{Dropdown, Section, TestAppContext, desktop, fixture};
 #[cfg(debug_assertions)]
 use super::{Key, Locale};
 use crate::desktop::preferences::{GeneralControl, Setting};
@@ -36,22 +36,13 @@ fn search_settings_selects_a_row_and_escape_cancels_search(cx: &mut TestAppConte
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn settings_navigation_and_form_stay_accessible_across_redraws(cx: &mut TestAppContext) {
-    use serde_json::Value;
     let (view, mut window) = desktop(cx);
     window.simulate_accessibility_activation();
     window.simulate_keystrokes("secondary-,");
     for _ in 0..3 {
         view.update(&mut window, |_, cx| cx.notify());
-        let tree: Value = window.update(|w, cx| {
-            w.simulate_next_frame(cx);
-            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
-        });
-        let labels = tree["nodes"]
-            .as_object()
-            .unwrap()
-            .values()
-            .filter_map(|node| node["aria"]["label"].as_str())
-            .collect::<Vec<_>>();
+        let tree = fixture::a11y_tree(&mut window);
+        let labels = fixture::a11y_labels(&tree);
         for key in [
             Key::BackToApp,
             Key::Shortcuts,
@@ -307,17 +298,25 @@ fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) 
 }
 
 #[cfg(debug_assertions)]
-#[gpui::test]
-fn find_and_reset_config_keeps_other_drafts(cx: &mut TestAppContext) {
+fn default_config(
+    cx: &mut gpui::Context<super::Desktop>,
+) -> crate::desktop::preferences::ConfigForm {
     use crate::desktop::preferences::ConfigForm;
     use crate::runtime::settings::Values;
+    let form = ConfigForm::new(Values::defaults(), cx);
+    for (field, value) in form.fields.iter().zip(&form.defaults) {
+        field.update(cx, |f, cx| f.set(value.clone(), cx));
+    }
+    form
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn find_and_reset_config_keeps_other_drafts(cx: &mut TestAppContext) {
     let (view, mut window) = desktop(cx);
     window.simulate_keystrokes("secondary-,");
     view.update(&mut window, |d, cx| {
-        let form = ConfigForm::new(Values::defaults(), cx);
-        for (field, value) in form.fields.iter().zip(&form.defaults) {
-            field.update(cx, |f, cx| f.set(value.clone(), cx));
-        }
+        let form = default_config(cx);
         form.fields[0].update(cx, |f, cx| f.set("123".into(), cx));
         form.fields[3].update(cx, |f, cx| f.set("90".into(), cx));
         d.preferences.config = Some(form);
@@ -352,16 +351,12 @@ fn find_and_reset_config_keeps_other_drafts(cx: &mut TestAppContext) {
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn title_model_search_reveals_the_field_and_keyboard_controls(cx: &mut TestAppContext) {
-    use crate::desktop::preferences::ConfigForm;
-    use crate::runtime::settings::{TITLE_FIELD, Values};
+    use crate::runtime::settings::TITLE_FIELD;
     let (view, mut window) = desktop(cx);
     window.simulate_resize(crate::minimum_size());
     window.simulate_keystrokes("secondary-,");
     view.update(&mut window, |d, cx| {
-        let form = ConfigForm::new(Values::defaults(), cx);
-        for (field, value) in form.fields.iter().zip(&form.defaults) {
-            field.update(cx, |f, cx| f.set(value.clone(), cx));
-        }
+        let form = default_config(cx);
         d.preferences.config = Some(form);
         cx.notify();
     });
@@ -564,7 +559,6 @@ fn storage_chart_and_cleanup_fit_in_all_languages(cx: &mut TestAppContext) {
 fn storage_accessibility_tracks_categories_across_reordering(cx: &mut TestAppContext) {
     use super::Key;
     use crate::runtime::storage::{Category, Report};
-    use serde_json::Value;
     use std::collections::BTreeMap;
 
     let (view, mut window) = desktop(cx);
@@ -586,10 +580,7 @@ fn storage_accessibility_tracks_categories_across_reordering(cx: &mut TestAppCon
             state.report = Some(Box::new(report));
             cx.notify();
         });
-        let tree: Value = window.update(|w, cx| {
-            w.simulate_next_frame(cx);
-            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
-        });
+        let tree = fixture::a11y_tree(&mut window);
         let meters = tree["nodes"]
             .as_object()
             .unwrap()
@@ -622,16 +613,11 @@ fn storage_accessibility_tracks_categories_across_reordering(cx: &mut TestAppCon
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn permission_defaults_are_editable_separately_from_session_grants(cx: &mut TestAppContext) {
-    use crate::desktop::preferences::ConfigForm;
-    use crate::runtime::settings::Values;
     let (view, mut window) = desktop(cx);
     window.simulate_resize(size(px(1100.), px(1200.)));
     window.simulate_keystrokes("secondary-,");
     view.update(&mut window, |d, cx| {
-        let form = ConfigForm::new(Values::defaults(), cx);
-        for (field, value) in form.fields.iter().zip(&form.defaults) {
-            field.update(cx, |f, cx| f.set(value.clone(), cx));
-        }
+        let form = default_config(cx);
         d.preferences.config = Some(form);
         d.show_section(Section::Config, cx);
     });

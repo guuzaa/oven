@@ -37,7 +37,6 @@ fn status_badge(t: Theme, status: Key, label: &'static str) -> Stateful<Div> {
     };
     let badge = bar()
         .id("session-status")
-        .flex_shrink_0()
         .text_color(rgb(color))
         .tooltip(ui::hint(t, label));
     match status {
@@ -176,13 +175,11 @@ impl Desktop {
         let t = self.sidebar_theme();
         let mut side = ui::sidebar(self.sidebar_width(w))
             .when(cfg!(windows), |side| side.pt_2())
-            .when(!cfg!(windows), |side| {
-                side.child(
-                    bar()
-                        .h(px(ui::HEADER))
-                        .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
-                )
-            });
+            .children((!cfg!(windows)).then(|| {
+                bar()
+                    .h(px(ui::HEADER))
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
+            }));
         let count: usize = self
             .sidebar
             .attention(&self.sessions, self.lang)
@@ -193,7 +190,6 @@ impl Desktop {
             .flex_shrink_0()
             .child(
                 t.nav("new-chat", Icon::Plus, self.t(Key::New))
-                    .debug_selector(|| "new-chat".into())
                     .h(px(32.))
                     .on_click(cx.listener(|s, _, _, cx| {
                         if let Some(session) = s.active_session() {
@@ -306,12 +302,7 @@ impl Desktop {
                     }
                     cx.notify()
                 })),
-            title: div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(t.marquee(group.name.clone()))
-                .into_any_element(),
+            title: t.row_label(group.name.clone()).flex_1().into_any_element(),
             icon: ToggleIcon::Workspace(oven_host::display_path(&group.root)),
             expanded: group.expanded,
             theme: t,
@@ -320,7 +311,6 @@ impl Desktop {
             .gap_0()
             .child(
                 t.icon_button("workspace-actions", self.t(Key::WorkspaceActions), "⋯")
-                    .debug_selector(|| "workspace-actions".into())
                     .size(px(28.))
                     .text_color(rgb(t.muted))
                     .on_click(cx.listener(move |s, _, w, cx| {
@@ -332,7 +322,7 @@ impl Desktop {
                 t.icon_button(
                     "new-session",
                     self.t(Key::New),
-                    Icon::Plus.draw(16.).text_color(rgb(t.muted)),
+                    Icon::Plus.tinted(16., t.muted),
                 )
                 .size(px(28.))
                 .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
@@ -346,9 +336,7 @@ impl Desktop {
             .hover(move |b| b.bg(rgb(t.hover).opacity(0.45)))
             .child(toggle)
             .when_some(status, |row, key| {
-                let badge = bar()
-                    .flex_shrink_0()
-                    .debug_selector(move || format!("workspace-status-{i}"));
+                let badge = bar().debug_selector(move || format!("workspace-status-{i}"));
                 row.child(if key == Key::Running {
                     badge.child(self.answer_spinner())
                 } else {
@@ -372,7 +360,7 @@ impl Desktop {
             .gap_3()
             .border_b_1()
             .border_color(rgb(t.line))
-            .child(Icon::Search.draw(17.).text_color(rgb(t.muted)))
+            .child(Icon::Search.tinted(17., t.muted))
             .child(
                 div()
                     .flex_1()
@@ -381,11 +369,11 @@ impl Desktop {
                     .child(self.sidebar.search.clone()),
             )
             .child(
-                t.icon_button("close-filter", self.t(Key::Dismiss), Icon::Close.draw(15.))
+                self.icon_button("close-filter", Key::Dismiss, Icon::Close.draw(15.))
                     .w(px(26.))
                     .on_click(cx.listener(|s, _, w, cx| s.dismiss_search(w, cx))),
             );
-        let mut body = column().flex_1().min_h_0().p_1().overflow_hidden();
+        let mut body = column().flex_1().p_1().overflow_hidden();
         if !actions.is_empty() {
             body = body.child(t.muted(self.t(Key::QuickActions)).px_2().py_1());
             for (i, key) in actions.into_iter().enumerate() {
@@ -399,7 +387,6 @@ impl Desktop {
                 body = body.child(
                     t.control(("quick-action", i))
                         .px_2()
-                        .gap_2()
                         .aria_label(self.t(key))
                         .aria_selected(selected)
                         .when(selected, |b| b.bg(rgb(t.selected)))
@@ -435,7 +422,6 @@ impl Desktop {
             let selected = self.sidebar.scope == key;
             scopes = scopes.child(
                 t.segment(("search-scope", i), self.t(key), selected)
-                    .debug_selector(move || format!("search-scope-{i}"))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.sidebar.scope = key;
                         s.sidebar.reset_results();
@@ -451,9 +437,7 @@ impl Desktop {
                     .on_click(cx.listener(|s, _, w, cx| s.dismiss_search(w, cx))),
             )
             .child(
-                t.modal_surface()
-                    .id("search-dialog")
-                    .debug_selector(|| "search-dialog".into())
+                ui::named(t.modal_surface(), "search-dialog")
                     .size_full()
                     .max_w(px(680.))
                     .max_h(px(446.))
@@ -487,27 +471,16 @@ impl Desktop {
                 .id(("search-workspace", i))
                 .h(px(ui::CONTROL))
                 .px_2()
-                .gap_2()
                 .rounded(px(ui::RADIUS))
                 .text_size(px(ui::LABEL))
                 .text_color(rgb(t.muted))
                 .child(Icon::Folder.draw(15.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(t.marquee(group.name.clone())),
-                )
+                .child(t.row_label(group.name.clone()).flex_1())
                 .when(highlighted, |b| b.bg(rgb(t.selected)))
-                .when(self.sidebar.scope == Key::NoteAll, |row| {
-                    row.child(
-                        t.button("search-new-session", self.t(Key::New), false)
-                            .on_click(
-                                cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)),
-                            ),
-                    )
-                })
+                .children((self.sidebar.scope == Key::NoteAll).then(|| {
+                    self.button("search-new-session", Key::New, false)
+                        .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)))
+                }))
                 .into_any_element()
         } else {
             self.session_row(
@@ -642,10 +615,8 @@ impl Desktop {
                 let root = group.root.clone();
                 folder = folder.child(
                     t.control("more-sessions")
-                        .debug_selector(|| "more-sessions".into())
                         .justify_start()
                         .px_2()
-                        .gap_2()
                         .text_color(rgb(t.muted))
                         .child(Icon::Down.draw(17.))
                         .child(self.t(Key::More))
@@ -679,7 +650,7 @@ impl Desktop {
             .to_owned();
         let t = self.sidebar_theme();
         let expanded = !self.sidebar.sides_folded(&parent);
-        let action = self.t(if expanded { Key::Collapse } else { Key::Expand });
+        let action = self.lang.choose(expanded, Key::Collapse, Key::Expand);
         Some(
             t.icon_button(
                 "toggle-side-chats",
@@ -778,19 +749,12 @@ impl Desktop {
                 )
             })
             .children(self.side_toggle(index, &item, row, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(t.marquee(item.title.clone())),
+            .child(t.row_label(item.title.clone()).flex_1())
+            .children(
+                item.pinned
+                    .then(|| div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.))),
             )
-            .when(item.pinned, |row| {
-                row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))
-            })
-            .when(matches!(status, Some(Key::Running)), |b| {
-                b.child(self.answer_spinner())
-            })
+            .children((matches!(status, Some(Key::Running))).then(|| self.answer_spinner()))
             .when_some(status.filter(|key| *key != Key::Running), |b, key| {
                 let badge = status_badge(t, key, self.t(key));
                 if search_result && key == Key::Waiting {

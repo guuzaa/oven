@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use oven_app::ProviderView;
 use oven_app::complete;
 use oven_app::config::ProviderConfig;
@@ -40,15 +40,16 @@ const PROTOCOL_ITEMS: [(&str, &str); 4] = [
     ("ollama", "Ollama"),
 ];
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum SetupWizardAction {
     Handled,
     Submit(String),
     Close,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Stage {
+    #[default]
     Name,
     CustomName,
     BaseUrl,
@@ -57,6 +58,7 @@ enum Stage {
     ApiKey,
 }
 
+#[derive(Default)]
 pub(crate) struct SetupWizard {
     current: ProviderView,
     configured: Vec<String>,
@@ -76,11 +78,7 @@ impl SetupWizard {
         Self {
             current,
             configured,
-            draft: ProviderConfig::default(),
-            stage: Stage::Name,
-            selected: 0,
-            buffer: String::new(),
-            open: false,
+            ..Self::default()
         }
     }
 
@@ -197,22 +195,15 @@ impl SetupWizard {
     }
 
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> SetupWizardAction {
-        if let Some(ch) = typing_char(key) {
-            self.buffer.push(ch);
-        } else if key.code == KeyCode::Backspace {
-            self.buffer.pop();
-        } else {
-            return match self.stage {
-                Stage::Name => self.handle_name_key(key),
-                Stage::CustomName => self.handle_text_stage(key, Stage::CustomName),
-                Stage::BaseUrl => self.handle_text_stage(key, Stage::BaseUrl),
-                Stage::Model => self.handle_text_stage(key, Stage::Model),
-                Stage::Protocol => self.handle_protocol_key(key),
-                Stage::ApiKey => self.handle_api_key(key),
-            };
+        if list::edit_buffer(key, &mut self.buffer, &mut self.selected) {
+            return SetupWizardAction::Handled;
         }
-        self.selected = 0;
-        SetupWizardAction::Handled
+        match key.code {
+            KeyCode::Enter if key.modifiers.is_empty() => self.advance(),
+            KeyCode::Esc => self.back(),
+            _ if matches!(self.stage, Stage::Name | Stage::Protocol) => self.handle_list_key(key),
+            _ => SetupWizardAction::Handled,
+        }
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
@@ -222,98 +213,118 @@ impl SetupWizard {
         ) {
             return;
         }
-        let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        self.buffer.push_str(&cleaned);
+        self.buffer
+            .extend(text.chars().filter(|c| !c.is_whitespace()));
     }
 
     fn enter_stage(&mut self, stage: Stage) {
         self.stage = stage;
-        self.selected = 0;
         self.buffer.clear();
-        match stage {
-            Stage::Name => self.selected = preselect_name(&self.current),
-            Stage::Protocol | Stage::CustomName | Stage::BaseUrl | Stage::Model | Stage::ApiKey => {
-            }
+        self.selected = if stage == Stage::Name {
+            preselect_name(&self.current)
+        } else {
+            0
+        };
+    }
+
+    fn connection_stage(&self) -> Stage {
+        if self.draft.local_protocol().is_some() {
+            Stage::Model
+        } else {
+            Stage::ApiKey
         }
     }
 
-    fn handle_name_key(&mut self, key: KeyEvent) -> SetupWizardAction {
-        match key.code {
-            KeyCode::Enter if key.modifiers.is_empty() => {
+    fn advance(&mut self) -> SetupWizardAction {
+        let value = self.buffer.trim();
+        let next = match self.stage {
+            Stage::Name => {
                 let Some(id) = self.selected_id() else {
                     return SetupWizardAction::Handled;
                 };
                 self.draft = ProviderConfig::default();
                 match id {
-                    KEEP => {
-                        self.draft.name = None;
-                        self.enter_stage(Stage::ApiKey);
-                    }
-                    "custom" => self.enter_stage(Stage::CustomName),
+                    KEEP => Stage::ApiKey,
+                    "custom" => Stage::CustomName,
                     name => {
                         self.draft.name = Some(name.to_string());
-                        self.enter_connection();
+                        self.connection_stage()
                     }
                 }
-                SetupWizardAction::Handled
             }
-            KeyCode::Esc => {
-                self.close();
-                SetupWizardAction::Close
+            Stage::Protocol => {
+                let Some(id) = self.selected_id() else {
+                    return SetupWizardAction::Handled;
+                };
+                self.draft.protocol = ProviderConfig::parse_protocol(id);
+                self.connection_stage()
             }
-            _ => self.handle_list_key(key),
-        }
-    }
-
-    fn enter_connection(&mut self) {
-        self.enter_stage(if self.draft.local_protocol().is_some() {
-            Stage::Model
-        } else {
-            Stage::ApiKey
-        });
-    }
-
-    fn handle_text_stage(&mut self, key: KeyEvent, stage: Stage) -> SetupWizardAction {
-        match key.code {
-            KeyCode::Enter if key.modifiers.is_empty() => {
-                let value = self.buffer.trim();
-                if value.is_empty() {
+            Stage::ApiKey => {
+                if value.is_empty() && self.requires_new_key() {
                     return SetupWizardAction::Handled;
                 }
-                match stage {
-                    Stage::Model => {
-                        if value.contains(char::is_whitespace) {
-                            return SetupWizardAction::Handled;
-                        }
-                        self.draft.model = Some(value.to_owned());
-                        self.enter_stage(Stage::ApiKey);
-                    }
-                    Stage::CustomName => {
-                        self.draft.name = Some(canonical_vendor(value));
-                        self.enter_stage(Stage::BaseUrl);
-                    }
-                    Stage::BaseUrl => {
-                        self.draft.base_url = Some(value.to_string());
-                        self.enter_stage(Stage::Protocol);
-                    }
-                    _ => {}
-                }
-                SetupWizardAction::Handled
+                self.draft.api_key = nonempty(value);
+                let line = compose(&self.draft);
+                self.close();
+                return line.map_or(SetupWizardAction::Close, SetupWizardAction::Submit);
             }
-            KeyCode::Esc => {
-                let back = match stage {
-                    Stage::Model if self.draft.base_url.is_some() => Stage::Protocol,
-                    Stage::BaseUrl => Stage::CustomName,
-                    _ => Stage::Name,
-                };
-                self.enter_stage(back);
-                if back == Stage::CustomName {
-                    self.buffer = self.draft.name.clone().unwrap_or_default();
+            _ if value.is_empty() => return SetupWizardAction::Handled,
+            Stage::Model => {
+                if value.contains(char::is_whitespace) {
+                    return SetupWizardAction::Handled;
                 }
-                SetupWizardAction::Handled
+                self.draft.model = Some(value.to_owned());
+                Stage::ApiKey
             }
-            _ => SetupWizardAction::Handled,
+            Stage::CustomName => {
+                self.draft.name = Some(canonical_vendor(value));
+                Stage::BaseUrl
+            }
+            Stage::BaseUrl => {
+                self.draft.base_url = Some(value.to_owned());
+                Stage::Protocol
+            }
+        };
+        self.enter_stage(next);
+        SetupWizardAction::Handled
+    }
+
+    fn back(&mut self) -> SetupWizardAction {
+        match self.stage {
+            Stage::Name => {
+                self.close();
+                return SetupWizardAction::Close;
+            }
+            Stage::BaseUrl => {
+                self.enter_stage(Stage::CustomName);
+                self.buffer = self.draft.name.clone().unwrap_or_default();
+            }
+            Stage::Protocol => {
+                self.enter_stage(Stage::BaseUrl);
+                self.buffer = self.draft.base_url.clone().unwrap_or_default();
+            }
+            Stage::Model if self.draft.base_url.is_some() => self.enter_stage(Stage::Protocol),
+            Stage::Model | Stage::CustomName => self.enter_stage(Stage::Name),
+            Stage::ApiKey if self.draft.local_protocol().is_some() => {
+                self.enter_stage(Stage::Model);
+                self.buffer = self.draft.model.take().unwrap_or_default();
+            }
+            Stage::ApiKey if self.draft.base_url.is_some() => {
+                self.enter_stage(Stage::Protocol);
+                self.selected = PROTOCOL_ITEMS
+                    .iter()
+                    .position(|(id, _)| ProviderConfig::parse_protocol(id) == self.draft.protocol)
+                    .unwrap_or_default();
+            }
+            Stage::ApiKey => {
+                self.enter_stage(Stage::Name);
+                self.selected = NAME_ITEMS
+                    .iter()
+                    .position(|(id, _)| *id == self.draft.name.as_deref().unwrap_or(KEEP))
+                    .unwrap_or_default();
+            }
         }
+        SetupWizardAction::Handled
     }
 
     /// Typing at a list stage narrows it instead of moving the cursor; `Tab`
@@ -329,65 +340,6 @@ impl SetupWizard {
             list::cycle_key(key, &mut self.selected, rows);
         }
         SetupWizardAction::Handled
-    }
-
-    fn handle_protocol_key(&mut self, key: KeyEvent) -> SetupWizardAction {
-        match key.code {
-            KeyCode::Enter if key.modifiers.is_empty() => {
-                if let Some(id) = self.selected_id() {
-                    self.draft.protocol = ProviderConfig::parse_protocol(id);
-                    self.enter_connection();
-                }
-                SetupWizardAction::Handled
-            }
-            KeyCode::Esc => {
-                self.enter_stage(Stage::BaseUrl);
-                self.buffer = self.draft.base_url.clone().unwrap_or_default();
-                SetupWizardAction::Handled
-            }
-            _ => self.handle_list_key(key),
-        }
-    }
-
-    fn handle_api_key(&mut self, key: KeyEvent) -> SetupWizardAction {
-        match key.code {
-            KeyCode::Enter if key.modifiers.is_empty() => {
-                let value = self.buffer.trim();
-                if value.is_empty() && self.requires_new_key() {
-                    return SetupWizardAction::Handled;
-                }
-                self.draft.api_key = nonempty(value);
-                if let Some(line) = compose(&self.draft) {
-                    self.close();
-                    SetupWizardAction::Submit(line)
-                } else {
-                    self.close();
-                    SetupWizardAction::Close
-                }
-            }
-            KeyCode::Esc => {
-                if self.draft.local_protocol().is_some() {
-                    self.enter_stage(Stage::Model);
-                    self.buffer = self.draft.model.take().unwrap_or_default();
-                } else if self.draft.base_url.is_some() {
-                    self.enter_stage(Stage::Protocol);
-                    self.selected = PROTOCOL_ITEMS
-                        .iter()
-                        .position(|(id, _)| {
-                            ProviderConfig::parse_protocol(id) == self.draft.protocol
-                        })
-                        .unwrap_or_default();
-                } else {
-                    self.enter_stage(Stage::Name);
-                    self.selected = NAME_ITEMS
-                        .iter()
-                        .position(|(id, _)| *id == self.draft.name.as_deref().unwrap_or(KEEP))
-                        .unwrap_or_default();
-                }
-                SetupWizardAction::Handled
-            }
-            _ => SetupWizardAction::Handled,
-        }
     }
 
     fn requires_new_key(&self) -> bool {
@@ -471,26 +423,38 @@ fn preselect_name(current: &ProviderView) -> usize {
         .unwrap_or(NAME_ITEMS.len() - 1)
 }
 
-fn typing_char(key: KeyEvent) -> Option<char> {
-    match key.code {
-        KeyCode::Char(ch)
-            if !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) =>
-        {
-            Some(ch)
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::widgets::test::key;
     use crossterm::event::KeyModifiers;
 
-    fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent::new(code, KeyModifiers::NONE)
+    #[track_caller]
+    fn expect_submit(w: &mut SetupWizard, line: &str) {
+        assert_eq!(
+            w.handle_key(key(KeyCode::Enter)),
+            SetupWizardAction::Submit(line.into())
+        );
+    }
+
+    fn open_provider(name: &str) -> SetupWizard {
+        let mut w = SetupWizard::new(ProviderView {
+            name: Some(name.into()),
+            ..Default::default()
+        });
+        w.open();
+        w
+    }
+
+    #[track_caller]
+    fn expect_handled(w: &mut SetupWizard, code: KeyCode) {
+        assert_eq!(w.handle_key(key(code)), SetupWizardAction::Handled);
+    }
+
+    #[track_caller]
+    fn press_enter_to(w: &mut SetupWizard, stage: Stage) {
+        w.handle_key(key(KeyCode::Enter));
+        assert_eq!(w.stage, stage);
     }
 
     fn open() -> SetupWizard {
@@ -503,9 +467,8 @@ mod tests {
     fn coding_plan_does_not_reuse_an_api_credential() {
         let mut w = SetupWizard::with_configured(ProviderView::default(), vec!["zhipu".into()]);
         w.open();
-        type_filter(&mut w, "zhipu-coding");
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::ApiKey);
+        type_text(&mut w, "zhipu-coding");
+        press_enter_to(&mut w, Stage::ApiKey);
         assert!(w.requires_new_key());
         w.paste("plan-key");
         let SetupWizardAction::Submit(line) = w.handle_key(key(KeyCode::Enter)) else {
@@ -523,41 +486,20 @@ mod tests {
 
     #[test]
     fn enter_on_deepseek_composes_command_without_kind() {
-        let mut w = SetupWizard::new(ProviderView {
-            name: Some("deepseek".into()),
-            ..Default::default()
-        });
-        w.open();
-        assert!(matches!(
-            w.handle_key(key(KeyCode::Enter)),
-            SetupWizardAction::Handled
-        ));
+        let mut w = open_provider("deepseek");
+        expect_handled(&mut w, KeyCode::Enter);
         assert_eq!(w.stage, Stage::ApiKey);
-        for ch in "sk-secret".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
-        match w.handle_key(key(KeyCode::Enter)) {
-            SetupWizardAction::Submit(line) => {
-                assert_eq!(line, "/setup name=deepseek api_key=sk-secret");
-            }
-            other => panic!("expected Submit, got {other:?}"),
-        }
+        type_text(&mut w, "sk-secret");
+        expect_submit(&mut w, "/setup name=deepseek api_key=sk-secret");
         assert!(!w.is_open());
     }
 
     #[test]
     fn an_unconfigured_default_has_no_saved_key_to_keep() {
-        let mut w = SetupWizard::new(ProviderView {
-            name: Some("deepseek".into()),
-            ..Default::default()
-        });
-        w.open();
+        let mut w = open_provider("deepseek");
         w.handle_key(key(KeyCode::Enter));
         assert!(w.requires_new_key());
-        assert!(matches!(
-            w.handle_key(key(KeyCode::Enter)),
-            SetupWizardAction::Handled
-        ));
+        expect_handled(&mut w, KeyCode::Enter);
         assert_eq!(w.stage, Stage::ApiKey);
     }
 
@@ -574,33 +516,19 @@ mod tests {
             w.handle_key(key(KeyCode::Down));
         }
         w.handle_key(key(KeyCode::Enter));
-        match w.handle_key(key(KeyCode::Enter)) {
-            SetupWizardAction::Close => {}
-            other => panic!("expected Close, got {other:?}"),
-        }
+        assert_eq!(w.handle_key(key(KeyCode::Enter)), SetupWizardAction::Close);
         assert!(!w.is_open());
     }
 
     #[test]
     fn keep_current_only_sends_api_key() {
-        let mut w = SetupWizard::new(ProviderView {
-            name: Some("openai".into()),
-            ..Default::default()
-        });
-        w.open();
+        let mut w = open_provider("openai");
         for _ in 0..NAME_ITEMS.len() - 1 {
             w.handle_key(key(KeyCode::Down));
         }
         w.handle_key(key(KeyCode::Enter));
-        for ch in "sk-new".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
-        match w.handle_key(key(KeyCode::Enter)) {
-            SetupWizardAction::Submit(line) => {
-                assert_eq!(line, "/setup api_key=sk-new");
-            }
-            other => panic!("expected Submit, got {other:?}"),
-        }
+        type_text(&mut w, "sk-new");
+        expect_submit(&mut w, "/setup api_key=sk-new");
     }
 
     #[test]
@@ -614,29 +542,19 @@ mod tests {
         );
         w.open();
         w.handle_key(key(KeyCode::Down));
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::ApiKey);
-        match w.handle_key(key(KeyCode::Enter)) {
-            SetupWizardAction::Submit(line) => {
-                assert_eq!(line, "/setup name=zhipu");
-            }
-            other => panic!("expected Submit, got {other:?}"),
-        }
+        press_enter_to(&mut w, Stage::ApiKey);
+        expect_submit(&mut w, "/setup name=zhipu");
     }
 
     #[test]
     fn local_server_accepts_a_tagged_model_without_a_key() {
         let mut wizard = open();
-        type_filter(&mut wizard, "ollama");
-        wizard.handle_key(key(KeyCode::Enter));
-        assert_eq!(wizard.stage, Stage::Model);
-        wizard.handle_key(key(KeyCode::Enter));
-        assert_eq!(wizard.stage, Stage::Model);
+        type_text(&mut wizard, "ollama");
+        press_enter_to(&mut wizard, Stage::Model);
+        press_enter_to(&mut wizard, Stage::Model);
         wizard.paste("team/model:8b");
-        wizard.handle_key(key(KeyCode::Enter));
-        assert_eq!(wizard.stage, Stage::ApiKey);
-        assert!(matches!(wizard.handle_key(key(KeyCode::Enter)),
-            SetupWizardAction::Submit(line) if line == "/setup name=ollama model=team/model:8b"));
+        press_enter_to(&mut wizard, Stage::ApiKey);
+        expect_submit(&mut wizard, "/setup name=ollama model=team/model:8b");
     }
 
     #[test]
@@ -648,79 +566,38 @@ mod tests {
         });
         w.open();
         w.handle_key(key(KeyCode::Down));
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::ApiKey);
-        assert!(matches!(
-            w.handle_key(key(KeyCode::Enter)),
-            SetupWizardAction::Handled
-        ));
+        press_enter_to(&mut w, Stage::ApiKey);
+        expect_handled(&mut w, KeyCode::Enter);
         assert_eq!(w.stage, Stage::ApiKey);
         assert!(w.is_open());
-        for ch in "sk-new".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
-        match w.handle_key(key(KeyCode::Enter)) {
-            SetupWizardAction::Submit(line) => {
-                assert_eq!(line, "/setup name=zhipu api_key=sk-new");
-            }
-            other => panic!("expected Submit, got {other:?}"),
-        }
+        type_text(&mut w, "sk-new");
+        expect_submit(&mut w, "/setup name=zhipu api_key=sk-new");
     }
 
     #[test]
     fn grok_writes_canonical_xai() {
-        let mut w = SetupWizard::new(ProviderView {
-            name: Some("grok".into()),
-            ..Default::default()
-        });
-        w.open();
+        let mut w = open_provider("grok");
         assert_eq!(NAME_ITEMS[w.selected].0, "xai");
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::ApiKey);
-        for ch in "xai-key".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
-        match w.handle_key(key(KeyCode::Enter)) {
-            SetupWizardAction::Submit(line) => {
-                assert_eq!(line, "/setup name=xai api_key=xai-key");
-            }
-            other => panic!("expected Submit, got {other:?}"),
-        }
+        press_enter_to(&mut w, Stage::ApiKey);
+        type_text(&mut w, "xai-key");
+        expect_submit(&mut w, "/setup name=xai api_key=xai-key");
     }
 
     #[test]
     fn custom_asks_for_base_url_and_protocol() {
         let mut w = open();
-        w.selected = NAME_ITEMS
-            .iter()
-            .position(|(id, _)| *id == "custom")
-            .unwrap();
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::CustomName);
-        for ch in "my-proxy".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::BaseUrl);
-        for ch in "https://proxy.example/v1".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::Protocol);
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::ApiKey);
-        for ch in "sk-gw".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
-        match w.handle_key(key(KeyCode::Enter)) {
-            SetupWizardAction::Submit(line) => {
-                assert_eq!(
-                    line,
-                    "/setup name=my-proxy base_url=https://proxy.example/v1 protocol=completions api_key=sk-gw"
-                );
-            }
-            other => panic!("expected Submit, got {other:?}"),
-        }
+        w.selected = provider_index("custom");
+        press_enter_to(&mut w, Stage::CustomName);
+        type_text(&mut w, "my-proxy");
+        press_enter_to(&mut w, Stage::BaseUrl);
+        type_text(&mut w, "https://proxy.example/v1");
+        press_enter_to(&mut w, Stage::Protocol);
+        press_enter_to(&mut w, Stage::ApiKey);
+        type_text(&mut w, "sk-gw");
+        expect_submit(
+            &mut w,
+            "/setup name=my-proxy base_url=https://proxy.example/v1 protocol=completions api_key=sk-gw",
+        );
     }
 
     #[test]
@@ -736,8 +613,7 @@ mod tests {
     #[test]
     fn esc_on_api_key_returns_to_name() {
         let mut w = open();
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::ApiKey);
+        press_enter_to(&mut w, Stage::ApiKey);
         w.handle_key(key(KeyCode::Esc));
         assert_eq!(w.stage, Stage::Name);
         assert!(w.is_open());
@@ -747,9 +623,7 @@ mod tests {
     fn api_key_is_masked_in_buffer_draw_state() {
         let mut w = open();
         w.enter_stage(Stage::ApiKey);
-        for ch in "abcd".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
+        type_text(&mut w, "abcd");
         assert_eq!(w.buffer, "abcd");
         assert_eq!(w.prompt_value().as_deref(), Some("****"));
         assert_eq!(w.prompt_hint(), "");
@@ -760,17 +634,12 @@ mod tests {
         let mut w = open();
         w.enter_stage(Stage::CustomName);
         assert_eq!(w.prompt_value().as_deref(), Some(""));
-        for ch in "my-proxy".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
+        type_text(&mut w, "my-proxy");
         assert_eq!(w.prompt_value().as_deref(), Some("my-proxy"));
 
-        w.handle_key(key(KeyCode::Enter));
-        assert_eq!(w.stage, Stage::BaseUrl);
+        press_enter_to(&mut w, Stage::BaseUrl);
         assert_eq!(w.prompt_value().as_deref(), Some(""));
-        for ch in "https://proxy.example/v1".chars() {
-            w.handle_key(key(KeyCode::Char(ch)));
-        }
+        type_text(&mut w, "https://proxy.example/v1");
         assert_eq!(
             w.prompt_value().as_deref(),
             Some("https://proxy.example/v1")
@@ -815,8 +684,8 @@ mod tests {
         NAME_ITEMS.iter().position(|(name, _)| *name == id).unwrap()
     }
 
-    fn type_filter(w: &mut SetupWizard, filter: &str) {
-        for ch in filter.chars() {
+    fn type_text(w: &mut SetupWizard, text: &str) {
+        for ch in text.chars() {
             w.handle_key(key(KeyCode::Char(ch)));
         }
     }
@@ -824,7 +693,7 @@ mod tests {
     #[test]
     fn typing_narrows_the_provider_list() {
         let mut w = open();
-        type_filter(&mut w, "de");
+        type_text(&mut w, "de");
         assert_eq!(w.matches(), vec![provider_index("deepseek")]);
         assert_eq!(w.prompt_value().as_deref(), Some("de"));
     }
@@ -832,7 +701,7 @@ mod tests {
     #[test]
     fn backspace_widens_the_provider_filter() {
         let mut w = open();
-        type_filter(&mut w, "dex");
+        type_text(&mut w, "dex");
         assert!(w.matches().is_empty());
 
         w.handle_key(key(KeyCode::Backspace));
@@ -842,11 +711,8 @@ mod tests {
     #[test]
     fn tab_writes_the_highlighted_provider_into_the_composer() {
         let mut w = open();
-        type_filter(&mut w, "zh");
-        assert!(matches!(
-            w.handle_key(key(KeyCode::Tab)),
-            SetupWizardAction::Handled
-        ));
+        type_text(&mut w, "zh");
+        expect_handled(&mut w, KeyCode::Tab);
         assert_eq!(w.prompt_value().as_deref(), Some("zhipu"));
         assert_eq!(
             w.matches(),
@@ -857,11 +723,8 @@ mod tests {
     #[test]
     fn enter_accepts_the_filtered_provider_and_clears_the_filter() {
         let mut w = open();
-        type_filter(&mut w, "zh");
-        assert!(matches!(
-            w.handle_key(key(KeyCode::Enter)),
-            SetupWizardAction::Handled
-        ));
+        type_text(&mut w, "zh");
+        expect_handled(&mut w, KeyCode::Enter);
         assert_eq!(w.stage, Stage::ApiKey);
         assert_eq!(w.draft.name.as_deref(), Some("zhipu"));
         assert_eq!(w.prompt_value().as_deref(), Some(""));
@@ -870,12 +733,9 @@ mod tests {
     #[test]
     fn unmatched_filter_does_not_leave_the_stage() {
         let mut w = open();
-        type_filter(&mut w, "zzz");
+        type_text(&mut w, "zzz");
         assert!(w.matches().is_empty());
-        assert!(matches!(
-            w.handle_key(key(KeyCode::Enter)),
-            SetupWizardAction::Handled
-        ));
+        expect_handled(&mut w, KeyCode::Enter);
         assert_eq!(w.stage, Stage::Name);
         assert!(w.is_open());
     }
@@ -884,7 +744,7 @@ mod tests {
     fn typing_narrows_the_protocol_list() {
         let mut w = open();
         w.enter_stage(Stage::Protocol);
-        type_filter(&mut w, "res");
+        type_text(&mut w, "res");
         assert_eq!(w.matches(), vec![1]);
 
         w.handle_key(key(KeyCode::Enter));

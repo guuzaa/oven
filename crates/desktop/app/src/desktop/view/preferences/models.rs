@@ -2,7 +2,7 @@ use super::{CARD_RADIUS, Desktop, Div, Icon, Key, Panel, Session, bar, column, m
 use crate::desktop::preferences::provider::configured;
 use crate::desktop::view::composer::choice_provider;
 use crate::runtime::preferences::Onboarding;
-use gpui::{Context, FontWeight, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, FontWeight, Stateful, prelude::*, px, rgb};
 use oven_app::ModelChoice;
 use oven_llm::{ModelId, ProviderName};
 use oven_models::Catalog;
@@ -44,11 +44,10 @@ impl Desktop {
         self.model_control(
             self.theme
                 .button("settings-provider", label, true)
-                .debug_selector(|| "settings-provider".into())
                 .occlude()
                 .flex_row_reverse()
                 .gap_1()
-                .child(Icon::Plus.draw(15.).text_color(rgb(self.theme.page)))
+                .child(Icon::Plus.tinted(15., self.theme.page))
                 .on_click(cx.listener(|s, _, _, cx| s.open_panel(Panel::Providers, cx))),
         )
     }
@@ -62,7 +61,6 @@ impl Desktop {
                 .child(
                     self.model_control(
                         t.nav("settings-guide", Icon::Oven, self.t(Key::RestartGuide))
-                            .debug_selector(|| "settings-guide".into())
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.close_settings(cx);
                                 s.start_onboarding(Onboarding::Welcome, cx);
@@ -82,7 +80,7 @@ impl Desktop {
                 .p_6()
                 .items_center()
                 .gap_2()
-                .child(Icon::BrainCog.draw(24.).text_color(rgb(t.muted)))
+                .child(Icon::BrainCog.tinted(24., t.muted))
                 .child(self.settings_hint(Key::NoProviders))]);
         }
         let catalog = oven_models::snapshot();
@@ -118,16 +116,11 @@ impl Desktop {
         let count = self.lang.model_count(models.len());
         let title = bar()
             .child(
-                div()
-                    .min_w_0()
-                    .truncate()
+                t.row_label(name.clone())
                     .text_size(px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(t.marquee(name.clone())),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
-            .when(current, |b| {
-                b.child(t.shortcut(self.t(Key::ProjectCurrent)).text_size(px(11.)))
-            });
+            .children(current.then(|| t.shortcut(self.t(Key::ProjectCurrent)).text_size(px(11.))));
         let id = format!("provider-group-{slug}");
         let target = slug.to_owned();
         let mut description = format!("{name} · {count}");
@@ -135,8 +128,7 @@ impl Desktop {
             description.push_str(&format!(" · {}", self.t(Key::ProjectCurrent)));
         }
         let toggle = self.model_control(
-            t.control(id.clone())
-                .debug_selector(move || id.clone())
+            t.control(id)
                 .aria_expanded(expanded)
                 .aria_label(description)
                 .flex_1()
@@ -146,7 +138,7 @@ impl Desktop {
                 .gap_3()
                 .justify_start()
                 .child(menu_arrow(t.muted, 14., expanded))
-                .child(Icon::provider(slug).draw(22.).text_color(rgb(t.muted)))
+                .child(Icon::provider(slug).tinted(22., t.muted))
                 .child(
                     column().flex_1().gap_1().child(title).child(
                         t.muted_marquee(
@@ -166,11 +158,10 @@ impl Desktop {
         let edit_id = format!("edit-provider-{slug}");
         let edit = self.model_control(
             t.icon_button(
-                edit_id.clone(),
+                edit_id,
                 format!("{} · {name}", self.t(Key::ProviderSettings)),
-                Icon::Gear.draw(17.).text_color(rgb(t.muted)),
+                Icon::Gear.tinted(17., t.muted),
             )
-            .debug_selector(move || edit_id.clone())
             .w(px(ui::CONTROL))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.edit_connection(&provider, None, true, cx);
@@ -191,7 +182,6 @@ impl Desktop {
         let add = self.model_control(
             t.nav("add-model", Icon::Plus, self.t(Key::Configure))
                 .gap_2()
-                .debug_selector(|| "add-model".into())
                 .on_click(
                     cx.listener(move |s, _, _, cx| s.edit_connection(&provider, None, false, cx)),
                 ),
@@ -200,9 +190,11 @@ impl Desktop {
             .p_2()
             .gap_1()
             .child(bar().child(add))
-            .when(models.is_empty(), |rows| {
-                rows.child(self.settings_hint(Key::NoProviderModels).px_2().py_2())
-            })
+            .children(
+                models
+                    .is_empty()
+                    .then(|| self.settings_hint(Key::NoProviderModels).px_2().py_2()),
+            )
             .children(
                 models
                     .into_iter()
@@ -227,36 +219,21 @@ impl Desktop {
             hint.push_str(&format!(" · {}", self.t(Key::ActiveModel)));
         }
         self.model_control(
-            t.control(id.clone())
-                .debug_selector(move || id.clone())
+            t.control(id)
                 .aria_label(hint.clone())
                 .tooltip(ui::hint(t, hint))
                 .h(px(36.))
                 .pl_3()
                 .pr_3()
                 .gap_3()
-                .child(Icon::BrainCog.draw(15.).text_color(rgb(t.muted)))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .child(t.marquee(model.wire_id().to_owned())),
-                )
-                .when(current, |b| {
-                    b.child(t.muted(self.t(Key::ActiveModel)).flex_shrink_0())
-                })
-                .when_some(choice.supports_vision, |b, vision| {
-                    b.child(
-                        t.muted(self.t(if vision {
-                            Key::ImageInput
-                        } else {
-                            Key::TextOnly
-                        }))
-                        .flex_shrink_0(),
-                    )
-                })
-                .child(Icon::SlidersHorizontal.draw(15.).text_color(rgb(t.muted)))
+                .child(Icon::BrainCog.tinted(15., t.muted))
+                .child(t.row_label(model.wire_id().to_owned()).flex_1())
+                .children(current.then(|| t.muted(self.t(Key::ActiveModel)).flex_shrink_0()))
+                .children(choice.supports_vision.map(|vision| {
+                    t.muted(self.lang.choose(vision, Key::ImageInput, Key::TextOnly))
+                        .flex_shrink_0()
+                }))
+                .child(Icon::SlidersHorizontal.tinted(15., t.muted))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.edit_connection(&provider, Some(model.wire_id()), false, cx);
                 })),

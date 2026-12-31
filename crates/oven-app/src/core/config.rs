@@ -1,6 +1,5 @@
 use oven_host::environment as env;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::io::{self, ErrorKind};
 use std::mem;
 use std::path::{Path, PathBuf};
@@ -11,8 +10,6 @@ use std::time::Duration;
 use oven_agent::DEFAULT_MAX_ITERS;
 use oven_llm::{ModelId, ProviderKind, ProviderName, ReasoningEffort, canonical_vendor};
 use oven_proto::ProviderView;
-use serde::de::{Error as _, MapAccess, Visitor};
-use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 use tokio::fs::{self, File, OpenOptions};
@@ -31,6 +28,10 @@ pub use oven_models::{
 const DEFAULT_PROVIDER: &str = "deepseek";
 pub const NATIVE_TITLE: &str = "native";
 pub const NO_TITLE: &str = "off";
+const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 60;
+const DEFAULT_MAX_RETRIES: u32 = 2;
+const DEFAULT_BASE_BACKOFF_MS: u64 = 500;
+const DEFAULT_COMPACT_THRESHOLD: f64 = 0.8;
 const DEFAULT_SUBAGENT_CONCURRENT: usize = 4;
 const DEFAULT_SUBAGENT_ITERS: usize = 60;
 const CONFIG_TMP_EXTENSION: &str = "tmp";
@@ -82,9 +83,12 @@ pub enum ConfigError {
 /// The canonical slug is the `[providers.<slug>]` table key, so `name` is only
 /// ever set in memory (and accepted on read for hand-written files) and never
 /// written back.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// Metadata keys sit flat alongside the provider's fields; each model's id
+/// is its table key. Server discovery data is never accepted from disk.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ProviderConfig {
     /// Canonical slug; also the `[providers.<slug>]` table key.
+    #[serde(skip_serializing)]
     pub name: Option<String>,
     pub model: Option<String>,
     pub base_url: Option<String>,
@@ -95,43 +99,49 @@ pub struct ProviderConfig {
     pub api_key: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
     /// Overrides for inactive models, scoped to this connection.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_efforts: BTreeMap<String, ReasoningEffort>,
     /// Server capability hints live only for this runtime.
+    #[serde(skip)]
     pub discovered: BTreeMap<String, oven_llm::EffortSupport>,
     /// Metadata every entry under `models` inherits where it leaves a field
     /// unset, so a vendor whose models share one window declares it once. It
     /// sits directly in the provider table.
+    #[serde(flatten)]
     pub metadata: ModelMetadata,
     /// Per-model metadata declared in `[providers.<slug>.models.<wire-id>]`
     /// tables. Explicit fields take precedence over cached and built-in values.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, ModelMetadata>,
 }
 
-/// A provider table without the metadata keys, used to fill the rest: TOML
-/// cannot hand a [`serde::flatten`]ed field its keys — that needs
-/// `deserialize_any`, which buffers the table as one value — so the table is
-/// read once for the plain fields and once for the metadata keys, which
-/// [`ModelMetadata`] picks out while ignoring the rest.
-#[derive(Deserialize)]
-struct ProviderRest {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    base_url: Option<String>,
-    #[serde(default)]
-    alternate_urls: Option<Vec<String>>,
-    #[serde(default)]
-    protocol: Option<ProviderKind>,
-    #[serde(default)]
-    api_key: Option<String>,
-    #[serde(default)]
-    reasoning_effort: Option<ReasoningEffort>,
-    #[serde(default)]
-    model_efforts: BTreeMap<String, ReasoningEffort>,
-    #[serde(default, deserialize_with = "models_from_toml")]
-    models: BTreeMap<String, ModelMetadata>,
+impl<'de> Deserialize<'de> for ProviderConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(remote = "ProviderConfig")]
+        struct Fields {
+            name: Option<String>,
+            model: Option<String>,
+            base_url: Option<String>,
+            alternate_urls: Option<Vec<String>>,
+            protocol: Option<ProviderKind>,
+            api_key: Option<String>,
+            reasoning_effort: Option<ReasoningEffort>,
+            #[serde(default)]
+            model_efforts: BTreeMap<String, ReasoningEffort>,
+            #[serde(skip)]
+            discovered: BTreeMap<String, oven_llm::EffortSupport>,
+            #[serde(flatten)]
+            metadata: ModelMetadata,
+            #[serde(default, deserialize_with = "models_from_toml")]
+            models: BTreeMap<String, ModelMetadata>,
+        }
+
+        // Other serde inputs follow the same TOML value constraints as files.
+        // Preserve last-key-wins for maps that can contain duplicate fields.
+        let fields = BTreeMap::<String, toml::Value>::deserialize(deserializer)?;
+        Fields::deserialize(toml::Table::from_iter(fields)).map_err(serde::de::Error::custom)
+    }
 }
 
 /// Entries keyed by wire id; legacy array-of-tables files carry the id inside
@@ -169,78 +179,6 @@ fn models_from_toml<'de, D: Deserializer<'de>>(
             .map(|entry| (entry.id, entry.fields))
             .collect(),
     })
-}
-
-impl<'de> Deserialize<'de> for ProviderConfig {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(ProviderTable)
-    }
-}
-
-struct ProviderTable;
-
-impl<'de> Visitor<'de> for ProviderTable {
-    type Value = ProviderConfig;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a provider table")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut table = toml::Table::new();
-        while let Some(key) = map.next_key::<String>()? {
-            table.insert(key, map.next_value()?);
-        }
-        let value = toml::Value::Table(table);
-        let rest: ProviderRest = value.clone().try_into().map_err(A::Error::custom)?;
-        let metadata: ModelMetadata = value.try_into().map_err(A::Error::custom)?;
-        Ok(ProviderConfig {
-            name: rest.name,
-            model: rest.model,
-            base_url: rest.base_url,
-            alternate_urls: rest.alternate_urls,
-            protocol: rest.protocol,
-            api_key: rest.api_key,
-            reasoning_effort: rest.reasoning_effort,
-            model_efforts: rest.model_efforts,
-            discovered: BTreeMap::new(),
-            metadata,
-            models: rest.models,
-        })
-    }
-}
-
-/// Writes only what the file stores: `name` is the table key, the metadata
-/// keys sit flat in the provider table, and each model's id is its own table
-/// key.
-impl Serialize for ProviderConfig {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("model", &self.model)?;
-        map.serialize_entry("base_url", &self.base_url)?;
-        map.serialize_entry("alternate_urls", &self.alternate_urls)?;
-        map.serialize_entry("protocol", &self.protocol)?;
-        map.serialize_entry("api_key", &self.api_key)?;
-        map.serialize_entry("reasoning_effort", &self.reasoning_effort)?;
-        if !self.model_efforts.is_empty() {
-            map.serialize_entry("model_efforts", &self.model_efforts)?;
-        }
-        map.serialize_entry("reasoning", &self.metadata.reasoning)?;
-        map.serialize_entry("max_declared_tools", &self.metadata.max_declared_tools)?;
-        map.serialize_entry("context_window", &self.metadata.context_window)?;
-        map.serialize_entry("max_output_tokens", &self.metadata.max_output_tokens)?;
-        map.serialize_entry(
-            "supports_system_prompt",
-            &self.metadata.supports_system_prompt,
-        )?;
-        map.serialize_entry("supports_tools", &self.metadata.supports_tools)?;
-        map.serialize_entry("supports_streaming", &self.metadata.supports_streaming)?;
-        map.serialize_entry("supports_vision", &self.metadata.supports_vision)?;
-        if !self.models.is_empty() {
-            map.serialize_entry("models", &self.models)?;
-        }
-        map.end()
-    }
 }
 
 // Hand-written configuration can include credentials in an address.
@@ -713,17 +651,26 @@ impl PermissionConfig {
 }
 
 /// Per-process behavioural knobs that are provider-agnostic.
-#[derive(Debug, Clone, PartialEq)]
+/// The canonical on-disk shape uses `active` at the root and keyed provider
+/// tables. The active provider selection itself is stored as just its slug.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "RawAppConfig")]
 pub struct AppConfig {
-    /// User-only. Unset uses inline provider metadata without an additional request.
-    pub title_model: Option<String>,
-    pub permissions: Option<PermissionConfig>,
-    pub ptc: Option<oven_js::ptc::Settings>,
     /// Active provider, written as the root `active` key. The slug is also the
     /// `[providers.<slug>]` table key, so the saved file never repeats it.
+    #[serde(
+        rename = "active",
+        serialize_with = "ProviderSelection::serialize_name",
+        skip_serializing_if = "is_default"
+    )]
     pub active_provider: ProviderSelection,
-    /// Saved vendors keyed by canonical slug (`deepseek`, `xai`, …).
-    pub providers: BTreeMap<String, ProviderConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<PermissionConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ptc: Option<oven_js::ptc::Settings>,
+    /// User-only. Unset uses inline provider metadata without an additional request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_model: Option<String>,
     pub request_timeout_secs: u64,
     pub max_retries: u32,
     pub base_backoff_ms: u64,
@@ -738,14 +685,25 @@ pub struct AppConfig {
     pub trace_keep: usize,
     /// Soft size limit for temporary runs in MiB. Zero disables the size limit.
     pub trace_max_mb: u64,
+    #[serde(skip_serializing_if = "is_default")]
+    pub runtime: RuntimeConfig,
     /// Tools to mount, by name (`file_read`, `file_write`, `bash`). Empty
     /// means the built-in default set.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
-    pub runtime: RuntimeConfig,
     /// Delegation to subagents.
+    #[serde(skip_serializing_if = "is_default")]
     pub subagents: SubagentConfig,
     /// MCP server declarations. Key is the local id used to refer to a server.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mcps: BTreeMap<String, McpServerConfig>,
+    /// Saved vendors keyed by canonical slug (`deepseek`, `xai`, …).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub providers: BTreeMap<String, ProviderConfig>,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -753,84 +711,58 @@ pub struct ProviderSelection {
     pub name: String,
 }
 
+impl ProviderSelection {
+    fn serialize_name<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.name)
+    }
+}
+
 #[derive(Debug, Deserialize)]
+#[serde(default)]
 struct RawAppConfig {
     title_model: Option<String>,
     permissions: Option<PermissionConfig>,
     ptc: Option<oven_js::ptc::Settings>,
-    #[serde(default)]
     active: Option<String>,
     /// Legacy `[provider]` block, whose `name` used to carry the selection.
-    #[serde(default)]
     provider: Option<ProviderConfig>,
-    #[serde(default)]
     providers: BTreeMap<String, ProviderConfig>,
-    #[serde(default = "default_request_timeout_secs")]
     request_timeout_secs: u64,
-    #[serde(default = "default_max_retries")]
     max_retries: u32,
-    #[serde(default = "default_base_backoff_ms")]
     base_backoff_ms: u64,
-    #[serde(default = "default_compact_threshold")]
     compact_threshold: f64,
-    #[serde(default = "default_max_iters")]
     max_iters: usize,
-    #[serde(default = "default_trace_keep")]
     trace_keep: usize,
-    #[serde(default = "default_trace_max_mb")]
     trace_max_mb: u64,
-    #[serde(default)]
     tools: Option<ToolSelection>,
-    #[serde(default)]
     modes: Filter,
-    #[serde(default)]
     runtime: RuntimeConfig,
-    #[serde(default)]
     subagents: SubagentConfig,
-    #[serde(default)]
     mcps: BTreeMap<String, McpServerConfig>,
 }
 
-/// The canonical on-disk shape: `active` at the root and providers keyed by
-/// slug. `active_provider` is skipped: the `active` key already carries it.
-impl Serialize for AppConfig {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        if !self.active_provider.name.is_empty() {
-            map.serialize_entry("active", &self.active_provider.name)?;
+impl Default for RawAppConfig {
+    fn default() -> Self {
+        Self {
+            title_model: None,
+            permissions: None,
+            ptc: None,
+            active: None,
+            provider: None,
+            providers: BTreeMap::new(),
+            request_timeout_secs: DEFAULT_REQUEST_TIMEOUT_SECS,
+            max_retries: DEFAULT_MAX_RETRIES,
+            base_backoff_ms: DEFAULT_BASE_BACKOFF_MS,
+            compact_threshold: DEFAULT_COMPACT_THRESHOLD,
+            max_iters: DEFAULT_MAX_ITERS,
+            trace_keep: DEFAULT_KEEP,
+            trace_max_mb: DEFAULT_MAX_MB,
+            tools: None,
+            modes: Filter::default(),
+            runtime: RuntimeConfig::default(),
+            subagents: SubagentConfig::default(),
+            mcps: BTreeMap::new(),
         }
-        if let Some(policy) = &self.permissions {
-            map.serialize_entry("permissions", policy)?;
-        }
-        if let Some(ptc) = &self.ptc {
-            map.serialize_entry("ptc", ptc)?;
-        }
-        if let Some(model) = &self.title_model {
-            map.serialize_entry("title_model", model)?;
-        }
-        map.serialize_entry("request_timeout_secs", &self.request_timeout_secs)?;
-        map.serialize_entry("max_retries", &self.max_retries)?;
-        map.serialize_entry("base_backoff_ms", &self.base_backoff_ms)?;
-        map.serialize_entry("compact_threshold", &self.compact_threshold)?;
-        map.serialize_entry("max_iters", &self.max_iters)?;
-        map.serialize_entry("trace_keep", &self.trace_keep)?;
-        map.serialize_entry("trace_max_mb", &self.trace_max_mb)?;
-        if self.runtime != RuntimeConfig::default() {
-            map.serialize_entry("runtime", &self.runtime)?;
-        }
-        if !self.tools.is_empty() {
-            map.serialize_entry("tools", &self.tools)?;
-        }
-        if self.subagents != SubagentConfig::default() {
-            map.serialize_entry("subagents", &self.subagents)?;
-        }
-        if !self.mcps.is_empty() {
-            map.serialize_entry("mcps", &self.mcps)?;
-        }
-        if !self.providers.is_empty() {
-            map.serialize_entry("providers", &self.providers)?;
-        }
-        map.end()
     }
 }
 
@@ -877,9 +809,7 @@ impl SubagentConfig {
         if incoming.max_iters != default.max_iters {
             self.max_iters = incoming.max_iters;
         }
-        if incoming.long_max_iters.is_some() {
-            self.long_max_iters = incoming.long_max_iters;
-        }
+        self.long_max_iters = incoming.long_max_iters.or(self.long_max_iters);
         if incoming.wake_on_finish != default.wake_on_finish {
             self.wake_on_finish = incoming.wake_on_finish;
         }
@@ -898,12 +828,8 @@ impl Default for SubagentConfig {
     }
 }
 
-impl<'de> Deserialize<'de> for AppConfig {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let raw = RawAppConfig::deserialize(deserializer)?;
+impl From<RawAppConfig> for AppConfig {
+    fn from(raw: RawAppConfig) -> Self {
         let mut runtime = raw.runtime;
         runtime.disable_modes.extend(raw.modes.disable);
         let tools = match raw.tools {
@@ -933,28 +859,23 @@ impl<'de> Deserialize<'de> for AppConfig {
             mcps: raw.mcps,
         };
 
-        for (key, mut provider) in raw.providers {
+        let mut add_provider = |key: &str, mut provider: ProviderConfig| {
             let name = provider
                 .name
                 .as_deref()
                 .and_then(canonical_name)
-                .unwrap_or_else(|| canonical_vendor(&key));
+                .unwrap_or_else(|| canonical_vendor(key));
             provider.name = Some(name.clone());
             config.merge_provider(&name, &provider);
+            name
+        };
+        for (key, provider) in raw.providers {
+            add_provider(&key, provider);
         }
 
         // Legacy `[provider]` block: its `name` was the selection and its
         // other fields an override on top of the matching saved vendor.
-        let legacy = raw.provider.map(|mut provider| {
-            let name = provider
-                .name
-                .as_deref()
-                .and_then(canonical_name)
-                .unwrap_or_default();
-            provider.name = Some(name.clone());
-            config.merge_provider(&name, &provider);
-            name
-        });
+        let legacy = raw.provider.map(|provider| add_provider("", provider));
 
         let active = raw
             .active
@@ -968,38 +889,7 @@ impl<'de> Deserialize<'de> for AppConfig {
             config.active_provider.name = active;
         }
 
-        Ok(config)
-    }
-}
-
-fn default_request_timeout_secs() -> u64 {
-    60
-}
-fn default_max_retries() -> u32 {
-    2
-}
-fn default_base_backoff_ms() -> u64 {
-    500
-}
-fn default_compact_threshold() -> f64 {
-    0.8
-}
-fn default_max_iters() -> usize {
-    DEFAULT_MAX_ITERS
-}
-fn default_trace_max_mb() -> u64 {
-    DEFAULT_MAX_MB
-}
-
-fn default_trace_keep() -> usize {
-    DEFAULT_KEEP
-}
-
-/// Take the incoming value when it is not the default one: a config file
-/// that leaves a field out does not override it.
-fn take_non_default<T: PartialEq>(slot: &mut T, incoming: T, default: T) {
-    if incoming != default {
-        *slot = incoming;
+        config
     }
 }
 
@@ -1041,55 +931,38 @@ impl AppConfig {
         if overlay.title_model.is_some() {
             self.title_model = overlay.title_model;
         }
-        if let Some(ptc) = overlay.ptc {
-            self.ptc = Some(ptc);
-        }
-        if let Some(policy) = overlay.permissions {
-            self.permissions = Some(policy);
-        }
+        self.ptc = overlay.ptc.or(self.ptc);
+        self.permissions = overlay.permissions.or(self.permissions);
         if !overlay.active_provider.name.is_empty() {
             self.active_provider = overlay.active_provider;
         }
         for (name, provider) in overlay.providers {
             self.merge_provider(&canonical_vendor(&name), &provider);
         }
-        take_non_default(
-            &mut self.request_timeout_secs,
-            overlay.request_timeout_secs,
-            default_request_timeout_secs(),
-        );
-        take_non_default(
-            &mut self.max_retries,
-            overlay.max_retries,
-            default_max_retries(),
-        );
-        take_non_default(
-            &mut self.base_backoff_ms,
-            overlay.base_backoff_ms,
-            default_base_backoff_ms(),
-        );
-        take_non_default(
-            &mut self.compact_threshold,
-            overlay.compact_threshold,
-            default_compact_threshold(),
-        );
-        take_non_default(&mut self.max_iters, overlay.max_iters, default_max_iters());
-        take_non_default(
-            &mut self.trace_keep,
-            overlay.trace_keep,
-            default_trace_keep(),
-        );
-        take_non_default(
-            &mut self.trace_max_mb,
-            overlay.trace_max_mb,
-            default_trace_max_mb(),
-        );
-        if let Some(mode) = overlay.runtime.discovery {
-            self.runtime.discovery = Some(mode)
+        // Defaults mean a file left the field unset, so keep the stored value.
+        if overlay.request_timeout_secs != DEFAULT_REQUEST_TIMEOUT_SECS {
+            self.request_timeout_secs = overlay.request_timeout_secs;
         }
-        if let Some(value) = overlay.runtime.defaults {
-            self.runtime.defaults = Some(value);
+        if overlay.max_retries != DEFAULT_MAX_RETRIES {
+            self.max_retries = overlay.max_retries;
         }
+        if overlay.base_backoff_ms != DEFAULT_BASE_BACKOFF_MS {
+            self.base_backoff_ms = overlay.base_backoff_ms;
+        }
+        if overlay.compact_threshold != DEFAULT_COMPACT_THRESHOLD {
+            self.compact_threshold = overlay.compact_threshold;
+        }
+        if overlay.max_iters != DEFAULT_MAX_ITERS {
+            self.max_iters = overlay.max_iters;
+        }
+        if overlay.trace_keep != DEFAULT_KEEP {
+            self.trace_keep = overlay.trace_keep;
+        }
+        if overlay.trace_max_mb != DEFAULT_MAX_MB {
+            self.trace_max_mb = overlay.trace_max_mb;
+        }
+        self.runtime.discovery = overlay.runtime.discovery.or(self.runtime.discovery);
+        self.runtime.defaults = overlay.runtime.defaults.or(self.runtime.defaults);
         if overlay.runtime.js.is_some() {
             self.runtime.js = overlay.runtime.js;
         }
@@ -1399,24 +1272,7 @@ impl AppConfig {
     /// file that does not exist yet. [`Default`] instead seeds the builtin
     /// `deepseek` entry, which must not be baked into a new file.
     pub fn empty() -> Self {
-        Self {
-            title_model: None,
-            permissions: None,
-            ptc: None,
-            active_provider: ProviderSelection::default(),
-            providers: BTreeMap::new(),
-            request_timeout_secs: default_request_timeout_secs(),
-            max_retries: default_max_retries(),
-            base_backoff_ms: default_base_backoff_ms(),
-            compact_threshold: default_compact_threshold(),
-            max_iters: default_max_iters(),
-            trace_keep: default_trace_keep(),
-            trace_max_mb: default_trace_max_mb(),
-            tools: Vec::new(),
-            runtime: RuntimeConfig::default(),
-            subagents: SubagentConfig::default(),
-            mcps: BTreeMap::new(),
-        }
+        RawAppConfig::default().into()
     }
 
     /// Drop a saved provider. When it was the active one, the first remaining
@@ -1508,6 +1364,32 @@ async fn write_atomic(path: &Path, text: &str) -> Result<(), io::Error> {
 mod tests {
     use super::*;
 
+    fn parse_config(raw: &str) -> AppConfig {
+        toml::from_str(raw).unwrap()
+    }
+
+    fn config_file(name: &str) -> (tempdir::TempDir, PathBuf) {
+        let tmp = tempdir::TempDir::new(name).unwrap();
+        let path = tmp.path().join(SAVED_CONFIG_FILE);
+        (tmp, path)
+    }
+
+    fn provider(name: &str) -> ProviderConfig {
+        ProviderConfig {
+            name: Some(name.into()),
+            ..Default::default()
+        }
+    }
+
+    async fn save_connection(path: &Path, name: &str, key: &str, model: &str) {
+        let config = ProviderConfig {
+            api_key: Some(key.into()),
+            model: Some(model.into()),
+            ..provider(name)
+        };
+        AppConfig::save_provider_at(path, &config).await.unwrap();
+    }
+
     #[tokio::test]
     async fn title_model_is_user_only_and_survives_unrelated_config_writes() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1553,7 +1435,7 @@ disable=["ask"]
         assert!(cfg.tools.is_empty());
         assert_eq!(cfg.runtime.disable_tools, ["bash"]);
         assert_eq!(cfg.runtime.disable_modes, ["ask"]);
-        let saved: AppConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        let saved = parse_config(&toml::to_string(&cfg).unwrap());
         assert_eq!(saved.runtime, cfg.runtime);
         assert!(matches!(
             AppConfig::load(None, Some(&user)).await,
@@ -1594,7 +1476,7 @@ reasoning_effort = "high"
 [profiles.balanced]
 deepseek = { model = "deepseek-v4-pro", effort = "medium" }
 "#;
-        let config: AppConfig = toml::from_str(toml).unwrap();
+        let config = parse_config(toml);
         let provider = config.active_provider_config().unwrap();
         assert_eq!(provider.model.as_deref(), Some("deepseek-v4-flash"));
         assert_eq!(provider.reasoning_effort, Some(ReasoningEffort::High));
@@ -1606,8 +1488,7 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
 
     #[tokio::test]
     async fn ensure_user_config_creates_template_once() {
-        let tmp = tempdir::TempDir::new("oven-config").unwrap();
-        let path = tmp.path().join(SAVED_CONFIG_FILE);
+        let (_tmp, path) = config_file("oven-config");
         AppConfig::ensure_user_config_at(&path).await.unwrap();
         #[cfg(unix)]
         {
@@ -1641,8 +1522,7 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
 
     #[tokio::test]
     async fn ensure_user_config_at_keeps_an_existing_file() {
-        let tmp = tempdir::TempDir::new("oven-ensure-exists").unwrap();
-        let path = tmp.path().join(SAVED_CONFIG_FILE);
+        let (_tmp, path) = config_file("oven-ensure-exists");
         std::fs::write(&path, EXISTING_USER_CONFIG).unwrap();
         AppConfig::ensure_user_config_at(&path).await.unwrap();
         assert_eq!(
@@ -1653,9 +1533,8 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
 
     #[test]
     fn discovery_config_merges_with_provider_limits() {
-        let mut config: AppConfig =
-            toml::from_str("[runtime]\ndiscovery='off'\n[providers.demo]\nmax_declared_tools=2")
-                .unwrap();
+        let mut config =
+            parse_config("[runtime]\ndiscovery='off'\n[providers.demo]\nmax_declared_tools=2");
         assert_eq!(
             config.runtime.discovery,
             Some(oven_agent::DiscoveryMode::Off)
@@ -1674,10 +1553,9 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
 
     #[test]
     fn model_metadata_parses_merges_and_roundtrips() {
-        let cfg: AppConfig = toml::from_str(
+        let cfg = parse_config(
             "active = \"myproxy\"\n\n[providers.myproxy]\napi_key = \"k\"\n\n[providers.myproxy.models.\"my-model\"]\ncontext_window = 200000\nmax_output_tokens = 8192\nsupports_vision = false\n",
-        )
-        .unwrap();
+        );
         let provider = cfg.active_provider_config().unwrap();
         let params = &provider.models["my-model"];
         assert_eq!(params.context_window, Some(200_000));
@@ -1692,16 +1570,28 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
         let text = toml::to_string_pretty(&cfg).unwrap();
         assert!(text.contains("[providers.myproxy.models.my-model]"));
         assert!(!text.contains("id ="));
-        let reparsed: AppConfig = toml::from_str(&text).unwrap();
+        let reparsed = parse_config(&text);
         assert_eq!(reparsed, cfg);
     }
 
     #[test]
-    fn legacy_model_entries_still_parse() {
-        let cfg: AppConfig = toml::from_str(
-            "active = \"myproxy\"\n\n[[providers.myproxy.models]]\nid = \"my-model\"\ncontext_window = 200000\n",
+    fn provider_maps_keep_toml_values_and_the_last_supplied_field() {
+        let provider: ProviderConfig = serde_json::from_str(
+            r#"{"model":"a","model":"b","context_window":1,"context_window":2,"discovered":{"key":"ignored"}}"#,
         )
         .unwrap();
+        assert_eq!(provider.model.as_deref(), Some("b"));
+        assert_eq!(provider.metadata.context_window, Some(2));
+        assert!(provider.discovered.is_empty());
+        assert!(serde_json::from_str::<ProviderConfig>(r#"{"name":null}"#).is_err());
+        assert!(toml::from_str::<ProviderConfig>("model='a'\nmodel='b'").is_err());
+    }
+
+    #[test]
+    fn legacy_model_entries_still_parse() {
+        let cfg = parse_config(
+            "active = \"myproxy\"\n\n[[providers.myproxy.models]]\nid = \"my-model\"\ncontext_window = 200000\n",
+        );
         assert_eq!(
             cfg.active_provider_config().unwrap().models["my-model"].context_window,
             Some(200_000)
@@ -1710,10 +1600,9 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
 
     #[test]
     fn legacy_provider_block_selects_and_overrides() {
-        let cfg: AppConfig = toml::from_str(
+        let cfg = parse_config(
             "[provider]\nname = \"grok\"\nreasoning_effort = \"high\"\n\n[providers.xai]\napi_key = \"xai-key\"\nmodel = \"grok-4.6\"\n",
-        )
-        .unwrap();
+        );
         assert_eq!(cfg.active_provider.name, "xai");
         let provider = cfg.active_provider_config().unwrap();
         assert_eq!(provider.name.as_deref(), Some("xai"));
@@ -1724,10 +1613,9 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
 
     #[test]
     fn a_model_without_a_window_falls_back_to_the_default() {
-        let cfg: AppConfig = toml::from_str(
+        let cfg = parse_config(
             "active = \"p\"\n\n[providers.p.models.\"m\"]\nmax_output_tokens = 8192\n",
-        )
-        .unwrap();
+        );
         let provider = cfg.active_provider_config().unwrap();
         let models: Vec<_> = provider.effective_models().collect();
         assert_eq!(models[0].1.context_window, Some(DEFAULT_CONTEXT_WINDOW));
@@ -1736,7 +1624,7 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
 
     #[test]
     fn provider_metadata_fills_every_model_that_leaves_a_field_unset() {
-        let cfg: AppConfig = toml::from_str(
+        let cfg = parse_config(
             r#"
 active = "myproxy"
 
@@ -1752,8 +1640,7 @@ max_output_tokens = 4096
 max_output_tokens = 8192
 supports_vision = true
 "#,
-        )
-        .unwrap();
+        );
         let provider = cfg.active_provider_config().unwrap();
         let models: Vec<_> = provider.effective_models().collect();
         assert_eq!(models[0].0, "a");
@@ -1775,12 +1662,11 @@ supports_vision = true
 
     #[test]
     fn a_model_that_only_inherits_remains_selectable_after_save() {
-        let cfg: AppConfig = toml::from_str(
+        let cfg = parse_config(
             "active = \"p\"\n\n[providers.p]\ncontext_window = 200000\n\n[providers.p.models.\"m\"]\n",
-        )
-        .unwrap();
+        );
         let text = toml::to_string_pretty(&cfg).unwrap();
-        let reloaded: AppConfig = toml::from_str(&text).unwrap();
+        let reloaded = parse_config(&text);
         assert!(reloaded.providers["p"].models["m"].is_empty());
         assert_eq!(
             reloaded.providers["p"].metadata.context_window,
@@ -1790,22 +1676,19 @@ supports_vision = true
 
     #[test]
     fn an_id_only_model_survives_when_no_metadata_is_declared() {
-        let cfg: AppConfig =
-            toml::from_str("active = \"p\"\n\n[providers.p.models.\"m\"]\n").unwrap();
+        let cfg = parse_config("active = \"p\"\n\n[providers.p.models.\"m\"]\n");
         let text = toml::to_string_pretty(&cfg).unwrap();
         assert!(text.contains("[providers.p.models.m]"), "{text}");
-        let reloaded: AppConfig = toml::from_str(&text).unwrap();
+        let reloaded = parse_config(&text);
         assert!(reloaded.providers["p"].models.contains_key("m"));
     }
 
     #[test]
     fn provider_metadata_merges_across_files_field_by_field() {
-        let base: AppConfig = toml::from_str(
+        let base = parse_config(
             "active = \"p\"\n\n[providers.p]\ncontext_window = 200000\nmax_output_tokens = 8192\n",
-        )
-        .unwrap();
-        let overlay: AppConfig =
-            toml::from_str("[providers.p]\ncontext_window = 100000\n").unwrap();
+        );
+        let overlay = parse_config("[providers.p]\ncontext_window = 100000\n");
         let mut merged = AppConfig::default();
         merged.merge(base);
         merged.merge(overlay);
@@ -1816,10 +1699,9 @@ supports_vision = true
 
     #[test]
     fn model_entry_overrides_provider_metadata() {
-        let cfg: AppConfig = toml::from_str(
+        let cfg = parse_config(
             "active = \"p\"\n\n[providers.p]\ncontext_window = 200000\nmax_output_tokens = 8192\n\n[providers.p.models.\"m\"]\ncontext_window = 1000000\n",
-        )
-        .unwrap();
+        );
         let models: Vec<_> = cfg
             .active_provider_config()
             .unwrap()
@@ -1832,7 +1714,6 @@ supports_vision = true
     #[test]
     fn a_model_declared_under_its_full_slug_merges_onto_the_wire_id() {
         let mut stored = ProviderConfig {
-            name: Some("xai".into()),
             models: BTreeMap::from([(
                 "grok-4.6".to_string(),
                 ModelMetadata {
@@ -1840,11 +1721,10 @@ supports_vision = true
                     ..Default::default()
                 },
             )]),
-            ..Default::default()
+            ..provider("xai")
         };
         stored.normalize();
         let overlay = ProviderConfig {
-            name: Some("xai".into()),
             models: BTreeMap::from([(
                 "xai/grok-4.6".to_string(),
                 ModelMetadata {
@@ -1852,7 +1732,7 @@ supports_vision = true
                     ..Default::default()
                 },
             )]),
-            ..Default::default()
+            ..provider("xai")
         };
 
         stored.merge_fields(&overlay);
@@ -1865,7 +1745,7 @@ supports_vision = true
 
     #[test]
     fn provider_views_omit_credentials_in_connection_urls() {
-        let config: AppConfig = toml::from_str(
+        let config = parse_config(
             r#"
             [providers.gateway]
             api_key = "private-key"
@@ -1876,8 +1756,7 @@ supports_vision = true
             model = "local"
             base_url = "http://127.0.0.1:11434"
             "#,
-        )
-        .unwrap();
+        );
         let settings = config.provider_settings();
         assert_eq!(
             settings["ollama"].base_url.as_deref(),
@@ -1931,13 +1810,12 @@ supports_vision = true
 
     #[test]
     fn model_entries_merge_by_id_and_stay_sorted() {
-        let base: AppConfig = toml::from_str(
+        let base = parse_config(
             "[provider]\nname = \"p\"\n\n[[providers.p.models]]\nid = \"b\"\ncontext_window = 1\n",
-        )
-        .unwrap();
-        let overlay: AppConfig =
-            toml::from_str("[[providers.p.models]]\nid = \"a\"\ncontext_window = 2\n\n[[providers.p.models]]\nid = \"b\"\ncontext_window = 3\n")
-                .unwrap();
+        );
+        let overlay = parse_config(
+            "[[providers.p.models]]\nid = \"a\"\ncontext_window = 2\n\n[[providers.p.models]]\nid = \"b\"\ncontext_window = 3\n",
+        );
         let mut merged = AppConfig::default();
         merged.merge(base);
         merged.merge(overlay);
@@ -1951,12 +1829,11 @@ supports_vision = true
 
     #[test]
     fn compact_threshold_defaults_and_merges() {
-        let cfg: AppConfig = toml::from_str("[provider]\nname = \"deepseek\"\n").unwrap();
+        let cfg = parse_config("[provider]\nname = \"deepseek\"\n");
         assert_eq!(cfg.compact_threshold, 0.8);
 
         let mut base = AppConfig::default();
-        let overlay: AppConfig =
-            toml::from_str("compact_threshold = 0.5\n[provider]\nname = \"deepseek\"\n").unwrap();
+        let overlay = parse_config("compact_threshold = 0.5\n[provider]\nname = \"deepseek\"\n");
         base.merge(overlay);
         assert_eq!(base.compact_threshold, 0.5);
     }
@@ -1964,8 +1841,7 @@ supports_vision = true
     #[test]
     fn merge_keeps_max_iters_and_subagents() {
         let mut base = AppConfig::default();
-        let overlay: AppConfig =
-            toml::from_str("max_iters = 7\n[subagents]\nmax_concurrent = 2\n").unwrap();
+        let overlay = parse_config("max_iters = 7\n[subagents]\nmax_concurrent = 2\n");
         base.merge(overlay);
         assert_eq!(base.max_iters, 7);
         assert_eq!(base.subagents.max_concurrent, 2);
@@ -1977,14 +1853,13 @@ supports_vision = true
 
     #[test]
     fn trace_keep_defaults_and_merges() {
-        let cfg: AppConfig = toml::from_str("[provider]\nname = \"deepseek\"\n").unwrap();
+        let cfg = parse_config("[provider]\nname = \"deepseek\"\n");
         assert_eq!(cfg.trace_keep, DEFAULT_KEEP);
         assert_eq!(cfg.trace_max_mb, DEFAULT_MAX_MB);
 
         let mut base = AppConfig::default();
-        let overlay: AppConfig =
-            toml::from_str("trace_keep = 5\ntrace_max_mb = 7\n[provider]\nname = \"deepseek\"\n")
-                .unwrap();
+        let overlay =
+            parse_config("trace_keep = 5\ntrace_max_mb = 7\n[provider]\nname = \"deepseek\"\n");
         base.merge(overlay);
         assert_eq!(base.trace_keep, 5);
         assert_eq!(base.trace_max_mb, 7);
@@ -2006,9 +1881,9 @@ supports_vision = true
     #[test]
     fn merge_keeps_the_subagents_the_project_does_not_set() {
         let mut base = AppConfig::default();
-        let user: AppConfig = toml::from_str("[subagents]\nenabled = false\n").unwrap();
+        let user = parse_config("[subagents]\nenabled = false\n");
         base.merge(user);
-        let project: AppConfig = toml::from_str("[subagents]\nmax_iters = 9\n").unwrap();
+        let project = parse_config("[subagents]\nmax_iters = 9\n");
         base.merge(project);
         assert!(!base.subagents.enabled);
         assert_eq!(base.subagents.max_iters, 9);
@@ -2017,13 +1892,11 @@ supports_vision = true
     #[test]
     fn merge_keeps_an_mcp_entry_the_project_only_partly_overrides() {
         let mut base = AppConfig::default();
-        let user: AppConfig = toml::from_str(
+        let user = parse_config(
             "[mcps.filesystem]\ncommand = \"npx\"\nargs = [\"-y\", \"server\"]\n[mcps.filesystem.env]\nFOO = \"bar\"\n",
-        )
-        .unwrap();
+        );
         base.merge(user);
-        let project: AppConfig =
-            toml::from_str("[mcps.filesystem]\nargs = [\"-y\", \"server\", \"--root\"]\n").unwrap();
+        let project = parse_config("[mcps.filesystem]\nargs = [\"-y\", \"server\", \"--root\"]\n");
         base.merge(project);
 
         let server = &base.mcps["filesystem"];
@@ -2035,11 +1908,9 @@ supports_vision = true
     #[test]
     fn merge_replaces_an_mcp_entry_that_changes_transport() {
         let mut base = AppConfig::default();
-        let user: AppConfig =
-            toml::from_str("[mcps.remote]\nurl = \"https://example.com/mcp\"\n").unwrap();
+        let user = parse_config("[mcps.remote]\nurl = \"https://example.com/mcp\"\n");
         base.merge(user);
-        let project: AppConfig =
-            toml::from_str("[mcps.remote]\ncommand = \"npx\"\nargs = [\"server\"]\n").unwrap();
+        let project = parse_config("[mcps.remote]\ncommand = \"npx\"\nargs = [\"server\"]\n");
         base.merge(project);
 
         let server = &base.mcps["remote"];
@@ -2049,46 +1920,33 @@ supports_vision = true
 
     #[test]
     fn old_kind_field_is_ignored() {
-        let cfg: AppConfig =
-            toml::from_str("[provider]\nname = \"deepseek\"\nkind = \"responses\"\n").unwrap();
-        assert!(cfg.active_provider_config().unwrap().protocol.is_none());
-
-        let cfg: AppConfig =
-            toml::from_str("[provider]\nname = \"deepseek\"\nkind = \"chat\"\n").unwrap();
-        assert!(cfg.active_provider_config().unwrap().protocol.is_none());
+        for kind in ["responses", "chat"] {
+            let cfg = parse_config(&format!(
+                "[provider]\nname = \"deepseek\"\nkind = \"{kind}\"\n"
+            ));
+            assert!(cfg.active_provider_config().unwrap().protocol.is_none());
+        }
     }
 
     #[tokio::test]
     async fn old_grok_config_canonicalizes_name_and_qualifies_model() {
-        let tmp = tempdir::TempDir::new("oven-old-grok").unwrap();
-        let path = tmp.path().join("config.toml");
+        let (_tmp, path) = config_file("oven-old-grok");
         std::fs::write(
             &path,
             "[provider]\nname = \"grok\"\nmodel = \"xai/grok-4.6\"\nkind = \"responses\"\n",
         )
         .unwrap();
         let cfg = AppConfig::load(Some(&path), None).await.unwrap();
-        assert_eq!(
-            cfg.active_provider_config().unwrap().name.as_deref(),
-            Some("xai")
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().model.as_deref(),
-            Some("grok-4.6")
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().effective_model(),
-            "xai/grok-4.6"
-        );
-        assert!(cfg.active_provider_config().unwrap().protocol.is_none());
+        let active = cfg.active_provider_config().unwrap();
+        assert_eq!(active.name.as_deref(), Some("xai"));
+        assert_eq!(active.model.as_deref(), Some("grok-4.6"));
+        assert_eq!(active.effective_model(), "xai/grok-4.6");
+        assert!(active.protocol.is_none());
     }
 
     #[test]
     fn effective_provider_name_uses_canonical_name() {
-        let cfg = ProviderConfig {
-            name: Some("grok".into()),
-            ..Default::default()
-        };
+        let cfg = provider("grok");
         assert_eq!(cfg.effective_provider_name(), ProviderName::Grok);
         assert_eq!(
             ProviderConfig::default().effective_provider_name(),
@@ -2146,10 +2004,7 @@ supports_vision = true
         assert_eq!(cfg.effective_model(), "deepseek/deepseek-v4-flash");
 
         // A vendor with no preset falls back under its own name, not deepseek's.
-        let cfg = ProviderConfig {
-            name: Some("my-proxy".into()),
-            ..Default::default()
-        };
+        let cfg = provider("my-proxy");
         assert_eq!(cfg.effective_model(), "my-proxy/deepseek-v4-flash");
     }
 
@@ -2170,27 +2025,14 @@ supports_vision = true
 
     #[test]
     fn name_presets_base_url_and_model() {
-        let mut cfg = ProviderConfig {
-            name: Some("moonshot".into()),
-            ..Default::default()
-        };
+        let mut cfg = provider("moonshot");
         cfg.apply_name_presets();
         assert_eq!(cfg.base_url.as_deref(), Some("https://api.moonshot.cn/v1"));
         assert_eq!(cfg.model.as_deref(), Some("kimi-k3"));
         assert_eq!(cfg.effective_model(), "moonshot/kimi-k3");
         assert_eq!(ProviderConfig::suggested_model("grok"), Some("grok-4.6"));
-        assert_eq!(
-            ProviderConfig {
-                name: Some("zhipu".into()),
-                ..Default::default()
-            }
-            .effective_model(),
-            "zhipu/glm-5.3"
-        );
-        let mut grok = ProviderConfig {
-            name: Some("grok".into()),
-            ..Default::default()
-        };
+        assert_eq!(provider("zhipu").effective_model(), "zhipu/glm-5.3");
+        let mut grok = provider("grok");
         grok.apply_name_presets();
         assert_eq!(grok.name.as_deref(), Some("xai"));
         assert_eq!(grok.model.as_deref(), Some("grok-4.6"));
@@ -2199,8 +2041,7 @@ supports_vision = true
 
     #[tokio::test]
     async fn save_provider_at_merges_only_set_fields() {
-        let tmp = tempdir::TempDir::new("oven-save-provider").unwrap();
-        let path = tmp.path().join("config.toml");
+        let (_tmp, path) = config_file("oven-save-provider");
         std::fs::write(
             &path,
             "max_retries = 9\n\n[provider]\nname = \"proxy\"\nmodel = \"old\"\n",
@@ -2210,30 +2051,21 @@ supports_vision = true
         AppConfig::save_provider_at(
             &path,
             &ProviderConfig {
-                name: Some("proxy".into()),
                 protocol: Some(ProviderKind::Responses),
                 base_url: Some("https://proxy.example".into()),
-                ..Default::default()
+                ..provider("proxy")
             },
         )
         .await
         .unwrap();
 
         let cfg = AppConfig::load(Some(&path), None).await.unwrap();
+        let active = cfg.active_provider_config().unwrap();
         assert_eq!(cfg.max_retries, 9);
-        assert_eq!(
-            cfg.active_provider_config().unwrap().model.as_deref(),
-            Some("old")
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().protocol,
-            Some(ProviderKind::Responses)
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().base_url.as_deref(),
-            Some("https://proxy.example")
-        );
-        assert!(cfg.active_provider_config().unwrap().api_key.is_none());
+        assert_eq!(active.model.as_deref(), Some("old"));
+        assert_eq!(active.protocol, Some(ProviderKind::Responses));
+        assert_eq!(active.base_url.as_deref(), Some("https://proxy.example"));
+        assert!(active.api_key.is_none());
         let text = std::fs::read_to_string(&path).unwrap();
         let retries_at = text.find("max_retries").expect("root max_retries");
         let table_at = text.find("[providers.proxy]").expect("[providers.proxy]");
@@ -2245,33 +2077,21 @@ supports_vision = true
 
     #[tokio::test]
     async fn save_provider_at_rewrites_legacy_provider_block() {
-        let tmp = tempdir::TempDir::new("oven-save-provider-repair").unwrap();
-        let path = tmp.path().join("config.toml");
+        let (_tmp, path) = config_file("oven-save-provider-repair");
         std::fs::write(&path, "[provider]\nname = \"deepseek\"\nmodel = \"old\"\n").unwrap();
 
-        AppConfig::save_provider_at(
-            &path,
-            &ProviderConfig {
-                name: Some("moonshot".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+        AppConfig::save_provider_at(&path, &provider("moonshot"))
+            .await
+            .unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
         let cfg = AppConfig::load(Some(&path), None).await.unwrap();
+        let active = cfg.active_provider_config().unwrap();
         assert_eq!(cfg.max_retries, 2);
         assert_eq!(cfg.request_timeout_secs, 60);
-        assert_eq!(cfg.active_provider_config().unwrap().model.as_deref(), None);
-        assert_eq!(
-            cfg.active_provider_config().unwrap().effective_model(),
-            "moonshot/kimi-k3"
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().name.as_deref(),
-            Some("moonshot")
-        );
+        assert_eq!(active.model.as_deref(), None);
+        assert_eq!(active.effective_model(), "moonshot/kimi-k3");
+        assert_eq!(active.name.as_deref(), Some("moonshot"));
         assert_eq!(cfg.providers["deepseek"].model.as_deref(), Some("old"));
         assert!(text.contains("active = \"moonshot\""));
         assert!(!text.contains("[provider]\n"));
@@ -2280,49 +2100,36 @@ supports_vision = true
 
     #[tokio::test]
     async fn save_provider_at_writes_reasoning_effort() {
-        let tmp = tempdir::TempDir::new("oven-save-effort").unwrap();
-        let path = tmp.path().join("config.toml");
+        let (_tmp, path) = config_file("oven-save-effort");
         AppConfig::save_provider_at(
             &path,
             &ProviderConfig {
-                name: Some("openai".into()),
                 model: Some("gpt-4o".into()),
                 reasoning_effort: Some(ReasoningEffort::Medium),
-                ..Default::default()
+                ..provider("openai")
             },
         )
         .await
         .unwrap();
 
         let cfg = AppConfig::load(Some(&path), None).await.unwrap();
-        assert_eq!(
-            cfg.active_provider_config().unwrap().model.as_deref(),
-            Some("gpt-4o")
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().reasoning_effort,
-            Some(ReasoningEffort::Medium)
-        );
+        let active = cfg.active_provider_config().unwrap();
+        assert_eq!(active.model.as_deref(), Some("gpt-4o"));
+        assert_eq!(active.reasoning_effort, Some(ReasoningEffort::Medium));
     }
 
     #[tokio::test]
     async fn load_migrates_legacy_provider_into_map() {
-        let tmp = tempdir::TempDir::new("oven-hydrate-legacy").unwrap();
-        let path = tmp.path().join("config.toml");
+        let (_tmp, path) = config_file("oven-hydrate-legacy");
         std::fs::write(
             &path,
             "[provider]\nname = \"deepseek\"\napi_key = \"sk-old\"\nmodel = \"deepseek-v4-flash\"\n",
         )
         .unwrap();
         let cfg = AppConfig::load(Some(&path), None).await.unwrap();
-        assert_eq!(
-            cfg.active_provider_config().unwrap().name.as_deref(),
-            Some("deepseek")
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().api_key.as_deref(),
-            Some("sk-old")
-        );
+        let active = cfg.active_provider_config().unwrap();
+        assert_eq!(active.name.as_deref(), Some("deepseek"));
+        assert_eq!(active.api_key.as_deref(), Some("sk-old"));
         let saved = cfg.providers.get("deepseek").expect("hydrated");
         assert_eq!(saved.api_key.as_deref(), Some("sk-old"));
         assert_eq!(saved.model.as_deref(), Some("deepseek-v4-flash"));
@@ -2332,40 +2139,14 @@ supports_vision = true
 
     #[tokio::test]
     async fn save_second_vendor_keeps_first() {
-        let tmp = tempdir::TempDir::new("oven-save-two").unwrap();
-        let path = tmp.path().join("config.toml");
-        AppConfig::save_provider_at(
-            &path,
-            &ProviderConfig {
-                name: Some("deepseek".into()),
-                api_key: Some("sk-ds".into()),
-                model: Some("deepseek-v4-flash".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        AppConfig::save_provider_at(
-            &path,
-            &ProviderConfig {
-                name: Some("xai".into()),
-                api_key: Some("xai-key".into()),
-                model: Some("grok-4.6".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+        let (_tmp, path) = config_file("oven-save-two");
+        save_connection(&path, "deepseek", "sk-ds", "deepseek-v4-flash").await;
+        save_connection(&path, "xai", "xai-key", "grok-4.6").await;
 
         let cfg = AppConfig::load(Some(&path), None).await.unwrap();
-        assert_eq!(
-            cfg.active_provider_config().unwrap().name.as_deref(),
-            Some("xai")
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().model.as_deref(),
-            Some("grok-4.6")
-        );
+        let active = cfg.active_provider_config().unwrap();
+        assert_eq!(active.name.as_deref(), Some("xai"));
+        assert_eq!(active.model.as_deref(), Some("grok-4.6"));
         assert_eq!(cfg.providers["deepseek"].api_key.as_deref(), Some("sk-ds"));
         assert_eq!(cfg.providers["xai"].api_key.as_deref(), Some("xai-key"));
         let text = std::fs::read_to_string(&path).unwrap();
@@ -2375,44 +2156,24 @@ supports_vision = true
 
     #[tokio::test]
     async fn save_model_updates_active_and_saved_model_not_api_key() {
-        let tmp = tempdir::TempDir::new("oven-save-model").unwrap();
-        let path = tmp.path().join("config.toml");
+        let (_tmp, path) = config_file("oven-save-model");
+        save_connection(&path, "deepseek", "sk-ds", "deepseek-v4-flash").await;
         AppConfig::save_provider_at(
             &path,
             &ProviderConfig {
-                name: Some("deepseek".into()),
-                api_key: Some("sk-ds".into()),
-                model: Some("deepseek-v4-flash".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        AppConfig::save_provider_at(
-            &path,
-            &ProviderConfig {
-                name: Some("deepseek".into()),
                 model: Some("deepseek-chat".into()),
                 reasoning_effort: Some(ReasoningEffort::High),
-                ..Default::default()
+                ..provider("deepseek")
             },
         )
         .await
         .unwrap();
 
         let cfg = AppConfig::load(Some(&path), None).await.unwrap();
-        assert_eq!(
-            cfg.active_provider_config().unwrap().model.as_deref(),
-            Some("deepseek-chat")
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().reasoning_effort,
-            Some(ReasoningEffort::High)
-        );
-        assert_eq!(
-            cfg.active_provider_config().unwrap().api_key.as_deref(),
-            Some("sk-ds")
-        );
+        let active = cfg.active_provider_config().unwrap();
+        assert_eq!(active.model.as_deref(), Some("deepseek-chat"));
+        assert_eq!(active.reasoning_effort, Some(ReasoningEffort::High));
+        assert_eq!(active.api_key.as_deref(), Some("sk-ds"));
         assert_eq!(cfg.providers["deepseek"].api_key.as_deref(), Some("sk-ds"));
         assert_eq!(
             cfg.providers["deepseek"].model.as_deref(),
@@ -2422,8 +2183,7 @@ supports_vision = true
 
     #[tokio::test]
     async fn load_selects_active_provider_from_map() {
-        let tmp = tempdir::TempDir::new("oven-hydrate-map").unwrap();
-        let path = tmp.path().join("config.toml");
+        let (_tmp, path) = config_file("oven-hydrate-map");
         std::fs::write(
             &path,
             "[provider]\nname = \"xai\"\nmodel = \"grok-4.6\"\n\n[providers.xai]\napi_key = \"xai-key\"\n[providers.deepseek]\napi_key = \"sk-ds\"\nmodel = \"deepseek-v4-flash\"\n",
@@ -2446,10 +2206,9 @@ supports_vision = true
         config.providers.insert(
             "myproxy".into(),
             ProviderConfig {
-                name: Some("myproxy".into()),
                 api_key: Some("sk-secret".into()),
                 model: Some("my-model".into()),
-                ..Default::default()
+                ..provider("myproxy")
             },
         );
         config.active_provider.name = "myproxy".into();
@@ -2463,8 +2222,7 @@ supports_vision = true
 
     #[tokio::test]
     async fn save_at_leaves_no_temp_files() {
-        let tmp = tempdir::TempDir::new("oven-save-atomic").unwrap();
-        let path = tmp.path().join(SAVED_CONFIG_FILE);
+        let (tmp, path) = config_file("oven-save-atomic");
         std::fs::create_dir(&path).unwrap();
         assert!(
             matches!(AppConfig::save_at(&path, &AppConfig::empty()).await, Err(ConfigError::Write(p, _)) if p == path)
@@ -2484,8 +2242,7 @@ supports_vision = true
 
     #[tokio::test]
     async fn save_at_replaces_shorter_content() {
-        let tmp = tempdir::TempDir::new("oven-save-replace").unwrap();
-        let path = tmp.path().join(SAVED_CONFIG_FILE);
+        let (_tmp, path) = config_file("oven-save-replace");
         let stale = STALE_CONFIG_TAIL.repeat(64);
         std::fs::write(&path, &stale).unwrap();
         let config = AppConfig::empty();
@@ -2518,7 +2275,7 @@ supports_vision = true
             AppConfig::save_provider_at(&path, &overlay).await,
             Err(ConfigError::InvalidProvider(_))
         ));
-        let mut config: AppConfig = toml::from_str(
+        let mut config = parse_config(
             r#"
             active = "xai"
             [providers.xai]
@@ -2526,8 +2283,7 @@ supports_vision = true
             [providers.deepseek]
             api_key = "second"
         "#,
-        )
-        .unwrap();
+        );
         config.select_provider("deepseek").unwrap();
         assert!(config.select_provider("missing").is_err());
         config.active_provider_config_mut().unwrap().model = Some("custom".into());
@@ -2561,10 +2317,9 @@ supports_vision = true
 
     #[test]
     fn remove_provider_reselects_the_first_remaining() {
-        let mut config: AppConfig = toml::from_str(
+        let mut config = parse_config(
             "active = \"xai\"\n\n[providers.xai]\napi_key = \"x\"\n[providers.deepseek]\napi_key = \"d\"\n",
-        )
-        .unwrap();
+        );
         assert!(config.remove_provider("xai"));
         assert_eq!(config.active_provider.name, "deepseek");
         assert!(!config.providers.contains_key("xai"));
@@ -2573,8 +2328,7 @@ supports_vision = true
 
     #[test]
     fn remove_provider_clears_the_selection_when_it_was_the_last() {
-        let mut config: AppConfig =
-            toml::from_str("active = \"xai\"\n\n[providers.xai]\napi_key = \"x\"\n").unwrap();
+        let mut config = parse_config("active = \"xai\"\n\n[providers.xai]\napi_key = \"x\"\n");
         assert!(config.remove_provider("grok"));
         assert!(config.providers.is_empty());
         assert!(config.active_provider.name.is_empty());
@@ -2584,10 +2338,9 @@ supports_vision = true
 
     #[test]
     fn remove_model_clears_the_selected_model() {
-        let mut config: AppConfig = toml::from_str(
+        let mut config = parse_config(
             "active = \"p\"\n\n[providers.p]\nmodel = \"gpt-4o\"\n\n[providers.p.models.\"gpt-4o\"]\ncontext_window = 128000\n",
-        )
-        .unwrap();
+        );
         assert!(config.remove_model("p", "gpt-4o").is_some());
         let provider = &config.providers["p"];
         assert!(provider.model.is_none());
@@ -2596,10 +2349,9 @@ supports_vision = true
 
     #[test]
     fn remove_model_keeps_an_unrelated_selection() {
-        let mut config: AppConfig = toml::from_str(
+        let mut config = parse_config(
             "active = \"p\"\n\n[providers.p]\nmodel = \"kept\"\n\n[providers.p.models.\"dropped\"]\n\n[providers.p.models.\"kept\"]\n",
-        )
-        .unwrap();
+        );
         assert_eq!(config.remove_model("p", "dropped"), Some(false));
         let provider = &config.providers["p"];
         assert_eq!(provider.model.as_deref(), Some("kept"));
@@ -2610,8 +2362,7 @@ supports_vision = true
 
     #[test]
     fn remove_model_reports_clearing_the_selection() {
-        let mut config: AppConfig =
-            toml::from_str("active = \"p\"\n\n[providers.p]\nmodel = \"gpt-4o\"\n").unwrap();
+        let mut config = parse_config("active = \"p\"\n\n[providers.p]\nmodel = \"gpt-4o\"\n");
         assert_eq!(config.remove_model("p", "gpt-4o"), Some(true));
         assert!(config.providers["p"].model.is_none());
     }
@@ -2619,11 +2370,10 @@ supports_vision = true
     #[test]
     fn provider_toml_masks_the_api_key() {
         let provider = ProviderConfig {
-            name: Some("myproxy".into()),
             base_url: Some("https://proxy.example/v1".into()),
             api_key: Some("sk-secret".into()),
             model: Some("my-model".into()),
-            ..Default::default()
+            ..provider("myproxy")
         };
         let text = AppConfig::provider_toml(&provider).unwrap();
         assert!(text.contains("[providers.myproxy]"), "{text}");

@@ -66,9 +66,7 @@ pub fn geometry(available: Pixels, preferred: Pixels, maximized: bool) -> (Pixel
 
 impl Theme {
     pub fn workbench_panel(self, width: Pixels) -> Stateful<Div> {
-        column()
-            .id("workbench")
-            .debug_selector(|| "workbench".into())
+        named(column(), "workbench")
             .w(width)
             .h_full()
             .flex_shrink_0()

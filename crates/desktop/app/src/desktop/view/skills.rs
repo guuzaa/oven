@@ -19,21 +19,16 @@ impl Desktop {
         } else {
             (
                 "skills-back",
-                self.t(if skills.form.is_some() {
-                    Key::AddSkill
-                } else {
-                    Key::Skills
-                })
-                .to_owned(),
+                self.lang
+                    .choose(skills.form.is_some(), Key::AddSkill, Key::Skills)
+                    .to_owned(),
             )
         };
         let header = self
             .panel_header(w)
             .child(
-                t.icon_button(back, self.t(Key::GoBack), Icon::Back.draw(18.))
-                    .debug_selector(move || back.into())
+                self.icon_button(back, Key::GoBack, Icon::Back.draw(18.))
                     .w(px(ui::CONTROL))
-                    .flex_shrink_0()
                     .on_click(cx.listener(|s, _, _, cx| s.skills_back(cx))),
             )
             .child(self.header_space().child(heading(title).truncate()))
@@ -77,16 +72,14 @@ impl Desktop {
                 SkillControl::Reload => "skill-reload",
             };
             let button = match control {
-                SkillControl::Market => t
-                    .button(id, self.t(Key::OpenSkillMarket), false)
+                SkillControl::Market => self
+                    .button(id, Key::OpenSkillMarket, false)
                     .bg(rgb(t.surface))
                     .gap_1()
-                    .child(Icon::Forward.draw(14.).text_color(rgb(t.muted))),
-                SkillControl::Create => t
-                    .button(id, self.t(Key::AddSkill), false)
-                    .bg(rgb(t.surface)),
-                SkillControl::Reload => t
-                    .icon_button(id, self.t(Key::Reload), Icon::Refresh.draw(16.))
+                    .child(Icon::Forward.tinted(14., t.muted)),
+                SkillControl::Create => self.button(id, Key::AddSkill, false).bg(rgb(t.surface)),
+                SkillControl::Reload => self
+                    .icon_button(id, Key::Reload, Icon::Refresh.draw(16.))
                     .w(px(ui::CONTROL)),
             };
             button
@@ -101,7 +94,6 @@ impl Desktop {
         });
         let toolbar = bar()
             .flex_wrap()
-            .gap_2()
             .child(
                 div()
                     .flex_1()
@@ -122,26 +114,22 @@ impl Desktop {
             .child(t.muted(self.t(Key::SkillHint)).text_size(px(ui::LABEL)));
         if skills.rows.is_empty() {
             return content.child(t.empty_state(
-                Icon::Skill.draw(26.).text_color(rgb(t.muted)),
+                Icon::Skill.tinted(26., t.muted),
                 self.t(Key::NoInstalledSkills),
             ));
         }
         let rows = skills.rows.iter().enumerate().map(|(i, (name, path))| {
             let file = path.clone();
             let reveal = path.clone();
-            bar()
-                .id(("skill-row", i))
-                .debug_selector(move || format!("skill-row-{i}"))
-                .flex_shrink_0()
+            ui::named(bar(), ("skill-row", i))
                 .py_3()
                 .gap_3()
                 .border_b_1()
                 .border_color(rgb(t.line))
-                .child(Icon::Skill.draw(18.).text_color(rgb(t.muted)))
+                .child(Icon::Skill.tinted(18., t.muted))
                 .child(
                     column()
                         .flex_1()
-                        .min_w_0()
                         .gap_1()
                         .child(
                             div()
@@ -158,19 +146,13 @@ impl Desktop {
                         ),
                 )
                 .child(
-                    t.button(("skill-file", i), self.t(Key::Edit), false)
-                        .debug_selector(move || format!("skill-file-{i}"))
+                    self.button(("skill-file", i), Key::Edit, false)
                         .on_click(move |_, _, cx| cx.open_with_system(&file)),
                 )
                 .child(
-                    t.icon_button(
-                        ("skill-folder", i),
-                        self.t(Key::Reveal),
-                        Icon::Folder.draw(16.),
-                    )
-                    .debug_selector(move || format!("skill-folder-{i}"))
-                    .w(px(ui::CONTROL))
-                    .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+                    self.icon_button(("skill-folder", i), Key::Reveal, Icon::Folder.draw(16.))
+                        .w(px(ui::CONTROL))
+                        .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                 )
         });
         content.child(
@@ -203,13 +185,11 @@ impl Desktop {
                 bar()
                     .justify_end()
                     .child(
-                        t.button("skill-cancel", self.t(Key::CancelDelete), false)
-                            .debug_selector(|| "skill-cancel".into())
+                        self.button("skill-cancel", Key::CancelDelete, false)
                             .on_click(cx.listener(|s, _, _, cx| s.skills_back(cx))),
                     )
                     .child(
-                        t.button("skill-save", self.t(Key::NoteSave), true)
-                            .debug_selector(|| "skill-save".into())
+                        self.button("skill-save", Key::NoteSave, true)
                             .on_click(cx.listener(|s, _, _, cx| s.save_skill(cx))),
                     ),
             )

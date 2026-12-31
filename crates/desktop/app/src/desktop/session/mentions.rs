@@ -412,7 +412,7 @@ impl Desktop {
         m.token = Some(token.clone());
         m.loading = true;
         let root = session.root.clone();
-        let restricted = session.frame.levels.permissions.settings.guard_context();
+        let restricted = session.frame.guard_context();
         let index = m.index.clone();
         let workers = self.workers.clone();
         m.task = Some(cx.spawn(async move |view, cx| {
@@ -444,9 +444,7 @@ impl Desktop {
                     return;
                 };
                 let m = &mut c.composer.mentions;
-                if c.frame.levels.permissions.settings.guard_context() != restricted
-                    || m.token.as_ref() != Some(&token)
-                {
+                if c.frame.guard_context() != restricted || m.token.as_ref() != Some(&token) {
                     return;
                 }
                 m.matches = result.unwrap_or_default();

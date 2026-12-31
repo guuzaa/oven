@@ -153,8 +153,7 @@ impl Desktop {
         }
         if k.key == "escape" {
             if self.side_id().is_some() && self.dismiss_selection(w) {
-                self.refocus = true;
-                cx.notify();
+                self.request_refocus(cx);
             } else if let Some(id) = self.side_id()
                 && self.escape_stops_draft(id, cx)
             {
@@ -275,8 +274,7 @@ impl Desktop {
             && (self.permission_key(k, cx)
                 || self.active_session_mut().is_some_and(|c| c.effort_key(k)))
         {
-            self.refocus = true;
-            cx.notify();
+            self.request_refocus(cx);
             cx.stop_propagation();
             return;
         }
@@ -360,9 +358,7 @@ impl Desktop {
         let notes = &mut self.sessions.get_mut(&id).unwrap().notes;
         match k.key.as_str() {
             "escape" if notes.selected.is_none() && !notes.search.read(cx).text.is_empty() => {
-                notes
-                    .search
-                    .update(cx, |field, cx| field.set(String::new(), cx));
+                notes.search.update(cx, Field::clear);
             }
             "escape" => self.navigate_back(cx),
             "up" | "down" if !notes.busy && notes.selected.is_none() => {
@@ -384,8 +380,7 @@ impl Desktop {
             }
             "enter" if notes.selected.is_some() && !notes.editing => {
                 notes.edit(cx);
-                self.refocus = true;
-                cx.notify();
+                self.request_refocus(cx);
             }
             "c" if cmd && notes.selected.is_some() && !notes.editing => {
                 self.copy_note(id, cx);

@@ -306,6 +306,22 @@ pub(crate) enum ResponseEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+
+    #[track_caller]
+    fn decode<T: DeserializeOwned>(wire: Value) -> T {
+        serde_json::from_value(wire).unwrap()
+    }
+
+    fn weather_call(id: &str, call_id: &str) -> ResponseOutputItem {
+        ResponseOutputItem::FunctionCall {
+            id: id.into(),
+            call_id: call_id.into(),
+            name: "get_weather".into(),
+            arguments: "{}".into(),
+        }
+    }
 
     #[test]
     fn create_response_request_skips_none_optional_fields() {
@@ -322,41 +338,28 @@ mod tests {
             stream: false,
         };
         let json = serde_json::to_value(&req).unwrap();
-        assert!(json.get("instructions").is_none());
-        assert!(json.get("input").is_none());
-        assert!(json.get("tools").is_none());
-        assert!(json.get("tool_choice").is_none());
-        assert!(json.get("reasoning").is_none());
-        assert!(json.get("temperature").is_none());
-        assert!(json.get("top_p").is_none());
-        assert!(json.get("max_output_tokens").is_none());
-        assert_eq!(json["model"], "gpt-4o");
-        assert_eq!(json["stream"], false);
+        assert_eq!(json, json!({"model":"gpt-4o","stream":false}));
     }
 
     #[test]
     fn input_item_unknown_type_falls_back_to_other() {
-        let item: ResponseInputItem =
-            serde_json::from_value(serde_json::json!({"type": "file", "file_id": "f1"})).unwrap();
+        let item: ResponseInputItem = decode(json!({"type": "file", "file_id": "f1"}));
         assert!(matches!(item, ResponseInputItem::Other(_)));
 
-        let item: ResponseInputItem = serde_json::from_value(
-            serde_json::json!({"type": "message", "role": "user", "content": "hi"}),
-        )
-        .unwrap();
+        let item: ResponseInputItem =
+            decode(json!({"type": "message", "role": "user", "content": "hi"}));
         assert!(matches!(
             item,
             ResponseInputItem::Message { role, content }
                 if role == "user" && content == InputMessageContent::Text("hi".to_string())
         ));
 
-        let item: ResponseInputItem = serde_json::from_value(serde_json::json!({
+        let item: ResponseInputItem = decode(json!({
             "type": "function_call",
             "call_id": "call_1",
             "name": "get_weather",
             "arguments": "{}"
-        }))
-        .unwrap();
+        }));
         assert!(matches!(
             item,
             ResponseInputItem::FunctionCall {
@@ -392,18 +395,18 @@ mod tests {
             kind: "function".to_string(),
             name: "get_weather".to_string(),
             description: Some("query weather".to_string()),
-            parameters: Arc::new(serde_json::json!({"type": "object"})),
+            parameters: Arc::new(json!({"type": "object"})),
         };
         let json = serde_json::to_value(&tool).unwrap();
         assert_eq!(json["type"], "function");
         assert_eq!(json["name"], "get_weather");
-        assert_eq!(json["parameters"], serde_json::json!({"type": "object"}));
+        assert_eq!(json["parameters"], json!({"type": "object"}));
         assert!(json.get("input_schema").is_none());
     }
 
     #[test]
     fn response_object_decodes_from_wire_shape() {
-        let json = serde_json::json!({
+        let json = json!({
             "id": "resp_1",
             "object": "response",
             "created_at": 1785508178,
@@ -426,7 +429,7 @@ mod tests {
                 "total_tokens": 309
             }
         });
-        let response: ResponseObject = serde_json::from_value(json).unwrap();
+        let response: ResponseObject = decode(json);
         assert_eq!(response.id, "resp_1");
         assert_eq!(response.model, "deepseek-v4-flash");
         assert_eq!(response.status.as_deref(), Some("completed"));
@@ -442,93 +445,69 @@ mod tests {
 
     #[test]
     fn output_item_unknown_type_falls_back_to_other() {
-        let item: ResponseOutputItem =
-            serde_json::from_value(serde_json::json!({"type": "local_search_call", "id": "l1"}))
-                .unwrap();
+        let item: ResponseOutputItem = decode(json!({"type": "local_search_call", "id": "l1"}));
         assert!(matches!(item, ResponseOutputItem::Other));
 
-        let item: ResponseOutputItem = serde_json::from_value(serde_json::json!({
+        let item: ResponseOutputItem = decode(json!({
             "type": "message",
             "id": "msg_1",
             "role": "assistant",
             "content": [{"type": "output_text", "text": "hi"}]
-        }))
-        .unwrap();
+        }));
         assert!(matches!(item, ResponseOutputItem::Message { .. }));
 
-        let item: ResponseOutputItem = serde_json::from_value(serde_json::json!({
+        let item: ResponseOutputItem = decode(json!({
             "type": "function_call",
             "id": "fc_1",
             "call_id": "call_1",
             "name": "get_weather",
             "arguments": "{}"
-        }))
-        .unwrap();
-        match item {
-            ResponseOutputItem::FunctionCall {
-                call_id,
-                name,
-                arguments,
-                ..
-            } => {
-                assert_eq!(call_id, "call_1");
-                assert_eq!(name, "get_weather");
-                assert_eq!(arguments, "{}");
-            }
-            other => panic!("expected FunctionCall, got {other:?}"),
-        }
+        }));
+        assert_eq!(item, weather_call("fc_1", "call_1"));
     }
 
     #[test]
     fn event_dispatch_by_type_and_unknown_fallback() {
-        let event: ResponseEvent = serde_json::from_value(serde_json::json!({
+        let event: ResponseEvent = decode(json!({
             "type": "response.created",
             "response": {"id": "r1", "model": "m1", "output": []},
             "sequence_number": 0
-        }))
-        .unwrap();
+        }));
         assert!(matches!(event, ResponseEvent::ResponseCreated { .. }));
 
-        let event: ResponseEvent = serde_json::from_value(serde_json::json!({
+        let event: ResponseEvent = decode(json!({
             "type": "response.output_text.delta",
             "output_index": 0,
             "delta": "hi",
             "sequence_number": 4
-        }))
-        .unwrap();
-        match event {
+        }));
+        assert_eq!(
+            event,
             ResponseEvent::ResponseOutputTextDelta {
-                output_index,
-                delta,
-            } => {
-                assert_eq!(output_index, 0);
-                assert_eq!(delta, "hi");
+                output_index: 0,
+                delta: "hi".into(),
             }
-            other => panic!("expected OutputTextDelta, got {other:?}"),
-        }
+        );
 
-        let event: ResponseEvent =
-            serde_json::from_value(serde_json::json!({"type": "response.future_event", "x": 1}))
-                .unwrap();
+        let event: ResponseEvent = decode(json!({"type": "response.future_event", "x": 1}));
         assert!(matches!(event, ResponseEvent::Other));
     }
 
     #[test]
     fn event_with_unknown_field_shape_still_decodes() {
         // 未知事件类型必须兜底，不能破坏整个 SSE 流。
-        let event: ResponseEvent = serde_json::from_value(serde_json::json!({
+        let event: ResponseEvent = decode(json!({
             "type": "response.error",
             "code": "server_error",
             "message": "boom",
             "sequence_number": 42
-        }))
-        .unwrap();
+        }));
         assert!(matches!(event, ResponseEvent::Other));
     }
 
     #[test]
     fn known_event_with_incomplete_body_errors_instead_of_other() {
-        let event = serde_json::from_value::<ResponseEvent>(serde_json::json!({
+        let event = serde_json::from_value::<ResponseEvent>(json!({
             "type": "response.output_text.delta",
             "output_index": 0
         }));
@@ -537,7 +516,7 @@ mod tests {
 
     #[test]
     fn completed_event_defaults_missing_usage_counters() {
-        let event: ResponseEvent = serde_json::from_value(serde_json::json!({
+        let event: ResponseEvent = decode(json!({
             "type": "response.completed",
             "response": {
                 "id": "r1",
@@ -546,42 +525,25 @@ mod tests {
                 "output": [],
                 "usage": {"output_tokens": 5}
             }
-        }))
-        .unwrap();
-        match event {
-            ResponseEvent::ResponseCompleted { response } => {
-                let usage = response.usage.unwrap();
-                assert_eq!(usage.input_tokens, 0);
-                assert_eq!(usage.output_tokens, 5);
-            }
-            other => panic!("expected ResponseCompleted, got {other:?}"),
-        }
+        }));
+        let ResponseEvent::ResponseCompleted { response } = event else {
+            panic!("expected ResponseCompleted, got {event:?}");
+        };
+        let usage = response.usage.unwrap();
+        assert_eq!(usage.input_tokens, 0);
+        assert_eq!(usage.output_tokens, 5);
     }
 
     #[test]
     fn output_item_defaults_missing_ids_and_known_type_still_errors() {
-        let item: ResponseOutputItem = serde_json::from_value(serde_json::json!({
+        let item: ResponseOutputItem = decode(json!({
             "type": "function_call",
             "name": "get_weather",
             "arguments": "{}"
-        }))
-        .unwrap();
-        match item {
-            ResponseOutputItem::FunctionCall {
-                id,
-                call_id,
-                name,
-                arguments,
-            } => {
-                assert_eq!(id, "");
-                assert_eq!(call_id, "");
-                assert_eq!(name, "get_weather");
-                assert_eq!(arguments, "{}");
-            }
-            other => panic!("expected FunctionCall, got {other:?}"),
-        }
+        }));
+        assert_eq!(item, weather_call("", ""));
 
-        let item = serde_json::from_value::<ResponseOutputItem>(serde_json::json!({
+        let item = serde_json::from_value::<ResponseOutputItem>(json!({
             "type": "message",
             "id": "msg_1",
             "content": [{"type": "output_text", "text": "hi"}]

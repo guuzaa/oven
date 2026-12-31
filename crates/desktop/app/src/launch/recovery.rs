@@ -177,9 +177,7 @@ impl Render for Recovery {
         }
         let action = if self.connecting {
             let label = lang.get(Key::LocalServiceConnecting);
-            bar()
-                .id("service-connecting")
-                .debug_selector(|| "service-connecting".into())
+            ui::named(bar(), "service-connecting")
                 .role(Role::Status)
                 .aria_label(label)
                 .h(px(ui::CONTROL))
@@ -191,7 +189,6 @@ impl Render for Recovery {
         } else {
             theme
                 .button("service-retry", lang.get(Key::Retry), !self.cancel_selected)
-                .debug_selector(|| "service-retry".into())
                 .on_click(cx.listener(|s, _, _, cx| s.retry(cx)))
         };
         column()
@@ -220,7 +217,6 @@ impl Render for Recovery {
                     .child(
                         theme
                             .button("service-cancel", lang.get(Key::CancelDelete), false)
-                            .debug_selector(|| "service-cancel".into())
                             .when(self.cancel_selected, |b| b.bg(rgb(theme.selected)))
                             .on_click(|_, w, _| w.remove_window()),
                     )

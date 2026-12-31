@@ -6,12 +6,7 @@ use crate::core::error::AppError;
 pub struct Clear;
 
 impl SlashCommand for Clear {
-    fn name(&self) -> &'static str {
-        "clear"
-    }
-    fn description(&self) -> &'static str {
-        "Clear conversation history."
-    }
+    command_metadata!("clear", "Clear conversation history.");
     fn execute(
         &self,
         cx: &mut CommandContext<'_>,

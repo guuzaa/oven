@@ -7,17 +7,9 @@ use super::{
     layout::{InputLayout, SLOT, input_blocks},
 };
 use crate::desktop::commands::{DraftBold, DraftCode, DraftItalic};
-use crate::ui::{self, Icon};
+use crate::ui::{self, Icon, MONO};
 use gpui::{prelude::*, *};
 use oven_editor::{Change, Format, Presentation, Style};
-
-const MONO: &str = if cfg!(windows) {
-    "Consolas"
-} else if cfg!(target_os = "macos") {
-    "Menlo"
-} else {
-    "monospace"
-};
 
 fn markdown_style(kind: Style, theme: Theme) -> HighlightStyle {
     let mut style = HighlightStyle::default();
@@ -316,7 +308,7 @@ impl Field {
                     |k| format!("{label}  {}", k.label()).into(),
                 );
             let icon = match icon {
-                Some(icon) => icon.draw(16.).text_color(rgb(t.ink)).into_any_element(),
+                Some(icon) => icon.tinted(16., t.ink).into_any_element(),
                 None => div()
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -346,14 +338,9 @@ impl Field {
         cx: &App,
     ) -> Stateful<Div> {
         let enabled = field.read(cx).source_mode;
-        let label = lang.get(if enabled {
-            Key::RichText
-        } else {
-            Key::MarkdownSource
-        });
+        let label = lang.choose(enabled, Key::RichText, Key::MarkdownSource);
         let field = field.clone();
         t.control("markdown-source")
-            .debug_selector(|| "markdown-source".into())
             .aria_label(label)
             .aria_selected(enabled)
             .tooltip(ui::hint(t, label))

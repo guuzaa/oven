@@ -723,18 +723,32 @@ fn shared_prefix(a: &[Arc<Block>], b: &[Arc<Block>]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn folded(first: usize, thoughts: usize, tools: usize, messages: usize, failed: usize) -> Item {
+        Item::Summary {
+            first,
+            thoughts,
+            tools,
+            messages,
+            failed,
+            duration_ms: None,
+            open: false,
+        }
+    }
+
+    fn group(rows: &[Arc<Block>]) -> Activity {
+        let mut activity = Activity::default();
+        activity.rebuild(rows);
+        activity
+    }
+
     #[test]
     fn long_reply_slices_preserve_raw_message_and_outline_indices() {
         let rows = [
-            Arc::new(Block::new(BlockKind::User, "question")),
-            Arc::new(Block::new(
-                BlockKind::Assistant,
-                "A long response with **formatting**.\n\n".repeat(64),
-            )),
-            Arc::new(Block::new(BlockKind::User, "follow up")),
+            Block::user("question"),
+            Block::assistant("A long response with **formatting**.\n\n".repeat(64)),
+            Block::user("follow up"),
         ];
-        let mut activity = Activity::default();
-        activity.rebuild(&rows);
+        let activity = group(&rows);
         assert_eq!(activity.turns[0].reply, Some(1));
         assert_eq!(activity.turns[1].user, 2);
         let next = activity.turns[1].item;
@@ -753,8 +767,7 @@ mod tests {
         use BlockKind::*;
         let rows = [User, Assistant, Tool("read".into()), Assistant]
             .map(|kind| Arc::new(Block::new(kind, "text")));
-        let mut activity = Activity::default();
-        activity.rebuild(&rows);
+        let mut activity = group(&rows);
         let list = ListState::new(
             activity.items.len() + 1,
             gpui::ListAlignment::Top,
@@ -855,8 +868,7 @@ mod tests {
             row.message_index = Some(i.min(3));
             row.timestamp_ms = Some(1000 + if i >= 3 { 181_000 } else { 0 });
         }
-        let mut activity = Activity::default();
-        activity.rebuild(&rows);
+        let mut activity = group(&rows);
         assert!(!activity.is_final_reply(1));
         assert!(!activity.is_final_reply(3));
         assert!(activity.is_final_reply(4));
@@ -941,34 +953,17 @@ mod tests {
         .map(|kind| Arc::new(Block::new(kind, "")))
         .collect();
         Arc::make_mut(&mut rows[2]).failed = true;
-        let mut activity = Activity::default();
-        activity.rebuild(&rows);
+        let mut activity = group(&rows);
         let collapsed = activity.items.clone();
         assert_eq!(
             collapsed,
             [
                 Item::Block(0),
-                Item::Summary {
-                    first: 1,
-                    duration_ms: None,
-                    thoughts: 2,
-                    tools: 1,
-                    messages: 3,
-                    failed: 1,
-                    open: false
-                },
+                folded(1, 2, 1, 3, 1),
                 Item::Decision(5),
                 Item::Block(7),
                 Item::Block(8),
-                Item::Summary {
-                    first: 9,
-                    duration_ms: None,
-                    thoughts: 0,
-                    tools: 1,
-                    messages: 0,
-                    failed: 0,
-                    open: false
-                },
+                folded(9, 0, 1, 0, 0),
                 Item::Block(10)
             ]
         );
@@ -1017,34 +1012,17 @@ mod tests {
             User,
         ]
         .map(|kind| Arc::new(Block::new(kind, "")));
-        let mut activity = Activity::default();
-        activity.rebuild(&rows);
+        let activity = group(&rows);
         assert_eq!(
             activity.items,
             [
                 Item::Block(0),
-                Item::Summary {
-                    first: 1,
-                    duration_ms: None,
-                    thoughts: 0,
-                    tools: 0,
-                    messages: 1,
-                    failed: 0,
-                    open: false
-                },
+                folded(1, 0, 0, 1, 0),
                 Item::Block(2),
                 Item::Block(3),
                 Item::Block(4),
                 Item::Block(5),
-                Item::Summary {
-                    first: 6,
-                    duration_ms: None,
-                    thoughts: 0,
-                    tools: 1,
-                    messages: 1,
-                    failed: 0,
-                    open: false
-                },
+                folded(6, 0, 1, 1, 0),
                 Item::Block(8),
                 Item::Block(9),
             ]

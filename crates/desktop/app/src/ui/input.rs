@@ -281,6 +281,10 @@ impl Field {
         self.changed(w, cx);
         true
     }
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.set(String::new(), cx);
+    }
+
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
         self.menu = None;
         self.drag_start = None;

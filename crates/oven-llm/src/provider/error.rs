@@ -31,25 +31,25 @@ pub enum ProviderError {
     },
     /// Completions API 响应解码失败。
     #[error("completions decoding error: {0}")]
-    CompletionsDecode(#[source] CompletionsDecodeError),
+    CompletionsDecode(#[from] CompletionsDecodeError),
     /// SSE 解析失败 / 流在 `[DONE]` 前终止。
     #[error("stream protocol error: {0}")]
-    Stream(#[source] StreamCollectorError),
+    Stream(#[from] StreamCollectorError),
     /// 其他非 2xx 状态码，携带状态码与响应体。
     #[error("api error ({status}): {body}")]
     Api { status: u16, body: String },
     /// 请求发出前的校验失败。
     #[error("invalid request: {0}")]
-    InvalidRequest(#[source] ValidationError),
+    InvalidRequest(#[from] ValidationError),
     /// Completions API 响应解码失败。
     #[error("completions encoding error: {0}")]
-    CompletionsEncode(#[source] CompletionsEncodeError),
+    CompletionsEncode(#[from] CompletionsEncodeError),
     /// Responses API 响应解码失败。
     #[error("responses decode error: {0}")]
-    ResponsesDecode(#[source] ResponsesDecodeError),
+    ResponsesDecode(#[from] ResponsesDecodeError),
     /// Responses API 请求编码失败。
     #[error("responses encoding error: {0}")]
-    ResponsesEncode(#[source] ResponsesEncodeError),
+    ResponsesEncode(#[from] ResponsesEncodeError),
     /// 统一构造入口（`ProviderBuilder`）遇到不支持的 kind/name 组合。
     #[error("unsupported provider combination: {kind:?} + {name:?}")]
     UnsupportedProvider {
@@ -66,42 +66,6 @@ pub enum ProviderError {
     /// Router 找不到匹配该模型的 provider。
     #[error("no registered provider or route matches model {0}")]
     UnknownModel(ModelId),
-}
-
-impl From<StreamCollectorError> for ProviderError {
-    fn from(err: StreamCollectorError) -> Self {
-        ProviderError::Stream(err)
-    }
-}
-
-impl From<CompletionsDecodeError> for ProviderError {
-    fn from(err: CompletionsDecodeError) -> Self {
-        ProviderError::CompletionsDecode(err)
-    }
-}
-
-impl From<CompletionsEncodeError> for ProviderError {
-    fn from(err: CompletionsEncodeError) -> Self {
-        ProviderError::CompletionsEncode(err)
-    }
-}
-
-impl From<ResponsesDecodeError> for ProviderError {
-    fn from(err: ResponsesDecodeError) -> Self {
-        ProviderError::ResponsesDecode(err)
-    }
-}
-
-impl From<ResponsesEncodeError> for ProviderError {
-    fn from(err: ResponsesEncodeError) -> Self {
-        ProviderError::ResponsesEncode(err)
-    }
-}
-
-impl From<ValidationError> for ProviderError {
-    fn from(err: ValidationError) -> Self {
-        ProviderError::InvalidRequest(err)
-    }
 }
 
 #[cfg(test)]
@@ -142,72 +106,61 @@ mod tests {
         assert_eq!(err.to_string(), "api error (500): internal error");
     }
 
+    #[track_caller]
+    fn assert_source(err: impl Into<ProviderError>, expected: &str) {
+        let err = err.into();
+        assert_eq!(err.to_string(), expected);
+        assert!(err.source().is_some());
+    }
+
     #[test]
     fn decode_error_display() {
-        let inner = CompletionsDecodeError::MissingChoice;
-        let err = ProviderError::CompletionsDecode(inner);
-        assert_eq!(
-            err.to_string(),
-            "completions decoding error: response has no choices"
+        assert_source(
+            CompletionsDecodeError::MissingChoice,
+            "completions decoding error: response has no choices",
         );
-        assert!(err.source().is_some());
     }
 
     #[test]
     fn stream_error_display() {
-        let inner = StreamCollectorError::Stream("stream ended before [DONE]".to_string());
-        let err = ProviderError::Stream(inner);
-        assert_eq!(
-            err.to_string(),
-            "stream protocol error: stream ended before [DONE]"
+        assert_source(
+            StreamCollectorError::Stream("stream ended before [DONE]".to_string()),
+            "stream protocol error: stream ended before [DONE]",
         );
-        assert!(err.source().is_some());
     }
 
     #[test]
     fn invalid_request_display() {
-        let inner = ValidationError::ToolsUnsupported;
-        let err = ProviderError::InvalidRequest(inner);
-        assert_eq!(
-            err.to_string(),
-            "invalid request: model does not support tools"
+        assert_source(
+            ValidationError::ToolsUnsupported,
+            "invalid request: model does not support tools",
         );
-        assert!(err.source().is_some());
     }
 
     #[test]
     fn encode_error_display() {
-        let inner = CompletionsEncodeError::InvalidContent("bad".to_string());
-        let err = ProviderError::CompletionsEncode(inner);
-        assert_eq!(
-            err.to_string(),
-            "completions encoding error: invalid content block: bad"
+        assert_source(
+            CompletionsEncodeError::InvalidContent("bad".to_string()),
+            "completions encoding error: invalid content block: bad",
         );
-        assert!(err.source().is_some());
     }
 
     #[test]
     fn responses_decode_error_display() {
-        let inner = ResponsesDecodeError::Failed {
-            message: "boom".to_string(),
-        };
-        let err = ProviderError::ResponsesDecode(inner);
-        assert_eq!(
-            err.to_string(),
-            "responses decode error: response failed: boom"
+        assert_source(
+            ResponsesDecodeError::Failed {
+                message: "boom".to_string(),
+            },
+            "responses decode error: response failed: boom",
         );
-        assert!(err.source().is_some());
     }
 
     #[test]
     fn responses_encode_error_display() {
-        let inner = ResponsesEncodeError::InvalidContent("bad".to_string());
-        let err = ProviderError::ResponsesEncode(inner);
-        assert_eq!(
-            err.to_string(),
-            "responses encoding error: invalid content block: bad"
+        assert_source(
+            ResponsesEncodeError::InvalidContent("bad".to_string()),
+            "responses encoding error: invalid content block: bad",
         );
-        assert!(err.source().is_some());
     }
 
     #[test]

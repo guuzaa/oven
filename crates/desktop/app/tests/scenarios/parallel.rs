@@ -96,7 +96,7 @@ fn open(run: &mut Scenario, root: PathBuf) -> Result<LocalSessionId> {
         assert_eq!(chat.root, root);
         assert!(!chat.read_only());
         assert_eq!(chat.frame.levels.model, "fixture/local");
-        (chat.idle() && chat.composer.draft.read(cx).focus.is_focused(w)).then_some(id)
+        (chat.idle() && chat.draft(cx).focus.is_focused(w)).then_some(id)
     })
 }
 
@@ -163,12 +163,11 @@ fn switching_between_streaming_chats_keeps_both_writers(cx: &mut TestAppContext)
         let _events = observer.subscribe();
         let state = observer.watch_state();
         assert!(observer.is_read_only());
-        run.step(
+        run.perform(
             "switch back while both replies are streaming",
             |d, _, cx| {
                 assert!(d.sessions[&first].frame.levels.phase.is_active());
                 d.activate(first, cx);
-                Some(())
             },
         )?;
         streamed(run, first, FIRST)?;
@@ -186,10 +185,9 @@ fn switching_between_streaming_chats_keeps_both_writers(cx: &mut TestAppContext)
         workers.rt.block_on(observer.shutdown());
         finish_first.send(()).unwrap();
         completed(run, first, FIRST)?;
-        run.step("each draft stayed with its owner", |d, _, cx| {
-            assert_eq!(d.sessions[&first].composer.draft.read(cx).text, DRAFT);
-            assert!(d.sessions[&second].composer.draft.read(cx).text.is_empty());
-            Some(())
+        run.perform("each draft stayed with its owner", |d, _, cx| {
+            assert_eq!(d.sessions[&first].draft(cx).text, DRAFT);
+            assert!(d.sessions[&second].draft(cx).text.is_empty());
         })?;
         assert!(pending.is_empty());
         Ok(())
@@ -210,16 +208,12 @@ fn switching_workspaces_in_the_submission_frame_keeps_the_request(cx: &mut TestA
         let root = fixture_home(".settings-test")?.join("another");
         fs::create_dir(&root)?;
         let background = open(run, root.canonicalize()?)?;
-        run.step(
+        run.perform(
             "submit and switch before the first acknowledgement",
             |d, _, cx| {
-                d.sessions[&background]
-                    .composer
-                    .draft
-                    .update(cx, |f, cx| f.set(SECOND.into(), cx));
+                d.sessions[&background].set_draft(SECOND, cx);
                 d.session_action(background, cx, Session::send);
                 d.activate(foreground, cx);
-                Some(())
             },
         )?;
         streamed(run, background, SECOND)?;
@@ -232,10 +226,9 @@ fn switching_workspaces_in_the_submission_frame_keeps_the_request(cx: &mut TestA
         })?;
         pending.try_recv()?.send(()).unwrap();
         completed(run, background, SECOND)?;
-        run.step("the background result did not change focus", |d, _, _| {
+        run.perform("the background result did not change focus", |d, _, _| {
             assert_eq!(d.active, Some(foreground));
             assert!(d.sessions[&background].detached());
-            Some(())
         })?;
         assert!(pending.is_empty());
         Ok(())

@@ -6,8 +6,8 @@ use crossterm::event::EventStream;
 use futures::StreamExt;
 use oven_app::keybindings::{Client, Keymap, Shortcut};
 use oven_app::{
-    AnswerResponse, App, AppEvent, AppPhase, AppState, Command, CommandResult, Delivery, Input,
-    UserRequestId, UserResponse,
+    App, AppEvent, AppPhase, AppState, Command, CommandResult, Delivery, Input, UserRequestId,
+    UserResponse,
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -490,10 +490,6 @@ impl Ui {
             request_id,
             response,
         }));
-    }
-
-    pub(super) fn respond_question(&mut self, request_id: UserRequestId, response: AnswerResponse) {
-        self.respond(request_id, UserResponse::Answer(response));
     }
 
     fn esc_armed(&self) -> bool {

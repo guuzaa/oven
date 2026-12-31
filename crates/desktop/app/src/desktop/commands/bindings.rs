@@ -28,20 +28,32 @@ pub(in crate::desktop) fn notice_key_available(cx: &App) -> bool {
     !S::ALL.iter().any(|&action| map.keys(action).contains(&key))
 }
 
-fn gpui_key(c: &Chord) -> String {
+pub(in crate::desktop) fn shortcut_text(key: &str, m: Modifiers, separator: char) -> String {
     let mut text = String::new();
     for (on, prefix) in [
-        (c.command, "cmd-"),
-        (c.ctrl, "ctrl-"),
-        (c.alt, "alt-"),
-        (c.shift, "shift-"),
+        (m.platform, "cmd"),
+        (m.control, "ctrl"),
+        (m.alt, "alt"),
+        (m.shift, "shift"),
     ] {
         if on {
             text.push_str(prefix);
+            text.push(separator);
         }
     }
-    text.push_str(&c.key);
+    text.push_str(key);
     text
+}
+
+fn gpui_key(c: &Chord) -> String {
+    let modifiers = Modifiers {
+        platform: c.command,
+        control: c.ctrl,
+        alt: c.alt,
+        shift: c.shift,
+        ..Default::default()
+    };
+    shortcut_text(&c.key, modifiers, '-')
 }
 
 pub(crate) fn apply(map: UserMap, cx: &mut App) -> Result<(), String> {

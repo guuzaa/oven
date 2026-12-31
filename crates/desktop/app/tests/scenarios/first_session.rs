@@ -19,11 +19,9 @@ fn first_session(run: &mut Scenario) -> anyhow::Result<()> {
     let project = fixture_home(".first-chat-test")?
         .join("首次 对话")
         .canonicalize()?;
-    run.step(
+    run.session(
         "Given an empty home and local provider",
-        |desktop, _, cx| {
-            let active = desktop.active?;
-            let session = desktop.sessions.get_mut(&active)?;
+        |session, _, cx| {
             assert_eq!(session.root.canonicalize().unwrap(), project);
             assert!(open_first_setup(session, cx)?);
             session.select_mode(mode);
@@ -42,8 +40,7 @@ fn first_session(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
         "Then the form retains the key for correction",
         |desktop, _, cx| {
-            let active = desktop.active?;
-            let session = desktop.sessions.get_mut(&active)?;
+            let session = desktop.sessions.get_mut(&desktop.active?)?;
             if session.setup.configuring {
                 return None;
             }
@@ -80,16 +77,12 @@ fn first_session(run: &mut Scenario) -> anyhow::Result<()> {
     })?;
     send_and_observe(run)?;
     run.step("When the completed chat is searched", |desktop, w, cx| {
-        let active = desktop.active?;
-        let session = desktop.sessions.get_mut(&active)?;
+        let session = desktop.sessions.get_mut(&desktop.active?)?;
         if !session.idle() {
             return None;
         }
         assert!(!session.can_submit_message(cx));
-        session.list.scroll_to(gpui::ListOffset {
-            item_ix: 0,
-            offset_in_item: px(0.),
-        });
+        session.scroll_to(0, px(0.));
         cx.notify();
         desktop
             .sidebar
@@ -142,9 +135,7 @@ fn open_model_search_after_setup(
 fn first_session_waits_for_idle_after_setup_notice(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     // Keep the worker channel open so idle() checks the runtime phase.
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.session(|session, _, cx| {
-        session.tx = tx;
+    let _rx = ui.capture_commands(|session, _, cx| {
         session.switch_panel(Panel::Setup);
         session.setup.configuring = true;
         let mut frame = session.frame.clone();
@@ -189,7 +180,7 @@ fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
                 || session.panel() != Panel::Session
                 || session.frame.levels.provider.base_url.as_deref()
                     != Some(&format!("http://127.0.0.1:{port}/v1"))
-                || session.composer.draft.read(cx).text != "首次对话测试"
+                || session.draft(cx).text != "首次对话测试"
             {
                 panic!("unexpected Selected state");
             }
@@ -222,8 +213,7 @@ fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
-    run.step("Then a partial reply appears", |desktop, _, _| {
-        let session = desktop.sessions.get(&desktop.active?)?;
+    run.session("Then a partial reply appears", |session, _, _| {
         session
             .frame
             .live
@@ -264,8 +254,7 @@ fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
         fixture_home(".first-chat-test")?.join(common::PARTIAL_SEEN),
         "",
     )?;
-    run.step("Then the response is committed", |desktop, _, _| {
-        let session = desktop.sessions.get(&desktop.active?)?;
+    run.session("Then the response is committed", |session, _, _| {
         if !session.idle() {
             return None;
         }
@@ -296,14 +285,11 @@ fn open_first_setup(
     if session.panel() != Panel::Session || !session.frame.levels.provider.needs_setup() {
         return Some(false);
     }
-    let bounds = session.composer.draft.read(cx).bounds();
+    let bounds = session.draft(cx).bounds();
     if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
         return None;
     }
-    session
-        .composer
-        .draft
-        .update(cx, |f, cx| f.set("首次对话测试".into(), cx));
+    session.set_draft("首次对话测试", cx);
     if !session.can_submit_message(cx) {
         return None;
     }
@@ -335,8 +321,7 @@ fn check_search(
     w: &mut Window,
     cx: &mut Context<Desktop>,
 ) -> bool {
-    desktop.key(&key("up"), w, cx);
-    desktop.key(&key("shift-f10"), w, cx);
+    desktop.press_keys("up shift-f10", w, cx);
     if !matches!(desktop.menu.as_ref().map(|m| &m.subject),
         Some(crate::desktop::menu::Subject::Workspace(root)) if root.ends_with("首次对话-空项目"))
     {
@@ -391,8 +376,7 @@ fn submit_first_setup(
         return false;
     };
     let url = format!("http://127.0.0.1:{port}/v1");
-    desktop.key(&key("up"), w, cx);
-    desktop.key(&key("enter"), w, cx);
+    desktop.press_keys("up enter", w, cx);
     let session = desktop.sessions.get_mut(&active).unwrap();
     if session.panel() != Panel::Setup || !session.setup.provider.read(cx).text.is_empty() {
         return false;

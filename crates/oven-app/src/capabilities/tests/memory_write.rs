@@ -1,7 +1,5 @@
-use oven_agent::{Tool, ToolOutcome, TurnContext};
-use oven_mem::{MemoryId, MemoryRoots, MemoryScope, MemoryStore};
-use oven_proto::{AgentMode, SESSION_FORMAT_VERSION};
-use serde_json::json;
+use oven_mem::{MemoryId, MemoryScope};
+use oven_proto::SESSION_FORMAT_VERSION;
 
 use crate::core::session::{Session, SessionStore};
 
@@ -9,18 +7,9 @@ use super::*;
 
 const SESSION: &str = "01J8Z";
 
-fn turn() -> TurnContext {
-    test_context_in(AgentMode::Agent)
-}
-
 async fn tool(source: Option<&str>) -> (tempdir::TempDir, JsTool) {
     let tmp = tempdir::TempDir::new("memory-write-tool").unwrap();
-    let workspace = tmp.path().join("workspace");
-    let loaded = MemoryStore::load(MemoryRoots {
-        workspace,
-        user: None,
-    })
-    .await;
+    let loaded = memory_store(&tmp, false).await;
     let sessions = match source {
         Some(id) => {
             let dir = tmp.path().join("sessions");
@@ -34,10 +23,7 @@ async fn tool(source: Option<&str>) -> (tempdir::TempDir, JsTool) {
         }
         None => None,
     };
-    (
-        tmp,
-        notes("memory_write", std::sync::Arc::new(loaded), sessions),
-    )
+    (tmp, notes("memory_write", loaded, sessions))
 }
 
 fn args(description: &str) -> serde_json::Value {
@@ -53,13 +39,9 @@ fn args(description: &str) -> serde_json::Value {
 #[tokio::test]
 async fn reports_created_and_persists_source() {
     let (tmp, tool) = tool(Some(SESSION)).await;
-    let ToolOutcome { output: out, .. } = tool.run(&args("proxy fact"), &turn()).await.unwrap();
+    let out = tool.output(&args("proxy fact")).await;
     assert_eq!(out, "created memory workspace/proxy-requires-http2");
-    let store = MemoryStore::load(MemoryRoots {
-        workspace: tmp.path().join("workspace"),
-        user: None,
-    })
-    .await;
+    let store = memory_store(&tmp, false).await;
     let memory = store
         .read(
             MemoryScope::Workspace,
@@ -74,10 +56,10 @@ async fn reports_created_and_persists_source() {
 async fn similar_notes_are_identified_and_invalid_metadata_is_not_saved() {
     let (tmp, tool) = tool(None).await;
     let mut data = args("proxy requires http2");
-    tool.run(&data, &turn()).await.unwrap();
+    tool.run_ok(&data).await;
     data["id"] = json!("second");
     data["body"] = json!("a different observation");
-    let result = tool.run(&data, &turn()).await.unwrap();
+    let result = tool.run_ok(&data).await;
     assert!(
         result
             .output
@@ -85,7 +67,7 @@ async fn similar_notes_are_identified_and_invalid_metadata_is_not_saved() {
     );
     data["id"] = json!("invalid");
     data["stale_after"] = json!("not-a-date");
-    assert!(tool.run(&data, &turn()).await.is_err());
+    assert!(tool.run(&data, &test_context()).await.is_err());
     assert!(!tmp.path().join("workspace/invalid.md").exists());
 }
 
@@ -108,7 +90,7 @@ async fn malformed_host_requests_cannot_mutate_memory() {
         ),
         (Operation::Find, json!({"limit":false}), "invalid type"),
     ] {
-        let err = invoke(&tool.resources, &turn(), op, &args, op.name())
+        let err = invoke(&tool.resources, &test_context(), op, &args, op.name())
             .await
             .unwrap_err();
         assert!(err.contains(expected), "{err}");
@@ -119,8 +101,8 @@ async fn malformed_host_requests_cannot_mutate_memory() {
 #[tokio::test]
 async fn reports_replaced_with_the_previous_description() {
     let (_tmp, tool) = tool(None).await;
-    tool.run(&args("first fact"), &turn()).await.unwrap();
-    let ToolOutcome { output: out, .. } = tool.run(&args("revised fact"), &turn()).await.unwrap();
+    tool.run_ok(&args("first fact")).await;
+    let out = tool.output(&args("revised fact")).await;
     assert_eq!(
         out,
         "replaced memory workspace/proxy-requires-http2; previous description: \"first fact\""

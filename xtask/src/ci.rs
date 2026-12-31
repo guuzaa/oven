@@ -50,10 +50,7 @@ pub fn run(checks: &[Check]) -> io::Result<()> {
     } else {
         checks
     };
-    for check in checks {
-        check.run()?;
-    }
-    Ok(())
+    checks.iter().try_for_each(Check::run)
 }
 
 impl Check {
@@ -100,7 +97,7 @@ fn tui() -> io::Result<()> {
     // debug directory, including when CARGO_TARGET_DIR is set.
     let mut debug = env::current_exe()?;
     debug.pop();
-    let oven = debug.join(if cfg!(windows) { "oven.exe" } else { "oven" });
+    let oven = debug.join(format!("oven{}", env::consts::EXE_SUFFIX));
     execute(command(&oven).arg("-h"))?;
     execute(command(&oven).arg("-V"))?;
     let python = if cfg!(windows) { "python" } else { "python3" };

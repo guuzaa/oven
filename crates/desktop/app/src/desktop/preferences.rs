@@ -405,9 +405,7 @@ impl Desktop {
             return;
         };
         if panel == Panel::Providers {
-            session
-                .provider_filter
-                .update(cx, |f, cx| f.set(String::new(), cx));
+            session.provider_filter.update(cx, Field::clear);
             session.provider_cursor = None;
             session.provider_scroll.set_offset(Default::default());
         }
@@ -418,8 +416,7 @@ impl Desktop {
             editor.cancel();
         }
         self.preferences.open = false;
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn memory_session(&self) -> Option<LocalSessionId> {
@@ -461,8 +458,7 @@ impl Desktop {
             _ => {}
         }
         self.preferences.cursor = None;
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn navigate_back(&mut self, cx: &mut Context<Self>) {
@@ -470,8 +466,7 @@ impl Desktop {
             if let Some(id) = self.memory_session()
                 && self.sessions.get_mut(&id).unwrap().notes.back(cx)
             {
-                self.refocus = true;
-                cx.notify();
+                self.request_refocus(cx);
                 return;
             }
             self.leave_memory();
@@ -483,8 +478,7 @@ impl Desktop {
                 self.preferences.extension = None;
                 self.preferences.cursor =
                     Section::available(self.active.is_some()).position(|item| item == section);
-                self.refocus = true;
-                cx.notify();
+                self.request_refocus(cx);
             } else {
                 self.close_settings(cx);
             }
@@ -492,8 +486,7 @@ impl Desktop {
         }
         if let Some(i) = self.active {
             self.preferences.open = self.sessions.get_mut(&i).unwrap().back(cx);
-            self.refocus = true;
-            cx.notify();
+            self.request_refocus(cx);
         }
     }
 
@@ -526,8 +519,7 @@ impl Desktop {
         {
             self.sessions.get_mut(&i).unwrap().leave_settings(cx);
             self.preferences.open = true;
-            self.refocus = true;
-            cx.notify();
+            self.request_refocus(cx);
             return;
         }
         self.preferences.open = true;
@@ -557,8 +549,7 @@ impl Desktop {
             let notes = &mut self.sessions.get_mut(&id).unwrap().notes;
             if !notes.busy {
                 notes.select(None, cx);
-                self.refocus = true;
-                cx.notify();
+                self.request_refocus(cx);
             }
         } else if self.preferences.section == Some(Section::Keybindings) && self.preferences.open {
             self.edit_shortcuts(cx, shortcuts::Editor::cancel);
@@ -580,8 +571,7 @@ impl Desktop {
             editor.cancel();
         }
         self.preferences.open = false;
-        self.refocus = true;
-        cx.notify()
+        self.request_refocus(cx);
     }
     pub(super) fn config_task(&mut self, save: bool, cx: &mut Context<Self>) {
         let prefs = &mut self.preferences;
@@ -601,20 +591,14 @@ impl Desktop {
                 }
             };
             new.permissions = form.permissions;
-            self.workers.background(async move {
-                tokio::task::spawn_blocking(move || {
-                    settings::save(old, new).map(settings::with_ptc)
-                })
-                .await
-                .unwrap_or(Err(Key::ConfigFailed))
-            })
+            self.workers.background(settings::blocking(move || {
+                settings::save(old, new).map(settings::with_ptc)
+            }))
         } else {
             prefs.config = None;
-            self.workers.read(async {
-                tokio::task::spawn_blocking(|| settings::load().map(settings::with_ptc))
-                    .await
-                    .unwrap_or(Err(Key::ConfigFailed))
-            })
+            self.workers.read(settings::blocking(|| {
+                settings::load().map(settings::with_ptc)
+            }))
         };
         prefs.busy = true;
         prefs.status = None;

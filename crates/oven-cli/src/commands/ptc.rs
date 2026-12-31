@@ -89,13 +89,7 @@ fn apply(choice: Choice) -> io::Result<()> {
 }
 
 pub(super) fn run(choice: Choice) -> ExitCode {
-    match apply(choice) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    super::finish(apply(choice))
 }
 
 #[cfg(test)]

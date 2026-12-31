@@ -413,9 +413,8 @@ mod tests {
         let phase = AppPhase::Running {
             turn_id: crate::TurnId(3),
         };
-        let json = serde_json::to_string(&phase).unwrap();
+        let json = crate::assert_wire_round_trip(&phase);
         assert_eq!(json, r#"{"kind":"running","turn_id":3}"#);
-        assert_eq!(serde_json::from_str::<AppPhase>(&json).unwrap(), phase);
     }
 
     #[test]

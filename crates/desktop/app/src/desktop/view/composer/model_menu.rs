@@ -35,42 +35,32 @@ impl Desktop {
         let open = c.model_menu;
         let session = self.active.unwrap();
         let label = ModelId::from(full.as_str()).wire_id().to_owned();
-        let button = bar()
-            .id("model")
+        let button = ui::named(bar(), "model")
             .h(px(ACTION_SIZE))
             .rounded_full()
             .text_size(px(ui::LABEL))
-            .debug_selector(|| "model".into())
             .aria_label(full.clone())
             .when(!open && label != full.as_str(), |b| {
                 b.tooltip(ui::hint(t, full))
             })
             .child(icon.draw(15.).mr(px(2.)).text_color(rgb(t.muted)))
-            .child(
-                div()
-                    .debug_selector(|| "model-label".into())
-                    .min_w_0()
-                    .truncate()
-                    .child(t.marquee(label)),
-            )
+            .child(t.row_label(label).debug_selector(|| "model-label".into()))
             // Reuse the arrow's reserved space for the separator. Neither hit
             // target moves when hover replaces the dot with the chevron.
             .relative()
-            .when(effort.is_some() && !open, |b| {
-                b.child(
-                    bar()
-                        .absolute()
-                        .right_0()
-                        .top_0()
-                        .h_full()
-                        .w(px(ui::LABEL))
-                        .justify_center()
-                        .text_color(rgb(t.muted))
-                        .group_hover(MODEL_CONTROLS, |dot| dot.invisible())
-                        .debug_selector(|| "model-effort-separator".into())
-                        .child("·"),
-                )
-            })
+            .children((effort.is_some() && !open).then(|| {
+                bar()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .h_full()
+                    .w(px(ui::LABEL))
+                    .justify_center()
+                    .text_color(rgb(t.muted))
+                    .group_hover(MODEL_CONTROLS, |dot| dot.invisible())
+                    .debug_selector(|| "model-effort-separator".into())
+                    .child("·")
+            }))
             .aria_expanded(open)
             .flex_shrink(1.)
             .min_w_0()
@@ -84,8 +74,7 @@ impl Desktop {
                 cx.listener(move |s, _, _, cx| {
                     if s.active == Some(session) && !open {
                         s.sessions.get_mut(&session).unwrap().open_model_menu(cx);
-                        s.refocus = true;
-                        cx.notify();
+                        s.request_refocus(cx);
                     }
                 }),
             );
@@ -107,33 +96,30 @@ impl Desktop {
         bar()
             .px_2()
             .h(px(38.))
-            .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(t.line))
             .when_else(
                 back,
                 |b| {
                     b.child(
-                        t.icon_button(
+                        self.icon_button(
                             "model-list-back",
-                            self.t(Key::BackToModels),
+                            Key::BackToModels,
                             Icon::Back.draw(16.),
                         )
-                        .debug_selector(|| "model-list-back".into())
                         .on_click(cx.listener(|s, _, _, cx| {
                             if let Some(c) = s.active_session_mut() {
                                 c.model_detail = None;
-                                s.refocus = true;
-                                cx.notify();
+                                s.request_refocus(cx);
                             }
                         })),
                     )
                 },
-                |b| b.child(Icon::Search.draw(16.).text_color(rgb(t.muted))),
+                |b| b.child(Icon::Search.tinted(16., t.muted)),
             )
             .child(div().flex_1().min_w_0().child(c.model.clone()))
-            .when(custom, |b| {
-                b.child(self.action(
+            .children(custom.then(|| {
+                self.action(
                     "use-model-id",
                     self.t(Key::Switch),
                     true,
@@ -144,8 +130,8 @@ impl Desktop {
                             session.select_model(picker.query.to_owned());
                         }
                     },
-                ))
-            })
+                )
+            }))
     }
 
     fn provider_shortcut(&self, c: &Session, cx: &Context<Self>) -> Stateful<Div> {
@@ -159,7 +145,6 @@ impl Desktop {
         };
         self.theme
             .nav(id, icon, self.t(key))
-            .debug_selector(move || id.into())
             .flex_1()
             .gap_2()
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -178,7 +163,7 @@ impl Desktop {
     pub(super) fn model_menu(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let split = self.split_model_menu();
-        let list = column().min_w_0().h_full().flex_1().gap_1();
+        let list = column().h_full().flex_1().gap_1();
         let content = div().flex().flex_row().size_full();
         let content = if !split
             && c.model_detail.is_some()
@@ -205,18 +190,16 @@ impl Desktop {
                     .pt_1()
                     .child(self.provider_shortcut(c, cx)),
             );
-            content.child(list).when_some(preview, |row, model| {
-                row.child(
-                    column()
-                        .h_full()
-                        .w(px(DETAIL_WIDTH))
-                        .pl_1()
-                        .ml_1()
-                        .border_l_1()
-                        .border_color(rgb(t.line))
-                        .child(self.model_preview(c, model, cx)),
-                )
-            })
+            content.child(list).children(preview.map(|model| {
+                column()
+                    .h_full()
+                    .w(px(DETAIL_WIDTH))
+                    .pl_1()
+                    .ml_1()
+                    .border_l_1()
+                    .border_color(rgb(t.line))
+                    .child(self.model_preview(c, model, cx))
+            }))
         };
         t.menu_surface(content)
             .debug_selector(|| "model-menu".into())

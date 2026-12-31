@@ -4,7 +4,7 @@ use super::{
 };
 use crate::ui::Scrollable;
 use crate::ui::input::Field;
-use gpui::{AvailableSpace, Entity, Pixels, SharedString, canvas, point, prelude::*, rgb, size};
+use gpui::{AvailableSpace, Entity, Pixels, SharedString, canvas, point, prelude::*, size};
 
 const COMMAND_WIDTH: f32 = 128.;
 const MENU_WIDTH: f32 = 420.;
@@ -70,13 +70,13 @@ impl Desktop {
             .left_0()
             .right_0()
             .mb_2();
-        Some(popup.child(menu).when(!cx.reduce_motion(), |popup| {
-            popup.child(ui::fade_overlay(
-                "suggestions-enter",
-                self.theme.page,
-                ui::PANEL_RADIUS,
-            ))
-        }))
+        Some(
+            popup.child(menu).children(
+                (!cx.reduce_motion()).then(|| {
+                    ui::fade_overlay("suggestions-enter", self.theme.page, ui::PANEL_RADIUS)
+                }),
+            ),
+        )
     }
 
     pub(in crate::desktop::view) fn suggestion_menu(
@@ -109,9 +109,7 @@ impl Desktop {
             t.menu_surface(column())
                 .debug_selector(move || id.into())
                 .child(rows.id(id).scrollable_with(&c.composer.suggestion_scroll))
-                .when_some(keys, |menu, keys| {
-                    menu.child(t.muted(self.t(keys)).flex_shrink_0().px_2().py_1())
-                }),
+                .children(keys.map(|keys| t.muted(self.t(keys)).flex_shrink_0().px_2().py_1())),
         )
     }
 
@@ -121,13 +119,9 @@ impl Desktop {
         let m = &c.composer.mentions;
         if m.matches.is_empty() {
             return column().child(
-                t.muted(self.t(if m.loading {
-                    Key::FindingFiles
-                } else {
-                    Key::NoFiles
-                }))
-                .px_2()
-                .py_1(),
+                t.muted(self.lang.choose(m.loading, Key::FindingFiles, Key::NoFiles))
+                    .px_2()
+                    .py_1(),
             );
         }
         column().children(m.matches.iter().enumerate().map(|(i, path)| {
@@ -173,8 +167,7 @@ impl Desktop {
                     .aria_description(hint.clone())
                     .justify_start()
                     .px_2()
-                    .gap_2()
-                    .child(icon.draw(15.).text_color(rgb(t.muted)))
+                    .child(icon.tinted(15., t.muted))
                     .child(
                         div()
                             .w(px(COMMAND_WIDTH))

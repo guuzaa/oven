@@ -205,9 +205,8 @@ mod tests {
     #[test]
     fn the_error_survives_the_wire() {
         let error = AgentError::new("boom");
-        let json = serde_json::to_string(&error).unwrap();
+        let json = crate::assert_wire_round_trip(&error);
         assert_eq!(json, r#"{"message":"boom","code":"request_failed"}"#);
-        assert_eq!(serde_json::from_str::<AgentError>(&json).unwrap(), error);
     }
 
     #[test]

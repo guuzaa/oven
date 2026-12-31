@@ -172,7 +172,6 @@ catalog! {
     FinishBeforeStop:"请先保存修改、处理待审批请求并等待任务完成，再停止服务。","Save your edits, respond to pending requests and finish active tasks before stopping the server.","変更を保存し、保留中のリクエストに回答してから、タスクの完了を待ってサーバーを停止してください。","변경 사항을 저장하고 대기 중인 요청에 응답한 후 작업이 완료되면 서버를 중지하세요.";
     StopServerFailed:"无法确认后台服务已停止。请等待任务完成，退出所有 Oven 客户端，再用对应版本运行 oven stop-server。","Could not confirm that the server stopped. Finish active tasks, quit all Oven clients and run oven stop-server from the matching installation.","サーバーの停止を確認できませんでした。タスクの完了を待ち、すべての Oven クライアントを終了してから、該当バージョンの oven stop-server を実行してください。","서버 중지를 확인할 수 없습니다. 작업을 완료하고 모든 Oven 클라이언트를 종료한 후 해당 버전의 oven stop-server를 실행하세요.";
     MenuRecent:"打开最近工作区","Open Recent","最近のワークスペース","최근 작업 공간";
-    AppMenu:"主菜单","Main menu","メインメニュー","기본 메뉴";
     MenuExplorer:"在资源管理器中显示工作区","Show Workspace in File Explorer","エクスプローラーで表示","파일 탐색기에서 보기";
     MenuFinder:"在访达中显示工作区","Reveal Workspace in Finder","Finder でワークスペースを表示","Finder에서 작업 공간 보기";
     MenuTerminal:"在终端中打开","Open in Terminal","ターミナルで開く","터미널에서 열기";
@@ -195,8 +194,6 @@ catalog! {
     MenuReleases:"版本说明","Release Notes","リリースノート","릴리스 노트";
     MenuIssue:"反馈问题…","Report an Issue…","問題を報告…","문제 신고…";
     AddAttachment:"添加附件","Attach files","ファイルを添付","파일 첨부";
-    FileReference:"仅发送相对路径","Relative path only","相対パスのみ送信","상대 경로만 전송";
-    ExternalReference:"仅发送完整路径","Full path only","フルパスのみ送信","전체 경로만 전송";
     WorkspaceInUse:"请先在其他窗口或终端关闭正在写入的会话，再回到这里逐一打开只读会话，然后重试","Close the writing window or terminal, then switch back to the read-only session and retry.","書き込み中のウィンドウまたは端末を閉じ、読み取り専用のセッションに戻ってから再試行してください。","작성 중인 창이나 터미널을 닫고 읽기 전용 세션으로 돌아와 다시 시도하세요.";
     Plugins:"插件","Plugins","プラグイン","플러그인";
     NoPlugins:"此工作区没有插件","No plugins in this workspace","このワークスペースにはプラグインがありません","현재 작업 공간에 플러그인이 없습니다";
@@ -688,7 +685,6 @@ catalog! {
     Workspaces:"工作区","Workspaces","ワークスペース","작업 공간";
 
     QuickActions:"快捷操作","Quick actions","クイック操作","빠른 작업";
-    SearchLabel:"搜索","Search","検索","검색";
     Search:"搜索工作区或会话","Search workspaces and sessions","ワークスペースやセッションを検索","작업 공간 및 세션 검색";
     NoMatch:"未找到匹配项","No matches found","該当する項目がありません","검색 결과 없음";
     LoadingSession:"正在加载会话...","Loading session…","セッションを読み込み中…","세션 불러오는 중…";
@@ -949,11 +945,8 @@ catalog! {
     TodoActive:"进行中","In progress","進行中","진행 중";
     TodoPending:"待办","Pending","未着手","대기 중";
     TodoCancelled:"已取消","Cancelled","キャンセル済み","취소됨";
-    Recovering:"部分消息尚未收到，回复结束后会自动刷新","Part of the reply is missing. The session will refresh when the reply finishes.","返信の一部を受信できませんでした。返信が終わると自動で更新します。","답변 일부를 받지 못했습니다. 답변이 끝나면 자동으로 새로고침합니다.";
-    WaitingModel:"等待模型响应","Waiting for model","モデルの応答待ち","모델 응답 대기 중";
     Thought:"思考过程","Reasoning","推論過程","추론 과정";
     Thinking:"正在思考","Thinking","思考中","생각 중";
-    Generating:"正在回复","Writing a reply","返信を作成中","답변 작성 중";
     Stopping:"正在停止...","Stopping…","停止中…","중지 중…";
     Stop:"停止","Stop","停止","중지";
     Reject:"拒绝","Reject","拒否","거부";
@@ -1035,7 +1028,6 @@ catalog! {
     TaskList:"任务列表","Task list","タスクリスト","작업 목록";
     MarkdownSource:"编辑 Markdown 源码","Edit Markdown source","Markdown ソースを編集","Markdown 소스 편집";
     RichText:"返回富文本编辑","Return to rich text","リッチテキスト編集に戻る","서식 있는 텍스트 편집으로 돌아가기";
-    EditorKeys:"Enter 换行   ·   {send} 发送","Enter for a new line   ·   {send} to send","Enter で改行   ·   {send} で送信","Enter 줄바꿈   ·   {send} 전송";
     ExpandComposer:"展开编辑器","Expand editor","エディターを展開","편집기 펼치기";
     CollapseComposer:"收起编辑器 (Esc)","Collapse editor (Esc)","エディターを折りたたむ (Esc)","편집기 접기 (Esc)";
     PreviousPage:"上一页","Previous","前へ","이전";
@@ -1062,6 +1054,10 @@ catalog! {
 
 impl Locale {
     pub const ALL: [Self; 4] = [Self::Zh, Self::En, Self::Ja, Self::Ko];
+
+    pub fn choose(self, condition: bool, yes: Key, no: Key) -> &'static str {
+        self.get(if condition { yes } else { no })
+    }
 
     pub fn view_images(self, count: usize) -> String {
         if count == 1 {

@@ -133,7 +133,8 @@ impl<T: Serialize, E> Serialize for WireMessages<'_, T, E> {
 
 #[cfg(test)]
 pub(super) fn serialization_cases() -> Vec<crate::Request> {
-    use crate::{ImageSource, Request};
+    use crate::Request;
+    use crate::domain::message::test_blocks::png;
     let mut req = Request::default();
     let mut cases = vec![req.clone()];
     req.push_message(Message::assistant(vec![ContentBlock::thinking("reason")]));
@@ -142,12 +143,7 @@ pub(super) fn serialization_cases() -> Vec<crate::Request> {
         "中文 🦀 \"
 ",
     ));
-    let image = ContentBlock::Image {
-        source: ImageSource::Base64 {
-            media_type: "image/png".into(),
-            data: "AA==".into(),
-        },
-    };
+    let image = png("AA==");
     req.push_message(Message::user(vec![
         image.clone(),
         ContentBlock::text("compare"),

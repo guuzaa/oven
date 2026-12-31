@@ -26,15 +26,33 @@ pub fn backdrop(color: u32) -> Div {
 }
 
 impl Theme {
-    pub fn modal_surface(self) -> Div {
+    fn bordered(self, radius: f32) -> Div {
         column()
-            .w_full()
-            .bg(rgb(self.page))
-            .rounded(px(PANEL_RADIUS))
+            .rounded(px(radius))
             .border_1()
             .border_color(rgb(self.line))
+    }
+
+    pub fn card(self) -> Div {
+        self.bordered(RADIUS)
+    }
+
+    pub fn panel(self) -> Div {
+        self.bordered(PANEL_RADIUS).bg(rgb(self.page))
+    }
+
+    pub fn hint_panel(self) -> Div {
+        self.panel()
+            .p_3()
+            .gap_1()
             .shadow_lg()
-            .occlude()
+            .text_size(px(LABEL))
+            .line_height(px(19.))
+            .text_color(rgb(self.ink))
+    }
+
+    pub fn modal_surface(self) -> Div {
+        self.panel().w_full().shadow_lg().occlude()
     }
 
     pub fn menu_surface(self, content: Div) -> Div {

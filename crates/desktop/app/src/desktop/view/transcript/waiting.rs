@@ -1,9 +1,8 @@
-use super::{Icon, Key, Session, TranscriptContext, bar, ui};
-use crate::{Desktop, model::WaitingMessage};
+use super::{Icon, Key, Session, TranscriptContext, TranscriptView, bar, ui};
+use crate::model::WaitingMessage;
 use gpui::{
-    Animation, AnimationExt, BorderStyle, Div, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, outline, point,
-    px, rgb,
+    Animation, AnimationExt, BorderStyle, Div, IntoElement, ParentElement, PathBuilder, Role,
+    StatefulInteractiveElement, Styled, canvas, div, outline, point, px, rgb,
 };
 use oven_app::{Delivery, InputId, TurnId};
 use std::{f32::consts::TAU, time::Duration};
@@ -53,25 +52,19 @@ fn send_now_button(
     number: usize,
     id: InputId,
     turn_id: TurnId,
-    view: WeakEntity<Desktop>,
-    style: TranscriptContext,
-) -> impl IntoElement {
-    let TranscriptContext { theme: t, lang, .. } = style;
+    pane: &TranscriptView,
+) -> impl IntoElement + use<> {
+    let TranscriptContext { theme: t, lang, .. } = pane.style;
     t.icon_button(
         ("deliver-now", number),
         lang.get(Key::SendNow),
-        Icon::Send.draw(15.).text_color(rgb(t.ink)),
+        Icon::Send.tinted(15., t.ink),
     )
     .w(px(24.))
-    .debug_selector(move || format!("deliver-now-{number}"))
-    .on_click(move |_, _, cx| {
-        let _ = view.update(cx, |app, cx| {
-            if let Some(session) = style.current(app) {
-                session.deliver_now(id, turn_id);
-                cx.notify();
-            }
-        });
-    })
+    .on_click(pane.session_click(move |session, _, cx| {
+        session.deliver_now(id, turn_id);
+        cx.notify();
+    }))
 }
 
 impl Session {
@@ -79,19 +72,12 @@ impl Session {
         &self,
         number: usize,
         message: &WaitingMessage,
-        view: WeakEntity<Desktop>,
-        style: TranscriptContext,
+        pane: &TranscriptView,
     ) -> Div {
-        let TranscriptContext { theme: t, lang, .. } = style;
+        let TranscriptContext { theme: t, lang, .. } = pane.style;
         let current = message.delivery == Some(Delivery::CurrentTurn);
-        let label = lang.get(if current {
-            Key::SendingToTurn
-        } else {
-            Key::WaitingToSend
-        });
-        let clock = div()
-            .id(("waiting-clock", number))
-            .debug_selector(move || format!("waiting-clock-{number}"))
+        let label = lang.choose(current, Key::SendingToTurn, Key::WaitingToSend);
+        let clock = ui::named(div(), ("waiting-clock", number))
             .role(Role::Status)
             .aria_label(label)
             .tooltip(ui::hint(t, label))
@@ -104,7 +90,7 @@ impl Session {
         if message.delivery == Some(Delivery::NextTurn)
             && let Some(turn_id) = self.delivery_turn()
         {
-            status = status.child(send_now_button(number, id, turn_id, view.clone(), style));
+            status = status.child(send_now_button(number, id, turn_id, pane));
         }
         status.child(
             t.icon_button(
@@ -113,19 +99,13 @@ impl Session {
                 Icon::Close.draw(14.),
             )
             .w(px(24.))
-            .debug_selector(move || format!("unqueue-{number}"))
-            .on_click(move |_, w, cx| {
-                let _ = view.update(cx, |app, cx| {
-                    let Some(session) = style.current(app) else {
-                        return;
-                    };
-                    session.withdraw(id);
-                    if session.showing_draft() {
-                        session.composer.draft.read(cx).focus.clone().focus(w, cx);
-                    }
-                    cx.notify();
-                });
-            }),
+            .on_click(pane.session_click(move |session, w, cx| {
+                session.withdraw(id);
+                if session.showing_draft() {
+                    session.composer.draft.read(cx).focus.clone().focus(w, cx);
+                }
+                cx.notify();
+            })),
         )
     }
 }

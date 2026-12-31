@@ -476,6 +476,36 @@ mod tests {
     use Principal::*;
     use ResolvedAction::*;
 
+    const PRINCIPALS: [Principal; 6] = [
+        Agent,
+        Plugin,
+        Subagent,
+        Automation,
+        ManualShell,
+        Maintenance,
+    ];
+
+    fn policy(profile: PermissionProfile) -> PermissionSettings {
+        PermissionSettings {
+            profile,
+            ..Default::default()
+        }
+    }
+
+    fn web_request() -> ResolvedAction {
+        PublicGet {
+            origin: "https://docs.rs".into(),
+        }
+    }
+
+    #[track_caller]
+    fn assert_denied(decision: PermissionDecision) {
+        assert!(
+            matches!(decision, Deny(_)),
+            "expected denial, got {decision:?}"
+        );
+    }
+
     #[test]
     fn sandbox_status_and_tool_visibility_preserve_explicit_host_review() {
         use SandboxStatus::*;
@@ -558,10 +588,7 @@ mod tests {
 
     #[test]
     fn limited_only_requests_a_live_agents_approval_for_a_specific_host_command() {
-        let mut settings = PermissionSettings {
-            profile: PermissionProfile::Limited,
-            ..Default::default()
-        };
+        let mut settings = policy(PermissionProfile::Limited);
         assert!(settings.restricted());
         assert!(!settings.integrations());
         assert!(settings.commands_available(SandboxStatus::Unsupported, false));
@@ -570,48 +597,25 @@ mod tests {
             settings.decide(Agent, Process, false, true),
             Ask(ApprovalScope::HostOnce)
         );
-        for role in [
-            Agent,
-            Automation,
-            Subagent,
-            Maintenance,
-            Plugin,
-            ManualShell,
-        ] {
-            assert!(matches!(
-                settings.decide(role, Process, false, false),
-                Deny(_)
-            ));
-            assert!(matches!(
-                settings.decide(role, Process, true, true),
-                Deny(_)
-            ));
-            assert!(matches!(
-                settings.decide(role, OfflineProcess, false, true),
-                Deny(_)
-            ));
+        for role in PRINCIPALS {
+            assert_denied(settings.decide(role, Process, false, false));
+            assert_denied(settings.decide(role, Process, true, true));
+            assert_denied(settings.decide(role, OfflineProcess, false, true));
             if role != Agent {
-                assert!(matches!(
-                    settings.decide(role, Process, false, true),
-                    Deny(_)
-                ));
+                assert_denied(settings.decide(role, Process, false, true));
             }
         }
         assert_eq!(settings.decide(Agent, Write, false, true), Allow);
         settings.approval = ApprovalMode::Never;
         assert!(!settings.commands_available(SandboxStatus::Ready, false));
-        assert!(matches!(
-            settings.decide(Agent, Process, false, true),
-            Deny(_)
-        ));
+        assert_denied(settings.decide(Agent, Process, false, true));
     }
 
     #[test]
     fn files_only_cannot_acquire_commands_or_web_grants_even_if_mxc_recovers() {
         let settings = PermissionSettings {
-            profile: PermissionProfile::FilesOnly,
             allow_host_exception: true,
-            ..Default::default()
+            ..policy(PermissionProfile::FilesOnly)
         };
         assert!(settings.restricted());
         assert!(!settings.integrations());
@@ -619,29 +623,16 @@ mod tests {
         for role in [Agent, Automation, Subagent] {
             assert_eq!(settings.decide(role, Read, false, true), Allow);
             assert_eq!(settings.decide(role, Write, false, true), Allow);
-            assert!(matches!(settings.decide(role, Write, true, true), Deny(_)));
-            for action in [
-                Process,
-                OfflineProcess,
-                PublicGet {
-                    origin: "https://docs.rs".into(),
-                },
-                Unmanaged,
-            ] {
-                assert!(matches!(
-                    settings.decide(role, action, false, true),
-                    Deny(_)
-                ));
+            assert_denied(settings.decide(role, Write, true, true));
+            for action in [Process, OfflineProcess, web_request(), Unmanaged] {
+                assert_denied(settings.decide(role, action, false, true));
             }
         }
     }
 
     #[test]
     fn native_commands_require_a_controller_and_ask_approves_one_operation() {
-        let native = PermissionSettings {
-            profile: PermissionProfile::Native,
-            ..Default::default()
-        };
+        let native = policy(PermissionProfile::Native);
         assert!(native.integrations());
         assert_eq!(native.decide(Agent, Process, false, true), Allow);
         assert_eq!(
@@ -654,24 +645,18 @@ mod tests {
             Ask(ApprovalScope::Once)
         );
         for action in [Write, Delegate, Unmanaged] {
-            assert!(matches!(
-                native.decide(Plugin, action, false, true),
-                Deny(_)
-            ));
+            assert_denied(native.decide(Plugin, action, false, true));
         }
         for role in [Automation, Subagent, Maintenance, ManualShell] {
             for action in [Process, Write, Delegate, Unmanaged] {
-                assert!(matches!(native.decide(role, action, false, true), Deny(_)));
+                assert_denied(native.decide(role, action, false, true));
             }
         }
         for action in [Process, Write, Delegate, Unmanaged] {
-            assert!(matches!(
-                native.decide(Agent, action, false, false),
-                Deny(_)
-            ));
+            assert_denied(native.decide(Agent, action, false, false));
         }
         for action in [Write, Delegate, Unmanaged] {
-            assert!(matches!(native.decide(Agent, action, true, true), Deny(_)));
+            assert_denied(native.decide(Agent, action, true, true));
         }
         for (profile, command) in [
             (PermissionProfile::Native, Process),
@@ -691,21 +676,13 @@ mod tests {
 
     #[test]
     fn policy_is_an_intersection() {
-        let workspace = PermissionSettings {
-            profile: PermissionProfile::Workspace,
-            ..Default::default()
-        };
-        let read_only = PermissionSettings {
-            profile: PermissionProfile::ReadOnly,
-            ..workspace
-        };
+        let workspace = policy(PermissionProfile::Workspace);
+        let read_only = policy(PermissionProfile::ReadOnly);
         let exception = PermissionSettings {
             allow_host_exception: true,
             ..workspace
         };
-        let web = PublicGet {
-            origin: "https://docs.rs".into(),
-        };
+        let web = web_request();
         assert_eq!(
             workspace.decide(Agent, Process, false, true),
             Deny("sandbox_unavailable")
@@ -716,19 +693,14 @@ mod tests {
         );
         assert_eq!(workspace.decide(Agent, Write, false, true), Allow);
         assert_eq!(read_only.decide(Agent, Read, false, false), Allow);
-        assert_eq!(
-            workspace.decide(Subagent, OfflineProcess, false, false),
-            Allow
-        );
-        assert_eq!(
-            workspace.decide(Automation, OfflineProcess, false, false),
-            Allow
-        );
+        for principal in [Subagent, Automation] {
+            assert_eq!(
+                workspace.decide(principal, OfflineProcess, false, false),
+                Allow
+            );
+        }
         assert_eq!(read_only.decide(Agent, Delegate, false, false), Allow);
-        assert!(matches!(
-            workspace.decide(Subagent, Delegate, false, true),
-            Deny(_)
-        ));
+        assert_denied(workspace.decide(Subagent, Delegate, false, true));
         assert_eq!(
             read_only.decide(Agent, OfflineProcess, false, true),
             Deny("read_only")
@@ -738,37 +710,23 @@ mod tests {
             Ask(ApprovalScope::Once)
         );
         for action in [Write, Process, web.clone(), Unmanaged] {
-            assert!(matches!(
-                read_only.decide(Agent, action.clone(), false, true),
-                Deny(_)
-            ));
-            assert!(matches!(
-                exception.decide(Agent, action, true, true),
-                Deny(_)
-            ));
+            assert_denied(read_only.decide(Agent, action.clone(), false, true));
+            assert_denied(exception.decide(Agent, action, true, true));
         }
         for principal in [Automation, Subagent, Plugin, Maintenance, ManualShell] {
-            assert!(matches!(
-                exception.decide(principal, Process, false, false),
-                Deny(_)
-            ));
-            assert!(matches!(
-                workspace.decide(principal, web.clone(), false, false),
-                Deny(_)
-            ));
+            assert_denied(exception.decide(principal, Process, false, false));
+            assert_denied(workspace.decide(principal, web.clone(), false, false));
         }
         let never = PermissionSettings {
             approval: ApprovalMode::Never,
             ..exception
         };
-        assert_eq!(
-            never.decide(Agent, Process, false, true),
-            Deny("approval_unavailable")
-        );
-        assert_eq!(
-            never.decide(Agent, web, false, true),
-            Deny("approval_unavailable")
-        );
+        for action in [Process, web] {
+            assert_eq!(
+                never.decide(Agent, action, false, true),
+                Deny("approval_unavailable")
+            );
+        }
     }
 
     #[test]
@@ -776,14 +734,6 @@ mod tests {
         use ApprovalMode::{Never, OnRequest};
         use PermissionProfile::{ReadOnly, Workspace};
 
-        let roles = [
-            Agent,
-            Plugin,
-            Subagent,
-            Automation,
-            ManualShell,
-            Maintenance,
-        ];
         let modes = [
             (Workspace, OnRequest),
             (ReadOnly, OnRequest),
@@ -798,7 +748,7 @@ mod tests {
             })
         });
         for settings in policies {
-            for principal in roles {
+            for principal in PRINCIPALS {
                 for (ask, interactive) in
                     [(false, false), (false, true), (true, false), (true, true)]
                 {

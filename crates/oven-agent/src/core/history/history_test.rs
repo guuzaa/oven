@@ -1,4 +1,4 @@
-use oven_llm::{ContentBlock, Role, ToolUse};
+use oven_llm::{ContentBlock, Role};
 
 use super::*;
 
@@ -12,7 +12,45 @@ fn usage(input: u32) -> Usage {
 }
 
 fn assistant_tools(id: &str, name: &str, input: serde_json::Value) -> Message {
-    Message::assistant(vec![ContentBlock::ToolUse(ToolUse::new(id, name, input))])
+    Message::assistant(vec![ContentBlock::tool_use(id, name, input)])
+}
+
+fn from_records(records: Vec<Record>) -> History {
+    let mut history = History::new();
+    history.set_messages_with_records(records);
+    history
+}
+
+fn message_record(timestamp: u64, message: Message) -> Record {
+    Record::Message {
+        timestamp,
+        model: None,
+        message,
+    }
+}
+
+fn usage_record(timestamp: u64, input: u32) -> Record {
+    Record::TokenUsage {
+        timestamp,
+        usage: usage(input),
+        breakdown: None,
+    }
+}
+
+fn push_turn(h: &mut History, prompt: &str, answer: &str, input: u32) {
+    h.push(Message::user_text(prompt));
+    h.push(Message::assistant_text(answer));
+    h.record_usage(&usage(input));
+}
+
+fn push_tool_turn(h: &mut History) {
+    h.push(Message::user_text("second"));
+    h.push(assistant_tools(
+        "c1",
+        "bash",
+        serde_json::json!({ "command": "ls" }),
+    ));
+    h.push(Message::tool_result("c1", "out", false));
 }
 
 #[test]
@@ -95,73 +133,30 @@ fn record_kinds(records: &[Record]) -> Vec<&str> {
         .collect()
 }
 
+#[track_caller]
 fn assert_records_equal(a: &[Record], b: &[Record]) {
     assert_eq!(a.len(), b.len());
-    for (x, y) in a.iter().zip(b) {
-        match (x, y) {
-            (
-                Record::Message {
-                    timestamp: t1,
-                    model: model1,
-                    message: m1,
-                },
-                Record::Message {
-                    timestamp: t2,
-                    model: model2,
-                    message: m2,
-                },
-            ) => {
-                assert_eq!(t1, t2);
-                assert_eq!(model1, model2);
-                assert_eq!(m1.role, m2.role);
-                assert_eq!(m1.content.len(), m2.content.len());
-            }
+    for (actual, expected) in a.iter().zip(b) {
+        match (actual, expected) {
             (
                 Record::TokenUsage {
-                    timestamp: t1,
-                    usage: u1,
-                    breakdown: None,
+                    breakdown: None, ..
                 },
                 Record::TokenUsage {
-                    timestamp: t2,
-                    usage: u2,
-                    breakdown: None,
+                    breakdown: None, ..
                 },
-            ) => {
-                assert_eq!(t1, t2);
-                assert_eq!(u1, u2);
-            }
-            (Record::SessionMeta(m1), Record::SessionMeta(m2)) => {
-                assert_eq!(m1, m2);
-            }
-            (
-                Record::TodoList {
-                    timestamp: t1,
-                    items: i1,
-                },
-                Record::TodoList {
-                    timestamp: t2,
-                    items: i2,
-                },
-            ) => {
-                assert_eq!(t1, t2);
-                assert_eq!(i1, i2);
-            }
-            (
-                Record::Thinking {
-                    timestamp: t1,
-                    duration_ms: d1,
-                },
-                Record::Thinking {
-                    timestamp: t2,
-                    duration_ms: d2,
-                },
-            ) => {
-                assert_eq!(t1, t2);
-                assert_eq!(d1, d2);
-            }
-            _ => panic!("record kind mismatch"),
+            )
+            | (Record::Message { .. }, Record::Message { .. })
+            | (Record::Thinking { .. }, Record::Thinking { .. })
+            | (Record::TodoList { .. }, Record::TodoList { .. })
+            | (Record::SessionMeta(_), Record::SessionMeta(_)) => {}
+            _ => panic!("unexpected record pair: {actual:?} and {expected:?}"),
         }
+        // Compare the entire persisted payload, including every message block.
+        assert_eq!(
+            serde_json::to_value(actual).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
     }
 }
 
@@ -170,14 +165,10 @@ fn last_turn_usage_is_the_current_bucket() {
     let mut h = History::new();
     assert_eq!(h.last_turn_usage(), Usage::default());
 
-    h.push(Message::user_text("first"));
-    h.push(Message::assistant_text("one"));
-    h.record_usage(&usage(100));
+    push_turn(&mut h, "first", "one", 100);
     assert_eq!(h.last_turn_usage().input_tokens, 100);
 
-    h.push(Message::user_text("second"));
-    h.push(Message::assistant_text("two"));
-    h.record_usage(&usage(200));
+    push_turn(&mut h, "second", "two", 200);
     assert_eq!(h.last_turn_usage().input_tokens, 200);
 
     h.rewind_last_turn();
@@ -212,14 +203,8 @@ fn clear_resets_total_usage() {
 fn rewind_removes_last_turn_and_returns_user_message() {
     let mut h = History::new();
     h.push(Message::user_text("first"));
-    h.push(Message::assistant(vec![ContentBlock::text("one")]));
-    h.push(Message::user_text("second"));
-    h.push(assistant_tools(
-        "c1",
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    h.push(Message::tool_result("c1", "out", false));
+    h.push(Message::assistant_text("one"));
+    push_tool_turn(&mut h);
     h.record_usage(&usage(100));
 
     let removed = h.rewind_last_turn().unwrap();
@@ -244,16 +229,8 @@ fn rewind_of_interrupted_turn_removes_only_user_message() {
 #[test]
 fn rewind_rolls_back_only_the_removed_turn_usage() {
     let mut h = History::new();
-    h.push(Message::user_text("first"));
-    h.push(Message::assistant_text("one"));
-    h.record_usage(&usage(100));
-    h.push(Message::user_text("second"));
-    h.push(assistant_tools(
-        "c1",
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    h.push(Message::tool_result("c1", "out", false));
+    push_turn(&mut h, "first", "one", 100);
+    push_tool_turn(&mut h);
     h.record_usage(&usage(200));
 
     assert!(h.rewind_last_turn().is_some());
@@ -265,18 +242,10 @@ fn rewind_rolls_back_only_the_removed_turn_usage() {
 #[test]
 fn rewind_rolls_back_the_last_usage_of_the_removed_turn() {
     let mut h = History::new();
-    h.push(Message::user_text("first"));
-    h.push(Message::assistant(vec![ContentBlock::text("one")]));
-    h.record_usage(&usage(10));
-    h.push(Message::user_text("second"));
-    h.push(assistant_tools(
-        "c1",
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    h.push(Message::tool_result("c1", "out", false));
+    push_turn(&mut h, "first", "one", 10);
+    push_tool_turn(&mut h);
     h.record_usage(&usage(100));
-    h.push(Message::assistant(vec![ContentBlock::text("two")]));
+    h.push(Message::assistant_text("two"));
     h.record_usage(&usage(50));
     assert_eq!(usage_inputs(&h), vec![10, 50]);
 
@@ -288,14 +257,8 @@ fn rewind_rolls_back_the_last_usage_of_the_removed_turn() {
 fn rewind_repeats_until_history_is_empty() {
     let mut h = History::new();
     h.push(Message::user_text("first"));
-    h.push(Message::assistant(vec![ContentBlock::text("one")]));
-    h.push(Message::user_text("second"));
-    h.push(assistant_tools(
-        "c1",
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    h.push(Message::tool_result("c1", "out", false));
+    h.push(Message::assistant_text("one"));
+    push_tool_turn(&mut h);
 
     assert!(h.rewind_last_turn().is_some());
     assert_eq!(h.len(), 2);
@@ -315,18 +278,10 @@ fn rewind_on_empty_history_returns_none() {
 fn records_emit_one_token_usage_after_each_turn_final_assistant() {
     let mut h = History::new();
     h.insert_system(Message::system("s"));
-    h.push(Message::user_text("first"));
-    h.push(Message::assistant(vec![ContentBlock::text("one")]));
-    h.record_usage(&usage(100));
+    push_turn(&mut h, "first", "one", 100);
 
-    h.push(Message::user_text("second"));
-    h.push(assistant_tools(
-        "c1",
-        "bash",
-        serde_json::json!({ "command": "ls" }),
-    ));
-    h.push(Message::tool_result("c1", "out", false));
-    h.push(Message::assistant(vec![ContentBlock::text("two")]));
+    push_tool_turn(&mut h);
+    h.push(Message::assistant_text("two"));
     h.record_usage(&usage(50));
     h.record_usage(&usage(75));
 
@@ -362,7 +317,7 @@ fn records_skip_zero_usage_turns() {
     let mut h = History::new();
     h.push(Message::user_text("no response"));
     h.push(Message::user_text("answered"));
-    h.push(Message::assistant(vec![ContentBlock::text("hi")]));
+    h.push(Message::assistant_text("hi"));
     h.record_usage(&usage(7));
 
     let records = h.records();
@@ -374,17 +329,16 @@ fn records_skip_zero_usage_turns() {
 fn records_roundtrip_preserves_usage_and_timestamps() {
     let mut h = History::new();
     h.push(Message::user_text("a"));
-    h.push(Message::assistant(vec![ContentBlock::text("b")]));
+    h.push(Message::assistant_text("b"));
     h.record_usage(&usage(11));
     h.push(Message::user_text("c"));
     h.push(assistant_tools("t", "bash", serde_json::json!({})));
     h.push(Message::tool_result("t", "r", false));
-    h.push(Message::assistant(vec![ContentBlock::text("done")]));
+    h.push(Message::assistant_text("done"));
     h.record_usage(&usage(22));
 
     let records = h.records();
-    let mut restored = History::new();
-    restored.set_messages_with_records(records.clone());
+    let mut restored = from_records(records.clone());
     assert_records_equal(&restored.records(), &records);
     assert_eq!(restored.last_turn_usage().input_tokens, 22);
 
@@ -415,8 +369,7 @@ fn session_meta_roundtrips_and_survives_clear() {
     h.push(Message::user_text("a"));
     let records = h.records();
     assert_eq!(record_kinds(&records).first(), Some(&"meta"));
-    let mut restored = History::new();
-    restored.set_messages_with_records(records.clone());
+    let mut restored = from_records(records.clone());
     assert_eq!(restored.session_meta(), Some(&first));
     assert_records_equal(&restored.records(), &records);
 
@@ -430,34 +383,13 @@ fn session_meta_roundtrips_and_survives_clear() {
 #[test]
 fn restore_keeps_the_last_usage_record_of_a_turn() {
     let records = vec![
-        Record::Message {
-            timestamp: 1,
-            model: None,
-            message: Message::user_text("a"),
-        },
-        Record::Message {
-            timestamp: 2,
-            model: None,
-            message: Message::assistant(vec![ContentBlock::text("b")]),
-        },
-        Record::TokenUsage {
-            timestamp: 3,
-            usage: usage(100),
-            breakdown: None,
-        },
-        Record::Message {
-            timestamp: 4,
-            model: None,
-            message: Message::assistant(vec![ContentBlock::text("c")]),
-        },
-        Record::TokenUsage {
-            timestamp: 5,
-            usage: usage(50),
-            breakdown: None,
-        },
+        message_record(1, Message::user_text("a")),
+        message_record(2, Message::assistant_text("b")),
+        usage_record(3, 100),
+        message_record(4, Message::assistant_text("c")),
+        usage_record(5, 50),
     ];
-    let mut h = History::new();
-    h.set_messages_with_records(records);
+    let h = from_records(records);
     assert_eq!(usage_inputs(&h), vec![50]);
 }
 
@@ -515,11 +447,7 @@ fn records_never_emit_todo_list() {
     use oven_proto::{TodoItem, TodoStatus};
 
     let records = vec![
-        Record::Message {
-            timestamp: 1,
-            model: None,
-            message: Message::user_text("hi"),
-        },
+        message_record(1, Message::user_text("hi")),
         Record::TodoList {
             timestamp: 2,
             items: vec![TodoItem {
@@ -528,14 +456,9 @@ fn records_never_emit_todo_list() {
                 status: TodoStatus::Pending,
             }],
         },
-        Record::Message {
-            timestamp: 3,
-            model: None,
-            message: Message::assistant(vec![ContentBlock::text("ok")]),
-        },
+        message_record(3, Message::assistant_text("ok")),
     ];
-    let mut h = History::new();
-    h.set_messages_with_records(records);
+    let h = from_records(records);
     assert_eq!(h.len(), 2);
     assert_eq!(record_kinds(&h.records()), vec!["msg", "msg"]);
     assert!(
@@ -547,18 +470,9 @@ fn records_never_emit_todo_list() {
 
 #[test]
 fn last_turn_duration_uses_message_timestamps() {
-    let mut h = History::new();
-    h.set_messages_with_records(vec![
-        Record::Message {
-            timestamp: 1_000,
-            model: None,
-            message: Message::user_text("q"),
-        },
-        Record::Message {
-            timestamp: 2_500,
-            model: None,
-            message: Message::assistant_text("a"),
-        },
+    let h = from_records(vec![
+        message_record(1_000, Message::user_text("q")),
+        message_record(2_500, Message::assistant_text("a")),
     ]);
     assert_eq!(h.last_user_timestamp(), Some(1_000));
     assert_eq!(h.last_turn_duration_ms(), Some(1_500));
@@ -574,49 +488,22 @@ fn last_turn_duration_none_without_user() {
 
 #[test]
 fn last_turn_duration_zero_when_only_user_message() {
-    let mut h = History::new();
-    h.set_messages_with_records(vec![Record::Message {
-        timestamp: 40,
-        model: None,
-        message: Message::user_text("q"),
-    }]);
+    let h = from_records(vec![message_record(40, Message::user_text("q"))]);
     assert_eq!(h.last_turn_duration_ms(), Some(0));
 }
 
 #[test]
 fn records_roundtrip_preserves_turn_duration() {
-    let mut h = History::new();
-    h.set_messages_with_records(vec![
-        Record::Message {
-            timestamp: 10,
-            model: None,
-            message: Message::user_text("first"),
-        },
-        Record::Message {
-            timestamp: 40,
-            model: None,
-            message: Message::assistant_text("one"),
-        },
-        Record::TokenUsage {
-            timestamp: 40,
-            usage: usage(3),
-            breakdown: None,
-        },
-        Record::Message {
-            timestamp: 50,
-            model: None,
-            message: Message::user_text("second"),
-        },
-        Record::Message {
-            timestamp: 90,
-            model: None,
-            message: Message::assistant_text("two"),
-        },
+    let h = from_records(vec![
+        message_record(10, Message::user_text("first")),
+        message_record(40, Message::assistant_text("one")),
+        usage_record(40, 3),
+        message_record(50, Message::user_text("second")),
+        message_record(90, Message::assistant_text("two")),
     ]);
     assert_eq!(h.last_turn_duration_ms(), Some(40));
 
-    let mut restored = History::new();
-    restored.set_messages_with_records(h.records());
+    let mut restored = from_records(h.records());
     assert_eq!(restored.last_turn_duration_ms(), Some(40));
     restored.rewind_last_turn();
     assert_eq!(restored.last_turn_duration_ms(), Some(30));
@@ -624,18 +511,9 @@ fn records_roundtrip_preserves_turn_duration() {
 
 #[test]
 fn iter_timed_pairs_messages_with_record_timestamps() {
-    let mut h = History::new();
-    h.set_messages_with_records(vec![
-        Record::Message {
-            timestamp: 7,
-            model: None,
-            message: Message::user_text("q"),
-        },
-        Record::Message {
-            timestamp: 9,
-            model: None,
-            message: Message::assistant_text("a"),
-        },
+    let h = from_records(vec![
+        message_record(7, Message::user_text("q")),
+        message_record(9, Message::assistant_text("a")),
     ]);
     let timed: Vec<(Role, u64, Option<u64>)> =
         h.iter_timed().map(|(m, ts, th)| (m.role, ts, th)).collect();
@@ -645,24 +523,20 @@ fn iter_timed_pairs_messages_with_record_timestamps() {
     );
 }
 
+fn thinking_history(start: u64, end: u64) -> History {
+    let reply = Message::assistant(vec![
+        ContentBlock::thinking("plan"),
+        ContentBlock::text("a"),
+    ]);
+    from_records(vec![
+        message_record(start, Message::user_text("q")),
+        message_record(end, reply),
+    ])
+}
+
 #[test]
 fn thinking_record_roundtrips_on_the_last_message() {
-    let mut h = History::new();
-    h.set_messages_with_records(vec![
-        Record::Message {
-            timestamp: 10,
-            model: None,
-            message: Message::user_text("q"),
-        },
-        Record::Message {
-            timestamp: 40,
-            model: None,
-            message: Message::assistant(vec![
-                ContentBlock::thinking("plan"),
-                ContentBlock::text("a"),
-            ]),
-        },
-    ]);
+    let mut h = thinking_history(10, 40);
     h.record_thinking(12, 1_500);
     let records = h.records();
     assert_eq!(record_kinds(&records), vec!["msg", "msg", "thinking"]);
@@ -676,30 +550,14 @@ fn thinking_record_roundtrips_on_the_last_message() {
     assert_eq!(timestamp, 12);
     assert_eq!(duration_ms, 1_500);
 
-    let mut restored = History::new();
-    restored.set_messages_with_records(records);
+    let restored = from_records(records);
     let thinking: Vec<Option<u64>> = restored.iter_timed().map(|(_, _, th)| th).collect();
     assert_eq!(thinking, vec![None, Some(1_500)]);
 }
 
 #[test]
 fn restore_without_thinking_records_leaves_none() {
-    let mut h = History::new();
-    h.set_messages_with_records(vec![
-        Record::Message {
-            timestamp: 1,
-            model: None,
-            message: Message::user_text("q"),
-        },
-        Record::Message {
-            timestamp: 2,
-            model: None,
-            message: Message::assistant(vec![
-                ContentBlock::thinking("plan"),
-                ContentBlock::text("a"),
-            ]),
-        },
-    ]);
+    let h = thinking_history(1, 2);
     let thinking: Vec<Option<u64>> = h.iter_timed().map(|(_, _, th)| th).collect();
     assert_eq!(thinking, vec![None, None]);
     assert!(
@@ -723,32 +581,15 @@ fn record_thinking_skips_zero_duration() {
 
 #[test]
 fn rewind_drops_thinking_with_the_turn() {
-    let mut h = History::new();
-    h.set_messages_with_records(vec![
-        Record::Message {
-            timestamp: 1,
-            model: None,
-            message: Message::user_text("first"),
-        },
-        Record::Message {
-            timestamp: 2,
-            model: None,
-            message: Message::assistant_text("one"),
-        },
+    let mut h = from_records(vec![
+        message_record(1, Message::user_text("first")),
+        message_record(2, Message::assistant_text("one")),
         Record::Thinking {
             timestamp: 1,
             duration_ms: 100,
         },
-        Record::Message {
-            timestamp: 3,
-            model: None,
-            message: Message::user_text("second"),
-        },
-        Record::Message {
-            timestamp: 4,
-            model: None,
-            message: Message::assistant_text("two"),
-        },
+        message_record(3, Message::user_text("second")),
+        message_record(4, Message::assistant_text("two")),
         Record::Thinking {
             timestamp: 3,
             duration_ms: 200,
@@ -837,8 +678,7 @@ fn restored_suffix_matches_full_records_at_every_message() {
     h.push(Message::assistant_text("done"));
     h.record_usage(&usage(9));
     let records = h.records();
-    let mut restored = History::new();
-    restored.set_messages_with_records(h.records());
+    let restored = from_records(h.records());
     for (from, offset) in [0, 2, 3, 5, 6, 9, 10, 12].into_iter().enumerate() {
         assert_records_equal(&restored.records_from(from), &records[offset..]);
     }

@@ -88,13 +88,18 @@ pub struct Desktop {
 }
 
 impl Desktop {
+    fn request_refocus(&mut self, cx: &mut Context<Self>) {
+        self.refocus = true;
+        cx.notify();
+    }
+
     fn showing_workspace(&self) -> bool {
         self.skills.is_none() && !self.in_settings()
     }
 
     fn extension_root(&self) -> Option<PathBuf> {
         self.active_session()
-            .filter(|s| !s.frame.levels.permissions.settings.guard_context())
+            .filter(|s| !s.frame.guard_context())
             .map(|s| s.root.clone())
     }
 

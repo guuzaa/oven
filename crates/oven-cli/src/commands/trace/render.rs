@@ -136,24 +136,80 @@ fn damaged_note(damaged: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use oven_app::trace::TRACE_FORMAT_VERSION;
+mod events {
     use oven_app::{
-        AgentEvent, AgentEventEnvelope, AgentId, StepStop, StreamEvent, ToolCallId, ToolEvent,
-        ToolOutputStream, ToolView, TurnEvent, TurnId,
+        AgentEvent, AgentEventEnvelope, AgentId, StepStop, ToolCallId, ToolEvent, ToolOutputStream,
+        ToolView, TurnEvent, TurnId,
     };
-    use oven_llm::Usage;
 
-    use super::*;
-
-    fn envelope(elapsed_ms: u64, event: AgentEvent) -> AgentEventEnvelope {
+    pub(super) fn at(
+        agent: u64,
+        turn: u64,
+        elapsed_ms: u64,
+        event: AgentEvent,
+    ) -> AgentEventEnvelope {
         AgentEventEnvelope {
-            agent_id: AgentId(1),
-            turn_id: TurnId(2),
+            agent_id: AgentId(agent),
+            turn_id: TurnId(turn),
             at: 0,
             elapsed_ms,
             event,
         }
+    }
+
+    pub(super) fn step_started(index: usize) -> AgentEvent {
+        AgentEvent::Turn(TurnEvent::StepStarted { index, model: None })
+    }
+
+    pub(super) fn step_finished(index: usize, stop: StepStop, provider_ms: u64) -> AgentEvent {
+        AgentEvent::Turn(TurnEvent::StepFinished {
+            index,
+            stop,
+            sources: Vec::new(),
+            provider_ms,
+        })
+    }
+
+    pub(super) fn tool_started(call: u64, name: &str, summary: &str) -> AgentEvent {
+        AgentEvent::Tool(ToolEvent::Started {
+            call_id: ToolCallId(call),
+            name: name.into(),
+            view: ToolView {
+                summary: summary.into(),
+                collapse: true,
+                detail: None,
+            },
+        })
+    }
+
+    pub(super) fn output(call: u64, text: &str) -> AgentEvent {
+        AgentEvent::Tool(ToolEvent::OutputDelta {
+            call_id: ToolCallId(call),
+            stream: ToolOutputStream::Stdout,
+            text: text.into(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use oven_app::trace::{TRACE_FORMAT_VERSION, Trace, TraceRun};
+    use oven_app::{AgentEvent, AgentEventEnvelope, StepStop, StreamEvent, TurnEvent};
+    use oven_llm::Usage;
+
+    use super::events::{at, output, step_finished, step_started, tool_started};
+    use super::{NO_EVENTS, NO_RUNS, session, tree};
+    use std::time::{Duration, SystemTime};
+
+    fn envelope(elapsed_ms: u64, event: AgentEvent) -> AgentEventEnvelope {
+        at(1, 2, elapsed_ms, event)
+    }
+
+    fn completed(duration_ms: u64) -> AgentEvent {
+        AgentEvent::Turn(TurnEvent::Completed {
+            usage: Usage::default(),
+            duration_ms,
+        })
     }
 
     fn trace(events: Vec<AgentEventEnvelope>) -> Trace {
@@ -195,29 +251,9 @@ mod tests {
     fn the_tree_says_what_happened_and_when() {
         let trace = trace(vec![
             envelope(1_000, AgentEvent::Turn(TurnEvent::Started)),
-            envelope(
-                1_930,
-                AgentEvent::Turn(TurnEvent::StepStarted {
-                    index: 1,
-                    model: None,
-                }),
-            ),
-            envelope(
-                2_430,
-                AgentEvent::Turn(TurnEvent::StepFinished {
-                    index: 1,
-                    stop: StepStop::FinalAnswer,
-                    sources: Vec::new(),
-                    provider_ms: 400,
-                }),
-            ),
-            envelope(
-                3_530,
-                AgentEvent::Turn(TurnEvent::Completed {
-                    usage: Usage::default(),
-                    duration_ms: 1_600,
-                }),
-            ),
+            envelope(1_930, step_started(1)),
+            envelope(2_430, step_finished(1, StepStop::FinalAnswer, 400)),
+            envelope(3_530, completed(1_600)),
         ]);
 
         let tree = tree(&trace, false);
@@ -294,20 +330,8 @@ mod tests {
     #[test]
     fn the_tree_puts_the_events_back_in_the_order_they_happened() {
         let mut trace = trace(vec![
-            envelope(
-                2_000,
-                AgentEvent::Turn(TurnEvent::StepStarted {
-                    index: 2,
-                    model: None,
-                }),
-            ),
-            envelope(
-                1_000,
-                AgentEvent::Turn(TurnEvent::StepStarted {
-                    index: 1,
-                    model: None,
-                }),
-            ),
+            envelope(2_000, step_started(2)),
+            envelope(1_000, step_started(1)),
         ]);
         trace.base_elapsed_ms = 1_000;
 
@@ -361,32 +385,9 @@ mod tests {
     fn the_agent_the_turn_and_the_step_nest() {
         let trace = trace(vec![
             envelope(0, AgentEvent::Turn(TurnEvent::Started)),
-            envelope(
-                0,
-                AgentEvent::Turn(TurnEvent::StepStarted {
-                    index: 1,
-                    model: None,
-                }),
-            ),
-            envelope(
-                900,
-                AgentEvent::Tool(ToolEvent::Started {
-                    call_id: ToolCallId(1),
-                    name: "file_read".to_owned(),
-                    view: ToolView {
-                        summary: "Read src/lib.rs".to_owned(),
-                        collapse: true,
-                        detail: None,
-                    },
-                }),
-            ),
-            envelope(
-                1_000,
-                AgentEvent::Turn(TurnEvent::Completed {
-                    usage: Usage::default(),
-                    duration_ms: 1_000,
-                }),
-            ),
+            envelope(0, step_started(1)),
+            envelope(900, tool_started(1, "file_read", "Read src/lib.rs")),
+            envelope(1_000, completed(1_000)),
         ]);
 
         let tree = tree(&trace, false);
@@ -407,33 +408,9 @@ mod tests {
     #[test]
     fn the_output_of_a_call_sits_under_the_call() {
         let trace = trace(vec![
-            envelope(
-                0,
-                AgentEvent::Turn(TurnEvent::StepStarted {
-                    index: 1,
-                    model: None,
-                }),
-            ),
-            envelope(
-                10,
-                AgentEvent::Tool(ToolEvent::Started {
-                    call_id: ToolCallId(1),
-                    name: "bash".to_owned(),
-                    view: ToolView {
-                        summary: "Ran ls".to_owned(),
-                        collapse: true,
-                        detail: None,
-                    },
-                }),
-            ),
-            envelope(
-                20,
-                AgentEvent::Tool(ToolEvent::OutputDelta {
-                    call_id: ToolCallId(1),
-                    stream: ToolOutputStream::Stdout,
-                    text: "a.txt".to_owned(),
-                }),
-            ),
+            envelope(0, step_started(1)),
+            envelope(10, tool_started(1, "bash", "Ran ls")),
+            envelope(20, output(1, "a.txt")),
         ]);
 
         let tree = tree(&trace, true);

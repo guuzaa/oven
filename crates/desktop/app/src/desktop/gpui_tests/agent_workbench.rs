@@ -44,8 +44,7 @@ fn conversations(cx: &mut TestAppContext) -> (Ui, UnboundedReceiver<Command>) {
         s.tx = tx;
         let mut frame = s.frame.clone();
         frame.levels.provider.has_api_key = true;
-        frame.levels.session.id = Some("driver".into());
-        frame.levels.session.persisted = true;
+        frame.mark_saved("driver");
         frame.levels.subagents = Arc::new(vec![
             agent(44, NodeStatus::Completed),
             agent(
@@ -69,15 +68,6 @@ fn conversations(cx: &mut TestAppContext) -> (Ui, UnboundedReceiver<Command>) {
     (ui, commands)
 }
 
-fn click(ui: &mut Ui, selector: &'static str) {
-    let bounds = ui
-        .cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("missing {selector}"));
-    ui.cx.simulate_click(bounds.center(), Default::default());
-    ui.advance_frame(160);
-}
-
 fn follow_up(id: AgentId, prompt: &str, interrupt: bool) -> Command {
     Command::FollowUpSubagent {
         id,
@@ -91,44 +81,40 @@ fn concurrent_failures_restore_the_right_agent_without_overwriting_new_input(
     cx: &mut TestAppContext,
 ) {
     let (mut ui, mut commands) = conversations(cx);
-    click(&mut ui, "open-subagents");
-    click(&mut ui, "child-draft");
+    ui.click_and_wait("open-subagents", 160);
+    ui.click_and_wait("child-draft", 160);
     ui.cx.simulate_input("改查路径");
-    click(&mut ui, "child-redirect");
+    ui.click_and_wait("child-redirect", 160);
     assert_eq!(
         commands.try_recv().unwrap(),
         follow_up(AgentId(42), "改查路径", true)
     );
-    click(&mut ui, "subagent-row-43");
-    click(&mut ui, "child-draft");
+    ui.click_and_wait("subagent-row-43", 160);
+    ui.click_and_wait("child-draft", 160);
     ui.cx.simulate_input("同时追问");
-    click(&mut ui, "child-send");
+    ui.click_and_wait("child-send", 160);
     assert_eq!(
         commands.try_recv().unwrap(),
         follow_up(AgentId(43), "同时追问", false)
     );
-    click(&mut ui, "child-draft");
+    ui.click_and_wait("child-draft", 160);
     ui.cx.simulate_input("第二个代理的草稿");
     for error in ["Redirect declined", "Follow-up declined"] {
-        ui.session(|s, _, cx| {
-            let mut frame = s.frame.clone();
+        ui.update_frame(|frame| {
             frame.commands_processed += 1;
             frame.error = Some(Arc::new(error.to_owned().into()));
-            s.update(frame, cx);
         });
     }
     for (selector, id, prompt) in [
         ("subagent-row-42", AgentId(42), "改查路径"),
         ("subagent-row-43", AgentId(43), "第二个代理的草稿"),
     ] {
-        click(&mut ui, selector);
-        click(&mut ui, "child-send");
+        ui.click_and_wait(selector, 160);
+        ui.click_and_wait("child-send", 160);
         assert_eq!(commands.try_recv().unwrap(), follow_up(id, prompt, false));
-        ui.session(|s, _, cx| {
-            let mut frame = s.frame.clone();
+        ui.update_frame(|frame| {
             frame.commands_processed += 1;
             frame.error = None;
-            s.update(frame, cx);
         });
     }
     assert!(commands.is_empty());
@@ -138,20 +124,20 @@ fn concurrent_failures_restore_the_right_agent_without_overwriting_new_input(
 fn returning_to_an_agent_restores_its_scroll_and_draft_until_the_agent_expires(
     cx: &mut TestAppContext,
 ) {
-    use gpui::{ScrollDelta, ScrollEvent};
+    use gpui::ScrollDelta;
     let (mut ui, commands) = conversations(cx);
-    click(&mut ui, "open-subagents");
-    if ui.cx.debug_bounds("subagent-row-44").is_none() {
-        click(&mut ui, "toggle-completed-subagents");
+    ui.click_and_wait("open-subagents", 160);
+    if !ui.visible("subagent-row-44") {
+        ui.click_and_wait("toggle-completed-subagents", 160);
     }
-    let completed = ui.cx.debug_bounds("subagent-row-44").unwrap();
+    let completed = ui.bounds("subagent-row-44");
     for row in ["subagent-row-42", "subagent-row-43"] {
-        assert!(ui.cx.debug_bounds(row).unwrap().bottom() <= completed.top());
+        assert!(ui.bounds(row).bottom() <= completed.top());
     }
-    click(&mut ui, "toggle-completed-subagents");
-    assert!(ui.cx.debug_bounds("subagent-row-44").is_none());
-    assert!(ui.cx.debug_bounds("subagent-row-43").is_some());
-    click(&mut ui, "toggle-completed-subagents");
+    ui.click_and_wait("toggle-completed-subagents", 160);
+    assert!(!ui.visible("subagent-row-44"));
+    assert!(ui.visible("subagent-row-43"));
+    ui.click_and_wait("toggle-completed-subagents", 160);
 
     let position =
         |ui: &mut Ui, id| ui.session(|s, _, _| s.dock.agents.views[&id].scroll.offset().y);
@@ -160,16 +146,15 @@ fn returning_to_an_agent_restores_its_scroll_and_draft_until_the_agent_expires(
         (AgentId(42), "subagent-row-42", "检查执行中", 260.),
         (AgentId(44), "subagent-row-44", "检查已完成", 480.),
     ] {
-        click(&mut ui, row);
-        click(&mut ui, "child-draft");
+        ui.click_and_wait(row, 160);
+        ui.click_and_wait("child-draft", 160);
         ui.cx.simulate_input(draft);
         let before = position(&mut ui, id);
-        let viewport = ui.cx.debug_bounds("child-conversation").unwrap();
-        ui.cx.simulate_event(ScrollEvent {
-            position: viewport.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), px(amount))),
-            ..Default::default()
-        });
+        let viewport = ui.bounds("child-conversation");
+        ui.scroll(
+            viewport.center(),
+            ScrollDelta::Pixels(point(px(0.), px(amount))),
+        );
         ui.advance_frame(160);
         let offset = position(&mut ui, id);
         let max = ui.session(|s, _, _| s.dock.agents.views[&id].scroll.max_offset().y);
@@ -180,12 +165,12 @@ fn returning_to_an_agent_restores_its_scroll_and_draft_until_the_agent_expires(
         readings.push((id, row, draft, offset));
     }
     for (id, row, draft, offset) in readings {
-        click(&mut ui, row);
+        ui.click_and_wait(row, 160);
         assert!((position(&mut ui, id) - offset).abs() <= px(2.));
         ui.session(|s, _, cx| {
             assert_eq!(s.selected_child().unwrap().id, id);
             assert_eq!(s.dock.agents.views[&id].draft.read(cx).text, draft);
-            assert!(s.composer.draft.read(cx).text.is_empty());
+            assert!(s.draft(cx).text.is_empty());
         });
     }
     ui.session(|s, _, cx| {
@@ -204,7 +189,7 @@ fn returning_to_an_agent_restores_its_scroll_and_draft_until_the_agent_expires(
         assert!(s.dock.agents.views.is_empty());
     });
     ui.advance_frame(160);
-    assert!(ui.cx.debug_bounds("child-send").is_none());
+    assert!(!ui.visible("child-send"));
     assert!(commands.is_empty());
 }
 
@@ -213,13 +198,13 @@ fn minimum_window_keeps_both_send_buttons_live_without_occluding_messages(cx: &m
     let (mut ui, mut commands) = conversations(cx);
     ui.cx.simulate_resize(crate::minimum_size());
     ui.cx.simulate_input("主线消息");
-    click(&mut ui, "open-subagents");
-    let driver = ui.cx.debug_bounds("composer").unwrap();
-    let dock = ui.cx.debug_bounds("workbench").unwrap();
-    let messages = ui.cx.debug_bounds("child-conversation").unwrap();
-    let field = ui.cx.debug_bounds("child-draft").unwrap();
-    let main_send = ui.cx.debug_bounds("send").unwrap();
-    let badge = ui.cx.debug_bounds("open-subagents").unwrap();
+    ui.click_and_wait("open-subagents", 160);
+    let driver = ui.bounds("composer");
+    let dock = ui.bounds("workbench");
+    let messages = ui.bounds("child-conversation");
+    let field = ui.bounds("child-draft");
+    let main_send = ui.bounds("send");
+    let badge = ui.bounds("open-subagents");
     assert!(
         driver.right() <= dock.left()
             && main_send.right() <= dock.left()
@@ -230,16 +215,16 @@ fn minimum_window_keeps_both_send_buttons_live_without_occluding_messages(cx: &m
         messages.bottom() <= field.top() && messages.size.height > px(0.),
         "messages={messages:?} field={field:?}"
     );
-    click(&mut ui, "child-draft");
+    ui.click_and_wait("child-draft", 160);
     ui.cx.simulate_input("子任务消息");
-    click(&mut ui, "send");
+    ui.click_and_wait("send", 160);
     assert_eq!(
         commands.try_recv().unwrap(),
         Command::Submit {
             input: Input::Chat("主线消息".into())
         }
     );
-    click(&mut ui, "child-send");
+    ui.click_and_wait("child-send", 160);
     assert_eq!(
         commands.try_recv().unwrap(),
         follow_up(AgentId(42), "子任务消息", false)

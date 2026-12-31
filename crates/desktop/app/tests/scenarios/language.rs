@@ -38,10 +38,7 @@ fn switch(run: &mut Scenario) -> anyhow::Result<()> {
         |d, _, cx| {
             let id = d.active?;
             check_sidebar(d, cx, Locale::Zh, "新建会话");
-            d.sessions[&id]
-                .composer
-                .draft
-                .update(cx, |field, cx| field.set(DRAFT.into(), cx));
+            d.sessions[&id].set_draft(DRAFT, cx);
             Some(id)
         },
     )?;
@@ -63,22 +60,20 @@ fn switch(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         })?;
         run.app.simulate_keystrokes("down enter escape escape");
-        run.step(
+        run.perform(
             "Then the sidebar changes immediately and the same draft is ready to edit",
             |d, _, cx| {
                 assert!(!d.preferences.open);
                 assert_eq!(d.active, Some(active));
                 check_sidebar(d, cx, locale, title);
-                assert_eq!(d.sessions[&active].composer.draft.read(cx).text, DRAFT);
-                Some(())
+                assert_eq!(d.sessions[&active].draft(cx).text, DRAFT);
             },
         )?;
     }
     run.step(
         "When previewing another language but pressing Escape",
         |d, w, cx| {
-            d.show_settings(cx);
-            d.show_section(Section::General, cx);
+            d.open_settings_section(Section::General, cx);
             d.open_dropdown(Dropdown::Language, cx);
             d.key(&key("up"), w, cx);
             assert_eq!(Locale::ALL[d.preferences.cursor?], Locale::Ja);
@@ -88,10 +83,9 @@ fn switch(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
-    run.step("Then Korean remains selected", |d, _, cx| {
+    run.perform("Then Korean remains selected", |d, _, cx| {
         check_sidebar(d, cx, Locale::Ko, "새 세션");
-        assert_eq!(d.sessions[&active].composer.draft.read(cx).text, DRAFT);
-        Some(())
+        assert_eq!(d.sessions[&active].draft(cx).text, DRAFT);
     })
 }
 

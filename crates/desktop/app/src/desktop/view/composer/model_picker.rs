@@ -203,13 +203,9 @@ impl Desktop {
         let selected = m.id == active;
         let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
         let qualified = m.id.as_str() != label;
-        let image_hint = m.supports_vision.map(|supported| {
-            self.t(if supported {
-                Key::ImageInput
-            } else {
-                Key::TextOnly
-            })
-        });
+        let image_hint = m
+            .supports_vision
+            .map(|supported| self.lang.choose(supported, Key::ImageInput, Key::TextOnly));
         t.menu_item(m.id.clone(), selected, focused)
             .debug_selector(|| format!("model-choice-{}", m.id))
             .when(self.split_model_menu(), |row| {
@@ -230,8 +226,8 @@ impl Desktop {
                 image_hint.map_or_else(|| m.id.clone(), |hint| format!("{} · {hint}", m.id)),
             )
             .when(qualified, |b| b.tooltip(ui::hint(t, m.id.clone())))
-            .child(Icon::model(&m.id).draw(16.).text_color(rgb(t.muted)))
-            .child(div().min_w_0().flex_1().truncate().child(t.marquee(label)))
+            .child(Icon::model(&m.id).tinted(16., t.muted))
+            .child(t.row_label(label).flex_1())
             .when_some(image_hint, |b, hint| b.child(t.muted(hint).flex_shrink_0()))
             .child(t.menu_check(selected))
             .on_click(cx.listener(move |s, _, _, cx| {
@@ -284,8 +280,7 @@ impl Desktop {
             return;
         }
         session.select_model(choice.id.clone());
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn model_list(
@@ -304,11 +299,10 @@ impl Desktop {
         let mut rows = column();
         if groups.is_empty() {
             rows = rows.child(
-                t.muted(self.t(if query.is_empty() {
-                    Key::NoModels
-                } else {
-                    Key::NoModelMatch
-                }))
+                t.muted(
+                    self.lang
+                        .choose(query.is_empty(), Key::NoModels, Key::NoModelMatch),
+                )
                 .py_6()
                 .text_center(),
             );
@@ -324,7 +318,7 @@ impl Desktop {
                     .text_size(px(12.))
                     .text_color(rgb(t.muted))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(div().min_w_0().truncate().child(t.marquee(provider)))
+                    .child(t.row_label(provider))
                     .child(t.muted(choices.len().to_string())),
             );
             rows = rows.children(

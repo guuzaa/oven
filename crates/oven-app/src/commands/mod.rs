@@ -2,6 +2,18 @@
 //! driver and the subagent registry, and reported as outcomes the runtime
 //! applies.
 
+macro_rules! command_metadata {
+    ($name:expr, $description:literal) => {
+        fn name(&self) -> &str {
+            $name
+        }
+
+        fn description(&self) -> &str {
+            $description
+        }
+    };
+}
+
 mod agents;
 mod clear;
 mod compact;
@@ -98,12 +110,7 @@ pub trait SlashCommand: Send + Sync {
 struct Trace;
 
 impl SlashCommand for Trace {
-    fn name(&self) -> &'static str {
-        "trace"
-    }
-    fn description(&self) -> &'static str {
-        "Show current run statistics and trace ID."
-    }
+    command_metadata!("trace", "Show current run statistics and trace ID.");
     fn execute(&self, _: &mut CommandContext<'_>, _: &str) -> Result<CommandOutcome, AppError> {
         Ok(CommandOutcome::Trace)
     }
@@ -161,11 +168,12 @@ impl SlashRegistry {
         self.find(name).is_some().then_some((name, args))
     }
 
-    /// The position of the registered command `name`, if there is one.
-    fn find(&self, name: &str) -> Option<usize> {
+    /// The registered command named `name`, if there is one.
+    fn find(&self, name: &str) -> Option<&dyn SlashCommand> {
         self.commands
             .iter()
-            .position(|command| command.name() == name)
+            .find(|command| command.name() == name)
+            .map(Box::as_ref)
     }
 
     pub fn run(
@@ -175,7 +183,7 @@ impl SlashRegistry {
         args: &str,
     ) -> Result<CommandOutcome, AppError> {
         match self.find(name) {
-            Some(index) => self.commands[index].execute(cx, args),
+            Some(command) => command.execute(cx, args),
             None => Ok(CommandOutcome::Passthrough),
         }
     }
@@ -267,17 +275,15 @@ mod tests {
     fn commands_returns_names_and_descriptions() {
         let reg = SlashRegistry::with_builtin();
         let cmds = reg.commands();
-        assert_eq!(cmds.len(), 10);
-        assert!(cmds.iter().any(|(n, d)| n == "ask" && !d.is_empty()));
-        assert!(cmds.iter().any(|(n, d)| n == "trace" && !d.is_empty()));
-        assert!(cmds.iter().any(|(n, d)| n == "clear" && !d.is_empty()));
-        assert!(cmds.iter().any(|(n, d)| n == "compact" && !d.is_empty()));
-        assert!(cmds.iter().any(|(n, _)| n == "exit"));
-        assert!(cmds.iter().any(|(n, d)| n == "model" && !d.is_empty()));
-        assert!(cmds.iter().any(|(n, d)| n == "setup" && !d.is_empty()));
-        assert!(cmds.iter().any(|(n, d)| n == "plan" && !d.is_empty()));
-        assert!(cmds.iter().any(|(n, d)| n == "agents" && !d.is_empty()));
-        assert!(cmds.iter().any(|(n, d)| n == "memory" && !d.is_empty()));
+        let names = [
+            "clear", "compact", "exit", "model", "setup", "plan", "ask", "agents", "memory",
+            "trace",
+        ];
+        assert_eq!(cmds.len(), names.len());
+        for ((name, description), expected) in cmds.iter().zip(names) {
+            assert_eq!(name, expected);
+            assert!(!description.is_empty(), "{name}");
+        }
     }
 
     #[test]

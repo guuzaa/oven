@@ -9,7 +9,7 @@ pub(super) const MESSAGE_INDENT: &str = " ";
 pub(super) const COLLAPSED_MARKER: &str = "▸ ";
 pub(super) const EXPANDED_MARKER: &str = "▾ ";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum LineKind {
     User,
     Shell,
@@ -17,6 +17,7 @@ pub(crate) enum LineKind {
     /// One collapsed run of thinking and tool calls between visible text.
     Activity,
     Changes,
+    #[default]
     Text,
     Question,
     Answer,

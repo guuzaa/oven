@@ -62,12 +62,8 @@ mod tests {
     #[test]
     fn a_response_survives_the_wire() {
         let response = UserResponse::Approval(ApprovalDecision::Approved);
-        let json = serde_json::to_string(&response).unwrap();
+        let json = crate::assert_wire_round_trip(&response);
         assert_eq!(json, r#"{"kind":"approval","value":"approved"}"#);
-        assert_eq!(
-            serde_json::from_str::<UserResponse>(&json).unwrap(),
-            response
-        );
     }
 
     #[test]
@@ -75,11 +71,7 @@ mod tests {
         let response = UserResponse::Answer(AnswerResponse::Answered {
             answer: "the second one".into(),
         });
-        let json = serde_json::to_string(&response).unwrap();
+        let json = crate::assert_wire_round_trip(&response);
         assert!(json.contains("the second one"));
-        assert_eq!(
-            serde_json::from_str::<UserResponse>(&json).unwrap(),
-            response
-        );
     }
 }

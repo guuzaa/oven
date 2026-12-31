@@ -8,7 +8,7 @@ mod open;
 mod side;
 pub(super) mod sidebar;
 
-use super::{Desktop, Key, runtime};
+use super::{Desktop, Field, Key, runtime};
 use crate::i18n::error::describe;
 use actions::Pins;
 pub(super) use editor::Editor;
@@ -302,9 +302,7 @@ impl Desktop {
         self.sidebar.scope = Key::NoteAll;
         self.sidebar.reset_results();
         if !self.sidebar.search.read(cx).text.is_empty() {
-            self.sidebar
-                .search
-                .update(cx, |f, cx| f.set(String::new(), cx));
+            self.sidebar.search.update(cx, Field::clear);
         }
     }
     pub(super) fn dismiss_search(&mut self, w: &Window, cx: &mut Context<Self>) {

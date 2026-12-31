@@ -68,14 +68,7 @@ impl Desktop {
         }
         let source = &row.sources[*index];
         let remote = remote_url(source);
-        let state = if remote.is_some()
-            && self.sessions[&id]
-                .frame
-                .levels
-                .permissions
-                .settings
-                .guard_context()
-        {
+        let state = if remote.is_some() && self.sessions[&id].frame.guard_context() {
             State::Failed(Key::RemoteImageBlocked.into())
         } else if remote.is_some() && !manual {
             State::Confirm
@@ -153,7 +146,6 @@ impl Preview {
                 .child(
                     t.button("load-row-image", lang.get(key), false)
                         .bg(rgb(t.faint))
-                        .debug_selector(|| "load-row-image".into())
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.load_row_image(true, cx);
                             cx.notify();

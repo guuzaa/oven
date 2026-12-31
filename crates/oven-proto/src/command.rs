@@ -110,22 +110,17 @@ mod tests {
             request_id: UserRequestId(4),
             response: UserResponse::Approval(crate::ApprovalDecision::Approved),
         };
-        let json = serde_json::to_string(&command).unwrap();
+        let json = crate::assert_wire_round_trip(&command);
         assert_eq!(
             json,
             r#"{"kind":"respond","request_id":4,"response":{"kind":"approval","value":"approved"}}"#
         );
-        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
     }
 
     #[test]
     fn a_result_survives_the_wire() {
         let result = CommandResult::Submitted(QueuedInput::new(Input::Chat("hi".into())));
-        let json = serde_json::to_string(&result).unwrap();
-        assert_eq!(
-            serde_json::from_str::<CommandResult>(&json).unwrap(),
-            result
-        );
+        crate::assert_wire_round_trip(&result);
     }
 
     #[test]
@@ -134,14 +129,9 @@ mod tests {
             id: InputId::next(),
             turn_id: TurnId::next(),
         };
-        let json = serde_json::to_string(&command).unwrap();
-        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
+        crate::assert_wire_round_trip(&command);
         let result = CommandResult::Accepted(InputId::next());
-        let json = serde_json::to_string(&result).unwrap();
-        assert_eq!(
-            serde_json::from_str::<CommandResult>(&json).unwrap(),
-            result
-        );
+        crate::assert_wire_round_trip(&result);
     }
 
     #[test]
@@ -149,7 +139,6 @@ mod tests {
         let command = Command::Submit {
             input: Input::Chat("hi".into()),
         };
-        let json = serde_json::to_string(&command).unwrap();
-        assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
+        crate::assert_wire_round_trip(&command);
     }
 }

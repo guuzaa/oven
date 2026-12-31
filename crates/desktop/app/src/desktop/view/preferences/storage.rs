@@ -91,25 +91,23 @@ impl Desktop {
             .child(t.muted("~/.oven").flex_1())
             .when_some(state.pending, |row, key| row.child(t.muted(self.t(key))))
             .child(
-                t.icon_button(
-                    "storage-reload",
-                    self.t(Key::Reload),
-                    Icon::Refresh.draw(16.),
-                )
-                .debug_selector(|| "storage-reload".into())
-                .w(px(32.))
-                .when(p.cursor == Some(0), |b| t.focused_row(b))
-                .when_else(
-                    state.enabled(0),
-                    |b| b.on_click(cx.listener(|s, _, w, cx| s.activate_storage(0, w, cx))),
-                    |b| b.cursor_default().opacity(0.45),
-                ),
+                self.icon_button("storage-reload", Key::Reload, Icon::Refresh.draw(16.))
+                    .w(px(32.))
+                    .when(p.cursor == Some(0), |b| t.focused_row(b))
+                    .when_else(
+                        state.enabled(0),
+                        |b| b.on_click(cx.listener(|s, _, w, cx| s.activate_storage(0, w, cx))),
+                        |b| b.cursor_default().opacity(0.45),
+                    ),
             );
         let page = column().gap_3().child(summary);
         let Some(report) = report else {
-            return page.when(state.pending.is_none(), |b| {
-                b.child(self.settings_hint(Key::StorageFailed))
-            });
+            return page.children(
+                state
+                    .pending
+                    .is_none()
+                    .then(|| self.settings_hint(Key::StorageFailed)),
+            );
         };
         let reclaimable = report.plans.iter().map(|plan| plan.bytes).sum();
         let reclaimable = size_label(reclaimable);
@@ -123,16 +121,15 @@ impl Desktop {
                     .px(px(ROW_INSET))
                     .h(px(48.))
                     .text_size(px(14.))
-                    .child(div().flex_1().min_w_0().truncate().child(t.marquee(label)))
+                    .child(t.row_label(label).flex_1())
                     .child(t.muted(size.clone()))
                     .child(
-                        t.button(("storage-clean", index), self.t(Key::StorageCleanup), false)
+                        self.button(("storage-clean", index), Key::StorageCleanup, false)
                             .debug_selector(move || format!("storage-clean-{action:?}"))
                             .aria_label(format!(
                                 "{} · {label} · {size}",
                                 self.t(Key::StorageCleanup)
                             ))
-                            .flex_shrink_0()
                             .bg(rgb(t.surface))
                             .when(p.cursor == Some(index), |b| t.focused_row(b))
                             .when_else(
@@ -163,27 +160,31 @@ impl Desktop {
                             .text_size(px(14.))
                             .child(reclaimable),
                     )
-                    .when_some(
-                        report.removed.filter(|_| state.pending.is_none()),
-                        |b, bytes| {
-                            b.child(
+                    .children(
+                        report
+                            .removed
+                            .filter(|_| state.pending.is_none())
+                            .map(|bytes| {
                                 t.muted(format!(
                                     "{} {}",
                                     self.t(Key::StorageRemoved),
                                     size_label(bytes)
                                 ))
                                 .flex_1()
-                                .text_right(),
-                            )
-                        },
+                                .text_right()
+                            }),
                     ),
             )
             .child(self.settings_card(cleanup))
-            .when(report.skipped, |b| {
-                b.child(self.settings_hint(Key::StorageSkipped))
-            })
-            .when(report.partial, |b| {
-                b.child(self.settings_hint(Key::StoragePartial))
-            })
+            .children(
+                report
+                    .skipped
+                    .then(|| self.settings_hint(Key::StorageSkipped)),
+            )
+            .children(
+                report
+                    .partial
+                    .then(|| self.settings_hint(Key::StoragePartial)),
+            )
     }
 }

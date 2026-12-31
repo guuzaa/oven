@@ -5,18 +5,13 @@ use crate::desktop::{
     workbench::{DocumentAction, Report},
 };
 use crate::model::Projection;
-use oven_app::{AppPhase, HistoryEntry, TurnId};
+use oven_app::AppPhase;
 use oven_llm::{ContentBlock, Message};
 use runtime::preferences::Appearance;
 use std::{path::Path, sync::Arc};
 
 fn click(ui: &mut Ui, selector: &'static str) {
-    let pos = ui
-        .cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("missing {selector}"))
-        .center();
-    ui.cx.simulate_click(pos, Default::default());
+    ui.click(selector);
     ui.cx.run_until_parked();
 }
 
@@ -24,14 +19,13 @@ fn click(ui: &mut Ui, selector: &'static str) {
 fn table_gallery_loads_only_the_selected_image_and_wraps_within_a_row(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let root = tempfile::tempdir().unwrap();
-    let light = oven_app::images::from_rgba(32, 18, vec![255; 32 * 18 * 4]).unwrap();
-    let dark = oven_app::images::from_rgba(48, 36, vec![80; 48 * 36 * 4]).unwrap();
+    let light = fixture::image(32, 18, 255);
+    let dark = fixture::image(48, 36, 80);
     std::fs::write(root.path().join("light 1.png"), light.read().unwrap()).unwrap();
     ui.session(|session, _, cx| {
         session.root = root.path().into();
         let mut frame = session.frame.clone();
-        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant,
-            "|场景|浅色|深色|\n|---|---|---|\n|Toast|![浅色](light%201.png)|![](dark.png)|\n|另一行|[查看](absent.png)|说明|"))];
+        frame.live = vec![Block::assistant("|场景|浅色|深色|\n|---|---|---|\n|Toast|![浅色](light%201.png)|![](dark.png)|\n|另一行|[查看](absent.png)|说明|")];
         session.update(frame, cx);
     });
     for appearance in [Appearance::Light, Appearance::Dark] {
@@ -39,20 +33,19 @@ fn table_gallery_loads_only_the_selected_image_and_wraps_within_a_row(cx: &mut T
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
             ui.cx.run_until_parked();
-            let a = ui.cx.debug_bounds("row-image-0-0-4").unwrap();
-            let b = ui.cx.debug_bounds("row-image-0-0-5").unwrap();
+            let a = ui.bounds("row-image-0-0-4");
+            let b = ui.bounds("row-image-0-0-5");
             assert_eq!(a.top(), b.top());
             assert!(a.right() < b.left());
-            assert!(ui.cx.debug_bounds("row-image-0-0-7").unwrap().top() > b.bottom());
-            assert!(ui.cx.debug_bounds("answer-image-0-4").is_none());
+            assert!(ui.bounds("row-image-0-0-7").top() > b.bottom());
+            assert!(!ui.visible("answer-image-0-4"));
         }
     }
     click(&mut ui, "row-image-0-0-4");
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&light)));
     // The second file did not exist when the first preview opened.
     std::fs::write(root.path().join("dark.png"), dark.read().unwrap()).unwrap();
-    ui.cx.simulate_keystrokes("right");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("right");
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&dark)));
     click(&mut ui, "next-image");
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&light)));
@@ -61,12 +54,11 @@ fn table_gallery_loads_only_the_selected_image_and_wraps_within_a_row(cx: &mut T
     ui.cx.simulate_keystrokes("escape");
     click(&mut ui, "row-image-0-0-5");
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&dark)));
-    ui.cx.simulate_keystrokes("left");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("left");
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&light)));
     ui.cx.simulate_keystrokes("escape");
     click(&mut ui, "row-image-0-0-7");
-    assert!(ui.cx.debug_bounds("next-image").is_none());
+    assert!(!ui.visible("next-image"));
     std::fs::write(root.path().join("absent.png"), dark.read().unwrap()).unwrap();
     click(&mut ui, "load-row-image");
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&dark)));
@@ -78,47 +70,38 @@ fn table_gallery_loads_only_the_selected_image_and_wraps_within_a_row(cx: &mut T
 fn table_gallery_preserves_mixed_text_and_does_not_fetch_remote_neighbors(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        root.path().join("local.png"),
-        include_bytes!("../../../tests/scenarios/button.png"),
-    )
-    .unwrap();
+    std::fs::write(root.path().join("local.png"), fixture::BUTTON_PNG).unwrap();
     ui.session(|session, _, cx| {
         session.root = root.path().into();
         let mut frame = session.frame.clone();
         frame.levels.permissions.settings.profile = oven_app::PermissionProfile::Legacy;
-        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant,
-            "|场景|图片|\n|---|---|\n|按钮|前 **文** ![本地](local.png) ![网络](https://example.invalid/a.png) 后文|"))];
+        frame.live = vec![Block::assistant("|场景|图片|\n|---|---|\n|按钮|前 **文** ![本地](local.png) ![网络](https://example.invalid/a.png) 后文|")];
         session.update(frame, cx);
     });
     ui.cx.run_until_parked();
-    assert!(ui.cx.debug_bounds("text-0-0-3").is_some());
+    assert!(ui.visible("text-0-0-3"));
     click(&mut ui, "row-image-0-0-3");
-    assert!(ui.cx.debug_bounds("image-preview-content").is_some());
+    assert!(ui.visible("image-preview-content"));
     ui.cx.simulate_keystrokes("right");
-    assert!(ui.cx.debug_bounds("load-row-image").is_some());
-    assert!(ui.cx.debug_bounds("image-preview-content").is_none());
+    assert!(ui.visible("load-row-image"));
+    assert!(!ui.visible("image-preview-content"));
     ui.cx.simulate_keystrokes("escape");
-    ui.session(|session, _, cx| {
-        let mut frame = session.frame.clone();
+    ui.update_frame(|frame| {
         frame.levels.permissions.settings.profile = oven_app::PermissionProfile::ReadOnly;
-        session.update(frame, cx);
     });
     click(&mut ui, "row-image-0-0-3");
-    ui.cx.simulate_keystrokes("right");
-    ui.cx.run_until_parked();
-    assert!(ui.cx.debug_bounds("row-image-blocked").is_some());
-    assert!(ui.cx.debug_bounds("load-row-image").is_none());
-    ui.cx.simulate_keystrokes("left escape");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("right");
+    assert!(ui.visible("row-image-blocked"));
+    assert!(!ui.visible("load-row-image"));
+    ui.press_and_settle("left escape");
     ui.step(|d, _, _| assert!(d.preview.is_none()));
 }
 
 #[gpui::test]
 fn tool_images_and_a_table_share_the_same_session_assets(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let a = oven_app::images::from_rgba(4, 3, vec![255; 48]).unwrap();
-    let b = oven_app::images::from_rgba(5, 3, vec![100; 60]).unwrap();
+    let a = fixture::image(4, 3, 255);
+    let b = fixture::image(5, 3, 100);
     let mut state = fixture::state();
     state.history = [
         Message::user_text("compare"),
@@ -133,12 +116,7 @@ fn tool_images_and_a_table_share_the_same_session_assets(cx: &mut TestAppContext
             a.id, b.id
         ))]),
     ]
-    .map(|message| HistoryEntry {
-        message: Arc::new(message),
-        timestamp: 1,
-        model: None,
-        thinking_ms: None,
-    })
+    .map(fixture::history_entry)
     .into();
     ui.session(|s, _, cx| s.update(Projection::new(state, None).snapshot(), cx));
     ui.cx.run_until_parked();
@@ -149,8 +127,7 @@ fn tool_images_and_a_table_share_the_same_session_assets(cx: &mut TestAppContext
     ui.cx.simulate_keystrokes("escape");
     click(&mut ui, "row-image-2-0-3");
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&b)));
-    ui.cx.simulate_keystrokes("right");
-    ui.cx.run_until_parked();
+    ui.press_and_settle("right");
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&a)));
 }
 
@@ -159,14 +136,11 @@ const FILE: &str = "report a.HTML";
 #[gpui::test]
 fn row_preview_waits_for_the_tools_committed_attachment(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let image = oven_app::images::from_rgba(3, 2, vec![90; 24]).unwrap();
+    let image = fixture::image(3, 2, 90);
     let reference = format!("![chart](asset:{})", image.id);
     let table = format!("| Chart |\n| --- |\n| {reference} |");
-    ui.session(|s, _, cx| {
-        let mut frame = s.frame.clone();
-        frame.levels.phase = AppPhase::Running {
-            turn_id: TurnId::next(),
-        };
+    ui.update_frame(|frame| {
+        frame.start_turn();
         frame.live = vec![
             Arc::new(Block::new(BlockKind::Tool("chart".into()), &reference)),
             Arc::new(Block {
@@ -174,19 +148,16 @@ fn row_preview_waits_for_the_tools_committed_attachment(cx: &mut TestAppContext)
                 ..Block::new(BlockKind::Assistant, &table)
             }),
         ];
-        s.update(frame, cx);
     });
     ui.cx.run_until_parked();
     click(&mut ui, "row-image-1-0-1");
-    let retry_before_commit = ui.cx.debug_bounds("load-row-image").is_some();
-    ui.session(|s, _, cx| {
-        let mut frame = s.frame.clone();
+    let retry_before_commit = ui.visible("load-row-image");
+    ui.update_frame(|frame| {
         frame.levels.phase = AppPhase::Idle;
         let tool = Arc::make_mut(&mut frame.live[0]);
         tool.images.push(image.clone());
         Arc::make_mut(&mut frame.live[1]).running = false;
         Arc::make_mut(&mut frame.history).blocks = std::mem::take(&mut frame.live);
-        s.update(frame, cx);
     });
     ui.cx.run_until_parked();
     ui.step(|d, _, _| assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&image)));
@@ -214,9 +185,9 @@ fn report_is_opt_in_refreshes_on_click_and_preserves_source_edits(cx: &mut TestA
     let path = dir.path().join(FILE);
     std::fs::write(&path, "<main>First</main>").unwrap();
     report_message(&mut ui, dir.path(), true);
-    assert!(ui.cx.debug_bounds("report-preview-0-0-0").is_none());
+    assert!(!ui.visible("report-preview-0-0-0"));
     report_message(&mut ui, dir.path(), false);
-    assert!(ui.cx.debug_bounds("report-preview-0-0-1").is_none());
+    assert!(!ui.visible("report-preview-0-0-1"));
     ui.session(|s, _, _| assert!(s.dock.report.is_none() && s.dock.docs.is_empty()));
     click(&mut ui, "report-source-0-0-0");
     ui.session(|s, _, _| {
@@ -236,7 +207,7 @@ fn report_is_opt_in_refreshes_on_click_and_preserves_source_edits(cx: &mut TestA
         );
         assert_eq!(s.dock.tabs.len(), 1);
     });
-    assert!(ui.cx.debug_bounds("report-panel").is_some());
+    assert!(ui.visible("report-panel"));
     ui.cx.simulate_keystrokes("escape");
     ui.session(|s, _, _| assert!(!s.dock.open && s.dock.report.is_none()));
     click(&mut ui, "report-preview-0-0-0");
@@ -278,7 +249,7 @@ fn report_rejects_untrusted_or_missing_files_and_cannot_outlive_its_tab(cx: &mut
     let path = dir.path().join(FILE);
     report_message(&mut ui, dir.path(), false);
     click(&mut ui, "report-preview-0-0-0");
-    assert!(ui.cx.debug_bounds("retry-file").is_some());
+    assert!(ui.visible("retry-file"));
     let preview = |ui: &mut Ui| {
         ui.step(|s, w, cx| s.preview_report(FILE.into(), w, cx));
         ui.cx.run_until_parked();
@@ -286,11 +257,11 @@ fn report_rejects_untrusted_or_missing_files_and_cannot_outlive_its_tab(cx: &mut
     for data in [vec![255], vec![b' '; crate::runtime::files::TEXT_LIMIT + 1]] {
         std::fs::write(&path, data).unwrap();
         preview(&mut ui);
-        assert!(ui.cx.debug_bounds("retry-file").is_some());
+        assert!(ui.visible("retry-file"));
     }
     std::fs::write(&path, "<script>bad()</script>").unwrap();
     preview(&mut ui);
-    assert!(ui.cx.debug_bounds("report-error").is_some());
+    assert!(ui.visible("report-error"));
     click(&mut ui, "report-source");
     ui.session(|s, _, cx| {
         assert_eq!(
@@ -344,8 +315,7 @@ fn table_gallery_continuation_skips_repeated_headers_and_keeps_same_cell_order(
 ) {
     let mut ui = Ui::new(cx);
     let dir = tempfile::tempdir().unwrap();
-    let images =
-        [8, 16, 32].map(|value| oven_app::images::from_rgba(2, 2, vec![value; 16]).unwrap());
+    let images = [8, 16, 32].map(|value| fixture::image(2, 2, value));
     for (i, image) in images.iter().enumerate() {
         std::fs::write(dir.path().join(format!("{i}.png")), image.read().unwrap()).unwrap();
     }
@@ -358,13 +328,10 @@ fn table_gallery_continuation_skips_repeated_headers_and_keeps_same_cell_order(
     ui.session(|s, _, cx| {
         s.root = dir.path().to_owned();
         let mut frame = s.frame.clone();
-        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, table))];
+        frame.live = vec![Block::assistant(table)];
         s.update(frame, cx);
         assert!(s.activity.len() >= 3);
-        s.list.scroll_to(gpui::ListOffset {
-            item_ix: s.activity.len() - 1,
-            offset_in_item: px(0.),
-        });
+        s.scroll_to(s.activity.len() - 1, px(0.));
     });
     ui.cx.run_until_parked();
     let selector =
@@ -379,8 +346,7 @@ fn table_gallery_continuation_skips_repeated_headers_and_keeps_same_cell_order(
         ("left", 1),
     ] {
         if !key.is_empty() {
-            ui.cx.simulate_keystrokes(key);
-            ui.cx.run_until_parked();
+            ui.press_and_settle(key);
         }
         ui.step(|d, _, _| {
             assert_eq!(

@@ -133,45 +133,32 @@ fn send_now_interrupts_an_open_http_stream() {
                 });
             });
             let (quit, rx) = watch::channel(false);
-            let (tx, ready) = tokio::sync::oneshot::channel();
-            let worker = tokio::spawn(connect(std::env::current_dir().unwrap(), None, rx, tx));
-            let mut conn = ready.await.unwrap().unwrap();
+            let (mut conn, worker) =
+                test_connection(std::env::current_dir().unwrap(), None, rx).await;
             configure_provider(&mut conn, url).await;
-            conn.send
-                .send(Command::Submit {
-                    input: Input::Chat("写一个服务".into()),
-                })
-                .unwrap();
+            conn.chat("写一个服务");
             let turn_id = conn
-                .frames
                 .wait_for(|f| f.live.iter().any(|r| r.running && r.body == PREFIX))
                 .await
-                .unwrap()
                 .levels
                 .phase
                 .turn_id()
                 .unwrap();
-            conn.send
-                .send(Command::Schedule {
-                    input: Input::Chat(CORRECTION.into()),
-                    delivery: Delivery::NextTurn,
-                })
-                .unwrap();
+            conn.issue(Command::Schedule {
+                input: Input::Chat(CORRECTION.into()),
+                delivery: Delivery::NextTurn,
+            });
             let id = conn
-                .frames
                 .wait_for(|f| !f.queued_inputs.is_empty())
                 .await
-                .unwrap()
                 .queued_inputs[0]
                 .id;
-            conn.send.send(Command::DeliverNow { id, turn_id }).unwrap();
+            conn.issue(Command::DeliverNow { id, turn_id });
             let frame = conn
-                .frames
                 .wait_for(|f| {
                     f.levels.phase.is_idle() && f.history.blocks.iter().any(|r| r.body == ANSWER)
                 })
                 .await
-                .unwrap()
                 .clone();
             assert!(frame.queued_inputs.is_empty());
             assert!(frame.outbox.scheduled.is_empty());
@@ -212,16 +199,10 @@ async fn first_turn() -> (PathBuf, String) {
     let root = std::env::current_dir().unwrap().join("示例 项目");
     std::fs::create_dir(&root).unwrap();
     let (quit, rx) = watch::channel(false);
-    let (tx, ready) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(connect(root.clone(), None, rx, tx));
-    let mut conn = ready.await.unwrap().unwrap();
+    let (mut conn, task) = test_connection(root.clone(), None, rx).await;
     configure_provider(&mut conn, url).await;
     assert!(saved(std::slice::from_ref(&root)).await.unwrap()[&root].is_empty());
-    conn.send
-        .send(Command::Submit {
-            input: Input::Chat("开始".into()),
-        })
-        .unwrap();
+    conn.chat("开始");
     let mut answered = false;
     let mut streamed = false;
     let mut thinking = false;
@@ -244,20 +225,11 @@ async fn first_turn() -> (PathBuf, String) {
             assert!(trace.stats.steps > 0);
             // Keep the first window subscribed while working in another chat.
             let (other_quit, rx) = watch::channel(false);
-            let (tx, ready) = tokio::sync::oneshot::channel();
-            let second = tokio::spawn(connect(root.clone(), None, rx, tx));
-            let mut other = ready.await.unwrap().unwrap();
-            other
-                .send
-                .send(Command::SetMode {
-                    mode: AgentMode::Ask,
-                })
-                .unwrap();
-            other
-                .frames
-                .wait_for(|f| f.levels.ask_restricted)
-                .await
-                .unwrap();
+            let (mut other, second) = test_connection(root.clone(), None, rx).await;
+            other.issue(Command::SetMode {
+                mode: AgentMode::Ask,
+            });
+            other.wait_for(|f| f.levels.ask_restricted).await;
             assert!(other.frames.borrow().pending.is_none());
             assert_eq!(other.frames.borrow().commands_processed, 1);
             let restored = conn.frames.borrow().pending.clone().unwrap();
@@ -272,12 +244,10 @@ async fn first_turn() -> (PathBuf, String) {
             assert_eq!(restored.options[0].1, p.options[0].1);
             other_quit.send(true).unwrap();
             second.await.unwrap();
-            conn.send
-                .send(Command::Respond {
-                    request_id: p.id,
-                    response: p.options[0].1.clone(),
-                })
-                .unwrap();
+            conn.issue(Command::Respond {
+                request_id: p.id,
+                response: p.options[0].1.clone(),
+            });
             answered = true;
         }
         thinking |= f.live.last().is_some_and(|r| {
@@ -305,12 +275,10 @@ async fn first_turn() -> (PathBuf, String) {
             && pair[1].body == "中文"
     ));
     assert!(conn.frames.borrow().live.is_empty());
-    conn.send
-        .send(Command::SetMode {
-            mode: AgentMode::Plan,
-        })
-        .unwrap();
-    conn.frames.wait_for(|f| f.levels.planning).await.unwrap();
+    conn.issue(Command::SetMode {
+        mode: AgentMode::Plan,
+    });
+    conn.wait_for(|f| f.levels.planning).await;
     assert!(Arc::ptr_eq(&before, &conn.frames.borrow().history));
     let id = conn.frames.borrow().levels.session.id.clone().unwrap();
     let probe = std::process::Command::new(std::env::current_exe().unwrap())
@@ -410,10 +378,8 @@ async fn desktop_observes_a_session_open_in_the_terminal(root: &std::path::Path,
     builder.load_config().await.unwrap();
     let writer = builder.open_session(Some(id)).await.unwrap();
     assert!(!writer.is_read_only());
-    let (tx, ready) = tokio::sync::oneshot::channel();
     let (_quit, rx) = watch::channel(false);
-    let task = tokio::spawn(connect(root.to_owned(), Some(id.to_owned()), rx, tx));
-    let mut reader = ready.await.unwrap().unwrap();
+    let (mut reader, task) = test_connection(root.to_owned(), Some(id.to_owned()), rx).await;
     assert!(reader.frames.borrow().levels.session.read_only);
     // The second rename changes neither the file length nor the activity time.
     for title in ["同步标题", "再次改名"] {
@@ -432,17 +398,13 @@ async fn desktop_observes_a_session_open_in_the_terminal(root: &std::path::Path,
         reader.frames.borrow().history.blocks.last().unwrap().body,
         "已收到"
     );
-    reader.send.send(Command::Rewind).unwrap();
-    reader.frames.wait_for(|f| f.error.is_some()).await.unwrap();
+    reader.issue(Command::Rewind);
+    reader.wait_for(|f| f.error.is_some()).await;
     assert!(!writer.state().history.is_empty());
     assert!(builder.try_resume_writer(id).await.unwrap().is_none());
     writer.shutdown().await;
     reader.retry_writer.notify_one();
-    reader
-        .frames
-        .wait_for(|f| !f.levels.session.read_only)
-        .await
-        .unwrap();
+    reader.wait_for(|f| !f.levels.session.read_only).await;
     assert_eq!(
         reader.frames.borrow().levels.session.id.as_deref(),
         Some(id)
@@ -464,10 +426,8 @@ async fn desktop_observes_a_session_open_in_the_terminal(root: &std::path::Path,
 
 async fn resume_and_cancel(root: PathBuf, id: String) {
     desktop_observes_a_session_open_in_the_terminal(&root, &id).await;
-    let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
-    let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));
-    let mut conn = ready.await.unwrap().unwrap();
+    let (mut conn, task) = test_connection(root.clone(), Some(id.clone()), rx).await;
     assert!(!conn.frames.borrow().levels.session.read_only);
     assert_eq!(
         conn.frames.borrow().levels.session.title.as_deref(),
@@ -484,11 +444,7 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
             && pair[1].kind == BlockKind::Assistant
             && pair[1].body == "已收到"
     ));
-    conn.send
-        .send(Command::Submit {
-            input: Input::Chat("中断测试".into()),
-        })
-        .unwrap();
+    conn.chat("中断测试");
     let mut stopped = false;
     loop {
         conn.frames.changed().await.unwrap();
@@ -500,18 +456,14 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
         {
             assert!(f.live.last().unwrap().running);
             for text in ["先写测试", "再改代码"] {
-                conn.send
-                    .send(Command::Schedule {
-                        input: Input::Chat(text.into()),
-                        delivery: Delivery::NextTurn,
-                    })
-                    .unwrap();
+                conn.issue(Command::Schedule {
+                    input: Input::Chat(text.into()),
+                    delivery: Delivery::NextTurn,
+                });
             }
-            conn.send
-                .send(Command::Cancel {
-                    turn_id: f.levels.phase.turn_id().unwrap(),
-                })
-                .unwrap();
+            conn.issue(Command::Cancel {
+                turn_id: f.levels.phase.turn_id().unwrap(),
+            });
             stopped = true;
         }
         if stopped && f.levels.phase.is_idle() {
@@ -531,17 +483,11 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
             break;
         }
     }
-    conn.send
-        .send(Command::Submit {
-            input: Input::Chat("继续对话".into()),
-        })
-        .unwrap();
-    conn.frames
-        .wait_for(|f| {
-            f.levels.phase.is_idle() && f.history.blocks.iter().any(|r| r.body == "继续对话")
-        })
-        .await
-        .unwrap();
+    conn.chat("继续对话");
+    conn.wait_for(|f| {
+        f.levels.phase.is_idle() && f.history.blocks.iter().any(|r| r.body == "继续对话")
+    })
+    .await;
     let resumed = conn.frames.borrow().history.clone();
     assert_eq!(resumed.blocks.last().unwrap().body, "已收到");
     assert_eq!(
@@ -554,19 +500,13 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
     );
     // Quit during a provider call. The final prompt and cancelled trace
     // must be durable before another worker acquires this session.
-    conn.send
-        .send(Command::Submit {
-            input: Input::Chat("关闭窗口".into()),
-        })
-        .unwrap();
-    conn.frames
-        .wait_for(|f| {
-            f.live
-                .iter()
-                .any(|row| row.running && row.kind == BlockKind::Assistant)
-        })
-        .await
-        .unwrap();
+    conn.chat("关闭窗口");
+    conn.wait_for(|f| {
+        f.live
+            .iter()
+            .any(|row| row.running && row.kind == BlockKind::Assistant)
+    })
+    .await;
     quit.send(true).unwrap();
     task.await.unwrap();
     assert!(conn.frames.has_changed().is_err());
@@ -577,10 +517,8 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
     );
 }
 async fn reopen_and_branch(root: PathBuf, id: String) {
-    let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
-    let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));
-    let mut reopened = ready.await.unwrap().unwrap();
+    let (mut reopened, task) = test_connection(root.clone(), Some(id.clone()), rx).await;
     let rows = reopened.frames.borrow().history.blocks.clone();
     assert_eq!(rows.last().unwrap().body, "关闭窗口");
     assert_eq!(rows.last().unwrap().kind, BlockKind::User);
@@ -601,9 +539,7 @@ async fn reopen_and_branch(root: PathBuf, id: String) {
         .await
         .unwrap()
         .unwrap();
-    let (tx, ready) = tokio::sync::oneshot::channel();
-    let branch_task = tokio::spawn(connect(root.clone(), Some(fork), quit.subscribe(), tx));
-    let branch = ready.await.unwrap().unwrap();
+    let (branch, branch_task) = test_connection(root.clone(), Some(fork), quit.subscribe()).await;
     let history = branch.frames.borrow().history.clone();
     assert_eq!(history.blocks.last().unwrap().body, "分支回答");
     assert!(!history.blocks.iter().any(|r| r.body == "继续对话"));
@@ -629,67 +565,51 @@ async fn configure_provider(conn: &mut Connection, url: std::net::SocketAddr) {
             args,
         },
     };
-    conn.send
-        .send(slash("setup", "name=fixture api_key=dummy".into()))
-        .unwrap();
-    conn.frames.wait_for(|f| f.error.is_some()).await.unwrap();
+    conn.issue(slash("setup", "name=fixture api_key=dummy".into()));
+    conn.wait_for(|f| f.error.is_some()).await;
     assert!(conn.frames.borrow().levels.provider.needs_setup());
-    conn.send
-        .send(slash(
+    conn.issue(slash(
             "setup",
             format!("name=fixture api_key=dummy base_url=http://{url}/v1 protocol=completions model=local context_window=64000 max_output_tokens=4096"),
-        ))
-        .unwrap();
-    conn.frames
-        .wait_for(|f| {
-            !f.levels.provider.needs_setup()
-                && f.commands_processed >= 2
-                && f.notice
-                    .as_ref()
-                    .is_some_and(|(text, _)| text.contains("saved to "))
-        })
-        .await
-        .unwrap();
+        ));
+    conn.wait_for(|f| {
+        !f.levels.provider.needs_setup()
+            && f.commands_processed >= 2
+            && f.notice
+                .as_ref()
+                .is_some_and(|(text, _)| text.contains("saved to "))
+    })
+    .await;
     assert_eq!(conn.frames.borrow().error, None);
     assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
     assert_eq!(conn.frames.borrow().levels.context_window, Some(64000));
     let config = std::env::current_dir().unwrap().join(".oven/config.toml");
     let original = std::fs::read(&config).unwrap();
-    conn.send.send(slash("setup",format!("name=fixture api_key=invalid base_url=http://{url}/reject protocol=completions model=wrong"))).unwrap();
-    conn.frames
-        .wait_for(|f| f.commands_processed >= 3 && f.error.is_some())
-        .await
-        .unwrap();
+    conn.issue(slash("setup",format!("name=fixture api_key=invalid base_url=http://{url}/reject protocol=completions model=wrong")));
+    conn.wait_for(|f| f.commands_processed >= 3 && f.error.is_some())
+        .await;
     assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
     assert_eq!(std::fs::read(config).unwrap(), original);
 
-    conn.send
-        .send(slash("model", "fixture/local".into()))
-        .unwrap();
-    conn.frames
-        .wait_for(|f| f.commands_processed >= 4 && f.levels.model == "fixture/local")
-        .await
-        .unwrap();
+    conn.issue(slash("model", "fixture/local".into()));
+    conn.wait_for(|f| f.commands_processed >= 4 && f.levels.model == "fixture/local")
+        .await;
     assert_eq!(conn.frames.borrow().error, None);
 }
 
 async fn compact_and_continue(conn: &mut Connection, id: &str) {
-    conn.send
-        .send(Command::Submit {
-            input: Input::Slash {
-                name: "compact".into(),
-                args: String::new(),
-            },
-        })
-        .unwrap();
+    conn.issue(Command::Submit {
+        input: Input::Slash {
+            name: "compact".into(),
+            args: String::new(),
+        },
+    });
     let cursor = {
         let frame = conn
-            .frames
             .wait_for(|f| {
                 f.error.is_some() || f.levels.phase.is_idle() && f.levels.session.archive.is_some()
             })
-            .await
-            .unwrap();
+            .await;
         assert!(frame.error.is_none(), "{:?}", frame.error);
         assert_eq!(frame.levels.session.id.as_deref(), Some(id));
         assert_eq!(frame.levels.session.title.as_deref(), Some("窗口标题"));
@@ -699,16 +619,10 @@ async fn compact_and_continue(conn: &mut Connection, id: &str) {
     };
     let page = session::Session::archive_page(&dirs::sessions_dir().unwrap(), id, cursor).unwrap();
     assert!(page.messages.iter().any(|r| r.message.text() == "继续对话"));
-    conn.send
-        .send(Command::Submit {
-            input: Input::Chat("压缩后追问".into()),
-        })
-        .unwrap();
+    conn.chat("压缩后追问");
     let frame = conn
-        .frames
         .wait_for(|f| f.error.is_some() || f.levels.phase.is_idle() && f.history.message_count == 3)
-        .await
-        .unwrap();
+        .await;
     assert!(frame.error.is_none(), "{:?}", frame.error);
     assert_eq!(frame.levels.session.id.as_deref(), Some(id));
     assert_eq!(frame.history.blocks.last().unwrap().body, "同一会话");

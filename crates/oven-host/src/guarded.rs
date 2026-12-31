@@ -209,7 +209,7 @@ mod tests {
     async fn nested_secrets_are_excluded_before_reads_scans_and_writes() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        for name in [
+        let protected = [
             ".git/config",
             "worktree/.git",
             "worktree-meta/HEAD",
@@ -223,7 +223,8 @@ mod tests {
             "sub/private.pem",
             "sub/.AWS/credentials",
             "sub/id_ed25519",
-        ] {
+        ];
+        for name in protected {
             let path = root.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "secret_marker").unwrap();
@@ -234,35 +235,17 @@ mod tests {
         std::os::unix::fs::symlink("sub/.env.local", root.join("alias")).unwrap();
         let ws = Workspace::new(root);
         let token = CancellationToken::new();
-        for name in [
-            ".git/config",
-            "worktree/.git",
-            "worktree-meta/HEAD",
-            "worktree-meta/commondir",
-            "traces/runs/012345abcdef.lock",
-            "traces/012345ABCDEF.jsonl",
-            "traces/runs/abcdef123456.pending",
-            ".oven/runtime/hook",
-            ".oven.toml",
-            "sub/.env.local",
-            "sub/private.pem",
-            "sub/.AWS/credentials",
-            "sub/id_ed25519",
-            "hard",
-            "../outside",
-            "alias",
-        ] {
+        let paths = protected.into_iter().chain(["hard", "../outside"]);
+        #[cfg(unix)]
+        let paths = paths.chain(["alias"]);
+        for name in paths {
+            let args = json!({"path": name, "content": "replaced"});
             for op in [
                 Operation::Read,
                 Operation::Snapshot,
                 Operation::Stat,
                 Operation::Write,
             ] {
-                let args = json!({"path":name,"content":"replaced"});
-                #[cfg(not(unix))]
-                if name == "alias" {
-                    continue;
-                }
                 assert!(
                     ws.guarded(op, &args, &token).await.is_err(),
                     "{op:?} {name}"

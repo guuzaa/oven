@@ -39,7 +39,6 @@ impl Desktop {
             let field = field.clone();
             filters = filters.child(
                 t.button(id, text, false)
-                    .debug_selector(move || id.into())
                     .aria_selected(selected)
                     .bg(rgb(if selected { t.selected } else { t.faint }))
                     .h(px(28.))
@@ -72,6 +71,49 @@ impl Desktop {
         }
     }
 
+    pub(in crate::desktop::view) fn provider_row(
+        &self,
+        session: Option<&Session>,
+        catalog: &oven_models::Catalog,
+        provider: &ProviderName,
+        index: usize,
+        focused: bool,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        let custom = provider.slug().is_empty();
+        let connection = catalog.connection(provider);
+        let label = if custom {
+            self.t(Key::CustomProvider).to_owned()
+        } else {
+            self.connection_label(catalog, provider, connection.endpoint)
+        };
+        let hint = if session.is_some_and(|c| configured(&c.frame.levels, provider)) {
+            self.t(Key::Configured)
+        } else if custom {
+            self.t(Key::CustomHint)
+        } else if session.is_none() {
+            connection.model.unwrap_or_default()
+        } else {
+            connection.model.or(connection.endpoint).unwrap_or_else(|| {
+                self.lang.choose(
+                    connection.protocol.is_some(),
+                    Key::NeedsEndpoint,
+                    Key::ProxyHint,
+                )
+            })
+        };
+        let id = if session.is_some() {
+            "provider"
+        } else {
+            "guide-provider"
+        };
+        t.nav((id, index), Icon::provider(provider.slug()), label)
+            .aria_selected(focused)
+            .when(focused, |row| t.focused_row(row))
+            .child(t.muted_marquee(hint).truncate())
+            .child(Icon::Forward.draw(15.))
+    }
+
     pub(in crate::desktop::view) fn providers(
         &self,
         w: &Window,
@@ -95,52 +137,24 @@ impl Desktop {
         for (i, provider) in providers.into_iter().enumerate() {
             let focused = c.provider_cursor.as_ref() == Some(&provider);
             let custom = provider.slug().is_empty();
-            let saved = configured(&c.frame.levels, &provider);
-            let connection = catalog.connection(&provider);
-            let label = if custom {
-                self.t(Key::CustomProvider).to_owned()
-            } else {
-                self.connection_label(&catalog, &provider, connection.endpoint)
-            };
-            let hint = if saved {
-                self.t(Key::Configured)
-            } else if custom {
-                self.t(Key::CustomHint)
-            } else if let Some(hint) = connection.model.or(connection.endpoint) {
-                hint
-            } else if connection.protocol.is_some() {
-                self.t(Key::NeedsEndpoint)
-            } else {
-                self.t(Key::ProxyHint)
-            };
-            list = list.child(
-                self.bind_action(
-                    t.nav(("provider", i), Icon::provider(provider.slug()), label)
-                        .gap_2()
-                        .px_3(),
-                    cx,
-                    move |c, cx| c.configure(provider.clone(), cx),
-                )
+            let row = self
+                .provider_row(Some(c), &catalog, &provider, i, focused)
+                .gap_2()
+                .px_3()
                 .h(px(46.))
-                .aria_selected(focused)
-                .when(focused, |b| t.focused_row(b))
-                .justify_start()
                 .font_weight(FontWeight::MEDIUM)
                 .when(custom, |b| b.mt_2())
                 .when(custom && !focused, |b| {
                     b.border_1().border_color(rgb(t.line))
-                })
-                .child(t.muted_marquee(hint).truncate())
-                .child(Icon::Forward.draw(15.)),
-            );
+                });
+            list = list
+                .child(self.bind_action(row, cx, move |c, cx| c.configure(provider.clone(), cx)));
         }
         column()
             .flex_1()
             .p_6()
             .gap_3()
-            .when(!c.in_settings(), |b| {
-                b.child(heading(self.t(Key::Providers)))
-            })
+            .children((!c.in_settings()).then(|| heading(self.t(Key::Providers))))
             .child(t.muted(self.t(Key::ProviderKeyHint)))
             .child(self.billing_filters(&c.provider_filter, cx))
             .child(t.field(&c.provider_filter, w, cx))
@@ -162,19 +176,14 @@ impl Desktop {
                 .px_6()
                 .py_3()
                 .justify_end()
-                .flex_shrink_0()
-                .when(c.in_settings() && !setup.configuring, |b| {
-                    b.child(
-                        t.button("cancel-setup", self.t(Key::CancelDelete), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
-                    )
-                })
-                .when(setup.configuring, |b| {
-                    b.child(t.muted(self.t(Key::Connecting)))
-                })
-                .when(!c.frame.levels.phase.is_idle(), |b| {
-                    b.child(t.muted(self.t(Key::WaitForTurn)))
-                })
+                .children((c.in_settings() && !setup.configuring).then(|| {
+                    self.button("cancel-setup", Key::CancelDelete, false)
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx)))
+                }))
+                .children(setup.configuring.then(|| t.muted(self.t(Key::Connecting))))
+                .children(
+                    (!c.frame.levels.phase.is_idle()).then(|| t.muted(self.t(Key::WaitForTurn))),
+                )
                 .when(!setup.configuring && c.frame.levels.phase.is_idle(), |b| {
                     let label = if c.error().is_some() {
                         Key::Retry
@@ -198,7 +207,6 @@ impl Desktop {
     ) -> Stateful<Div> {
         let t = self.theme;
         t.button(id, label, false)
-            .debug_selector(move || id.into())
             .aria_selected(selected)
             .bg(rgb(if selected { t.selected } else { t.faint }))
             .h(px(30.))
@@ -428,7 +436,6 @@ impl Desktop {
                 Icon::Refresh,
                 self.t(Key::FindLocalModels),
             )
-            .debug_selector(|| "load-local-models".into())
             .on_click(cx.listener(|s, _, _, cx| s.discover_models(cx)));
         let mut field = column().gap_1().flex_shrink_0().child(
             bar()
@@ -604,8 +611,7 @@ impl Desktop {
             form = form.child(field(Key::BaseUrl, &setup.endpoint));
             for (i, url) in setup.alternates.iter().enumerate() {
                 let button = |id: &'static str, key, icon: Icon| {
-                    t.icon_button((id, i), self.t(key), icon.draw(16.))
-                        .debug_selector(move || format!("{id}-{i}"))
+                    self.icon_button((id, i), key, icon.draw(16.))
                         .w(px(ui::CONTROL))
                         .on_click(cx.listener(move |s, _, w, cx| s.endpoint_action(key, i, w, cx)))
                 };
@@ -620,7 +626,6 @@ impl Desktop {
             }
             form = form.child(
                 t.nav("add-url", Icon::Plus, self.t(Key::AddUrl))
-                    .debug_selector(|| "add-url".into())
                     .on_click(cx.listener(|s, _, w, cx| s.endpoint_action(Key::AddUrl, 0, w, cx))),
             );
             if setup.local() {
@@ -648,18 +653,16 @@ impl Desktop {
         if !connection && !setup.configuring && !setup.editing_model {
             form = form.child(
                 t.nav("manage-provider", Icon::Gear, self.t(Key::ProviderSettings))
-                    .debug_selector(|| "manage-provider".into())
                     .on_click(cx.listener(|s, _, _, cx| {
                         if let Some(session) = s.active_session_mut() {
                             session.dismiss_error();
                             session.setup.manage_connection(cx);
-                            s.refocus = true;
-                            cx.notify();
+                            s.request_refocus(cx);
                         }
                     })),
             );
         }
-        column().flex_1().min_h_0().child(
+        column().flex_1().child(
             div()
                 .id("setup-scroll")
                 .scrollable_with(&setup.scroll)

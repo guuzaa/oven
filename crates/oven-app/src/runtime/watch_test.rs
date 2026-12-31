@@ -1,10 +1,10 @@
 use super::{
-    App, AppBuilder, AppConfig, AppEvent, AppPhase, ContentBlock, GatedProvider, MockProvider,
-    Response,
+    App, AppBuilder, AppConfig, AppEvent, AppPhase, ContentBlock, GatedProvider, Response,
     environment::{fixture, isolated_test, turn},
-    has_text, history, notification, settle_timeout, spawn_app, text_response, tool_response,
-    wait_state, wait_woken_turn,
+    has_text, history, notification, scripted, settle_timeout, spawn_app, text_response,
+    tool_response, wait_state, wait_woken_turn,
 };
+use crate::test_support::Completion;
 use crate::trust::{Environment, Project};
 use oven_proto::{Input, WatchEvent};
 use serde_json::json;
@@ -21,11 +21,7 @@ const MODEL_NOTICE: &str = "[watch notice] Watch #1 · changed";
 const FILE_POLL_BUDGET: Duration = Duration::from_secs(4);
 
 async fn launch(root: &Path, responses: Vec<Response>) -> App {
-    spawn_app(
-        &AppBuilder::new(root),
-        Box::new(MockProvider::new(responses)),
-    )
-    .await
+    spawn_app(&AppBuilder::new(root), scripted(responses)).await
 }
 
 async fn slash(app: &App, line: &str) {
@@ -126,7 +122,7 @@ async fn a_user_timer_can_start_and_expire_during_a_running_turn() {
     let tmp = tempfile::tempdir().unwrap();
     let gate = Arc::new(Notify::new());
     let provider = GatedProvider::new(Arc::clone(&gate), vec![text_response("continued")]);
-    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    let app = spawn_app(&AppBuilder::new(tmp.path()), provider.boxed()).await;
     app.submit(Input::Chat("working".into())).await.unwrap();
     wait_state(&app, |s| matches!(s.levels.phase, AppPhase::Running { .. })).await;
     slash(&app, "/watch after 1s").await;
@@ -182,12 +178,12 @@ async fn an_idle_wake_reports_only_the_event_and_cannot_rearm_itself() {
     let builder = AppBuilder::new(tmp.path()).with_config(config).await;
     let app = spawn_app(
         &builder,
-        Box::new(MockProvider::new(vec![
+        scripted(vec![
             watch_file(),
             text_response("watching"),
             tool_response("repeat", "watch", json!({"event":"after","seconds":60})),
             text_response("notified"),
-        ])),
+        ]),
     )
     .await;
     turn(&app, "Watch for a change").await;
@@ -250,8 +246,8 @@ async fn disabling_watch_blocks_manual_and_stale_tool_requests() {
     let mut config = AppConfig::default();
     config.runtime.disable_tools.push("watch".into());
     let builder = AppBuilder::new(tmp.path()).with_config(config).await;
-    let provider = MockProvider::new(vec![watch_file(), text_response("done")]);
-    let app = spawn_app(&builder, Box::new(provider)).await;
+    let provider = scripted(vec![watch_file(), text_response("done")]);
+    let app = spawn_app(&builder, provider).await;
     assert!(!app.slash_commands().iter().any(|(name, _)| name == "watch"));
     let stale = app.classify("/watch after 1h");
     assert!(matches!(stale, Input::Slash { .. }));

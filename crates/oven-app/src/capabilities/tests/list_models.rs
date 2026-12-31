@@ -31,13 +31,12 @@ fn tool(models: Vec<ModelInfo>) -> ListModelsTool {
 
 #[tokio::test]
 async fn lists_each_model_with_its_limits() {
-    let ToolOutcome { output: out, .. } = tool(vec![
+    let out = tool(vec![
         model("deepseek-v4-flash", 1_000_000, 384_000),
         model("model", 0, 0),
     ])
-    .run(&json!({}), &test_context())
-    .await
-    .unwrap();
+    .output(&json!({}))
+    .await;
     assert!(
         out.contains("deepseek/deepseek-v4-flash — context 1000000, max output 384000"),
         "{out}"
@@ -50,10 +49,7 @@ async fn lists_each_model_with_its_limits() {
 
 #[tokio::test]
 async fn says_so_when_nothing_is_available() {
-    let ToolOutcome { output: out, .. } = tool(Vec::new())
-        .run(&json!({}), &test_context())
-        .await
-        .unwrap();
+    let out = tool(Vec::new()).output(&json!({})).await;
     assert_eq!(out, NO_MODELS);
 }
 

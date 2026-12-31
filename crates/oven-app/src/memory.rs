@@ -395,7 +395,7 @@ fn render_show(memory: &Memory) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
     use oven_mem::{
@@ -469,6 +469,41 @@ mod tests {
         assert_eq!(err.to_string(), EMPTY_ID);
     }
 
+    fn memory_dirs(name: &str) -> (tempdir::TempDir, PathBuf, PathBuf) {
+        let tmp = tempdir::TempDir::new(name).unwrap();
+        let workspace = tmp.path().join("workspace");
+        let user = tmp.path().join("user");
+        (tmp, workspace, user)
+    }
+
+    fn write_proxy(dir: &Path, source: Option<&str>, secs: u64) {
+        write_memory(
+            dir,
+            PROXY_ID,
+            MemoryKind::Fact,
+            PROXY_DESCRIPTION,
+            PROXY_BODY,
+            source,
+            secs,
+        );
+    }
+
+    fn write_preference(dir: &Path, secs: u64) {
+        write_memory(
+            dir,
+            PREF_ID,
+            MemoryKind::Preference,
+            PREF_DESCRIPTION,
+            "always\n",
+            None,
+            secs,
+        );
+    }
+
+    fn write_fact(dir: &Path, id: &str, description: &str, body: &str, secs: u64) {
+        write_memory(dir, id, MemoryKind::Fact, description, body, None, secs);
+    }
+
     fn write_memory(
         dir: &Path,
         memory_id: &str,
@@ -516,15 +551,7 @@ mod tests {
         // A failed lookup may report the path, including macOS /private/tmp.
         let root = dir.path().join("private");
         let workspace = root.join("workspace");
-        write_memory(
-            &workspace,
-            PROXY_ID,
-            MemoryKind::Fact,
-            PROXY_DESCRIPTION,
-            PROXY_BODY,
-            None,
-            0,
-        );
+        write_proxy(&workspace, None, 0);
         let store = loaded(&workspace, &root.join("user")).await;
         let path = file_path(&store, PROXY_ID).await.unwrap();
         let other = root.join("other");
@@ -546,15 +573,7 @@ mod tests {
         std::fs::write(&blocked, "keep").unwrap();
         assert!(index_bundle(root, "workspace").await.is_err());
         let workspace = root.join("workspace");
-        write_memory(
-            &workspace,
-            PROXY_ID,
-            MemoryKind::Fact,
-            PROXY_DESCRIPTION,
-            PROXY_BODY,
-            None,
-            0,
-        );
+        write_proxy(&workspace, None, 0);
         let store = loaded(&workspace, &blocked).await;
         assert!(pin(&store, PROXY_ID, true).await.is_err());
         assert!(stats(&store).contains("pinned=false"));
@@ -567,15 +586,7 @@ mod tests {
         let root = dir.path();
         let workspace = crate::dirs::memory_roots(root).workspace;
         for key in [OLDER_ID, PROXY_ID] {
-            write_memory(
-                &workspace,
-                key,
-                MemoryKind::Fact,
-                OLDER_DESCRIPTION,
-                PROXY_BODY,
-                None,
-                10,
-            );
+            write_fact(&workspace, key, OLDER_DESCRIPTION, PROXY_BODY, 10);
         }
         assert_eq!(
             index_bundle(root, "workspace").await.unwrap(),
@@ -589,13 +600,11 @@ mod tests {
         let store = loaded(&workspace, &root.join("user")).await;
         let current = format!("workspace/{PROXY_ID}");
         let old = format!("workspace/{OLDER_ID}");
-        write_memory(
+        write_fact(
             &workspace,
             PROXY_ID,
-            MemoryKind::Fact,
             PROXY_DESCRIPTION,
             "[see earlier](older-fact.md)",
-            None,
             0,
         );
         index_after_edit(&store, &current).await.unwrap();
@@ -632,39 +641,13 @@ mod tests {
 
     #[tokio::test]
     async fn list_groups_the_scopes_and_is_empty_when_none() {
-        let tmp = tempdir::TempDir::new("memory-list").unwrap();
-        let workspace = tmp.path().join("workspace");
-        let user = tmp.path().join("user");
+        let (tmp, workspace, user) = memory_dirs("memory-list");
         let empty = loaded(&workspace, &user).await;
         assert_eq!(list(&empty).await, NO_MEMORIES);
 
-        write_memory(
-            &workspace,
-            PROXY_ID,
-            MemoryKind::Fact,
-            PROXY_DESCRIPTION,
-            PROXY_BODY,
-            Some(SOURCE),
-            10,
-        );
-        write_memory(
-            &workspace,
-            OLDER_ID,
-            MemoryKind::Fact,
-            OLDER_DESCRIPTION,
-            PROXY_BODY,
-            None,
-            5,
-        );
-        write_memory(
-            &user,
-            PREF_ID,
-            MemoryKind::Preference,
-            PREF_DESCRIPTION,
-            "always\n",
-            None,
-            20,
-        );
+        write_proxy(&workspace, Some(SOURCE), 10);
+        write_fact(&workspace, OLDER_ID, OLDER_DESCRIPTION, PROXY_BODY, 5);
+        write_preference(&user, 20);
         let store = loaded(&workspace, &user).await;
         assert_eq!(
             list(&store).await,
@@ -689,20 +672,10 @@ mod tests {
 
     #[tokio::test]
     async fn list_says_how_much_of_it_the_model_sees() {
-        let tmp = tempdir::TempDir::new("memory-list-budget").unwrap();
-        let workspace = tmp.path().join("workspace");
-        let user = tmp.path().join("user");
+        let (_tmp, workspace, user) = memory_dirs("memory-list-budget");
         let description = "d".repeat(MAX_DESCRIPTION);
         for n in 0..80 {
-            write_memory(
-                &workspace,
-                &format!("m{n:03}"),
-                MemoryKind::Fact,
-                &description,
-                "body\n",
-                None,
-                10,
-            );
+            write_fact(&workspace, &format!("m{n:03}"), &description, "body\n", 10);
         }
         let store = loaded(&workspace, &user).await;
         let text = list(&store).await;
@@ -718,27 +691,9 @@ mod tests {
 
     #[tokio::test]
     async fn show_includes_kind_description_source_and_body() {
-        let tmp = tempdir::TempDir::new("memory-show").unwrap();
-        let workspace = tmp.path().join("workspace");
-        let user = tmp.path().join("user");
-        write_memory(
-            &workspace,
-            PROXY_ID,
-            MemoryKind::Fact,
-            PROXY_DESCRIPTION,
-            PROXY_BODY,
-            Some(SOURCE),
-            1,
-        );
-        write_memory(
-            &user,
-            PREF_ID,
-            MemoryKind::Preference,
-            PREF_DESCRIPTION,
-            "always\n",
-            None,
-            1,
-        );
+        let (_tmp, workspace, user) = memory_dirs("memory-show");
+        write_proxy(&workspace, Some(SOURCE), 1);
+        write_preference(&user, 1);
         let store = loaded(&workspace, &user).await;
         assert_eq!(
             show(&store, &format!("workspace/{PROXY_ID}"))
@@ -760,27 +715,9 @@ mod tests {
 
     #[tokio::test]
     async fn ambiguous_bare_id_asks_to_qualify() {
-        let tmp = tempdir::TempDir::new("memory-ambiguous").unwrap();
-        let workspace = tmp.path().join("workspace");
-        let user = tmp.path().join("user");
-        write_memory(
-            &workspace,
-            PROXY_ID,
-            MemoryKind::Fact,
-            "workspace copy",
-            "ws\n",
-            None,
-            1,
-        );
-        write_memory(
-            &user,
-            PROXY_ID,
-            MemoryKind::Fact,
-            "user copy",
-            "user\n",
-            None,
-            2,
-        );
+        let (_tmp, workspace, user) = memory_dirs("memory-ambiguous");
+        write_fact(&workspace, PROXY_ID, "workspace copy", "ws\n", 1);
+        write_fact(&user, PROXY_ID, "user copy", "user\n", 2);
         let store = loaded(&workspace, &user).await;
         let text = show(&store, PROXY_ID).await.unwrap();
         assert_eq!(
@@ -795,18 +732,8 @@ mod tests {
 
     #[tokio::test]
     async fn remove_unknown_is_a_reply_and_known_is_removed() {
-        let tmp = tempdir::TempDir::new("memory-rm").unwrap();
-        let workspace = tmp.path().join("workspace");
-        let user = tmp.path().join("user");
-        write_memory(
-            &workspace,
-            PROXY_ID,
-            MemoryKind::Fact,
-            PROXY_DESCRIPTION,
-            PROXY_BODY,
-            None,
-            1,
-        );
+        let (_tmp, workspace, user) = memory_dirs("memory-rm");
+        write_proxy(&workspace, None, 1);
         let store = loaded(&workspace, &user).await;
         let missing = "missing";
         assert_eq!(
@@ -826,27 +753,9 @@ mod tests {
 
     #[tokio::test]
     async fn edit_path_resolves_a_unique_ref() {
-        let tmp = tempdir::TempDir::new("memory-edit-path").unwrap();
-        let workspace = tmp.path().join("workspace");
-        let user = tmp.path().join("user");
-        write_memory(
-            &workspace,
-            PROXY_ID,
-            MemoryKind::Fact,
-            PROXY_DESCRIPTION,
-            PROXY_BODY,
-            None,
-            1,
-        );
-        write_memory(
-            &user,
-            PREF_ID,
-            MemoryKind::Preference,
-            PREF_DESCRIPTION,
-            "always\n",
-            None,
-            1,
-        );
+        let (_tmp, workspace, user) = memory_dirs("memory-edit-path");
+        write_proxy(&workspace, None, 1);
+        write_preference(&user, 1);
         let store = loaded(&workspace, &user).await;
         assert_eq!(
             file_path(&store, &format!("workspace/{PROXY_ID}"))
@@ -874,13 +783,11 @@ mod tests {
 
     #[tokio::test]
     async fn stale_deletion_preserves_pins_preferences_and_changed_files() {
-        let tmp = tempdir::TempDir::new("memory-stale").unwrap();
-        let workspace = tmp.path().join("workspace");
-        let user = tmp.path().join("user");
+        let (_tmp, workspace, user) = memory_dirs("memory-stale");
         for name in ["old", "pinned", "edited"] {
-            write_memory(&workspace, name, MemoryKind::Fact, "fact", "body", None, 10);
+            write_fact(&workspace, name, "fact", "body", 10);
         }
-        write_memory(&user, "old", MemoryKind::Fact, "fact", "body", None, 10);
+        write_fact(&user, "old", "fact", "body", 10);
         write_memory(
             &user,
             "pref",
@@ -894,30 +801,14 @@ mod tests {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        write_memory(
-            &workspace,
-            "fresh",
-            MemoryKind::Fact,
-            "fact",
-            "body",
-            None,
-            now,
-        );
+        write_fact(&workspace, "fresh", "fact", "body", now);
         let store = loaded(&workspace, &user).await;
         pin(&store, "pinned", true).await.unwrap();
         let preview = stale(&store, Some(90), false).await.unwrap();
         assert!(preview.contains("workspace/old") && preview.contains("user/old"));
         assert!(!preview.contains("fresh") && !preview.contains("pref"));
         assert_eq!(store.entries().len(), 6);
-        write_memory(
-            &workspace,
-            "edited",
-            MemoryKind::Fact,
-            "edited",
-            "body",
-            None,
-            now,
-        );
+        write_fact(&workspace, "edited", "edited", "body", now);
         let result = stale(&store, Some(90), true).await.unwrap();
         assert!(
             result.contains("removed memory: workspace/old")
@@ -935,7 +826,7 @@ mod tests {
     async fn okf_stale_checks_deadlines_and_protects_history() {
         let tmp = tempdir::TempDir::new("okf-stale").unwrap();
         let dir = tmp.path().join("memory");
-        write_memory(&dir, "legacy", MemoryKind::Fact, "legacy", "body", None, 10);
+        write_fact(&dir, "legacy", "legacy", "body", 10);
         for (id, fields) in [
             ("due", "stale_after: 2000-02-01"),
             ("future", "stale_after: '2099-01-01T01:00:00+01:00'"),

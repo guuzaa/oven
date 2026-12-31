@@ -53,10 +53,7 @@ impl PromptError {
 
 impl From<PromptError> for AppError {
     fn from(error: PromptError) -> Self {
-        match error {
-            PromptError::Cancelled => AppError::Runtime("cancelled".into()),
-            other => AppError::Runtime(other.message()),
-        }
+        AppError::Runtime(error.message())
     }
 }
 
@@ -155,7 +152,7 @@ pub(crate) fn required_text(
             // An empty answer is asked again: the field is required, and the
             // terminal is there to answer on.
             Ok(_) => continue,
-            Err(PromptError::Cancelled) => return Err(AppError::Runtime("cancelled".into())),
+            Err(error @ PromptError::Cancelled) => return Err(error.into()),
             Err(error) => {
                 return Err(AppError::Runtime(format!(
                     "{flag} is required ({})",
@@ -209,8 +206,10 @@ pub(crate) mod scripted {
 
     /// Answers a test hands the wizard in advance. An empty queue panics: the
     /// flow asked one question more than the test expected.
+    #[derive(Default)]
     pub(crate) struct Scripted {
         interactive: bool,
+        cancelled: bool,
         pub(crate) texts: VecDeque<Option<String>>,
         pub(crate) secrets: VecDeque<Option<String>>,
         pub(crate) confirms: VecDeque<bool>,
@@ -221,17 +220,29 @@ pub(crate) mod scripted {
         pub(crate) fn new() -> Self {
             Self {
                 interactive: true,
-                texts: VecDeque::new(),
-                secrets: VecDeque::new(),
-                confirms: VecDeque::new(),
-                said: Vec::new(),
+                ..Self::default()
             }
         }
 
         pub(crate) fn silent() -> Self {
+            Self::default()
+        }
+
+        /// A prompter that answers the way a person who gave up would.
+        pub(crate) fn cancelled() -> Self {
             Self {
-                interactive: false,
+                cancelled: true,
                 ..Self::new()
+            }
+        }
+
+        fn check_input(&self) -> Result<(), PromptError> {
+            if self.cancelled {
+                Err(PromptError::Cancelled)
+            } else if !self.interactive {
+                Err(PromptError::NotInteractive)
+            } else {
+                Ok(())
             }
         }
 
@@ -265,9 +276,7 @@ pub(crate) mod scripted {
             _prompt: &str,
             _default: Option<&str>,
         ) -> Result<Option<String>, PromptError> {
-            if !self.interactive {
-                return Err(PromptError::NotInteractive);
-            }
+            self.check_input()?;
             Ok(self
                 .texts
                 .pop_front()
@@ -275,9 +284,7 @@ pub(crate) mod scripted {
         }
 
         fn secret(&mut self, _prompt: &str) -> Result<Option<String>, PromptError> {
-            if !self.interactive {
-                return Err(PromptError::NotInteractive);
-            }
+            self.check_input()?;
             Ok(self
                 .secrets
                 .pop_front()
@@ -285,7 +292,7 @@ pub(crate) mod scripted {
         }
 
         fn confirm(&mut self, _prompt: &str, default: bool) -> bool {
-            if !self.interactive {
+            if self.check_input().is_err() {
                 return default;
             }
             self.confirms
@@ -299,33 +306,6 @@ pub(crate) mod scripted {
 mod tests {
     use super::*;
 
-    /// A prompter that answers the way a person who gave up would.
-    struct Cancelled;
-
-    impl Prompter for Cancelled {
-        fn interactive(&self) -> bool {
-            true
-        }
-
-        fn say(&mut self, _line: &str) {}
-
-        fn text(
-            &mut self,
-            _prompt: &str,
-            _default: Option<&str>,
-        ) -> Result<Option<String>, PromptError> {
-            Err(PromptError::Cancelled)
-        }
-
-        fn secret(&mut self, _prompt: &str) -> Result<Option<String>, PromptError> {
-            Err(PromptError::Cancelled)
-        }
-
-        fn confirm(&mut self, _prompt: &str, default: bool) -> bool {
-            default
-        }
-    }
-
     #[test]
     fn an_empty_answer_asks_again() {
         let mut p = scripted::Scripted::new().texts(["", "grok-4.6"]);
@@ -335,7 +315,7 @@ mod tests {
 
     #[test]
     fn a_cancelled_prompt_says_so() {
-        let mut p = Cancelled;
+        let mut p = scripted::Scripted::cancelled();
         let error = required_text(&mut p, "model id", None, "--model").unwrap_err();
         assert_eq!(error.to_string(), "cancelled");
     }

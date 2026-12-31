@@ -42,6 +42,40 @@ fn call(name: &str, arguments: Value) -> Value {
     json!({"tool_calls":[{"function":{"name":name,"arguments":arguments}}]})
 }
 
+fn code(source: &str) -> Value {
+    call("run_code", json!({"code": source}))
+}
+
+async fn mock_chat(
+    server: &MockServer,
+    runtime: &str,
+    reply: impl Fn(usize, &Value) -> Value + Send + Sync + 'static,
+) -> AppConfig {
+    let index = AtomicUsize::new(0);
+    Mock::given(path("/api/chat"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body = request.body_json().unwrap();
+            let message = reply(index.fetch_add(1, Ordering::Relaxed), &body);
+            ResponseTemplate::new(200).set_body_json(
+                json!({"model":"local","message":message,"done":true,"done_reason":"stop"}),
+            )
+        })
+        .mount(server)
+        .await;
+    toml::from_str(&format!(
+        r#"
+active="ollama"
+{runtime}
+[providers.ollama]
+model="local"
+base_url="{}/api"
+protocol="ollama"
+"#,
+        server.uri()
+    ))
+    .unwrap()
+}
+
 fn declares(request: &Value, name: &str) -> bool {
     request["tools"]
         .as_array()
@@ -105,25 +139,19 @@ async fn session() {
     }
     fs::write(root.join("a.txt"), "internal marker\nE42\n").unwrap();
     fs::write(root.join("b.txt"), "internal marker\npass\n").unwrap();
-    let index = AtomicUsize::new(0);
     let replies = [
-        call(
-            "run_code",
-            json!({"code":r#"
+        code(
+            r#"
             const hits=await grep("^internal",{include:"*.txt"});
             const records=await Promise.all(hits.matches.map(m=>read(m.path,{offset:m.line+1,limit:1})));
             return records.filter(r=>r.lines[0].startsWith("E")).map(r=>[r.path,r.offset,r.lines[0].trim()]);
-        "#}),
+        "#,
         ),
-        call(
-            "run_code",
-            json!({"code":"return await editFile('a.txt','E42','fixed')"}),
-        ),
+        code("return await editFile('a.txt','E42','fixed')"),
         json!({"content":"fixed"}),
         call("file_write", json!({"path":"forbidden","content":"no"})),
-        call(
-            "run_code",
-            json!({"code":r#"
+        code(
+            r#"
             const [dir, info, g, hits] = await Promise.all([
               list(".",{limit:200}), stat("a.txt"), glob("*.txt",{limit:500}),
               grep("fixed",{include:"*.txt",limit:500})]);
@@ -140,40 +168,18 @@ async fn session() {
                     dir.truncated, g.truncated, hits.truncated, hits.matches.length,
                     entries.entries.length, paths.matches.length, rows.matches.length,
                     !!a.error, !!b.error, c.error.includes("read("), d.lines[0].trim()];
-        "#}),
+        "#,
         ),
         json!({"content":"restricted"}),
-        call("run_code", json!({"code":"return 'not allowed'"})),
+        code("return 'not allowed'"),
         json!({"content":"agent"}),
-        call("run_code", json!({"code":"while(true){}"})),
+        code("while(true){}"),
         json!({"content":"switched"}),
-        call(
-            "run_code",
-            json!({"code":"const n = 0;\nreturn await grep('mark',{limit:n})"}),
-        ),
-        call("run_code", json!({"code":"return 'x'.repeat(40000)"})),
+        code("const n = 0;\nreturn await grep('mark',{limit:n})"),
+        code("return 'x'.repeat(40000)"),
         json!({"content":"diagnosed"}),
     ];
-    Mock::given(path("/api/chat"))
-        .respond_with(move |_: &wiremock::Request| {
-            let message = &replies[index.fetch_add(1, Ordering::Relaxed)];
-            ResponseTemplate::new(200).set_body_json(
-                json!({"model":"local","message":message,"done":true,"done_reason":"stop"}),
-            )
-        })
-        .mount(&server)
-        .await;
-    let cfg: AppConfig = toml::from_str(&format!(
-        r#"
-active="ollama"
-[providers.ollama]
-model="local"
-base_url="{}/api"
-protocol="ollama"
-"#,
-        server.uri()
-    ))
-    .unwrap();
+    let cfg = mock_chat(&server, "", move |n, _| replies[n].clone()).await;
     assert_eq!(ptc::configured().unwrap(), Isolation::Auto);
     if cfg!(windows) {
         for isolation in [None, Some(Isolation::Process)] {
@@ -363,47 +369,29 @@ async fn limited() {
         .remember(Environment::Limited)
         .unwrap();
     let server = MockServer::start().await;
-    let index = AtomicUsize::new(0);
-    Mock::given(path("/api/chat"))
-        .respond_with(move |request: &wiremock::Request| {
-            let body: Value = request.body_json().unwrap();
-            let message = match index.fetch_add(1, Ordering::Relaxed) {
-                0 => call(
-                    "run_code",
-                    json!({"code":r#"
+    let cfg = mock_chat(&server, "", |n, body| match n {
+        0 => code(
+            r#"
                     await editFile("a.txt","before","after","echo ok > approved.txt");
                     return await bash("echo no > denied.txt");
-                "#}),
-                ),
-                1 => json!({"content":"done"}),
-                2 => {
-                    assert!(declares(&body, "run_code"));
-                    let description = body["tools"][0]["function"]["description"]
-                        .as_str()
-                        .unwrap();
-                    assert!(
-                        !description.contains("await bash")
-                            && !description.contains("test command")
-                    );
-                    call("run_code", json!({"code":"return typeof bash;"}))
-                }
-                3 => {
-                    assert!(last_tool(&body).contains("undefined"));
-                    json!({"content":"files only"})
-                }
-                _ => panic!("extra call"),
-            };
-            ResponseTemplate::new(200).set_body_json(
-                json!({"model":"local","message":message,"done":true,"done_reason":"stop"}),
-            )
-        })
-        .mount(&server)
-        .await;
-    let cfg = toml::from_str(&format!(
-        "active='ollama'\n[providers.ollama]\nmodel='local'\nbase_url='{}/api'\nprotocol='ollama'",
-        server.uri()
-    ))
-    .unwrap();
+                "#,
+        ),
+        1 => json!({"content":"done"}),
+        2 => {
+            assert!(declares(body, "run_code"));
+            let description = body["tools"][0]["function"]["description"]
+                .as_str()
+                .unwrap();
+            assert!(!description.contains("await bash") && !description.contains("test command"));
+            code("return typeof bash;")
+        }
+        3 => {
+            assert!(last_tool(body).contains("undefined"));
+            json!({"content":"files only"})
+        }
+        _ => panic!("extra call"),
+    })
+    .await;
     let app = AppBuilder::interactive(root, Environment::Limited)
         .with_config(cfg)
         .await
@@ -461,50 +449,32 @@ async fn batch() {
         fs::write(root.join(format!("{i}.rs")), "fn old() {}\n").unwrap();
     }
     let server = MockServer::start().await;
-    let index = AtomicUsize::new(0);
-    Mock::given(path("/api/chat"))
-        .respond_with(move |request: &wiremock::Request| {
-            let body: Value = request.body_json().unwrap();
-            let message = match index.fetch_add(1, Ordering::Relaxed) {
-                0 => call("run_code",json!({"code":r#"
+    let cfg = mock_chat(&server, "", |n, body| match n {
+                0 => code(r#"
                     const {matches} = await glob('*.rs');
                     const p = await proposeEdits(matches.map(path=>({path,old_string:'old()',new_string:'new()'})));
                     await bash("echo external > 99.rs");
                     return await applyEdits(p);
-                "#})),
+                "#),
                 1 => {
-                    let data: Value = serde_json::from_str(last_tool(&body)).unwrap();
+                    let data: Value = serde_json::from_str(last_tool(body)).unwrap();
                     assert!(data["execution"]["program_error"].as_str().unwrap().contains("stale proposal"), "{data}");
                     assert!(data["execution"].get("apply").is_none());
                     json!({"content":"conflict"})
                 }
-                2 => call("run_code",json!({"code":r#"
+                2 => code(r#"
                     const {matches} = await glob('*.rs');
                     return await editFiles(matches.map(path=>({path,old:'old()',new:'new()'})), "echo tested");
-                "#})),
+                "#),
                 3 => {
-                    let data: Value = serde_json::from_str(last_tool(&body)).unwrap();
+                    let data: Value = serde_json::from_str(last_tool(body)).unwrap();
                     assert_eq!(data["execution"]["apply"]["verified"],100);
                     assert_eq!(data["result"]["test"]["exitCode"],0);
                     assert!(data.get("changes").is_none());
                     json!({"content":"verified"})
                 }
                 _ => panic!("extra call"),
-            };
-            ResponseTemplate::new(200).set_body_json(json!({"model":"local","message":message,"done":true,"done_reason":"stop"}))
-        })
-        .mount(&server).await;
-    let cfg: AppConfig = toml::from_str(&format!(
-        r#"
-active="ollama"
-[providers.ollama]
-model="local"
-base_url="{}/api"
-protocol="ollama"
-"#,
-        server.uri()
-    ))
-    .unwrap();
+    }).await;
     let app = AppBuilder::new(&root)
         .with_config(cfg)
         .await
@@ -554,7 +524,6 @@ protocol="ollama"
 }
 
 fn single_reply(i: usize, body: &Value) -> Value {
-    let code = |source: &str| call("run_code", json!({"code":source}));
     if i < 20 {
         assert_eq!(body["tools"].as_array().unwrap().len(), 1);
         assert!(declares(body, "run_code"));
@@ -694,32 +663,7 @@ async fn single() {
         fs::write(root.join(format!("{i}.rs")), "old()").unwrap();
     }
     let server = MockServer::start().await;
-    let index = AtomicUsize::new(0);
-    Mock::given(path("/api/chat"))
-        .respond_with(move |request: &wiremock::Request| {
-            let message = single_reply(
-                index.fetch_add(1, Ordering::Relaxed),
-                &request.body_json().unwrap(),
-            );
-            ResponseTemplate::new(200).set_body_json(
-                json!({"model":"local","message":message,"done":true,"done_reason":"stop"}),
-            )
-        })
-        .mount(&server)
-        .await;
-    let cfg: AppConfig = toml::from_str(&format!(
-        r#"
-active="ollama"
-[runtime]
-discovery="always"
-[providers.ollama]
-model="local"
-base_url="{}/api"
-protocol="ollama"
-"#,
-        server.uri()
-    ))
-    .unwrap();
+    let cfg = mock_chat(&server, "[runtime]\ndiscovery=\"always\"", single_reply).await;
     let app = AppBuilder::new(root)
         .with_config(cfg)
         .await

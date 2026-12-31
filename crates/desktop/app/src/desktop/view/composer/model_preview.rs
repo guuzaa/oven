@@ -4,7 +4,7 @@ use super::{
 };
 use crate::desktop::session::{ModelAction, ModelDetail};
 use crate::ui::Scrollable;
-use gpui::{Context, Div, Keystroke, ScrollHandle, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Keystroke, ScrollHandle, Stateful, prelude::*, px};
 use oven_app::ModelChoice;
 use oven_llm::{EffortSupport, ModelId, ReasoningEffort};
 
@@ -118,8 +118,7 @@ impl Desktop {
                     &model.id
                 };
                 c.select_model(format!("{model} {level}"));
-                self.refocus = true;
-                cx.notify();
+                self.request_refocus(cx);
             }
         }
     }
@@ -134,11 +133,10 @@ impl Desktop {
         let selector = format!("model-details-{target}");
         self.theme
             .icon_button(
-                selector.clone(),
+                selector,
                 format!("{} · {target}", self.t(Key::ModelDetails)),
                 branch_arrow(self.theme.muted, 14., false),
             )
-            .debug_selector(move || selector.clone())
             .w(px(ui::CONTROL))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.active == Some(id) {
@@ -188,50 +186,40 @@ impl Desktop {
         let t = self.theme;
         let id = self.active.unwrap();
         let selector = format!("model-preview-{}", model.id);
-        let header =
-            column()
-                .px_2()
-                .py_1()
-                .flex_shrink_0()
-                .child(
-                    bar()
-                        .child(Icon::model(&model.id).draw(16.).text_color(rgb(t.muted)))
-                        .child(div().min_w_0().flex_1().truncate().child(
-                            t.marquee(ModelId::from(model.id.as_str()).wire_id().to_owned()),
-                        )),
-                )
-                .child(
-                    bar()
-                        .child(
-                            t.muted_marquee(group_name(model).to_owned())
-                                .truncate()
-                                .flex_1()
-                                .min_w_0(),
-                        )
-                        .when_some(model.supports_vision, |row, vision| {
-                            row.child(t.muted(self.t(if vision {
-                                Key::ImageInput
-                            } else {
-                                Key::TextOnly
-                            })))
-                        }),
-                );
+        let header = column()
+            .px_2()
+            .py_1()
+            .flex_shrink_0()
+            .child(
+                bar()
+                    .child(Icon::model(&model.id).tinted(16., t.muted))
+                    .child(
+                        t.row_label(ModelId::from(model.id.as_str()).wire_id().to_owned())
+                            .flex_1(),
+                    ),
+            )
+            .child(
+                bar()
+                    .child(
+                        t.muted_marquee(group_name(model).to_owned())
+                            .truncate()
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .children(model.supports_vision.map(|vision| {
+                        t.muted(self.lang.choose(vision, Key::ImageInput, Key::TextOnly))
+                    })),
+            );
         let current = c.preview_effort(model);
         let setup = c.missing_provider(model).is_some();
-        let mut panel = column()
-            .id(selector.clone())
-            .debug_selector(move || selector.clone())
-            .child(header);
+        let mut panel = ui::named(column(), selector).child(header);
         for action in c.model_actions(model) {
             let (selector, label, selected) = match action {
                 ModelAction::Use => (
                     "model-use".to_owned(),
-                    self.t(if setup {
-                        Key::ConnectProvider
-                    } else {
-                        Key::UseModel
-                    })
-                    .to_owned(),
+                    self.lang
+                        .choose(setup, Key::ConnectProvider, Key::UseModel)
+                        .to_owned(),
                     false,
                 ),
                 ModelAction::Effort(level) => (
@@ -245,13 +233,9 @@ impl Desktop {
                 .as_ref()
                 .is_some_and(|detail| detail.action == action);
             let target = model.id.clone();
-            panel = panel.child(
-                t.menu_option(selector.clone(), label, selected, focused)
-                    .debug_selector(move || selector.clone())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.apply_model_action(id, &target, action, cx)
-                    })),
-            );
+            panel = panel.child(t.menu_option(selector, label, selected, focused).on_click(
+                cx.listener(move |s, _, _, cx| s.apply_model_action(id, &target, action, cx)),
+            ));
             if action == ModelAction::Use {
                 panel = panel.child(self.capability(&model.effort_support));
             }

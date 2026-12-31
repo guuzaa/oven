@@ -348,19 +348,14 @@ fn group_children(spans: &mut [Span], parents: HashMap<Turn, Option<Turn>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oven_app::{AgentEventEnvelope, AgentId, StepStop, ToolCallId, TurnId};
+    use crate::model::envelope;
+    use oven_app::{AgentId, StepStop, ToolCallId, TurnId};
 
     #[test]
     fn provider_time_excludes_tools_and_parallel_calls_overlap() {
         let agent_id = AgentId::next();
         let turn_id = TurnId::next();
-        let event = |elapsed_ms, event| AgentEventEnvelope {
-            agent_id,
-            turn_id,
-            elapsed_ms,
-            at: 0,
-            event,
-        };
+        let event = |elapsed_ms, event| envelope(agent_id, turn_id, 0, elapsed_ms, event);
         let tool = |duration_ms, result| {
             AgentEvent::Tool(ToolEvent::Finished {
                 call_id: ToolCallId::next(),
@@ -423,13 +418,7 @@ mod tests {
     fn details_match_parallel_calls_and_preserve_utf8() {
         let agent_id = AgentId::next();
         let turn_id = TurnId::next();
-        let event = |tool| AgentEventEnvelope {
-            agent_id,
-            turn_id,
-            at: 0,
-            elapsed_ms: 0,
-            event: AgentEvent::Tool(tool),
-        };
+        let event = |tool| envelope(agent_id, turn_id, 0, 0, AgentEvent::Tool(tool));
         let call_id = ToolCallId::next();
         let start = |call_id, name| {
             event(ToolEvent::Started {
@@ -499,13 +488,7 @@ mod tests {
                     },
                 ),
             ] {
-                events.push(AgentEventEnvelope {
-                    agent_id,
-                    turn_id,
-                    at: 1,
-                    elapsed_ms,
-                    event,
-                });
+                events.push(envelope(agent_id, turn_id, 1, elapsed_ms, event));
             }
         }
         let run = project(trace::Trace {

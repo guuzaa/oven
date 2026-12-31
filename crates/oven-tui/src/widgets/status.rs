@@ -26,6 +26,7 @@ const COMPACTING: &str = "compacting…";
 /// One row below the input: `model [effort] · mode · root · ctx% · usage`.
 /// Segments are dropped from the tail when the row is too narrow to hold them
 /// all, so no number is ever shown half cut.
+#[derive(Default)]
 pub struct StatusBar {
     model: String,
     effort: Option<ReasoningEffort>,
@@ -51,18 +52,9 @@ impl StatusBar {
     pub fn new(model: impl Into<String>, root: &Path, usage: Usage) -> Self {
         Self {
             model: model.into(),
-            effort: None,
-            effort_support: EffortSupport::default(),
             root: short_root(root),
             usage,
-            context_tokens: 0,
-            context_window: None,
-            policy: "",
-            permissions: String::new(),
-            compacting: false,
-            cancelling: false,
-            activity: Marquee::default(),
-            reply: None,
+            ..Self::default()
         }
     }
 
@@ -354,9 +346,8 @@ fn human(n: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::widgets::test::{buffer_text, render, screen_row};
     use oven_app::{AppPhase, TurnId};
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
     use ratatui::style::Color;
 
     use super::*;
@@ -437,23 +428,13 @@ mod tests {
     }
 
     fn row(width: u16, bar: &StatusBar, state: &State) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
-        terminal.draw(|f| bar.draw_bar(f, f.area(), state)).unwrap();
-        (0..width)
-            .map(|x| terminal.backend().buffer()[(x, 0)].symbol().to_string())
-            .collect()
+        let terminal = render(width, 1, |f| bar.draw_bar(f, f.area(), state));
+        screen_row(&terminal, 0)
     }
 
     fn toast_buffer(bar: &mut StatusBar, width: u16, height: u16) -> ratatui::buffer::Buffer {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|f| bar.draw_reply_overlay(f, f.area()))
-            .unwrap();
+        let terminal = render(width, height, |f| bar.draw_reply_overlay(f, f.area()));
         terminal.backend().buffer().clone()
-    }
-
-    fn buffer_text(buf: &ratatui::buffer::Buffer) -> String {
-        buf.content().iter().map(|cell| cell.symbol()).collect()
     }
 
     #[test]
@@ -720,12 +701,11 @@ mod tests {
         let mut bar = bar();
         bar.on_event(&AppEvent::notification("reply ".repeat(120)));
 
-        let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
-        terminal
-            .draw(|f| bar.draw_reply_overlay(f, Rect::new(0, 1, 40, 9)))
-            .unwrap();
+        let terminal = render(40, 10, |f| {
+            bar.draw_reply_overlay(f, Rect::new(0, 1, 40, 9))
+        });
         let buf = terminal.backend().buffer();
-        let top: String = (0..40).map(|x| buf[(x, 0)].symbol()).collect();
+        let top = screen_row(&terminal, 0);
         assert_eq!(top.trim(), "", "{top:?}");
         assert!(buffer_text(buf).contains("reply"));
     }
@@ -750,43 +730,30 @@ mod tests {
     fn compaction_appears_above_the_input() {
         let mut bar = bar().with_context(42_000, Some(100_000));
         let state = State::new();
+        let area = Rect::new(0, 0, 80, 3);
+        let compaction = |event| AppEvent::new(AppEventKind::Compaction(event));
         assert!(row(120, &bar, &state).contains(CTX));
 
-        bar.on_event(&AppEvent::new(AppEventKind::Compaction(
-            CompactionEvent::Started,
-        )));
+        bar.on_event(&compaction(CompactionEvent::Started));
         assert!(
-            bar.activity_title(&state, false, Rect::new(0, 0, 80, 3))
+            bar.activity_title(&state, false, area)
                 .unwrap()
                 .to_string()
                 .contains(COMPACTING)
         );
 
-        bar.on_event(&AppEvent::new(AppEventKind::Compaction(
-            CompactionEvent::Completed {
-                before_tokens: 100,
-                after_tokens: 10,
-            },
-        )));
-        bar.on_event(&AppEvent::new(AppEventKind::Compaction(
-            CompactionEvent::Started,
-        )));
-        bar.on_event(&AppEvent::new(AppEventKind::Compaction(
-            CompactionEvent::Failed {
-                error: "boom".into(),
-            },
-        )));
-        bar.on_event(&AppEvent::new(AppEventKind::Compaction(
-            CompactionEvent::Started,
-        )));
-        bar.on_event(&AppEvent::new(AppEventKind::Compaction(
-            CompactionEvent::Cancelled,
-        )));
+        bar.on_event(&compaction(CompactionEvent::Completed {
+            before_tokens: 100,
+            after_tokens: 10,
+        }));
+        bar.on_event(&compaction(CompactionEvent::Started));
+        bar.on_event(&compaction(CompactionEvent::Failed {
+            error: "boom".into(),
+        }));
+        bar.on_event(&compaction(CompactionEvent::Started));
+        bar.on_event(&compaction(CompactionEvent::Cancelled));
         let rendered = row(120, &bar, &state);
-        assert!(
-            bar.activity_title(&state, false, Rect::new(0, 0, 80, 3))
-                .is_none()
-        );
+        assert!(bar.activity_title(&state, false, area).is_none());
         assert!(rendered.contains(CTX), "{rendered}");
     }
 
@@ -811,12 +778,9 @@ mod tests {
             let bar = bar();
             let mut state = State::new();
             state.mode = mode;
-            let mut terminal = Terminal::new(TestBackend::new(80, 1)).unwrap();
-            terminal
-                .draw(|f| bar.draw_bar(f, f.area(), &state))
-                .unwrap();
+            let terminal = render(80, 1, |f| bar.draw_bar(f, f.area(), &state));
             let buf = terminal.backend().buffer();
-            let rendered: String = (0..80).map(|x| buf[(x, 0)].symbol().to_string()).collect();
+            let rendered = screen_row(&terminal, 0);
             let at = rendered
                 .find(mode.label())
                 .unwrap_or_else(|| panic!("{mode:?}"));

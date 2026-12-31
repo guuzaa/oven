@@ -3,6 +3,7 @@ use super::{
     SplitProvider, has_text, parallel_tool_response, settle_timeout, spawn_app, text_response,
     tool_response, wait_state,
 };
+use crate::test_support::Completion;
 use oven_proto::AgentMode;
 use serde_json::json;
 use std::{fs, path::Path, sync::Arc};
@@ -39,7 +40,7 @@ async fn launch(root: &Path, provider: SplitProvider) -> App {
     config.subagents.long_max_iters = Some(3);
     config.subagents.wake_on_finish = false;
     let builder = AppBuilder::new(root).with_config(config).await;
-    spawn_app(&builder, Box::new(provider)).await
+    spawn_app(&builder, provider.boxed()).await
 }
 
 async fn child_request(rx: &mut mpsc::UnboundedReceiver<ChildRequest>) -> Vec<String> {
@@ -218,9 +219,7 @@ async fn plan_and_read_only_reject_write_roles_even_for_long_tasks() {
         if plan {
             app.set_mode(AgentMode::Plan).await.unwrap();
         } else {
-            app.submit(app.classify("/permissions read-only"))
-                .await
-                .unwrap();
+            app.submit_text("/permissions read-only").await;
         }
         assert_eq!(app.prompt("delegate").await.unwrap(), "done");
         assert!(app.subagents().is_empty());

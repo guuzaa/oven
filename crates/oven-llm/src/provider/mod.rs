@@ -237,6 +237,21 @@ impl ProviderName {
         }
     }
 
+    // Wire names also accept the legacy spelling of xAI. Interactive aliases
+    // such as "kimi" are handled only by From<&str>.
+    fn from_wire_name(name: String) -> Self {
+        match name.as_str() {
+            "openai" => Self::OpenAI,
+            "deepseek" => Self::DeepSeek,
+            "moonshot" => Self::Moonshot,
+            "zhipu" => Self::Zhipu,
+            "anthropic" => Self::Anthropic,
+            "grok" | "xai" => Self::Grok,
+            "minimax" => Self::MiniMax,
+            _ => Self::Custom(name),
+        }
+    }
+
     pub fn matches_vendor(&self, vendor: &str) -> bool {
         crate::canonical_vendor(vendor) == self.slug()
     }
@@ -253,18 +268,23 @@ impl ProviderName {
         }
     }
 
-    pub fn default_protocol(&self) -> Option<ProviderKind> {
-        if let Some(kind) = ProviderKind::local_preset(self.slug()) {
-            return Some(kind);
-        }
+    /// Built-in HTTP presets, with the default protocol first.
+    fn preset_protocols(&self) -> &'static [ProviderKind] {
         match self {
-            ProviderName::DeepSeek
-            | ProviderName::Moonshot
-            | ProviderName::Zhipu
-            | ProviderName::MiniMax
-            | ProviderName::Custom(_) => Some(ProviderKind::Completions),
-            ProviderName::OpenAI | ProviderName::Grok => Some(ProviderKind::Responses),
-            ProviderName::Anthropic => None,
+            Self::OpenAI => &[ProviderKind::Responses, ProviderKind::Completions],
+            Self::DeepSeek => &[ProviderKind::Completions, ProviderKind::Responses],
+            Self::Moonshot | Self::Zhipu | Self::MiniMax => &[ProviderKind::Completions],
+            Self::Grok => &[ProviderKind::Responses],
+            Self::Anthropic | Self::Custom(_) => &[],
+        }
+    }
+
+    pub fn default_protocol(&self) -> Option<ProviderKind> {
+        match self {
+            Self::Custom(name) => {
+                Some(ProviderKind::local_preset(name).unwrap_or(ProviderKind::Completions))
+            }
+            _ => self.preset_protocols().first().copied(),
         }
     }
 
@@ -283,16 +303,12 @@ impl ProviderName {
 
 impl From<&str> for ProviderName {
     fn from(value: &str) -> Self {
-        match value.to_ascii_lowercase().as_str() {
-            "openai" => ProviderName::OpenAI,
-            "deepseek" => ProviderName::DeepSeek,
-            "moonshot" | "kimi" => ProviderName::Moonshot,
-            "zhipu" | "glm" => ProviderName::Zhipu,
-            "anthropic" => ProviderName::Anthropic,
-            "grok" | "xai" => ProviderName::Grok,
-            "minimax" => ProviderName::MiniMax,
-            "llama.cpp" | "llama-cpp" => ProviderName::Custom("llamacpp".into()),
-            other => ProviderName::Custom(other.to_string()),
+        let name = value.to_ascii_lowercase();
+        match name.as_str() {
+            "kimi" => Self::Moonshot,
+            "glm" => Self::Zhipu,
+            "llama.cpp" | "llama-cpp" => Self::Custom("llamacpp".into()),
+            _ => Self::from_wire_name(name),
         }
     }
 }
@@ -300,16 +316,10 @@ impl From<&str> for ProviderName {
 impl Serialize for ProviderName {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         match self {
-            ProviderName::OpenAI => serializer.serialize_str("openai"),
-            ProviderName::DeepSeek => serializer.serialize_str("deepseek"),
-            ProviderName::Moonshot => serializer.serialize_str("moonshot"),
-            ProviderName::Zhipu => serializer.serialize_str("zhipu"),
-            ProviderName::Anthropic => serializer.serialize_str("anthropic"),
-            ProviderName::Grok => serializer.serialize_str("xai"),
-            ProviderName::MiniMax => serializer.serialize_str("minimax"),
             ProviderName::Custom(name) => {
                 serializer.serialize_str(&format!("custom({})", name.to_lowercase()))
             }
+            _ => serializer.serialize_str(self.slug()),
         }
     }
 }
@@ -317,22 +327,15 @@ impl Serialize for ProviderName {
 impl<'de> Deserialize<'de> for ProviderName {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?.to_lowercase();
-        Ok(match raw.as_str() {
-            "openai" => ProviderName::OpenAI,
-            "deepseek" => ProviderName::DeepSeek,
-            "moonshot" => ProviderName::Moonshot,
-            "zhipu" => ProviderName::Zhipu,
-            "anthropic" => ProviderName::Anthropic,
-            "grok" | "xai" => ProviderName::Grok,
-            "minimax" => ProviderName::MiniMax,
-            _ => match raw
+        Ok(
+            match raw
                 .strip_prefix("custom(")
                 .and_then(|s| s.strip_suffix(')'))
             {
-                Some(name) => ProviderName::Custom(name.to_string()),
-                None => ProviderName::Custom(raw),
+                Some(name) => Self::Custom(name.to_owned()),
+                None => Self::from_wire_name(raw),
             },
-        })
+        )
     }
 }
 
@@ -443,20 +446,9 @@ mod tests {
 
     #[test]
     fn provider_name_serde_roundtrip() {
-        let names = [
-            ProviderName::OpenAI,
-            ProviderName::DeepSeek,
-            ProviderName::Moonshot,
-            ProviderName::Zhipu,
-            ProviderName::Anthropic,
-            ProviderName::Grok,
-            ProviderName::Custom("my-provider".into()),
-        ];
-
-        for name in names {
-            let json = serde_json::to_string(&name).unwrap();
-            let decoded: ProviderName = serde_json::from_str(&json).unwrap();
-            assert_eq!(decoded, name);
+        let custom = ProviderName::Custom("my-provider".into());
+        for name in ProviderName::known().iter().chain([&custom]) {
+            crate::assert_json_roundtrip(name);
         }
 
         // 已知名字输出小写字符串；`Custom` 输出 `custom(<name>)` 字符串。
@@ -468,59 +460,44 @@ mod tests {
             serde_json::to_string(&ProviderName::Custom("Stub".into())).unwrap(),
             r#""custom(stub)""#
         );
-        assert_eq!(
-            serde_json::from_str::<ProviderName>(r#""custom(my-provider)""#).unwrap(),
-            ProviderName::Custom("my-provider".into())
-        );
-        assert_eq!(
-            serde_json::from_str::<ProviderName>(r#""deepseek""#).unwrap(),
-            ProviderName::DeepSeek
-        );
-        assert_eq!(
-            serde_json::from_str::<ProviderName>(r#""OpenAI""#).unwrap(),
-            ProviderName::OpenAI
-        );
-        assert_eq!(
-            serde_json::from_str::<ProviderName>(r#""DeepSeek""#).unwrap(),
-            ProviderName::DeepSeek
-        );
-        assert_eq!(
-            serde_json::from_str::<ProviderName>(r#""CUSTOM(My-Provider)""#).unwrap(),
-            ProviderName::Custom("my-provider".into())
-        );
-        // 未识别的裸字符串兜底为 `Custom`。
-        assert_eq!(
-            serde_json::from_str::<ProviderName>(r#""some-provider""#).unwrap(),
-            ProviderName::Custom("some-provider".into())
-        );
+        // 未识别的裸字符串及界面别名在协议中均保留为 Custom。
+        for (wire, expected) in [
+            ("custom(my-provider)", custom.clone()),
+            ("CUSTOM(My-Provider)", custom),
+            ("custom(OpenAI)", ProviderName::Custom("openai".into())),
+            ("OpenAI", ProviderName::OpenAI),
+            ("deepseek", ProviderName::DeepSeek),
+            ("DeepSeek", ProviderName::DeepSeek),
+            ("grok", ProviderName::Grok),
+            ("kimi", ProviderName::Custom("kimi".into())),
+            ("glm", ProviderName::Custom("glm".into())),
+            (
+                "some-provider",
+                ProviderName::Custom("some-provider".into()),
+            ),
+        ] {
+            let json = format!(r#""{wire}""#);
+            assert_eq!(
+                serde_json::from_str::<ProviderName>(&json).unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]
     fn each_vendor_has_one_preset_protocol() {
-        assert_eq!(
-            ProviderName::OpenAI.default_protocol(),
-            Some(ProviderKind::Responses)
-        );
-        assert_eq!(
-            ProviderName::DeepSeek.default_protocol(),
-            Some(ProviderKind::Completions)
-        );
-        assert_eq!(
-            ProviderName::Moonshot.default_protocol(),
-            Some(ProviderKind::Completions)
-        );
-        assert_eq!(
-            ProviderName::Zhipu.default_protocol(),
-            Some(ProviderKind::Completions)
-        );
-        assert_eq!(
-            ProviderName::Grok.default_protocol(),
-            Some(ProviderKind::Responses)
-        );
-        assert_eq!(
-            ProviderName::Custom("gw".into()).default_protocol(),
-            Some(ProviderKind::Completions)
-        );
+        for name in [ProviderName::OpenAI, ProviderName::Grok] {
+            assert_eq!(name.default_protocol(), Some(ProviderKind::Responses));
+        }
+        for name in [
+            ProviderName::DeepSeek,
+            ProviderName::Moonshot,
+            ProviderName::Zhipu,
+            ProviderName::MiniMax,
+            ProviderName::Custom("gw".into()),
+        ] {
+            assert_eq!(name.default_protocol(), Some(ProviderKind::Completions));
+        }
         assert!(ProviderName::Anthropic.default_protocol().is_none());
     }
 
@@ -568,9 +545,7 @@ mod tests {
         ];
 
         for kind in kinds {
-            let json = serde_json::to_string(&kind).unwrap();
-            let decoded: ProviderKind = serde_json::from_str(&json).unwrap();
-            assert_eq!(decoded, kind);
+            crate::assert_json_roundtrip(&kind);
         }
 
         assert_eq!(

@@ -7,6 +7,42 @@ use std::{
 };
 use tokio::sync::broadcast;
 
+async fn quiet_app() -> App {
+    AppBuilder::new(std::env::current_dir().unwrap())
+        .with_trace_mode(trace::TraceMode::Quiet)
+        .open_interactive()
+        .await
+        .unwrap()
+}
+
+async fn test_connection(
+    root: PathBuf,
+    id: Option<String>,
+    quit: watch::Receiver<bool>,
+) -> (Connection, tokio::task::JoinHandle<()>) {
+    let (tx, ready) = tokio::sync::oneshot::channel();
+    let worker = tokio::spawn(connect(root, id, quit, tx));
+    (ready.await.unwrap().unwrap(), worker)
+}
+
+impl Connection {
+    #[track_caller]
+    fn issue(&self, command: Command) {
+        self.send.send(command).unwrap();
+    }
+
+    #[track_caller]
+    fn chat(&self, text: impl Into<String>) {
+        self.issue(Command::Submit {
+            input: Input::Chat(text.into()),
+        });
+    }
+
+    async fn wait_for(&mut self, condition: impl FnMut(&Frame) -> bool) -> watch::Ref<'_, Frame> {
+        self.frames.wait_for(condition).await.unwrap()
+    }
+}
+
 // Isolate the actual app's global config, session directory and recent index.
 // Set HOME on the child process before Tokio starts any threads.
 fn isolated(test: &str, run: impl Future<Output = ()>) {
@@ -368,23 +404,17 @@ fn watch_commands_leave_the_chat_free_and_keep_the_session_attached() {
         async {
             let root = std::env::current_dir().unwrap();
             let (shutdown, stop) = watch::channel(false);
-            let (ready, rx) = tokio::sync::oneshot::channel();
-            let worker = tokio::spawn(connect(root, None, stop, ready));
-            let mut conn = rx.await.unwrap().unwrap();
+            let (mut conn, worker) = test_connection(root, None, stop).await;
             for (processed, line, active) in
                 [(1, "/watch after 1h", true), (2, "/watch stop 1", false)]
             {
-                conn.send
-                    .send(Command::Schedule {
-                        input: Input::Chat(line.into()),
-                        delivery: Delivery::NextTurn,
-                    })
-                    .unwrap();
+                conn.issue(Command::Schedule {
+                    input: Input::Chat(line.into()),
+                    delivery: Delivery::NextTurn,
+                });
                 let frame = conn
-                    .frames
                     .wait_for(|frame| frame.commands_processed == processed)
-                    .await
-                    .unwrap();
+                    .await;
                 assert!(frame.error.is_none());
                 assert!(frame.settled());
                 assert_eq!(frame.can_detach(), !active);
@@ -409,11 +439,7 @@ fn watch_commands_leave_the_chat_free_and_keep_the_session_attached() {
 #[test]
 fn startup() {
     isolated("runtime::tests::startup", async {
-        let app = AppBuilder::new(std::env::current_dir().unwrap())
-            .with_trace_mode(trace::TraceMode::Quiet)
-            .open_interactive()
-            .await
-            .unwrap();
+        let app = quiet_app().await;
         let mut state = app.watch_state();
         let _events = app.subscribe_bounded();
         let mode = if !oven_app::PTC_SUPPORTED || state.borrow().levels.mode == AgentMode::Ptc {
@@ -606,15 +632,12 @@ fn shared_session_visibility_transfers_control_both_ways() {
             // Both channels may be ready on the same poll. All commands
             // must settle before the terminal inherits the controller.
             for _ in 0..8 {
-                connection
-                    .send
-                    .send(Command::Submit {
-                        input: Input::Slash {
-                            name: "mode".into(),
-                            args: String::new(),
-                        },
-                    })
-                    .unwrap();
+                connection.issue(Command::Submit {
+                    input: Input::Slash {
+                        name: "mode".into(),
+                        args: String::new(),
+                    },
+                });
             }
             connection.visible.send(false).unwrap();
             state
@@ -623,17 +646,9 @@ fn shared_session_visibility_transfers_control_both_ways() {
                 .unwrap();
             assert_eq!(connection.frames.borrow().commands_processed, 8);
             connection.visible.send(true).unwrap();
-            connection
-                .frames
-                .wait_for(|f| f.levels.session.read_only)
-                .await
-                .unwrap();
+            connection.wait_for(|f| f.levels.session.read_only).await;
             terminal.shutdown().await;
-            connection
-                .frames
-                .wait_for(|f| !f.levels.session.read_only)
-                .await
-                .unwrap();
+            connection.wait_for(|f| !f.levels.session.read_only).await;
             quit.send(true).unwrap();
             desktop.await.unwrap();
             server.await.unwrap().unwrap();

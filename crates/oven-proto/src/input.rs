@@ -149,11 +149,10 @@ mod tests {
             name: "model".into(),
             args: "gpt-4o".into(),
         };
-        let json = serde_json::to_string(&input).unwrap();
+        let json = crate::assert_wire_round_trip(&input);
         assert_eq!(
             json,
             r#"{"kind":"slash","text":{"name":"model","args":"gpt-4o"}}"#
         );
-        assert_eq!(serde_json::from_str::<Input>(&json).unwrap(), input);
     }
 }

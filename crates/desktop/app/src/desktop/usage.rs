@@ -44,14 +44,12 @@ impl Desktop {
             data: None,
             _load: load,
         });
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn close_usage(&mut self, cx: &mut Context<Self>) {
         self.usage = None;
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(super) fn usage_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {

@@ -18,6 +18,7 @@ pub(crate) enum SlashCommandPopupAction {
 }
 
 /// Slash-command popup rendered below the input.
+#[derive(Default)]
 pub(crate) struct SlashCommandPopup {
     commands: Vec<(String, String)>,
     pub(super) local_effort: bool,
@@ -44,10 +45,7 @@ impl SlashCommandPopup {
     pub(crate) fn new(commands: Vec<(String, String)>) -> Self {
         Self {
             commands,
-            local_effort: false,
-            text: String::new(),
-            open: false,
-            selected: 0,
+            ..Self::default()
         }
     }
 
@@ -147,45 +145,37 @@ impl SlashCommandPopup {
     ///
     /// Returns `None` when the key should fall through to the input itself.
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> Option<SlashCommandPopupAction> {
-        let rows = self.matches().len();
+        use SlashCommandPopupAction::{Fill, Handled, Submit};
+
         match key.code {
-            KeyCode::Esc => {
-                self.close();
-                Some(SlashCommandPopupAction::Handled)
-            }
+            KeyCode::Esc => self.close(),
             KeyCode::Tab => {
                 if let Some(idx) = self.selected_command() {
-                    Some(SlashCommandPopupAction::Fill(self.fill_text(idx)))
-                } else {
-                    Some(SlashCommandPopupAction::Handled)
+                    return Some(Fill(self.fill_text(idx)));
                 }
             }
             KeyCode::Enter if key.modifiers.is_empty() => {
-                if let Some(idx) = self.selected_command() {
-                    if self.is_complete(idx) {
-                        Some(SlashCommandPopupAction::Submit(
-                            self.text.trim().to_string(),
-                        ))
-                    } else {
-                        Some(SlashCommandPopupAction::Fill(self.fill_text(idx)))
-                    }
+                let idx = self.selected_command()?;
+                return Some(if self.is_complete(idx) {
+                    Submit(self.text.trim().to_string())
                 } else {
-                    None
-                }
+                    Fill(self.fill_text(idx))
+                });
             }
-            _ if list::cycle_key(key, &mut self.selected, rows) => {
-                Some(SlashCommandPopupAction::Handled)
+            KeyCode::Up | KeyCode::Down => {
+                let rows = self.matches().len();
+                list::cycle_key(key, &mut self.selected, rows);
             }
-            _ => None,
+            _ => return None,
         }
+        Some(Handled)
     }
 
     fn token(&self) -> String {
-        let trimmed = self.text.trim_start();
-        if !trimmed.starts_with('/') {
+        let Some(input) = self.text.trim_start().strip_prefix('/') else {
             return String::new();
-        }
-        let input = trimmed[1..].trim_start();
+        };
+        let input = input.trim_start();
         if input.contains(' ')
             && self
                 .commands

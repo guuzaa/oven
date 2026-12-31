@@ -1,32 +1,20 @@
-use super::{Arc, Command, TestAppContext, TurnId, Ui};
-use oven_app::{AgentId, Input, InputId, NodeInfo, NodeStatus, QueuedInputView};
+use super::{Arc, Command, TestAppContext, TurnId, Ui, fixture};
+use oven_app::{InputId, NodeStatus};
 use tokio::sync::mpsc;
-
-fn click(ui: &mut Ui, selector: &'static str) {
-    let pos = ui
-        .cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("missing {selector}"))
-        .center();
-    ui.cx.simulate_click(pos, Default::default());
-}
 
 #[gpui::test]
 fn sandbox_details_explain_the_failed_check_without_sending_a_command(cx: &mut TestAppContext) {
     use crate::desktop::{Key, Locale, permissions::workspace_hint};
     use oven_app::{SandboxIssue, SandboxStatus};
 
-    let mut ui = Ui::new(cx);
-    ui.cx.simulate_resize(crate::minimum_size());
-    let (sender, mut commands) = mpsc::unbounded_channel();
-    ui.session(|s, _, _| {
-        s.tx = sender;
+    let mut ui = Ui::with_size(cx, crate::minimum_size());
+    let mut commands = ui.capture_commands(|s, _, _| {
         s.frame
             .levels
             .permissions
             .set_sandbox_status(SandboxStatus::Failed);
     });
-    click(&mut ui, "sandbox-details");
+    ui.click("sandbox-details");
     for (issue, hint) in [
         (
             Some(SandboxIssue::PowerShellUi),
@@ -65,8 +53,8 @@ fn sandbox_details_explain_the_failed_check_without_sending_a_command(cx: &mut T
                 );
             }
         });
-        assert!(ui.cx.debug_bounds("permission-current").is_some());
-        assert!(ui.cx.debug_bounds("permission-host").is_none());
+        assert!(ui.visible("permission-current"));
+        assert!(!ui.visible("permission-host"));
     }
     assert!(commands.try_recv().is_err());
 }
@@ -76,15 +64,13 @@ fn native_is_a_project_choice_and_can_be_restricted_for_just_this_session(cx: &m
     use crate::desktop::{Key, Locale, permissions::profile_key};
     use oven_app::PermissionProfile;
     let mut ui = Ui::new(cx);
-    let (sender, mut commands) = mpsc::unbounded_channel();
-    ui.session(|s, _, _| {
-        s.tx = sender;
+    let mut commands = ui.capture_commands(|s, _, _| {
         s.frame.levels.permissions.settings.profile = PermissionProfile::Native;
         s.frame.levels.ask_restricted = true;
         assert_eq!(profile_key(PermissionProfile::Native), Key::ProjectNative);
     });
-    click(&mut ui, "mode");
-    click(&mut ui, "permission-info");
+    ui.click("mode");
+    ui.click("permission-info");
     ui.session(|s, _, _| {
         let menu = s.permission_menu.as_ref().unwrap();
         for lang in Locale::ALL {
@@ -100,29 +86,25 @@ fn native_is_a_project_choice_and_can_be_restricted_for_just_this_session(cx: &m
             );
         }
     });
-    click(&mut ui, "permission-back");
-    click(&mut ui, "permission-access");
-    assert!(ui.cx.debug_bounds("permission-native").is_some());
-    assert!(ui.cx.debug_bounds("permission-full").is_none());
-    click(&mut ui, "permission-native");
+    ui.click("permission-back");
+    ui.click("permission-access");
+    assert!(ui.visible("permission-native"));
+    assert!(!ui.visible("permission-full"));
+    ui.click("permission-native");
     assert!(commands.try_recv().is_err());
-    click(&mut ui, "permission-workspace");
-    assert!(matches!(commands.try_recv(), Ok(Command::Submit{
-        input: Input::Slash { name, args },
-    }) if name=="permissions" && args=="workspace"));
+    ui.click("permission-workspace");
+    fixture::assert_slash(&mut commands, "permissions", "workspace");
     assert!(commands.try_recv().is_err());
 }
 
 fn grants(cx: &mut TestAppContext) -> (Ui, mpsc::UnboundedReceiver<Command>) {
     let mut ui = Ui::new(cx);
-    let (sender, commands) = mpsc::unbounded_channel();
-    ui.session(|s, _, _| {
-        s.tx = sender;
+    let commands = ui.capture_commands(|s, _, _| {
         s.frame.levels.permissions.host_exception_allowed = true;
     });
-    click(&mut ui, "mode");
-    click(&mut ui, "permission-grants");
-    assert!(ui.cx.debug_bounds("permission-host").is_some());
+    ui.click("mode");
+    ui.click("permission-grants");
+    assert!(ui.visible("permission-host"));
     (ui, commands)
 }
 
@@ -135,51 +117,25 @@ fn open_grants_rechecks_queued_child_and_controller_changes(cx: &mut TestAppCont
             turn_id: TurnId::next(),
         },
     ] {
-        ui.session(|s, _, cx| {
-            let mut frame = s.frame.clone();
-            frame.levels.subagents = Arc::new(vec![NodeInfo {
-                id: AgentId(42),
-                dialog: Default::default(),
-                name: "explore#1".into(),
-                role: "explore".into(),
-                label: "background".into(),
-                background: true,
-                parent: frame.levels.agent_id,
-                status,
-                usage: Default::default(),
-                tool_calls: 0,
-                steps: 0,
-                started_at: 0,
-                finished_at: None,
-            }]);
-            s.update(frame, cx);
+        ui.update_frame(|frame| {
+            frame.set_background_agent("background", status);
         });
-        click(&mut ui, "permission-host");
+        ui.click("permission-host");
         assert!(commands.try_recv().is_err());
     }
-    ui.session(|s, _, cx| {
-        let mut frame = s.frame.clone();
+    ui.update_frame(|frame| {
         frame.levels.subagents = Default::default();
-        frame.queued_inputs = Arc::new(vec![QueuedInputView {
-            id: InputId::next(),
-            label: "pending".into(),
-            deferred: true,
-            delivery: None,
-        }]);
-        s.update(frame, cx);
+        frame.queued_inputs = Arc::new(vec![fixture::deferred(InputId::next(), "pending", None)]);
     });
-    click(&mut ui, "permission-host");
+    ui.click("permission-host");
     assert!(commands.try_recv().is_err());
-    ui.session(|s, _, cx| {
-        let mut frame = s.frame.clone();
+    ui.update_frame(|frame| {
         frame.queued_inputs = Default::default();
         frame.levels.session.read_only = true;
         frame.levels.permissions.controller_epoch += 1;
         frame.levels.permissions.sandbox_probed = true;
-        s.update(frame, cx);
     });
-    assert!(ui.cx.debug_bounds("permission-host").is_none());
-    assert!(ui.cx.debug_bounds("sandbox-details").is_none());
+    ui.assert_hidden(&["permission-host", "sandbox-details"]);
     assert!(commands.try_recv().is_err());
 }
 
@@ -187,23 +143,17 @@ fn open_grants_rechecks_queued_child_and_controller_changes(cx: &mut TestAppCont
 fn open_grants_never_arms_host_review_in_plan_or_ask(cx: &mut TestAppContext) {
     let (mut ui, mut commands) = grants(cx);
     for planning in [true, false] {
-        ui.session(|s, _, cx| {
-            let mut frame = s.frame.clone();
+        ui.update_frame(|frame| {
             frame.levels.planning = planning;
             frame.levels.ask_restricted = !planning;
-            s.update(frame, cx);
         });
-        click(&mut ui, "permission-host");
+        ui.click("permission-host");
         assert!(commands.try_recv().is_err(), "plan={planning}");
     }
-    ui.session(|s, _, cx| {
-        let mut frame = s.frame.clone();
+    ui.update_frame(|frame| {
         frame.levels.ask_restricted = false;
-        s.update(frame, cx);
     });
-    click(&mut ui, "permission-host");
-    assert!(matches!(commands.try_recv(), Ok(Command::Submit{
-        input: Input::Slash { name, args },
-    }) if name=="permissions" && args=="host-once"));
+    ui.click("permission-host");
+    fixture::assert_slash(&mut commands, "permissions", "host-once");
     assert!(commands.try_recv().is_err());
 }

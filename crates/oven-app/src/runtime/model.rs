@@ -240,7 +240,7 @@ fn format_model_switched(model: &str, reasoning_effort: Option<ReasoningEffort>)
 #[cfg(test)]
 mod tests {
     use super::{AppConfig, Router, resolve_model_switch};
-    use crate::test_support::MockProvider;
+    use crate::test_support::scripted;
 
     #[test]
     fn unqualified_model_prefers_a_matching_provider_then_the_active_one() {
@@ -249,7 +249,7 @@ mod tests {
         let mut router = Router::new();
         let fallback = resolve_model_switch(&router, &mut config, "local".into(), None);
         assert_eq!(fallback.provider.name.as_ref(), Some(&original));
-        router.register(Box::new(MockProvider::new(vec![])));
+        router.register(scripted(vec![]));
         let routed = resolve_model_switch(&router, &mut config, "local".into(), None);
         assert_eq!(routed.provider.name.as_deref(), Some("mock"));
         assert_eq!(config.active_provider.name, "mock");

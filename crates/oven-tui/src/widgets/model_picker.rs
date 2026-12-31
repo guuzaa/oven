@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use oven_app::{ModelChoice, complete};
 use oven_llm::{EffortSupport, ModelId, ReasoningEffort};
 use ratatui::Frame;
@@ -20,8 +20,9 @@ pub(crate) enum ModelPickerAction {
     CloseEffort,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Stage {
+    #[default]
     Models,
     Effort,
     Current,
@@ -30,6 +31,7 @@ enum Stage {
 /// Modal two-stage picker for `/model`: filter/select a model, then pick a
 /// reasoning effort. Owns the keyboard while open; the input line stays frozen
 /// at `/model ` and is restored to `/model` when cancelled.
+#[derive(Default)]
 pub(crate) struct ModelPicker {
     models: Vec<ModelChoice>,
     pub(super) active: String,
@@ -55,14 +57,7 @@ impl ModelPicker {
     pub(crate) fn new(models: Vec<ModelChoice>) -> Self {
         Self {
             models,
-            active: String::new(),
-            support: EffortSupport::Unknown,
-            effective: None,
-            filter: String::new(),
-            stage: Stage::Models,
-            selected: 0,
-            model: None,
-            open: false,
+            ..Self::default()
         }
     }
 
@@ -249,27 +244,11 @@ impl ModelPicker {
     }
 
     fn handle_models_key(&mut self, key: KeyEvent) -> ModelPickerAction {
-        let rows = self.matches().len();
+        if list::edit_buffer(key, &mut self.filter, &mut self.selected) {
+            return ModelPickerAction::Handled;
+        }
         match key.code {
-            KeyCode::Char(ch)
-                if !key.modifiers.intersects(
-                    KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
-                ) =>
-            {
-                self.filter.push(ch);
-                self.selected = 0;
-                ModelPickerAction::Handled
-            }
-            KeyCode::Backspace => {
-                self.filter.pop();
-                self.selected = 0;
-                ModelPickerAction::Handled
-            }
-            KeyCode::Tab => {
-                self.complete_selected();
-                ModelPickerAction::Handled
-            }
-            _ if list::cycle_key(key, &mut self.selected, rows) => ModelPickerAction::Handled,
+            KeyCode::Tab => self.complete_selected(),
             KeyCode::Enter if key.modifiers.is_empty() => {
                 if let Some(idx) = self.selected_item() {
                     if self.models[idx].effort_support.choices().is_empty() {
@@ -281,18 +260,20 @@ impl ModelPicker {
                     self.stage = Stage::Effort;
                     self.selected = 0;
                 }
-                ModelPickerAction::Handled
             }
             KeyCode::Esc => {
                 self.close();
-                ModelPickerAction::Close
+                return ModelPickerAction::Close;
             }
-            _ => ModelPickerAction::Handled,
+            _ => {
+                let rows = self.matches().len();
+                list::cycle_key(key, &mut self.selected, rows);
+            }
         }
+        ModelPickerAction::Handled
     }
 
     fn handle_effort_key(&mut self, key: KeyEvent) -> ModelPickerAction {
-        let rows = self.effort_items().len();
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() => {
                 if self.model.is_none() {
@@ -318,8 +299,11 @@ impl ModelPicker {
                 self.selected = back;
                 ModelPickerAction::Handled
             }
-            _ if list::cycle_key(key, &mut self.selected, rows) => ModelPickerAction::Handled,
-            _ => ModelPickerAction::Handled,
+            _ => {
+                let rows = self.effort_items().len();
+                list::cycle_key(key, &mut self.selected, rows);
+                ModelPickerAction::Handled
+            }
         }
     }
 

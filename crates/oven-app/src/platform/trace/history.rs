@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::{
     fs,
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader},
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader},
 };
 
 fn path(dir: &Path, session: &str) -> Result<PathBuf, TraceError> {
@@ -152,16 +152,7 @@ async fn read(
     let mut current = None;
     let mut number = 0;
     let mut first_error = None;
-    loop {
-        line.clear();
-        if reader
-            .read_until(b'\n', &mut line)
-            .await
-            .map_err(|e| io(&path, e))?
-            == 0
-        {
-            break;
-        }
+    while reader::next_line(&path, &mut reader, &mut line).await? {
         number += 1;
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
@@ -368,16 +359,7 @@ pub async fn remove_history_run(dir: &Path, session: &str, id: &str) -> Result<(
     let mut line = Vec::new();
     let mut skip = false;
     let mut found = false;
-    loop {
-        line.clear();
-        if reader
-            .read_until(b'\n', &mut line)
-            .await
-            .map_err(|e| io(&path, e))?
-            == 0
-        {
-            break;
-        }
+    while reader::next_line(&path, &mut reader, &mut line).await? {
         if let Some(run) = header(&line) {
             if run.version() > TRACE_FORMAT_VERSION {
                 return Err(TraceError::NewerFormat {

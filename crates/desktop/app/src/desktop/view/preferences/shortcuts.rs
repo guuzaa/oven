@@ -36,12 +36,7 @@ impl Desktop {
                     })),
             );
         }
-        let mut panel = column()
-            .min_w_0()
-            .flex_1()
-            .py_4()
-            .gap_3()
-            .child(bar().child(header));
+        let mut panel = column().flex_1().py_4().gap_3().child(bar().child(header));
         if let Some(error) = &e.error {
             return panel.child(self.shortcut_error(e, error, cx));
         }
@@ -53,11 +48,11 @@ impl Desktop {
                 .gap_1()
                 .child(div().flex_1().min_w_0().child(t.field(&e.search, w, cx)))
                 .child(
-                    t.button("find-key", self.t(Key::ShortcutFind), false)
+                    self.button("find-key", Key::ShortcutFind, false)
                         .on_click(cx.listener(|s, _, w, cx| s.record_shortcut(None, w, cx))),
                 )
                 .child(
-                    t.button("modified-keys", self.t(Key::ShortcutModified), false)
+                    self.button("modified-keys", Key::ShortcutModified, false)
                         .aria_selected(e.modified)
                         .when(e.modified, |b| b.bg(rgb(t.selected)))
                         .on_click(cx.listener(|s, _, _, cx| {
@@ -73,12 +68,12 @@ impl Desktop {
         let rows = e.rows(self.lang, cx);
         let list = column()
             .id("shortcut-list")
-            .min_h_0()
             .flex_1()
             .scrollable_with(&e.scroll)
-            .when(rows.is_empty(), |list| {
-                list.child(t.muted(self.t(Key::NoMatch)).py_3())
-            })
+            .children(
+                rows.is_empty()
+                    .then(|| t.muted(self.t(Key::NoMatch)).py_3()),
+            )
             .children(rows.iter().enumerate().map(|(i, &id)| {
                 let row = self.shortcut_row(e, id, cx);
                 if i == 0 || group(rows[i - 1]) != group(id) {
@@ -103,30 +98,23 @@ impl Desktop {
                     ))
                     .flex_1(),
                 )
-                .when(
-                    !e.dialog_open() && e.status == Some(Key::ShortcutSaved),
-                    |row| row.child(t.muted(self.t(Key::ShortcutSaved))),
+                .children(
+                    (!e.dialog_open() && e.status == Some(Key::ShortcutSaved))
+                        .then(|| t.muted(self.t(Key::ShortcutSaved))),
                 )
-                .when(e.undo.is_some(), |row| {
-                    row.child(
-                        t.button("undo-keys", self.t(Key::MenuUndo), false)
-                            .debug_selector(|| "undo-keys".into())
-                            .on_click(cx.listener(|s, _, _, cx| s.undo_shortcuts(cx))),
-                    )
-                })
+                .children(e.undo.is_some().then(|| {
+                    self.button("undo-keys", Key::MenuUndo, false)
+                        .on_click(cx.listener(|s, _, _, cx| s.undo_shortcuts(cx)))
+                }))
                 .child(
-                    t.button("reload-keys", self.t(Key::Reload), false)
+                    self.button("reload-keys", Key::Reload, false)
                         .on_click(cx.listener(move |s, _, _, cx| s.open_shortcuts(client, cx))),
                 )
-                .when(e.map != e.defaults, |row| {
-                    row.child(
-                        t.button("reset-keys", self.t(Key::ShortcutAll), false)
-                            .debug_selector(|| "reset-keys".into())
-                            .on_click(
-                                cx.listener(|s, _, _, cx| s.edit_shortcuts(cx, |e| e.reset(None))),
-                            ),
+                .children((e.map != e.defaults).then(|| {
+                    self.button("reset-keys", Key::ShortcutAll, false).on_click(
+                        cx.listener(|s, _, _, cx| s.edit_shortcuts(cx, |e| e.reset(None))),
                     )
-                }),
+                })),
         )
     }
 
@@ -146,34 +134,30 @@ impl Desktop {
         if e.recovery {
             return panel.child(self.t(Key::ShortcutRecover)).child(
                 bar()
-                    .gap_2()
                     .child(
-                        t.button("cancel-recovery", self.t(Key::CancelDelete), false)
+                        self.button("cancel-recovery", Key::CancelDelete, false)
                             .on_click(
                                 cx.listener(|s, _, _, cx| s.edit_shortcuts(cx, Editor::cancel)),
                             ),
                     )
                     .child(
-                        t.button("confirm-recovery", self.t(Key::ShortcutBackup), true)
+                        self.button("confirm-recovery", Key::ShortcutBackup, true)
                             .on_click(cx.listener(|s, _, _, cx| s.recover_shortcuts(cx))),
                     ),
             );
         }
         panel.child(
             bar()
-                .gap_2()
                 .child(
-                    t.button("reload-keys", self.t(Key::Reload), false)
+                    self.button("reload-keys", Key::Reload, false)
                         .on_click(cx.listener(move |s, _, _, cx| s.open_shortcuts(client, cx))),
                 )
-                .when(error.can_recover(), |row| {
-                    row.child(
-                        t.button("recover-keys", self.t(Key::ShortcutBackup), false)
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.edit_shortcuts(cx, |editor| editor.recovery = true)
-                            })),
-                    )
-                }),
+                .children(error.can_recover().then(|| {
+                    self.button("recover-keys", Key::ShortcutBackup, false)
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.edit_shortcuts(cx, |editor| editor.recovery = true)
+                        }))
+                })),
         )
     }
 
@@ -186,7 +170,6 @@ impl Desktop {
             || e.change.as_ref().is_some_and(|c| c.action == Some(id));
         let mut row = bar()
             .gap_1()
-            .flex_shrink_0()
             .flex_wrap()
             .py_2()
             .px_1()
@@ -198,13 +181,13 @@ impl Desktop {
                     .min_w(px(130.))
                     .flex_1()
                     .child(div().text_size(px(14.)).child(name))
-                    .when(changed, |b| {
-                        b.child(t.muted(format!(
+                    .children(changed.then(|| {
+                        t.muted(format!(
                             "{} · {}",
                             self.t(Key::ShortcutDefault),
                             summary(&e.defaults, id, self.lang)
-                        )))
-                    }),
+                        ))
+                    })),
             );
         for (slot, key) in e.map.keys(id).iter().enumerate() {
             let index = (slot * S::ALL.len()) + id as usize;
@@ -222,9 +205,9 @@ impl Desktop {
                             })),
                     )
                     .child(
-                        t.icon_button(
+                        self.icon_button(
                             ("unbind", index),
-                            self.t(Key::ShortcutRemove),
+                            Key::ShortcutRemove,
                             Icon::Close.draw(13.),
                         )
                         .w(px(22.))
@@ -237,9 +220,9 @@ impl Desktop {
         let count = e.map.keys(id).len();
         row.when(count == 0, |r| r.child(t.muted(self.t(Key::ShortcutNone))))
             .child(
-                t.icon_button(
+                self.icon_button(
                     ("add-binding", id as usize),
-                    self.t(Key::ShortcutAdd),
+                    Key::ShortcutAdd,
                     Icon::Plus.draw(16.),
                 )
                 .debug_selector(move || format!("add-{}", id.id()))
@@ -248,19 +231,17 @@ impl Desktop {
                     cx.listener(move |s, _, w, cx| s.record_shortcut(Some((id, count)), w, cx)),
                 ),
             )
-            .when(changed, |r| {
-                r.child(
-                    t.icon_button(
-                        ("reset-binding", id as usize),
-                        self.t(Key::ShortcutReset),
-                        Icon::Refresh.draw(14.),
-                    )
-                    .w(px(26.))
-                    .on_click(
-                        cx.listener(move |s, _, _, cx| s.edit_shortcuts(cx, |e| e.reset(Some(id)))),
-                    ),
+            .children(changed.then(|| {
+                self.icon_button(
+                    ("reset-binding", id as usize),
+                    Key::ShortcutReset,
+                    Icon::Refresh.draw(14.),
                 )
-            })
+                .w(px(26.))
+                .on_click(
+                    cx.listener(move |s, _, _, cx| s.edit_shortcuts(cx, |e| e.reset(Some(id)))),
+                )
+            }))
     }
 
     fn shortcut_preview(&self, e: &Editor, change: &Change) -> Div {
@@ -295,7 +276,7 @@ impl Desktop {
     pub(super) fn shortcut_change(&self, e: &Editor, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut body = column().gap_3().p_4();
-        let mut buttons = bar().flex_wrap().justify_end().gap_2();
+        let mut buttons = bar().flex_wrap().justify_end();
         if let Some(id) = e
             .target
             .map(|(id, _)| id)
@@ -321,8 +302,7 @@ impl Desktop {
             }
             if let Some(target) = e.target {
                 buttons = buttons.child(
-                    t.button("record-again", self.t(Key::ShortcutAgain), false)
-                        .debug_selector(|| "record-again".into())
+                    self.button("record-again", Key::ShortcutAgain, false)
                         .on_click(
                             cx.listener(move |s, _, w, cx| s.record_shortcut(Some(target), w, cx)),
                         ),
@@ -331,7 +311,7 @@ impl Desktop {
             if change.link {
                 body = body.child(
                     bar().child(
-                        t.button("link-enter", self.t(Key::ShortcutAlso), false)
+                        self.button("link-enter", Key::ShortcutAlso, false)
                             .on_click(
                                 cx.listener(|s, _, _, cx| s.edit_shortcuts(cx, Editor::link_enter)),
                             ),
@@ -360,8 +340,7 @@ impl Desktop {
             body = body.child(t.muted(self.t(status)).text_color(rgb(t.bad)));
         }
         buttons = buttons.child(
-            t.button("cancel-key", self.t(Key::CancelDelete), false)
-                .debug_selector(|| "cancel-key".into())
+            self.button("cancel-key", Key::CancelDelete, false)
                 .on_click(cx.listener(|s, _, _, cx| s.dismiss_settings_dialog(cx))),
         );
         if e.busy {
@@ -369,35 +348,32 @@ impl Desktop {
         } else if e.status == Some(Key::ConfigChanged) {
             let client = e.map.client;
             buttons = buttons.child(
-                t.button("reload-keys-dialog", self.t(Key::Reload), true)
+                self.button("reload-keys-dialog", Key::Reload, true)
                     .on_click(cx.listener(move |s, _, _, cx| s.open_shortcuts(client, cx))),
             );
         } else if let Some(change) = &e.change {
             if change.swap.is_some() {
                 buttons = buttons.child(
-                    t.button("swap-key", self.t(Key::ShortcutSwap), false)
+                    self.button("swap-key", Key::ShortcutSwap, false)
                         .on_click(cx.listener(|s, _, _, cx| s.save_shortcuts(true, cx))),
                 );
             }
             buttons = buttons.child(
                 t.button(
                     "save-key",
-                    self.t(if change.conflict.is_some() {
-                        Key::ShortcutReplace
-                    } else {
-                        Key::NoteSave
-                    }),
+                    self.lang.choose(
+                        change.conflict.is_some(),
+                        Key::ShortcutReplace,
+                        Key::NoteSave,
+                    ),
                     true,
                 )
-                .debug_selector(|| "save-key".into())
                 .on_click(cx.listener(|s, _, _, cx| s.save_shortcuts(false, cx))),
             );
         }
         column()
             .child(
-                div()
-                    .id("shortcut-dialog-body")
-                    .debug_selector(|| "shortcut-dialog-body".into())
+                ui::named(div(), "shortcut-dialog-body")
                     .min_h_0()
                     .scrollable()
                     .child(body),

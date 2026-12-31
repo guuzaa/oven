@@ -1,11 +1,10 @@
 use super::{Desktop, HoverMenu, Icon, Key, Panel, Session, Tool, sidebar, ui};
 use crate::ui::bar;
-#[cfg(windows)]
-use gpui::WindowControlArea;
 use gpui::{
     Context, Div, FontWeight, MouseButton, Point, SharedString, Window, div, point, prelude::*, px,
-    rgb,
 };
+#[cfg(windows)]
+use gpui::{WindowControlArea, rgb};
 
 #[cfg(windows)]
 impl Desktop {
@@ -27,9 +26,7 @@ impl Desktop {
             .h_full()
             .gap_0()
             .children(buttons.into_iter().map(|(id, area, label, glyph)| {
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
+                ui::named(div(), id)
                     .aria_label(self.t(label))
                     .occlude()
                     .window_control_area(area)
@@ -83,9 +80,7 @@ impl Desktop {
             open,
             theme: t,
             hover_group: None,
-            button: bar()
-                .id("session-title")
-                .debug_selector(|| "session-title".into())
+            button: ui::named(bar(), "session-title")
                 .aria_label(title)
                 .aria_expanded(open)
                 .text_size(px(ui::LABEL))
@@ -142,41 +137,32 @@ impl Desktop {
                 ));
             }
             let count = c.frame.history.files.len();
-            head.when(!c.frame.levels.subagents.is_empty(), |b| {
-                b.child(self.agent_button(c, cx))
-            })
-            .when(count > 0, |b| {
-                b.child(
+            head.children((!c.frame.levels.subagents.is_empty()).then(|| self.agent_button(c, cx)))
+                .children((count > 0).then(|| {
                     t.control("open-changes")
                         .gap_1()
                         .px_2()
                         .aria_label(self.t(Key::Changes))
                         .tooltip(ui::hint(t, self.t(Key::Changes)))
-                        .child(Icon::Diff.draw(15.).text_color(rgb(t.muted)))
+                        .child(Icon::Diff.tinted(15., t.muted))
                         .child(t.muted(count.to_string()))
                         .on_click(
                             cx.listener(|s, _, w, cx| s.select_tool(Some(Tool::Changes), w, cx)),
-                        ),
-                )
-            })
-            .when(!c.dock.open, |b| {
-                b.child(self.dock_toggle("toggle-workbench", cx))
-            })
+                        )
+                }))
+                .children((!c.dock.open).then(|| self.dock_toggle("toggle-workbench", cx)))
         } else {
             let label = if panel == Panel::Setup {
                 Key::Providers
             } else {
                 Key::Back
             };
-            head.when(!self.in_settings(), |head| {
-                head.child(
-                    t.button("close", self.t(label), false)
-                        .flex_row_reverse()
-                        .gap_2()
-                        .child(Icon::Back.draw(16.))
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
-                )
-            })
+            head.children((!self.in_settings()).then(|| {
+                self.button("close", label, false)
+                    .flex_row_reverse()
+                    .child(Icon::Back.draw(16.))
+                    .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx)))
+            }))
             .child(
                 div()
                     .flex_1()

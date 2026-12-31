@@ -1,4 +1,4 @@
-use crate::domain::StreamEvent;
+use crate::domain::{ContentBlock, StreamEvent};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Default)]
@@ -8,10 +8,11 @@ pub(super) struct OpenBlocks {
 }
 
 impl OpenBlocks {
-    pub(super) fn allocate(&mut self) -> usize {
+    pub(super) fn start(&mut self, block: ContentBlock, events: &mut Vec<StreamEvent>) -> usize {
         let index = self.next;
         self.next += 1;
         self.open.insert(index);
+        events.push(StreamEvent::ContentBlockStart { index, block });
         index
     }
 

@@ -96,7 +96,7 @@ impl Desktop {
         }
         let Some(row) = Activity::block(&c.frame, index) else {
             if let Some(prompt) = c.pending() {
-                self.copy_text(prompt.text.render(self.lang).to_string(), cx);
+                self.copy_text(prompt.text.render(self.lang), cx);
             }
             return;
         };
@@ -230,8 +230,7 @@ impl Desktop {
             c.close_pickers();
             c.composer.edit = None;
             c.composer.expanded = false;
-            self.refocus = true;
-            cx.notify();
+            self.request_refocus(cx);
         }
     }
 

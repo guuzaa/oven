@@ -32,59 +32,52 @@ fn action(
     id: (&'static str, usize),
     label: String,
     target: Target,
-    view: &WeakEntity<crate::Desktop>,
-    style: TranscriptContext,
+    pane: &TranscriptView,
 ) -> Stateful<Div> {
-    let view = view.clone();
-    let t = style.theme;
+    let TranscriptContext {
+        target: source,
+        theme: t,
+        ..
+    } = pane.style;
     t.control(id)
         .debug_selector(move || format!("{}-{}", id.0, id.1))
         .aria_label(label.clone())
         .tooltip(ui::hint(t, label))
         .justify_start()
         .min_w_0()
-        .gap_2()
         .px_2()
         .h(px(30.))
-        .on_click(move |_, w, cx| {
-            let _ = view.update(cx, |app, cx| {
-                if style.current(app).is_none() {
-                    return;
+        .on_click(pane.click(move |app, w, cx| {
+            if source.current(app).is_none() {
+                return;
+            }
+            // The workbench and its undo checks belong to the active session.
+            if app.side_id() == Some(source.session) {
+                app.activate(source.session, cx);
+            }
+            match &target {
+                Target::Workspace(changes, path) => {
+                    app.select_tool(Some(Tool::Changes), w, cx);
+                    app.open_workspace_changes(source.session, changes.clone(), path.clone(), cx);
                 }
-                // The workbench and its undo checks belong to the active session.
-                if app.side_id() == Some(style.session) {
-                    app.activate(style.session, cx);
+                Target::Changes => app.select_tool(Some(Tool::Changes), w, cx),
+                Target::Output(i) => app.inspect_tool(source.session, *i, w, cx),
+                Target::Document(path, action) => {
+                    app.open_result(path.clone(), action.clone(), w, cx)
                 }
-                match &target {
-                    Target::Workspace(changes, path) => {
-                        app.select_tool(Some(Tool::Changes), w, cx);
-                        app.open_workspace_changes(
-                            style.session,
-                            changes.clone(),
-                            path.clone(),
-                            cx,
-                        );
-                    }
-                    Target::Changes => app.select_tool(Some(Tool::Changes), w, cx),
-                    Target::Output(i) => app.inspect_tool(style.session, *i, w, cx),
-                    Target::Document(path, action) => {
-                        app.open_result(path.clone(), action.clone(), w, cx)
-                    }
-                }
-            });
-        })
+            }
+        }))
 }
 
 pub(super) fn counts(t: Theme, plus: usize, minus: usize) -> Div {
     bar()
         .gap_1()
-        .flex_shrink_0()
         .child(div().text_color(rgb(t.good)).child(format!("+{plus}")))
         .child(div().text_color(rgb(t.bad)).child(format!("−{minus}")))
 }
 
 fn label(t: Theme, text: String) -> Div {
-    div().min_w_0().flex_1().truncate().child(t.marquee(text))
+    t.row_label(text).flex_1()
 }
 
 impl Session {
@@ -137,9 +130,9 @@ impl Session {
     pub(super) fn results(
         &self,
         (index, position): (usize, usize),
-        view: &WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
+        pane: &TranscriptView,
     ) -> Option<Div> {
+        let style = &pane.style;
         let t = style.theme;
         let blocks = &self.frame.history.blocks;
         let turn = self.activity.reply_turn(index)?;
@@ -202,9 +195,7 @@ impl Session {
         if count == 0 && other.is_empty() && partial.is_none() {
             return None;
         }
-        let mut card = column()
-            .id(("turn-results", index))
-            .debug_selector(move || format!("turn-results-{index}"))
+        let mut card = ui::named(column(), ("turn-results", index))
             .w_full()
             .rounded(px(ui::PANEL_RADIUS))
             .border_1()
@@ -228,7 +219,6 @@ impl Session {
             if missing {
                 card = card.child(
                     bar()
-                        .gap_2()
                         .px_2()
                         .child(t.muted(format!(
                             "{} · {}",
@@ -246,8 +236,7 @@ impl Session {
                 &files,
                 workspace,
                 open,
-                view,
-                style,
+                pane,
             ));
             if open && workspace.is_some() && manifest.is_none() {
                 card = card.child(t.muted(style.lang.get(Key::ChangesLoading)).px_2());
@@ -260,7 +249,7 @@ impl Session {
                         .any(|file| file.undo.as_ref().is_some_and(|edits| !edits.is_empty()));
                 let rows = files
                     .into_iter()
-                    .map(|(path, file)| file_line(path, file, has_undo, view, style));
+                    .map(|(path, file)| file_line(path, file, has_undo, pane));
                 card = card.child(
                     column()
                         .border_t_1()
@@ -271,7 +260,7 @@ impl Session {
             }
         }
         for (source, result) in other.into_iter().rev().take(6).rev() {
-            card = card.child(result_group(source, result, view, style));
+            card = card.child(result_group(source, result, pane));
         }
         Some(div().child(card))
     }
@@ -282,10 +271,9 @@ fn file_header(
     files: &IndexMap<&str, FileRow>,
     workspace: Option<&Arc<WorkspaceChanges>>,
     open: bool,
-    view: &WeakEntity<crate::Desktop>,
-    style: TranscriptContext,
+    pane: &TranscriptView,
 ) -> Div {
-    let TranscriptContext { theme: t, lang, .. } = style;
+    let TranscriptContext { theme: t, lang, .. } = pane.style;
     let (count, added, removed) = if let Some(w) = workspace {
         (w.summary.files, w.summary.added, w.summary.removed)
     } else {
@@ -297,18 +285,12 @@ fn file_header(
     };
     let title = format!(
         "{} · {}",
-        lang.get(if workspace.is_some() {
-            Key::TurnWorkspace
-        } else {
-            Key::ToolEdits
-        }),
+        lang.choose(workspace.is_some(), Key::TurnWorkspace, Key::ToolEdits),
         count
     );
-    let toggle = lang.get(if open { Key::Collapse } else { Key::Expand });
-    let target = view.clone();
+    let toggle = lang.choose(open, Key::Collapse, Key::Expand);
     let summary = t
         .control(("turn-toggle", index))
-        .debug_selector(move || format!("turn-toggle-{index}"))
         .aria_expanded(open)
         .aria_label(format!("{toggle} {title} +{added} −{removed}"))
         .tooltip(ui::hint(t, toggle))
@@ -324,7 +306,7 @@ fn file_header(
                 .justify_center()
                 .rounded(px(ui::RADIUS))
                 .bg(rgb(t.faint))
-                .child(Icon::Files.draw(18.).text_color(rgb(t.muted))),
+                .child(Icon::Files.tinted(18., t.muted)),
         )
         .child(
             column()
@@ -343,31 +325,25 @@ fn file_header(
                 )
                 .child(counts(t, added, removed)),
         )
-        .on_click(move |_, _, cx| {
-            let _ = target.update(cx, |app, cx| {
-                let Some(session) = style.current(app) else {
-                    return;
-                };
-                if !session.activity.is_final_reply(index) {
-                    return;
-                }
-                if !open {
-                    session.list.pause_following_tail();
-                }
-                session.reading.file_lists.insert(index, !open);
-                session.reading.revision += 1;
-                session.list.remeasure_items(position..position + 1);
-                cx.notify();
-            });
-        });
+        .on_click(pane.session_click(move |session, _, cx| {
+            if !session.activity.is_final_reply(index) {
+                return;
+            }
+            if !open {
+                session.list.pause_following_tail();
+            }
+            session.reading.file_lists.insert(index, !open);
+            session.reading.revision += 1;
+            session.list.remeasure_items(position..position + 1);
+            cx.notify();
+        }));
     let changes = action(
         ("turn-changes", index),
         lang.get(Key::ViewChanges).into(),
         workspace.map_or(Target::Changes, |changes| {
             Target::Workspace(changes.clone(), None)
         }),
-        view,
-        style,
+        pane,
     )
     .border_1()
     .border_color(rgb(t.line))
@@ -375,15 +351,9 @@ fn file_header(
     bar().pr_2().child(summary).child(changes)
 }
 
-fn file_line(
-    path: &str,
-    file: FileRow,
-    has_undo: bool,
-    view: &WeakEntity<crate::Desktop>,
-    style: TranscriptContext,
-) -> Div {
-    let TranscriptContext { theme: t, lang, .. } = style;
-    let display = oven_host::display_path(path).to_string();
+fn file_line(path: &str, file: FileRow, has_undo: bool, pane: &TranscriptView) -> Div {
+    let TranscriptContext { theme: t, lang, .. } = pane.style;
+    let display = oven_host::display_path(path);
     let split = display.rfind(['/', '\\']).map_or(0, |i| i + 1);
     let name = bar()
         .gap_0()
@@ -420,53 +390,41 @@ fn file_line(
                 .map_or(Target::Output(file.source), |changes| {
                     Target::Workspace(changes, Some(path.to_owned()))
                 }),
-            view,
-            style,
+            pane,
         )
         .flex_1()
         .h(px(36.))
         .child(name)
-        .when(!file.uncounted, |d| {
-            d.child(counts(t, file.added, file.removed))
-        }),
+        .children((!file.uncounted).then(|| counts(t, file.added, file.removed))),
     );
     if has_undo {
         let slot = div().w(px(30.)).flex_shrink_0();
         row = row.child(
-            slot.when_some(file.undo.filter(|b| !b.is_empty()), |slot, batches| {
-                slot.child(
-                    action(
-                        ("turn-undo", file.source),
-                        lang.get(Key::PreviewUndo).into(),
-                        Target::Document(
-                            path.into(),
-                            DocumentAction::Undo(batches, file.undo_fingerprint),
-                        ),
-                        view,
-                        style,
-                    )
-                    .child(Icon::Undo.draw(14.).text_color(rgb(t.muted))),
+            slot.children(file.undo.filter(|b| !b.is_empty()).map(|batches| {
+                action(
+                    ("turn-undo", file.source),
+                    lang.get(Key::PreviewUndo).into(),
+                    Target::Document(
+                        path.into(),
+                        DocumentAction::Undo(batches, file.undo_fingerprint),
+                    ),
+                    pane,
                 )
-            }),
+                .child(Icon::Undo.tinted(14., t.muted))
+            })),
         );
     }
     row
 }
 
-fn result_group(
-    source: usize,
-    result: &Outcome,
-    view: &WeakEntity<crate::Desktop>,
-    style: TranscriptContext,
-) -> Stateful<Div> {
-    let TranscriptContext { theme: t, lang, .. } = style;
+fn result_group(source: usize, result: &Outcome, pane: &TranscriptView) -> Stateful<Div> {
+    let TranscriptContext { theme: t, lang, .. } = pane.style;
     let open = |key| {
         action(
             ("turn-output", source),
             lang.get(key).to_owned(),
             Target::Output(source),
-            view,
-            style,
+            pane,
         )
     };
     let mut card = column().id(("result-group", source)).gap_1();
@@ -490,10 +448,10 @@ fn result_group(
             };
             card = card.child(
                 open(Key::TurnTests)
-                    .child(icon.draw(15.).text_color(rgb(color)))
+                    .child(icon.tinted(15., color))
                     .child(lang.get(Key::TurnTests))
                     .child(label(t, text))
-                    .child(Icon::Terminal.draw(14.).text_color(rgb(t.muted))),
+                    .child(Icon::Terminal.tinted(14., t.muted)),
             );
         }
         Outcome::Commits(commits) => {
@@ -502,7 +460,7 @@ fn result_group(
                     .child(Icon::Fork.draw(15.))
                     .child(lang.get(Key::TurnCommits))
                     .child(div().flex_1())
-                    .child(Icon::Terminal.draw(14.).text_color(rgb(t.muted))),
+                    .child(Icon::Terminal.tinted(14., t.muted)),
             );
             for (i, summary) in commits.iter().enumerate() {
                 card = card.child(
@@ -510,8 +468,7 @@ fn result_group(
                         ("turn-commit", i),
                         summary.clone(),
                         Target::Output(source),
-                        view,
-                        style,
+                        pane,
                     )
                     .child(label(t, summary.clone())),
                 );
@@ -539,8 +496,7 @@ fn result_group(
                         ("turn-finding", i),
                         path.clone(),
                         Target::Document(finding.path.clone(), DocumentAction::Line(finding.line)),
-                        view,
-                        style,
+                        pane,
                     )
                     .child(div().text_color(rgb(color)).child(finding.severity))
                     .child(label(t, path)),

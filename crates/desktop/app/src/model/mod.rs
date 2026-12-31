@@ -49,6 +49,10 @@ pub struct Frame {
     pub(crate) earlier_notices: notice::Backlog,
 }
 impl Frame {
+    pub fn guard_context(&self) -> bool {
+        self.levels.permissions.settings.guard_context()
+    }
+
     pub fn settled(&self) -> bool {
         self.levels.phase.is_idle() && !self.awaiting_turn && self.queued_inputs.is_empty()
     }
@@ -101,8 +105,48 @@ pub fn session_title(text: &str) -> String {
 }
 
 #[cfg(test)]
+pub(crate) use tests::{agent_event, envelope, history_entry};
+
+#[cfg(test)]
 mod tests {
     use super::session_title;
+    use oven_app::{AgentEvent, AgentEventEnvelope, AgentId, AppEventKind, HistoryEntry, TurnId};
+    use oven_llm::Message;
+    use std::sync::Arc;
+
+    pub(crate) fn history_entry(message: Message) -> HistoryEntry {
+        HistoryEntry {
+            message: Arc::new(message),
+            timestamp: 1,
+            model: None,
+            thinking_ms: None,
+        }
+    }
+
+    pub(crate) fn envelope(
+        agent_id: AgentId,
+        turn_id: TurnId,
+        at: u64,
+        elapsed_ms: u64,
+        event: AgentEvent,
+    ) -> AgentEventEnvelope {
+        AgentEventEnvelope {
+            agent_id,
+            turn_id,
+            at,
+            elapsed_ms,
+            event,
+        }
+    }
+
+    pub(crate) fn agent_event(
+        agent_id: AgentId,
+        turn_id: TurnId,
+        at: u64,
+        event: AgentEvent,
+    ) -> AppEventKind {
+        AppEventKind::Agent(envelope(agent_id, turn_id, at, 0, event))
+    }
 
     #[test]
     fn title_skips_fence_markers_and_stays_on_one_line() {

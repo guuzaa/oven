@@ -1,4 +1,5 @@
 use super::{Scenario, Section, TestAppContext, common, isolated, isolated_untrusted};
+use crate::desktop::gpui_tests::fixture;
 use crate::{desktop::sessions::Target, ui::input::inline::Item};
 use anyhow::Result;
 use gpui::{px, size};
@@ -66,9 +67,8 @@ fn unsupported_system_offers_limited_without_granting_native(cx: &mut TestAppCon
                 .update_sandbox(oven_app::SandboxStatus::Unsupported);
             Some(())
         })?;
-        run.click_setting("project-limited");
-        run.step("persisted without a command grant", |d, _, _| {
-            let s = d.active_session()?;
+        run.click("project-limited");
+        run.session("persisted without a command grant", |s, _, _| {
             assert_eq!(
                 s.frame.levels.permissions.settings.profile,
                 PermissionProfile::Limited
@@ -129,7 +129,7 @@ fn saved_sandbox_can_switch_to_per_command_review_without_granting_native(cx: &m
                 }
             }
         }
-        run.click_setting("sandbox-limited");
+        run.click("sandbox-limited");
         run.step("controller can review specific commands", |d, _, _| {
             let s = d.active_session()?;
             assert_eq!(d.active, Some(id));
@@ -150,9 +150,8 @@ fn saved_sandbox_can_switch_to_per_command_review_without_granting_native(cx: &m
 fn sandbox_recovery_confirms_and_reconnects_the_same_conversation(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, |run| {
         let root = env::current_dir()?.canonicalize()?;
-        run.step("open saved conversation", |d, _, cx| {
-            d.select_session(Target::Saved(root.clone(), "upgrade-fixture".into()), cx);
-            Some(())
+        run.perform("open saved conversation", |d, _, cx| {
+            d.select_session(Target::Saved(root.clone(), "upgrade-fixture".into()), cx)
         })?;
         let (id, field, history, tx) = run.step("restore saved sandbox project", |d, _, cx| {
             let id = d.active?;
@@ -167,7 +166,7 @@ fn sandbox_recovery_confirms_and_reconnects_the_same_conversation(cx: &mut TestA
             assert!(s.frame.levels.permissions.native_allowed);
             s.composer.draft.update(cx, |f, cx| {
                 f.set("我的草稿".into(), cx);
-                let image = oven_app::images::from_bytes(include_bytes!("button.png")).unwrap();
+                let image = fixture::button_image();
                 f.insert_item(Item::Image(image), cx);
             });
             Some((
@@ -177,12 +176,12 @@ fn sandbox_recovery_confirms_and_reconnects_the_same_conversation(cx: &mut TestA
                 s.tx.downgrade(),
             ))
         })?;
-        run.click_setting("sandbox-native");
+        run.click("sandbox-native");
         assert_eq!(decision(&root)?, Some(Environment::Sandbox));
         run.app.simulate_keystrokes("escape");
         assert_eq!(decision(&root)?, Some(Environment::Sandbox));
-        run.click_setting("sandbox-native");
-        run.click_setting("project-confirm-native");
+        run.click("sandbox-native");
+        run.click("project-confirm-native");
         run.step("same history and draft after trusting", |d, _, cx| {
             assert_eq!(d.active, Some(id));
             let s = d.active_session()?;
@@ -227,9 +226,7 @@ fn sandbox_recovery_respects_busy_and_policy_then_remembers_limited(cx: &mut Tes
                 .set_sandbox_status(oven_app::SandboxStatus::Failed);
             assert!(!s.frame.levels.permissions.native_allowed);
             assert!(!s.frame.levels.permissions.limited_review_allowed);
-            s.frame.levels.phase = AppPhase::Running {
-                turn_id: TurnId::next(),
-            };
+            s.frame.start_turn();
             Some(id)
         })?;
         run.app.update(|w, cx| w.simulate_next_frame(cx));
@@ -240,15 +237,14 @@ fn sandbox_recovery_respects_busy_and_policy_then_remembers_limited(cx: &mut Tes
         })?;
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         assert!(run.app.debug_bounds("sandbox-native").is_none());
-        run.click_setting("sandbox-limited");
-        run.step("remember the file-only choice", |d, _, _| {
+        run.click("sandbox-limited");
+        run.perform("remember the file-only choice", |d, _, _| {
             let s = &d.sessions[&id];
             assert_eq!(
                 s.frame.levels.permissions.settings.profile,
                 PermissionProfile::FilesOnly
             );
             assert!(!s.needs_sandbox_help());
-            Some(())
         })?;
         assert_eq!(decision(&root)?, Some(Environment::Limited));
         Ok(())
@@ -264,24 +260,22 @@ fn recent_project_revalidates_access_without_losing_the_composer(cx: &mut TestAp
             let field = session.composer.draft.clone();
             field.update(cx, |f, cx| {
                 f.set("我的草稿".into(), cx);
-                let image = oven_app::images::from_bytes(include_bytes!("button.png")).unwrap();
+                let image = fixture::button_image();
                 f.insert_item(Item::Image(image), cx);
             });
             let tx = session.tx.downgrade();
             d.switch_workspace(root.clone(), cx);
             Some((d.active?, field, tx))
         })?;
-        run.step("unchanged ticket keeps its connection", |d, _, _| {
+        run.perform("unchanged ticket keeps its connection", |d, _, _| {
             assert_eq!(d.active, Some(id));
             assert!(tx.upgrade().unwrap().same_channel(&d.sessions[&id].tx));
-            Some(())
         })?;
         Project::open(&root)?.remember(Environment::ReadOnly)?;
-        run.step("reopen the same folder", |d, _, cx| {
-            d.switch_workspace(root.clone(), cx);
-            Some(())
+        run.perform("reopen the same folder", |d, _, cx| {
+            d.switch_workspace(root.clone(), cx)
         })?;
-        run.step("use the new decision in place", |d, _, cx| {
+        run.perform("use the new decision in place", |d, _, cx| {
             assert_eq!(d.active, Some(id));
             assert_eq!(d.sessions.len(), 1);
             let s = &d.sessions[&id];
@@ -293,26 +287,23 @@ fn recent_project_revalidates_access_without_losing_the_composer(cx: &mut TestAp
             assert_eq!(s.composer.draft, field);
             assert_eq!(field.read(cx).text, "我的草稿\u{fffc}");
             assert_eq!(field.read(cx).images().count(), 1);
-            Some(())
         })?;
         Project::open(&root)?.forget()?;
-        run.step("request a new session", |d, _, cx| {
-            d.open(root.clone(), None, cx);
-            Some(())
+        run.perform("request a new session", |d, _, cx| {
+            d.open(root.clone(), None, cx)
         })?;
         run.wait("revoked draft needs consent", |d, _, cx| {
             assert!(d.project_review.is_some());
-            assert_eq!(d.sessions[&id].composer.draft.read(cx).images().count(), 1);
+            assert_eq!(d.sessions[&id].draft(cx).images().count(), 1);
             Some(())
         })?;
-        run.click_setting("project-sandbox");
-        run.step("reopen the existing blank draft", |d, _, _| {
+        run.click("project-sandbox");
+        run.perform("reopen the existing blank draft", |d, _, _| {
             assert_eq!(d.active, Some(id));
             assert_eq!(d.sessions.len(), 1);
             let s = &d.sessions[&id];
             assert_eq!(s.composer.draft, field);
             assert_eq!(s.access.environment(&root).unwrap(), Environment::Sandbox);
-            Some(())
         })
     });
 }
@@ -322,32 +313,28 @@ fn saved_and_live_targets_cannot_reuse_a_revoked_ticket(cx: &mut TestAppContext)
     isolated(cx, module_path!(), common::project, |run| {
         let root = env::current_dir()?.canonicalize()?;
         let saved = Target::Saved(root.clone(), "upgrade-fixture".into());
-        run.step("open saved conversation", |d, _, cx| {
-            d.select_session(saved.clone(), cx);
-            Some(())
+        run.perform("open saved conversation", |d, _, cx| {
+            d.select_session(saved.clone(), cx)
         })?;
         let id = run.step("draft reply", |d, _, cx| {
             let s = d.active_session()?;
             assert_eq!(s.saved_id(), Some("upgrade-fixture"));
-            s.composer
-                .draft
-                .update(cx, |f, cx| f.set("reply".into(), cx));
+            s.set_draft("reply", cx);
             d.active
         })?;
         for target in [saved, Target::Live(id)] {
             let project = Project::open(&root)?;
             project.forget()?;
             project.remember(Environment::Sandbox)?;
-            run.step("select the stale chat", |d, _, cx| {
-                d.select_session(target.clone(), cx);
-                Some(())
+            run.perform("select the stale chat", |d, _, cx| {
+                d.select_session(target.clone(), cx)
             })?;
-            run.step("same saved ID with a fresh ticket", |d, _, cx| {
+            run.perform("same saved ID with a fresh ticket", |d, _, cx| {
                 assert_eq!(d.active, Some(id));
                 let s = &d.sessions[&id];
                 assert_eq!(s.access.environment(&root).unwrap(), Environment::Sandbox);
                 assert_eq!(s.saved_id(), Some("upgrade-fixture"));
-                assert_eq!(s.composer.draft.read(cx).text, "reply");
+                assert_eq!(s.draft(cx).text, "reply");
                 assert_eq!(
                     d.sessions
                         .values()
@@ -355,7 +342,6 @@ fn saved_and_live_targets_cannot_reuse_a_revoked_ticket(cx: &mut TestAppContext)
                         .count(),
                     1
                 );
-                Some(())
             })?;
         }
         Ok(())
@@ -390,16 +376,14 @@ fn revoked_controller_can_stop_an_old_turn_but_cannot_approve_it(cx: &mut TestAp
             d.switch_workspace(other.clone(), cx);
             Some((id, connection))
         })?;
-        run.step("another workspace is active", |d, _, _| {
-            assert_ne!(d.active, Some(id));
-            Some(())
+        run.perform("another workspace is active", |d, _, _| {
+            assert_ne!(d.active, Some(id))
         })?;
         Project::open(&root)?.forget()?;
-        run.step("return to the old controller", |d, _, cx| {
-            d.select_session(Target::Live(id), cx);
-            Some(())
+        run.perform("return to the old controller", |d, _, cx| {
+            d.select_session(Target::Live(id), cx)
         })?;
-        run.step(
+        run.perform(
             "work is still attached but approval is unavailable",
             |d, _, _| {
                 assert_eq!(d.active, Some(id));
@@ -407,7 +391,6 @@ fn revoked_controller_can_stop_an_old_turn_but_cannot_approve_it(cx: &mut TestAp
                 let s = &d.sessions[&id];
                 assert_eq!(s.frame.pending.as_ref().unwrap().id, request_id);
                 assert!(s.pending().is_none());
-                Some(())
             },
         )?;
         assert!(run.app.debug_bounds("project-access-changed").is_some());
@@ -436,7 +419,7 @@ fn stale_confirmation_cannot_overwrite_a_newer_read_only_choice(cx: &mut TestApp
     isolated_untrusted(cx, module_path!(), fresh_project, |run| {
         let root = env::current_dir()?.canonicalize()?;
         review(run)?;
-        run.click_setting("project-native");
+        run.click("project-native");
         assert_eq!(decision(&root)?, None);
         run.app.simulate_keystrokes("enter");
         run.wait("default action cancels without a session", |d, _, cx| {
@@ -447,16 +430,15 @@ fn stale_confirmation_cannot_overwrite_a_newer_read_only_choice(cx: &mut TestApp
         })?;
         assert_eq!(decision(&root)?, None);
         review(run)?;
-        run.click_setting("project-native");
+        run.click("project-native");
         Project::open(&root)?.remember(Environment::ReadOnly)?;
-        run.click_setting("project-confirm-native");
+        run.click("project-confirm-native");
         review(run)?;
         assert!(run.app.debug_bounds("project-native").is_none());
         assert!(run.app.debug_bounds("project-sandbox").is_none());
         assert_eq!(decision(&root)?, Some(Environment::ReadOnly));
-        run.click_setting("project-read-only");
-        run.step("read-only access requires an explicit click", |d, _, _| {
-            let s = d.active_session()?;
+        run.click("project-read-only");
+        run.session("read-only access requires an explicit click", |s, _, _| {
             assert_eq!(s.root, root);
             assert_eq!(
                 s.frame.levels.permissions.settings.profile,
@@ -474,32 +456,28 @@ fn switching_projects_and_forgetting_a_choice_keep_the_active_draft(cx: &mut Tes
         let sibling = root.with_file_name("工作区 review 2");
         fs::create_dir(&sibling)?;
         review(run)?;
-        run.click_setting("project-sandbox");
+        run.click("project-sandbox");
         let id = run.step("first workspace", |d, _, cx| {
             let id = d.active?;
             let s = &d.sessions[&id];
-            s.composer
-                .draft
-                .update(cx, |f, cx| f.set("留给 A".into(), cx));
+            s.set_draft("留给 A", cx);
             d.switch_workspace(sibling.clone(), cx);
             Some(id)
         })?;
         review(run)?;
         run.app.simulate_keystrokes("b escape");
-        run.step("cancel returns to the previous draft", |d, _, cx| {
+        run.perform("cancel returns to the previous draft", |d, _, cx| {
             assert_eq!(d.active, Some(id));
-            assert_eq!(d.sessions[&id].composer.draft.read(cx).text, "留给 A");
+            assert_eq!(d.sessions[&id].draft(cx).text, "留给 A");
             assert!(d.project_review.is_none());
-            Some(())
         })?;
         assert_eq!(decision(&sibling)?, None);
         assert_eq!(decision(&root)?, Some(Environment::Sandbox));
         run.app.simulate_resize(size(px(1100.), px(1200.)));
         run.app.simulate_keystrokes("secondary-,");
-        run.step("open environment settings", |d, _, cx| {
+        run.perform("open environment settings", |d, _, cx| {
             assert!(d.in_settings());
             d.show_section(Section::Config, cx);
-            Some(())
         })?;
         run.step("edit unrelated configuration", |d, _, cx| {
             if d.preferences.busy {
@@ -509,9 +487,9 @@ fn switching_projects_and_forgetting_a_choice_keep_the_active_draft(cx: &mut Tes
             form.fields[0].update(cx, |f, cx| f.set("42".into(), cx));
             Some(())
         })?;
-        run.click_setting("edit-project-environment");
+        run.click("edit-project-environment");
         review(run)?;
-        run.click_setting("project-read-only");
+        run.click("project-read-only");
         run.step(
             "reconnect without losing configuration or message drafts",
             |d, _, cx| {
@@ -524,24 +502,23 @@ fn switching_projects_and_forgetting_a_choice_keep_the_active_draft(cx: &mut Tes
                     s.frame.levels.permissions.settings.profile,
                     PermissionProfile::ReadOnly
                 );
-                assert_eq!(s.composer.draft.read(cx).text, "留给 A");
+                assert_eq!(s.draft(cx).text, "留给 A");
                 Some(())
             },
         )?;
         assert_eq!(decision(&root)?, Some(Environment::ReadOnly));
-        run.click_setting("edit-project-environment");
+        run.click("edit-project-environment");
         review(run)?;
-        run.click_setting("project-forget");
-        run.step(
+        run.click("project-forget");
+        run.perform(
             "forget invalidates reconnect without erasing text",
             |d, _, cx| {
                 assert_eq!(d.active, Some(id));
                 assert!(d.project_review.is_none());
                 let s = &d.sessions[&id];
                 assert!(s.access.environment(&root).is_err());
-                assert_eq!(s.composer.draft.read(cx).text, "留给 A");
+                assert_eq!(s.draft(cx).text, "留给 A");
                 assert!(s.frame.history.blocks.is_empty());
-                Some(())
             },
         )?;
         assert_eq!(decision(&root)?, None);

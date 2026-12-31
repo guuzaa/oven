@@ -61,23 +61,19 @@ fn tree_guide(
         .top_0()
         .bottom_0()
         .w(px(10.))
-        .when_some(height, |b, height| {
-            b.child(
-                div()
-                    .h(height)
-                    .flex_shrink_0()
-                    .border_l_1()
-                    .border_b_1()
-                    .border_color(branch)
-                    .when(last, |b| {
-                        b.rounded_bl(px(4.))
-                            .debug_selector(move || end_selector.into())
-                    }),
-            )
-        })
-        .when(!last, |b| {
-            b.child(div().flex_1().border_l_1().border_color(line))
-        })
+        .children(height.map(|height| {
+            div()
+                .h(height)
+                .flex_shrink_0()
+                .border_l_1()
+                .border_b_1()
+                .border_color(branch)
+                .when(last, |b| {
+                    b.rounded_bl(px(4.))
+                        .debug_selector(move || end_selector.into())
+                })
+        }))
+        .children((!last).then(|| div().flex_1().border_l_1().border_color(line)))
 }
 
 fn local_datetime(ms: u64) -> Option<chrono::DateTime<chrono::Local>> {
@@ -94,23 +90,97 @@ fn local_timestamp(ms: u64, format: &str) -> Option<String> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct TranscriptContext {
+struct TranscriptTarget {
     session: LocalSessionId,
     panel: Panel,
+}
+
+#[derive(Clone, PartialEq)]
+struct TranscriptContext {
+    target: TranscriptTarget,
     lang: Locale,
     theme: Theme,
 }
 impl Desktop {
+    fn transcript_context(&self, session: LocalSessionId, panel: Panel) -> TranscriptContext {
+        TranscriptContext {
+            target: TranscriptTarget { session, panel },
+            lang: self.lang,
+            theme: self.theme,
+        }
+    }
+
     fn answer_spinner(&self) -> Stateful<Div> {
         bar()
             .id("answer-spinner")
             .aria_label(self.t(Key::Running))
-            .flex_shrink_0()
             .child(loading::spinner(self.theme, 14.))
     }
 }
 
+struct TranscriptView {
+    style: TranscriptContext,
+    owner: WeakEntity<Desktop>,
+}
+
+impl TranscriptView {
+    fn defer(
+        &self,
+        cx: &mut App,
+        load: impl FnOnce(&mut Desktop, LocalSessionId, &mut Context<Desktop>) + 'static,
+    ) {
+        let owner = self.owner.clone();
+        let target = self.style.target;
+        cx.defer(move |cx| {
+            let _ = owner.update(cx, |app, cx| {
+                if target.current(app).is_some() {
+                    load(app, target.session, cx);
+                }
+            });
+        });
+    }
+
+    fn click<F>(&self, action: F) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<F>
+    where
+        F: Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
+    {
+        let view = self.owner.clone();
+        move |_, w, cx| {
+            let _ = view.update(cx, |app, cx| action(app, w, cx));
+        }
+    }
+
+    fn attachment_click<F>(&self, action: F) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<F>
+    where
+        F: Fn(&mut Desktop, &mut Window, &mut Context<Desktop>) + 'static,
+    {
+        let click = self.click(action);
+        move |event, w, cx| {
+            click(event, w, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    fn session_click<F>(&self, action: F) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<F>
+    where
+        F: Fn(&mut Session, &mut Window, &mut Context<Desktop>) + 'static,
+    {
+        let target = self.style.target;
+        self.click(move |app, w, cx| {
+            if let Some(session) = target.current(app) {
+                action(session, w, cx);
+            }
+        })
+    }
+}
+
 impl TranscriptContext {
+    fn bind(self, owner: WeakEntity<Desktop>) -> TranscriptView {
+        TranscriptView { style: self, owner }
+    }
+}
+
+impl TranscriptTarget {
     fn current(self, desktop: &mut Desktop) -> Option<&mut Session> {
         if desktop.active != Some(self.session) && desktop.side_id() != Some(self.session) {
             return None;
@@ -124,6 +194,36 @@ impl TranscriptContext {
 impl Desktop {
     fn t(&self, key: Key) -> &'static str {
         self.lang.get(key)
+    }
+
+    fn button(&self, id: impl Into<ElementId>, label: Key, primary: bool) -> Stateful<Div> {
+        self.theme.button(id, self.t(label), primary)
+    }
+
+    fn dialog_header(&self, icon: Icon, title: Key, subtitle: Option<Key>) -> Div {
+        bar()
+            .px_4()
+            .h(px(ui::HEADER))
+            .border_b_1()
+            .border_color(rgb(self.theme.line))
+            .child(icon.draw(18.))
+            .child(
+                div()
+                    .when(subtitle.is_none(), |title| title.flex_1())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(16.))
+                    .child(self.t(title)),
+            )
+            .children(subtitle.map(|key| self.theme.muted(self.t(key)).flex_1()))
+    }
+
+    fn icon_button(
+        &self,
+        id: impl Into<ElementId>,
+        label: Key,
+        icon: impl IntoElement,
+    ) -> Stateful<Div> {
+        self.theme.icon_button(id, self.t(label), icon)
     }
 
     fn action(
@@ -195,9 +295,7 @@ impl Desktop {
             self.preferences.update.download_percent(),
             |buttons, percent| {
                 let label = self.t(Key::DownloadingUpdate);
-                let indicator = bar()
-                    .id("download-update")
-                    .debug_selector(|| "download-update".into())
+                let indicator = ui::named(bar(), "download-update")
                     .role(Role::ProgressIndicator)
                     .aria_label(label)
                     .size(px(ui::CONTROL))
@@ -206,30 +304,27 @@ impl Desktop {
                 buttons.child(loading::download_progress(indicator, t, percent))
             },
         )
-        .when_some(self.preferences.update.ready_version(), |bar, version| {
-            bar.child(
-                t.icon_button(
-                    "install-update",
-                    format!("{} · v{version}", self.t(Key::RestartUpdate)),
-                    Icon::CircleArrowUp.draw(19.).text_color(rgb(t.muted)),
-                )
-                .debug_selector(|| "install-update".into())
-                .relative()
-                .w(px(ui::CONTROL))
-                .rounded_full()
-                .child(
-                    div()
-                        .debug_selector(|| "update-dot".into())
-                        .absolute()
-                        .top(px(5.))
-                        .right(px(5.))
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(rgb(t.update_dot())),
-                )
-                .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx))),
+        .children(self.preferences.update.ready_version().map(|version| {
+            t.icon_button(
+                "install-update",
+                format!("{} · v{version}", self.t(Key::RestartUpdate)),
+                Icon::CircleArrowUp.tinted(19., t.muted),
             )
-        })
+            .relative()
+            .w(px(ui::CONTROL))
+            .rounded_full()
+            .child(
+                div()
+                    .debug_selector(|| "update-dot".into())
+                    .absolute()
+                    .top(px(5.))
+                    .right(px(5.))
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(rgb(t.update_dot())),
+            )
+            .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx)))
+        }))
     }
 
     fn control_tint(&self) -> Rgba {
@@ -341,9 +436,9 @@ impl Desktop {
         } else if !self.navigation.loading() {
             main = main.child(self.welcome(cx));
         }
-        main.when(
-            (self.navigation.loading() && self.navigation.popup.is_none()) || self.branching,
-            |b| b.child(self.loading_session(w, cx)),
+        main.children(
+            ((self.navigation.loading() && self.navigation.popup.is_none()) || self.branching)
+                .then(|| self.loading_session(w, cx)),
         )
     }
 
@@ -381,12 +476,12 @@ impl Desktop {
             }
         };
         let review = matches!(session.background_panel(), Panel::Files | Panel::Trace);
-        let content = content.when(
-            review
+        let content = content.children(
+            (review
                 && w.viewport_size().height >= px(700.)
                 && session.idle()
-                && session.pending().is_none(),
-            |b| b.child(self.composer(w, session, cx)),
+                && session.pending().is_none())
+            .then(|| self.composer(w, session, cx)),
         );
         if review || session.background_panel() == Panel::Session {
             return self.session_body(w, session, content, cx);
@@ -489,9 +584,7 @@ impl Render for Desktop {
         } else {
             let root = root
                 .capture_key_down(cx.listener(Self::app_menu_key))
-                .when(visible > px(0.), |root| {
-                    root.child(self.sidebar_frame(w, visible, cx))
-                });
+                .children((visible > px(0.)).then(|| self.sidebar_frame(w, visible, cx)));
             if settings || self.skills.is_some() {
                 for session in self.sessions.values() {
                     session.dock.browser.hide();
@@ -503,9 +596,9 @@ impl Render for Desktop {
             } else {
                 self.workspace_panels(root, w, cx)
             };
-            let root = root.when(
-                !cfg!(windows) && !settings && self.active.is_some(),
-                |root| root.child(self.sidebar_button(w, visible, cx)),
+            let root = root.children(
+                (!cfg!(windows) && !settings && self.active.is_some())
+                    .then(|| self.sidebar_button(w, visible, cx)),
             );
             if settings {
                 root.children(self.settings_dialog(w, cx))
@@ -517,21 +610,23 @@ impl Render for Desktop {
                 .when(self.skills.is_none(), |root| {
                     root.children(self.dock_drag_layer(w, cx))
                 })
-                .when(self.sidebar.filtering, |root| {
-                    root.child(self.search_overlay(cx))
-                })
+                .children(self.sidebar.filtering.then(|| self.search_overlay(cx)))
                 .when(self.skills.is_none(), |root| {
                     root.children(self.side_popup(w, cx))
                         .children(self.selection_popup(w, cx))
                 })
                 .children(self.popup(cx))
                 .children(self.rename_editor(w, cx))
-                .when_some(self.schedules.as_ref(), |root, panel| {
-                    root.child(self.schedule_overlay(panel, w, cx))
-                })
-                .when_some(self.usage.as_ref(), |root, panel| {
-                    root.child(self.usage_overlay(panel, w, cx))
-                })
+                .children(
+                    self.schedules
+                        .as_ref()
+                        .map(|panel| self.schedule_overlay(panel, w, cx)),
+                )
+                .children(
+                    self.usage
+                        .as_ref()
+                        .map(|panel| self.usage_overlay(panel, w, cx)),
+                )
             }
         };
         #[cfg(target_os = "macos")]
@@ -548,18 +643,14 @@ impl Render for Desktop {
             root.children(self.toast(cx))
         });
         let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
-        let root = root.when_some(self.text_preview.clone(), |root, q| {
-            root.child(self.text_overlay(q, cx))
-        });
+        let root = root.children(self.text_preview.clone().map(|q| self.text_overlay(q, cx)));
         let root = root.when_some(self.preview.as_ref(), |root, image| {
             let viewport = w.viewport_size();
             #[cfg(windows)]
             let viewport = size(viewport.width, viewport.height - px(app_menu::TITLE_HEIGHT));
             root.child(self.image_preview(image, viewport, cx))
         });
-        let root = root.when(self.copy_feedback.is_some(), |root| {
-            root.child(self.copied_toast())
-        });
+        let root = root.children(self.copy_feedback.is_some().then(|| self.copied_toast()));
         #[cfg(windows)]
         let root = {
             let title = bar()
@@ -576,9 +667,9 @@ impl Render for Desktop {
                         .h_full()
                         .window_control_area(WindowControlArea::Drag),
                 )
-                .when(!w.is_fullscreen(), |title| {
-                    title.child(self.caption_buttons(w).text_color(rgb(t.ink)))
-                });
+                .children(
+                    (!w.is_fullscreen()).then(|| self.caption_buttons(w).text_color(rgb(t.ink))),
+                );
             column()
                 .size_full()
                 .child(title)

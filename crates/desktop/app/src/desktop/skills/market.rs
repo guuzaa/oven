@@ -141,8 +141,7 @@ impl Desktop {
         }
         skills.status = None;
         skills.busy = false;
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 
     pub(in crate::desktop) fn market_action(&mut self, action: Action, cx: &mut Context<Self>) {
@@ -411,28 +410,23 @@ mod tests {
         }
     }
 
-    fn open(ui: &mut Ui, home: &Path) {
+    fn open(cx: &mut TestAppContext) -> (Ui, tempfile::TempDir) {
+        let home = tempfile::tempdir().unwrap();
+        let mut ui = Ui::new(cx);
         ui.step(|d, _, _| d.skills = Some(Box::default()));
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-        assert!(ui.cx.debug_bounds("skill-market").is_some());
-        ui.step(|d, _, cx| d.browse_market(&Fixture, vec![home.join("skills")], cx));
-        settle(ui);
+        assert!(ui.visible("skill-market"));
+        ui.step(|d, _, cx| d.browse_market(&Fixture, vec![home.path().join("skills")], cx));
+        settle(&mut ui);
+        (ui, home)
     }
 
     #[gpui::test]
     fn skill_market_browse_search_review_and_explicit_install(cx: &mut TestAppContext) {
-        let home = tempfile::tempdir().unwrap();
-        let mut ui = Ui::new(cx);
-        open(&mut ui, home.path());
+        let (mut ui, home) = open(cx);
         ui.step(|d, w, cx| {
-            assert!(
-                d.skill_market()
-                    .unwrap()
-                    .search
-                    .read(cx)
-                    .focus
-                    .is_focused(w)
-            )
+            let market = d.skill_market().unwrap();
+            assert!(market.search.read(cx).focus.is_focused(w))
         });
         ui.cx.simulate_keystrokes("pagedown");
         settle(&mut ui);
@@ -447,7 +441,7 @@ mod tests {
         });
         ui.cx.simulate_keystrokes("down enter");
         settle(&mut ui);
-        assert!(ui.cx.debug_bounds("market-install").is_some());
+        assert!(ui.visible("market-install"));
         ui.cx.simulate_keystrokes("enter");
         settle(&mut ui);
         let path = home.path().join("skills/review/SKILL.md");
@@ -465,9 +459,7 @@ mod tests {
 
     #[gpui::test]
     fn skill_market_empty_failure_retry_and_back(cx: &mut TestAppContext) {
-        let home = tempfile::tempdir().unwrap();
-        let mut ui = Ui::new(cx);
-        open(&mut ui, home.path());
+        let (mut ui, home) = open(cx);
         for query in ["error", "none", "review"] {
             ui.cx.simulate_keystrokes("secondary-a");
             ui.cx.simulate_input(query);
@@ -484,10 +476,9 @@ mod tests {
                 assert_eq!(page.is_some_and(|p| p.items.is_empty()), query == "none");
             });
         }
-        let row = ui.cx.debug_bounds("market-skill-0").unwrap();
-        ui.cx.simulate_click(row.center(), Default::default());
+        ui.click("market-skill-0");
         settle(&mut ui);
-        assert!(ui.cx.debug_bounds("market-install").is_some());
+        assert!(ui.visible("market-install"));
         ui.cx.simulate_keystrokes("escape escape");
         ui.step(|d, _, _| {
             assert!(d.skill_market().is_none());
@@ -498,9 +489,7 @@ mod tests {
 
     #[gpui::test]
     fn skill_market_replaces_pending_reads_and_rejects_duplicate_install(cx: &mut TestAppContext) {
-        let home = tempfile::tempdir().unwrap();
-        let mut ui = Ui::new(cx);
-        open(&mut ui, home.path());
+        let (mut ui, home) = open(cx);
         ui.cx.simulate_input("error");
         ui.cx.simulate_keystrokes("enter");
         let request = ui.step(|d, _, _| d.skill_market().unwrap().request.clone());
@@ -519,7 +508,7 @@ mod tests {
         });
         ui.cx.simulate_keystrokes("down enter");
         settle(&mut ui);
-        assert!(ui.cx.debug_bounds("market-install").is_none());
+        assert!(!ui.visible("market-install"));
         ui.cx.simulate_keystrokes("tab enter");
         settle(&mut ui);
         assert!(!home.path().join("skills").exists());
@@ -534,9 +523,7 @@ mod tests {
 
     #[gpui::test]
     fn leaving_skills_cancels_market_reads_and_restores_the_workspace(cx: &mut TestAppContext) {
-        let home = tempfile::tempdir().unwrap();
-        let mut ui = Ui::new(cx);
-        open(&mut ui, home.path());
+        let (mut ui, _home) = open(cx);
         ui.cx.simulate_input("review");
         ui.cx.simulate_keystrokes("enter");
         let request = ui.step(|d, _, _| d.skill_market().unwrap().request.clone());
@@ -576,9 +563,9 @@ mod tests {
         for viewport in [crate::minimum_size(), size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(viewport);
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-            let body = ui.cx.debug_bounds("skills-page").unwrap();
+            let body = ui.bounds("skills-page");
             for &selector in selectors {
-                let control = ui.cx.debug_bounds(selector).expect(selector);
+                let control = ui.bounds(selector);
                 assert!(
                     control.size.width > px(0.)
                         && control.size.height > px(0.)
@@ -599,9 +586,7 @@ mod tests {
 
     #[gpui::test]
     fn skill_market_controls_fit_both_sizes_and_themes(cx: &mut TestAppContext) {
-        let home = tempfile::tempdir().unwrap();
-        let mut ui = Ui::new(cx);
-        open(&mut ui, home.path());
+        let (mut ui, _home) = open(cx);
         check_layout(
             &mut ui,
             &[
@@ -640,8 +625,7 @@ mod tests {
                 "skill-folder-0",
             ],
         );
-        let create = ui.cx.debug_bounds("skill-create").unwrap();
-        ui.cx.simulate_click(create.center(), Default::default());
+        ui.click("skill-create");
         check_layout(&mut ui, &["skills-back", "skill-cancel", "skill-save"]);
         let instructions = ui.step(|d, _, cx| {
             let form = d.skills.as_ref().unwrap().form.as_ref().unwrap();
@@ -657,6 +641,6 @@ mod tests {
             assert!(form[0].read(cx).text.is_empty());
         });
         ui.cx.simulate_keystrokes("escape");
-        assert!(ui.cx.debug_bounds("skill-row-0").is_some());
+        assert!(ui.visible("skill-row-0"));
     }
 }

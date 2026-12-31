@@ -23,9 +23,7 @@ impl Desktop {
     ) -> Div {
         let t = self.theme;
         let height = layout.inspector_height(state.height);
-        let handle = bar()
-            .id("resize-trace")
-            .debug_selector(|| "resize-trace".into())
+        let handle = ui::named(bar(), "resize-trace")
             .w_full()
             .justify_center()
             .h(px(14.))
@@ -79,19 +77,14 @@ impl Desktop {
         tabs = tabs
             .child(div().flex_1())
             .child(
-                t.icon_button("copy-event", self.t(Key::Copy), Icon::Copy.draw(14.))
+                self.icon_button("copy-event", Key::Copy, Icon::Copy.draw(14.))
                     .size(px(26.))
                     .on_click(cx.listener(move |s, _, _, cx| s.copy_text(copy.to_string(), cx))),
             )
             .child(
                 self.bind_action(
-                    t.icon_button(
-                        "close-event",
-                        self.t(Key::TraceClose),
-                        Icon::Close.draw(15.),
-                    )
-                    .debug_selector(|| "close-event".into())
-                    .size(px(26.)),
+                    self.icon_button("close-event", Key::TraceClose, Icon::Close.draw(15.))
+                        .size(px(26.)),
                     cx,
                     |c, _| c.trace.detail = None,
                 ),

@@ -59,7 +59,7 @@ impl Field {
                 Format::Heading(level) => format!("H{}", level as u8),
                 _ => "H".to_owned(),
             })
-            .child(Icon::Down.draw(12.).text_color(rgb(t.muted)))
+            .child(Icon::Down.tinted(12., t.muted))
             .on_click(move |_, w, cx| {
                 target.update(cx, |f, cx| {
                     if !f.composing() {

@@ -371,8 +371,9 @@ impl SessionStore {
 #[cfg(test)]
 mod tests {
     use super::{ArchiveCursor, ContextArchive, Record, Session};
+    use crate::test_support::test_meta;
     use oven_llm::{ContentBlock, ImageSource, Message};
-    use oven_proto::{SESSION_FORMAT_VERSION, SessionMeta};
+    use oven_proto::SessionMeta;
 
     fn message(message: Message) -> Record {
         Record::Message {
@@ -393,14 +394,7 @@ mod tests {
             .unwrap();
         let mut images = [crate::images::from_rgba(1, 1, vec![255; 4]).unwrap()];
         crate::images::save(session.path(), &mut images).unwrap();
-        let meta = SessionMeta {
-            archive: None,
-            title: None,
-            root: "test".into(),
-            working_dir: None,
-            format_version: SESSION_FORMAT_VERSION,
-            created_at: 1,
-        };
+        let meta = test_meta("test", None);
         let mut records = vec![
             Record::SessionMeta(meta.clone()),
             message(Message::user(vec![ContentBlock::Image {
@@ -503,11 +497,7 @@ mod tests {
         };
         let meta = SessionMeta {
             archive: Some(archive.clone()),
-            title: None,
-            root: "test".into(),
-            working_dir: None,
-            format_version: SESSION_FORMAT_VERSION,
-            created_at: 1,
+            ..test_meta("test", None)
         };
         let current = [
             Record::SessionMeta(meta),

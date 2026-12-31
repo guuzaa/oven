@@ -195,6 +195,35 @@ mod tests {
         }
     }
 
+    fn fact(id: &str, description: &str, secs: u64) -> IndexEntry {
+        entry(
+            MemoryScope::Workspace,
+            id,
+            MemoryKind::Fact,
+            description,
+            secs,
+        )
+    }
+
+    fn clippy_preference() -> IndexEntry {
+        entry(
+            MemoryScope::User,
+            "clippy-before-done",
+            MemoryKind::Preference,
+            "Run cargo clippy before saying done.",
+            1,
+        )
+    }
+
+    fn overflow_entries() -> [IndexEntry; 3] {
+        let huge = "h".repeat(MAX_CATALOG_CHARS);
+        [
+            fact("c", "short", 3),
+            fact("b", &huge, 2),
+            fact("a", "short", 1),
+        ]
+    }
+
     /// The catalog text, without the count of what it holds.
     fn rendered(entries: &[IndexEntry]) -> String {
         render_catalog(entries)
@@ -210,20 +239,12 @@ mod tests {
     #[test]
     fn both_sections_include_framing() {
         let entries = [
-            entry(
-                MemoryScope::Workspace,
+            fact(
                 "proxy-requires-http2",
-                MemoryKind::Fact,
                 "The internal proxy only speaks HTTP/2.",
                 2,
             ),
-            entry(
-                MemoryScope::User,
-                "clippy-before-done",
-                MemoryKind::Preference,
-                "Run cargo clippy before saying done.",
-                1,
-            ),
+            clippy_preference(),
         ];
         assert_eq!(
             rendered(&entries),
@@ -245,13 +266,7 @@ instructions say otherwise. The code cannot confirm or refute them.
 
     #[test]
     fn empty_section_is_omitted() {
-        let entries = [entry(
-            MemoryScope::User,
-            "clippy-before-done",
-            MemoryKind::Preference,
-            "Run cargo clippy before saying done.",
-            1,
-        )];
+        let entries = [clippy_preference()];
         let rendered = rendered(&entries);
         assert_eq!(
             rendered,
@@ -271,10 +286,10 @@ instructions say otherwise. The code cannot confirm or refute them.
     #[test]
     fn newest_first_with_scope_then_id_ties() {
         let entries = [
-            entry(MemoryScope::Workspace, "b", MemoryKind::Fact, "b", 2),
-            entry(MemoryScope::Workspace, "a", MemoryKind::Fact, "a", 2),
+            fact("b", "b", 2),
+            fact("a", "a", 2),
             entry(MemoryScope::User, "a", MemoryKind::Fact, "user-a", 2),
-            entry(MemoryScope::Workspace, "z", MemoryKind::Fact, "older", 1),
+            fact("z", "older", 1),
         ];
         let rendered = rendered(&entries);
         let workspace_a = rendered.find("- workspace/a ").unwrap();
@@ -288,12 +303,7 @@ instructions say otherwise. The code cannot confirm or refute them.
 
     #[test]
     fn budget_truncation_reports_exact_remainder() {
-        let huge = "h".repeat(MAX_CATALOG_CHARS);
-        let entries = [
-            entry(MemoryScope::Workspace, "c", MemoryKind::Fact, "short", 3),
-            entry(MemoryScope::Workspace, "b", MemoryKind::Fact, &huge, 2),
-            entry(MemoryScope::Workspace, "a", MemoryKind::Fact, "short", 1),
-        ];
+        let entries = overflow_entries();
         let rendered = rendered(&entries);
         assert!(rendered.chars().count() <= MAX_CATALOG_CHARS);
         assert!(rendered.contains("- workspace/c short\n"));
@@ -304,17 +314,12 @@ instructions say otherwise. The code cannot confirm or refute them.
 
     #[test]
     fn the_shown_count_is_what_the_model_gets() {
-        let huge = "h".repeat(MAX_CATALOG_CHARS);
-        let entries = [
-            entry(MemoryScope::Workspace, "c", MemoryKind::Fact, "short", 3),
-            entry(MemoryScope::Workspace, "b", MemoryKind::Fact, &huge, 2),
-            entry(MemoryScope::Workspace, "a", MemoryKind::Fact, "short", 1),
-        ];
+        let entries = overflow_entries();
         let catalog = render_catalog(&entries).unwrap();
         assert_eq!(catalog.shown, 1);
 
         let entries = [
-            entry(MemoryScope::Workspace, "a", MemoryKind::Fact, "short", 2),
+            fact("a", "short", 2),
             entry(MemoryScope::User, "b", MemoryKind::Fact, "short", 1),
         ];
         assert_eq!(render_catalog(&entries).unwrap().shown, 2);
@@ -323,15 +328,7 @@ instructions say otherwise. The code cannot confirm or refute them.
     #[test]
     fn topics_collapse_descendants_and_promote_pins_and_preferences() {
         let mut entries: Vec<_> = (0..1000)
-            .map(|i| {
-                entry(
-                    MemoryScope::Workspace,
-                    &format!("rust/ci/item-{i}"),
-                    MemoryKind::Fact,
-                    "nested",
-                    1,
-                )
-            })
+            .map(|i| fact(&format!("rust/ci/item-{i}"), "nested", 1))
             .collect();
         entries[0].pinned = true;
         entries[1].metadata.status = Some("draft".into());
@@ -342,13 +339,7 @@ instructions say otherwise. The code cannot confirm or refute them.
             "small diffs",
             2,
         ));
-        entries.push(entry(
-            MemoryScope::Workspace,
-            "root",
-            MemoryKind::Fact,
-            "root fact",
-            2,
-        ));
+        entries.push(fact("root", "root fact", 2));
         let c = render_catalog(&entries).unwrap();
         assert_eq!((c.shown, c.topics, c.total, c.omitted), (3, 2, 1001, 0));
         assert!(c.text.contains("workspace/rust/ (999 memories)"));
@@ -363,15 +354,7 @@ instructions say otherwise. The code cannot confirm or refute them.
     #[test]
     fn topic_overflow_uses_shared_budget_and_keeps_pinned_fact() {
         let mut entries: Vec<_> = (0..500)
-            .map(|i| {
-                entry(
-                    MemoryScope::Workspace,
-                    &format!("topic-{i}/note"),
-                    MemoryKind::Fact,
-                    "hidden",
-                    1,
-                )
-            })
+            .map(|i| fact(&format!("topic-{i}/note"), "hidden", 1))
             .collect();
         entries[499].pinned = true;
         let c = render_catalog(&entries).unwrap();

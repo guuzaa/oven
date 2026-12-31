@@ -184,9 +184,13 @@ impl Icon {
     }
 
     pub fn draw(self, size: f32) -> Svg {
+        self.tinted(size, 0x767676)
+    }
+
+    pub fn tinted(self, size: f32, color: u32) -> Svg {
         svg()
             .path(self.path())
-            .text_color(rgb(0x767676))
+            .text_color(rgb(color))
             .size(px(size))
             .flex_shrink_0()
     }

@@ -38,22 +38,24 @@ pub(crate) enum Command {
 }
 
 pub(crate) async fn run(command: &Command, root: &Path) -> ExitCode {
-    match command {
-        Command::Ptc { choice } => ptc::run(*choice),
+    let result = match command {
+        Command::Ptc { choice } => return ptc::run(*choice),
         Command::Model(args) => model::run(args, root).await,
         Command::Mem(args) => mem::run(args, root).await,
-        Command::Usage { period } => report(oven_app::trace::usage_report(period).await),
+        Command::Usage { period } => oven_app::trace::usage_report(period).await,
         Command::Trace(args) => trace::run(args, root).await,
-    }
+    };
+    report(result)
 }
 
 /// Prints what a command has to say and gives the shell its exit code.
 pub(crate) fn report(result: Result<String, AppError>) -> ExitCode {
+    finish(result.map(|text| println!("{text}")))
+}
+
+pub(crate) fn finish(result: Result<(), impl std::fmt::Display>) -> ExitCode {
     match result {
-        Ok(text) => {
-            println!("{text}");
-            ExitCode::SUCCESS
-        }
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE

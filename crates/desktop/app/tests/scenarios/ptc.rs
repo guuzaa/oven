@@ -30,11 +30,9 @@ fn keyboard_reaches_each_setting_and_reviews_compatibility_in_the_smallest_windo
     isolated(cx, module_path!(), common::project, |run| {
         run.app.simulate_resize(crate::minimum_size());
         for lang in crate::desktop::Locale::ALL {
-            run.step("open user settings", |d, _, cx| {
+            run.perform("open user settings", |d, _, cx| {
                 d.switch_language(lang, cx);
-                d.show_settings(cx);
-                d.show_section(Section::Config, cx);
-                Some(())
+                d.open_settings_section(Section::Config, cx);
             })?;
             run.step("show the Windows preference", |d, _, _| {
                 d.preferences.config.as_mut()?.preview_windows_ptc = true;
@@ -42,9 +40,8 @@ fn keyboard_reaches_each_setting_and_reviews_compatibility_in_the_smallest_windo
             })?;
             run.app.simulate_keystrokes("tab shift-tab");
             activate(run, "space");
-            run.step("Tab can reach the folder review", |d, _, _| {
-                assert!(d.project_review.is_some());
-                Some(())
+            run.perform("Tab can reach the folder review", |d, _, _| {
+                assert!(d.project_review.is_some())
             })?;
             run.app.simulate_keystrokes("escape");
             run.app.simulate_keystrokes("shift-tab");
@@ -113,10 +110,9 @@ fn native_revoke_and_sandbox_defaults_preserve_the_users_ptc_choice(cx: &mut Tes
         run.wait("review the folder", |d, _, _| {
             d.project_review.as_ref().map(|_| ())
         })?;
-        run.click_setting("project-native");
-        run.click_setting("project-confirm-native");
-        run.step("start with a trusted folder", |d, _, _| {
-            let s = d.active_session()?;
+        run.click("project-native");
+        run.click("project-confirm-native");
+        run.session("start with a trusted folder", |s, _, _| {
             if !s.idle() {
                 return None;
             }
@@ -128,7 +124,7 @@ fn native_revoke_and_sandbox_defaults_preserve_the_users_ptc_choice(cx: &mut Tes
         })?;
         assert_eq!(trust::decision(&root)?, Some(Environment::Native));
         assert_eq!(ptc::configured()?, Isolation::Auto);
-        run.click_setting("mode");
+        run.click("mode");
         run.app.simulate_keystrokes("up enter");
         run.step("keyboard opens project review", |d, _, _| {
             assert_eq!(d.preferences.section, Some(Section::Config));
@@ -139,8 +135,8 @@ fn native_revoke_and_sandbox_defaults_preserve_the_users_ptc_choice(cx: &mut Tes
         run.step("user settings loaded", |d, _, _| {
             d.preferences.config.as_ref().map(|_| ())
         })?;
-        run.click_setting("default-sandbox");
-        run.click_setting("ptc-required");
+        run.click("default-sandbox");
+        run.click("ptc-required");
         run.step("the project cap is still a draft", |d, _, cx| {
             if d.preferences.busy {
                 return None;
@@ -152,8 +148,8 @@ fn native_revoke_and_sandbox_defaults_preserve_the_users_ptc_choice(cx: &mut Tes
         })?;
         assert_eq!(ptc::configured()?, Isolation::Required);
         assert_eq!(trust::decision(&root)?, Some(Environment::Native));
-        run.click_setting("edit-project-environment");
-        run.click_setting("project-forget");
+        run.click("edit-project-environment");
+        run.click("project-forget");
         assert_eq!(trust::decision(&root)?, None);
         run.step("save the independent startup cap", |d, _, cx| {
             assert_eq!(
@@ -190,8 +186,7 @@ fn windows_compatibility_has_separate_confirmation_and_revocation(cx: &mut TestA
                 return None;
             }
             let state = (d.lang, s.frame.modes.clone(), s.frame.levels.ptc_isolation);
-            d.show_settings(cx);
-            d.show_section(Section::Config, cx);
+            d.open_settings_section(Section::Config, cx);
             Some(state)
         })?;
         run.step("prepare an unrelated draft", |d, _, cx| {
@@ -203,7 +198,7 @@ fn windows_compatibility_has_separate_confirmation_and_revocation(cx: &mut TestA
             form.fields[0].update(cx, |field, cx| field.set("42".into(), cx));
             Some(())
         })?;
-        run.click_setting("ptc-compatibility");
+        run.click("ptc-compatibility");
         let (_, detail) = run.app.pending_prompt().expect("compatibility warning");
         for required in ["QuickJS", "MXC", "JavaScript"] {
             assert!(detail.contains(required));
@@ -212,25 +207,24 @@ fn windows_compatibility_has_separate_confirmation_and_revocation(cx: &mut TestA
         run.app.run_until_parked();
         assert_eq!(ptc::configured()?, Isolation::Auto);
         let transfer_and_return = |run: &mut super::Scenario| {
-            run.step(
+            run.session(
                 "control changes and returns before confirming",
-                |d, _, _| {
-                    let session = d.active_session_mut()?;
+                |session, _, _| {
                     session.frame.levels.permissions.controller_epoch += 2;
                     assert!(!session.read_only());
                     Some(())
                 },
             )
         };
-        run.click_setting("edit-project-environment");
-        run.click_setting("project-native");
+        run.click("edit-project-environment");
+        run.click("project-native");
         transfer_and_return(run)?;
-        run.click_setting("project-confirm-native");
+        run.click("project-confirm-native");
         assert_eq!(
             oven_app::trust::decision(&std::env::current_dir()?)?,
             Some(oven_app::trust::Environment::Sandbox)
         );
-        run.click_setting("ptc-compatibility");
+        run.click("ptc-compatibility");
         transfer_and_return(run)?;
         run.app.simulate_prompt_answer(lang.get(Key::PtcAllow));
         run.step(
@@ -238,7 +232,7 @@ fn windows_compatibility_has_separate_confirmation_and_revocation(cx: &mut TestA
             |d, _, _| (!d.preferences.busy).then_some(()),
         )?;
         assert_eq!(ptc::configured()?, Isolation::Auto);
-        run.click_setting("ptc-compatibility");
+        run.click("ptc-compatibility");
         run.app.simulate_prompt_answer(lang.get(Key::PtcAllow));
         run.step("compatibility saved separately", |d, _, cx| {
             if d.preferences.busy {
@@ -255,7 +249,7 @@ fn windows_compatibility_has_separate_confirmation_and_revocation(cx: &mut TestA
             Some(())
         })?;
         assert_eq!(ptc::configured()?, Isolation::Process);
-        run.click_setting("ptc-revoke");
+        run.click("ptc-revoke");
         run.step("revoke for all projects", |d, _, cx| {
             if d.preferences.busy {
                 return None;
@@ -266,7 +260,7 @@ fn windows_compatibility_has_separate_confirmation_and_revocation(cx: &mut TestA
             Some(())
         })?;
         assert_eq!(ptc::configured()?, Isolation::Required);
-        run.click_setting("ptc-compatibility");
+        run.click("ptc-compatibility");
         ptc::set_isolation(Isolation::Auto)?;
         run.app.simulate_prompt_answer(lang.get(Key::PtcAllow));
         run.step("a newer policy wins", |d, _, cx| {
@@ -367,8 +361,7 @@ fn saved_ptc_survives_a_session_that_filters_the_mode_or_its_tool(cx: &mut TestA
         assert!(hint.top() >= agent.bottom());
         assert!(run.app.debug_bounds("mode-option-ptc").is_none());
         run.app.simulate_keystrokes("down enter");
-        run.step("hint did not submit a hidden mode", |d, _, cx| {
-            let s = d.active_session()?;
+        run.session("hint did not submit a hidden mode", |s, _, cx| {
             if !s.idle() {
                 return None;
             }

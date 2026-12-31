@@ -1,4 +1,4 @@
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect};
 
 const TRANSCRIPT_MIN: u16 = 1;
 const STATUS_H: u16 = 1;
@@ -36,72 +36,38 @@ pub fn split(
     let reserved = overlay_h
         .min(if prompt_open { 4 } else { 1 })
         .min(available.saturating_sub(1));
-    let space = available - reserved;
-    input_h = input_h.min(space);
-    queue_h = queue_h.min(space - input_h);
-    agents_h = agents_h.min(space - input_h - queue_h);
-    todos_h = todos_h.min(space - input_h - queue_h - agents_h);
-    overlay_h =
-        overlay_h.min(body.saturating_sub(transcript_min + input_h + queue_h + agents_h + todos_h));
+    let mut remaining = available - reserved;
+    for height in [&mut input_h, &mut queue_h, &mut agents_h, &mut todos_h] {
+        *height = (*height).min(remaining);
+        remaining -= *height;
+    }
+    overlay_h = overlay_h.min(reserved + remaining);
 
-    let mut constraints = vec![Constraint::Min(transcript_min)];
-    if queue_h > 0 {
-        constraints.push(Constraint::Length(queue_h));
-    }
-    if agents_h > 0 {
-        constraints.push(Constraint::Length(agents_h));
-    }
-    if todos_h > 0 {
-        constraints.push(Constraint::Length(todos_h));
-    }
+    let mut constraints = Vec::with_capacity(7);
+    constraints.push(Constraint::Min(transcript_min));
+    let mut add = |height| {
+        let index = constraints.len();
+        constraints.push(Constraint::Length(height));
+        index
+    };
+    let [queue, agents, todos] = [queue_h, agents_h, todos_h].map(|h| (h > 0).then(|| add(h)));
     // Requests sit above the composer so the answer stays at the bottom.
     // Completion lists still open below the field they complete.
-    if prompt_open && overlay_h > 0 {
-        constraints.push(Constraint::Length(overlay_h));
-    }
-    constraints.push(Constraint::Length(input_h));
-    if !prompt_open && overlay_h > 0 {
-        constraints.push(Constraint::Length(overlay_h));
-    }
-    constraints.push(Constraint::Length(STATUS_H));
-
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints(constraints)
-        .split(area);
-
-    let mut i = 0;
-    let transcript = chunks[i];
-    i += 1;
-    let queue = (queue_h > 0).then(|| {
-        let area = chunks[i];
-        i += 1;
-        area
-    });
-    let agents = (agents_h > 0).then(|| {
-        let area = chunks[i];
-        i += 1;
-        area
-    });
-    let todos = (todos_h > 0).then(|| {
-        let area = chunks[i];
-        i += 1;
-        area
-    });
-    let above = prompt_open && overlay_h > 0;
-    let input = chunks[i + usize::from(above)];
-    let overlay = (overlay_h > 0).then(|| chunks[i + usize::from(!above)]);
-    i += 1 + usize::from(overlay.is_some());
-    let status = chunks[i];
+    let above = (prompt_open && overlay_h > 0).then(|| add(overlay_h));
+    let input = add(input_h);
+    let below = (!prompt_open && overlay_h > 0).then(|| add(overlay_h));
+    let status = add(STATUS_H);
+    let chunks = Layout::vertical(constraints).split(area);
+    let region = |index: usize| chunks[index];
 
     Regions {
-        transcript,
-        queue,
-        agents,
-        todos,
-        input,
-        overlay,
-        status,
+        transcript: chunks[0],
+        queue: queue.map(region),
+        agents: agents.map(region),
+        todos: todos.map(region),
+        input: chunks[input],
+        overlay: above.or(below).map(region),
+        status: chunks[status],
     }
 }
 

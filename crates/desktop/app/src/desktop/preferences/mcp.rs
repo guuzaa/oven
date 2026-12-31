@@ -154,8 +154,7 @@ impl Desktop {
                 field.update(cx, |f, cx| f.set(value, cx));
             }
         }
-        self.refocus = true;
-        cx.notify();
+        self.request_refocus(cx);
     }
 }
 

@@ -150,6 +150,7 @@ pub fn tasks(events: &[AgentEventEnvelope], damaged: usize) -> Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::envelope;
     use oven_app::{ToolCallId, ToolView};
     use oven_llm::Usage;
 
@@ -159,13 +160,7 @@ mod tests {
         let child = AgentId::next();
         let call_id = ToolCallId::next();
         let turn_id = TurnId::next();
-        let event = |agent_id, event| AgentEventEnvelope {
-            agent_id,
-            turn_id,
-            event,
-            at: 0,
-            elapsed_ms: 0,
-        };
+        let event = |agent_id, event| envelope(agent_id, turn_id, 0, 0, event);
         let context = |model: &str, parent| {
             AgentEvent::Turn(TurnEvent::Context {
                 session_id: None,
@@ -184,16 +179,19 @@ mod tests {
             output_tokens: 100_000,
             ..Default::default()
         };
-        let events = [
-            event(root, context("deepseek/deepseek-v4-flash:responses", None)),
-            event(root, step()),
+        let report_usage = |agent| {
             event(
-                root,
+                agent,
                 AgentEvent::Usage {
                     usage,
                     breakdown: None,
                 },
-            ),
+            )
+        };
+        let events = [
+            event(root, context("deepseek/deepseek-v4-flash:responses", None)),
+            event(root, step()),
+            report_usage(root),
             event(
                 root,
                 AgentEvent::Tool(ToolEvent::Started {
@@ -207,13 +205,7 @@ mod tests {
                 context("deepseek/deepseek-v4-pro", Some((root, call_id))),
             ),
             event(child, step()),
-            event(
-                child,
-                AgentEvent::Usage {
-                    usage,
-                    breakdown: None,
-                },
-            ),
+            report_usage(child),
             event(
                 root,
                 AgentEvent::Turn(TurnEvent::Completed {
@@ -241,13 +233,7 @@ mod tests {
                         model: Some("deepseek/deepseek-v4-pro".into()),
                     }),
                 ),
-                event(
-                    root,
-                    AgentEvent::Usage {
-                        usage,
-                        breakdown: None,
-                    },
-                ),
+                report_usage(root),
             ],
             0,
         );

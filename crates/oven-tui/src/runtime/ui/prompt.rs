@@ -1,5 +1,5 @@
 use crossterm::event::{KeyEvent, MouseEvent};
-use oven_app::{AnswerResponse, LoopLimitDecision, UserRequestId, UserResponse};
+use oven_app::{AnswerResponse, UserRequestId, UserResponse};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
@@ -10,11 +10,7 @@ use crate::widgets::question_prompt::{QuestionPrompt, QuestionPromptAction};
 use super::Ui;
 
 pub(super) enum OverlayPrompt {
-    Approval {
-        request_id: UserRequestId,
-        popup: ChoicePopup,
-    },
-    LoopLimit {
+    Choice {
         request_id: UserRequestId,
         popup: ChoicePopup,
     },
@@ -28,21 +24,21 @@ impl OverlayPrompt {
     /// Rows the prompt wants; the question needs the width to wrap into them.
     pub(super) fn height(&self, width: u16) -> u16 {
         match self {
-            Self::Approval { popup, .. } | Self::LoopLimit { popup, .. } => popup.height(width),
+            Self::Choice { popup, .. } => popup.height(width),
             Self::Question { popup, .. } => popup.height(width),
         }
     }
 
     pub(super) fn mouse(&mut self, mouse: MouseEvent) -> bool {
         match self {
-            Self::Approval { popup, .. } | Self::LoopLimit { popup, .. } => popup.mouse(mouse),
+            Self::Choice { popup, .. } => popup.mouse(mouse),
             Self::Question { popup, .. } => popup.mouse(mouse),
         }
     }
 
     pub(super) fn draw(&mut self, f: &mut Frame<'_>, area: Rect) {
         match self {
-            Self::Approval { popup, .. } | Self::LoopLimit { popup, .. } => popup.draw(f, area),
+            Self::Choice { popup, .. } => popup.draw(f, area),
             Self::Question { popup, .. } => popup.draw(f, area),
         }
     }
@@ -61,89 +57,49 @@ impl OverlayPrompt {
 
     pub(super) fn request_id(&self) -> UserRequestId {
         match self {
-            Self::Approval { request_id, .. }
-            | Self::LoopLimit { request_id, .. }
-            | Self::Question { request_id, .. } => *request_id,
+            Self::Choice { request_id, .. } | Self::Question { request_id, .. } => *request_id,
         }
     }
 
     /// The keys the open prompt answers.
     pub(super) fn hint(&self) -> &'static str {
         match self {
-            Self::Approval { popup, .. } | Self::LoopLimit { popup, .. } => popup.hint(),
+            Self::Choice { popup, .. } => popup.hint(),
             Self::Question { .. } => QuestionPrompt::HINT,
         }
     }
 }
 
-/// What an open overlay prompt does with a key.
-pub(super) enum PromptFlow {
-    /// No prompt is open.
-    Free,
-    /// The prompt kept the key and stays open.
-    Kept,
-    /// The prompt is finished with: it approved, answered, declined or
-    /// cancelled, so it closes.
-    Closed,
-}
-
 impl Ui {
-    /// Gives the open overlay prompt first refusal on `key`.
-    ///
-    /// The prompt is taken out of `self` so the decision it produces can be
-    /// sent with `&mut self`, then put back unless it is finished with.
-    pub(super) fn handle_prompt_key(&mut self, key: KeyEvent) -> PromptFlow {
-        let Some(mut prompt) = self.prompt.take() else {
-            return PromptFlow::Free;
+    /// Give the open prompt first refusal on a key and report whether it was consumed.
+    /// Keep the prompt in place until it produces a response or cancellation.
+    pub(super) fn handle_prompt_key(&mut self, key: KeyEvent) -> bool {
+        let Some(prompt) = &mut self.prompt else {
+            return false;
         };
-        let flow = match &mut prompt {
-            OverlayPrompt::Approval { request_id, popup } => match popup.handle_key(key) {
-                ChoicePopupAction::Handled => PromptFlow::Kept,
-                ChoicePopupAction::Confirm(row) => {
-                    let decision = popup.decision(row);
-                    self.respond(*request_id, UserResponse::Approval(decision));
-                    PromptFlow::Closed
-                }
-                ChoicePopupAction::Cancel => {
-                    self.send_cancel();
-                    PromptFlow::Closed
-                }
+        let request_id = prompt.request_id();
+        let response = match prompt {
+            OverlayPrompt::Choice { popup, .. } => match popup.handle_key(key) {
+                ChoicePopupAction::Handled => return true,
+                ChoicePopupAction::Confirm(row) => Some(popup.response(row)),
+                ChoicePopupAction::Cancel => None,
             },
-            OverlayPrompt::LoopLimit { request_id, popup } => match popup.handle_key(key) {
-                ChoicePopupAction::Handled => PromptFlow::Kept,
-                ChoicePopupAction::Confirm(row) => {
-                    let decision = if row == 0 {
-                        LoopLimitDecision::Continue
-                    } else {
-                        LoopLimitDecision::Exit
-                    };
-                    self.respond(*request_id, UserResponse::LoopLimit(decision));
-                    PromptFlow::Closed
-                }
-                ChoicePopupAction::Cancel => {
-                    self.send_cancel();
-                    PromptFlow::Closed
-                }
-            },
-            OverlayPrompt::Question { request_id, popup } => match popup.handle_key(key) {
-                QuestionPromptAction::Handled => PromptFlow::Kept,
+            OverlayPrompt::Question { popup, .. } => match popup.handle_key(key) {
+                QuestionPromptAction::Handled => return true,
                 QuestionPromptAction::Answered(answer) => {
-                    self.respond_question(*request_id, AnswerResponse::Answered { answer });
-                    PromptFlow::Closed
+                    Some(UserResponse::Answer(AnswerResponse::Answered { answer }))
                 }
                 QuestionPromptAction::Declined => {
-                    self.respond_question(*request_id, AnswerResponse::Declined);
-                    PromptFlow::Closed
+                    Some(UserResponse::Answer(AnswerResponse::Declined))
                 }
-                QuestionPromptAction::Cancelled => {
-                    self.send_cancel();
-                    PromptFlow::Closed
-                }
+                QuestionPromptAction::Cancelled => None,
             },
         };
-        if matches!(flow, PromptFlow::Kept) {
-            self.prompt = Some(prompt);
+        self.prompt = None;
+        match response {
+            Some(response) => self.respond(request_id, response),
+            None => self.send_cancel(),
         }
-        flow
+        true
     }
 }

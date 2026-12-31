@@ -84,9 +84,8 @@ pub(super) fn request_approval(ui: &mut Ui, session: LocalSessionId) -> UserRequ
 fn sidebar_settles_immediately_for_pending_question(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| ask_question(d, cx));
-    let toggle = ui.cx.debug_bounds("toggle-sidebar").unwrap();
-    ui.cx.simulate_click(toggle.center(), Default::default());
-    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    ui.click("toggle-sidebar");
+    assert!(!ui.visible("sidebar"));
     ui.session(|session, _, _| assert!(session.pending().is_some()));
 }
 
@@ -112,8 +111,7 @@ fn pending_question_survives_session_switch(cx: &mut TestAppContext) {
     });
     // When the user edits the answer and switches to another session.
     let request = ui.step(|desktop, w, cx| {
-        let active = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&active).unwrap();
+        let session = desktop.active_session_mut().unwrap();
         let question = session.prompt.question.bounds();
         let options = session.prompt.options.bounds();
         assert!(session.notice().is_none());
@@ -137,8 +135,7 @@ fn pending_question_survives_session_switch(cx: &mut TestAppContext) {
         request
     });
     ui.step(|desktop, _, cx| {
-        let active = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&active).unwrap();
+        let session = desktop.active_session_mut().unwrap();
         assert!(session.pending().is_none());
         let original = desktop
             .sessions
@@ -147,9 +144,7 @@ fn pending_question_survives_session_switch(cx: &mut TestAppContext) {
             .unwrap();
         desktop.activate(original, cx);
     });
-    ui.step(|desktop, w, cx| {
-        let active = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&active).unwrap();
+    ui.session(|session, w, cx| {
         assert_eq!(session.panel(), Panel::Session);
         // Then returning restores focus and the exact answer for this request.
         assert_eq!(session.pending().unwrap().id, request);
@@ -169,7 +164,7 @@ fn question(
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let request = ui.step(|desktop, _, cx| {
         ask_question(desktop, cx);
-        let session = desktop.sessions.get_mut(&desktop.active.unwrap()).unwrap();
+        let session = desktop.active_session_mut().unwrap();
         session.tx = tx;
         session
             .prompt
@@ -182,14 +177,13 @@ fn question(
 
 #[cfg(debug_assertions)]
 pub(super) fn toggle_composer(ui: &mut Ui) {
-    let button = ui.cx.debug_bounds("expand-composer").unwrap();
-    ui.cx.simulate_click(button.center(), Default::default());
+    ui.click("expand-composer");
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAppContext) {
-    use crate::runtime::preferences::{Appearance, General};
+    use crate::runtime::preferences::Appearance;
 
     let (mut ui, request, mut rx) = question(cx);
     let compact = ui.session(|c, _, _| c.prompt.question.bounds().size);
@@ -197,12 +191,7 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
     ui.advance_frame(320);
     ui.session(|c, _, _| assert_eq!(c.prompt.question.bounds().size.width, compact.width));
     for appearance in [Appearance::Light, Appearance::Dark] {
-        ui.cx.update(|_, cx| {
-            cx.set_global(General {
-                appearance,
-                ..Default::default()
-            })
-        });
+        ui.set_appearance(appearance);
         for size in [
             crate::minimum_size(),
             gpui::size(px(1080.), px(760.)),
@@ -255,34 +244,31 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
         gpui::size(px(1920.), px(1200.)),
     ] {
         ui.cx.simulate_resize(size);
-        let compact = ui.cx.debug_bounds("composer").unwrap();
-        let anchor = ui.cx.debug_bounds("expand-composer").unwrap();
-        let send = ui.cx.debug_bounds("send").unwrap();
+        let compact = ui.bounds("composer");
+        let anchor = ui.bounds("expand-composer");
+        let send = ui.bounds("send");
         assert_eq!(anchor.size, send.size);
         assert_eq!(anchor.center().x, send.center().x);
         assert!(anchor.bottom() < send.top());
-        let sidebar = ui.cx.debug_bounds("sidebar").unwrap();
+        let sidebar = ui.bounds("sidebar");
         toggle_composer(&mut ui);
         ui.advance_frame(48);
-        let moving = ui.cx.debug_bounds("composer").unwrap();
+        let moving = ui.bounds("composer");
         assert!(moving.top() < compact.top(), "{moving:?} {compact:?}");
-        let button = ui.cx.debug_bounds("expand-composer").unwrap();
+        let button = ui.bounds("expand-composer");
         assert_eq!(button.right(), anchor.right());
+        assert_eq!(button.center().x, ui.bounds("send").center().x);
         assert_eq!(
-            button.center().x,
-            ui.cx.debug_bounds("send").unwrap().center().x
-        );
-        assert_eq!(
-            button.top() - ui.cx.debug_bounds("composer").unwrap().top(),
+            button.top() - ui.bounds("composer").top(),
             anchor.top() - compact.top()
         );
         ui.advance_frame(300);
         ui.session(|c, _, cx| {
-            let input = c.composer.draft.read(cx).bounds();
+            let input = c.draft(cx).bounds();
             assert!(input.top() >= px(crate::ui::HEADER));
             assert!(input.size.height > px(300.));
         });
-        let card = ui.cx.debug_bounds("composer").unwrap();
+        let card = ui.bounds("composer");
         assert!(card.top() >= px(crate::ui::HEADER));
         assert!(card.top() < moving.top());
         for b in [moving, card] {
@@ -292,17 +278,17 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
         }
         assert_eq!(ui.cx.debug_bounds("sidebar"), Some(sidebar));
         assert!(card.size.height >= size.height - px(140.));
-        let toolbar = ui.cx.debug_bounds("format-bar").unwrap();
+        let toolbar = ui.bounds("format-bar");
         assert!(toolbar.is_contained_within(&card));
-        let button = ui.cx.debug_bounds("expand-composer").unwrap();
+        let button = ui.bounds("expand-composer");
         assert_eq!(button.right(), anchor.right());
         assert_eq!(
-            button.top() - ui.cx.debug_bounds("composer").unwrap().top(),
+            button.top() - ui.bounds("composer").top(),
             anchor.top() - compact.top()
         );
         toggle_composer(&mut ui);
         ui.advance_frame(48);
-        let closing = ui.cx.debug_bounds("composer").unwrap();
+        let closing = ui.bounds("composer");
         assert!(card.top() < closing.top() && closing.top() < compact.top());
         assert_eq!(closing.bottom(), compact.bottom());
         ui.advance_frame(300);
@@ -313,9 +299,9 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("shift-enter");
     toggle_composer(&mut ui);
     ui.advance_frame(190);
-    let settling = ui.cx.debug_bounds("composer").unwrap();
+    let settling = ui.bounds("composer");
     ui.advance_frame(150);
-    let compact = ui.cx.debug_bounds("composer").unwrap();
+    let compact = ui.bounds("composer");
     assert!(
         (settling.top() - compact.top()).abs() <= px(6.),
         "{settling:?} {compact:?}"
@@ -323,7 +309,7 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("x");
     ui.session(|c, _, cx| {
         assert!(!c.composer.expanded);
-        assert_eq!(c.composer.draft.read(cx).text, "a\nxb");
+        assert_eq!(c.draft(cx).text, "a\nxb");
     });
 }
 
@@ -342,8 +328,7 @@ fn ime_composition_and_repeated_enter_submit_one_answer(cx: &mut TestAppContext)
             field.replace_and_mark_text_in_range(None, "zh", Some(2..2), w, cx);
             field.replace_and_mark_text_in_range(None, "zhong", Some(5..5), w, cx);
         });
-        desktop.key(&key("enter"), w, cx);
-        desktop.key(&key("escape"), w, cx);
+        desktop.press_keys("enter escape", w, cx);
         assert!(rx.try_recv().is_err());
         assert!(answer.read(cx).composing());
         answer.update(cx, |field, cx| {
@@ -387,8 +372,7 @@ fn ime_composition_and_repeated_enter_submit_one_answer(cx: &mut TestAppContext)
         });
 
         // Then a repeated Enter submits the committed text exactly once.
-        desktop.key(&key("enter"), w, cx);
-        desktop.key(&key("enter"), w, cx);
+        desktop.press_keys("enter enter", w, cx);
         let session = desktop.sessions.get_mut(&id).unwrap();
         let Ok(Command::Respond {
             request_id,
@@ -451,8 +435,7 @@ fn approval_requires_an_explicit_choice(cx: &mut TestAppContext) {
     // Given a previous question with an unsent answer.
     let (mut ui, _, mut rx) = question(cx);
     ui.step(|desktop, w, cx| {
-        let id = desktop.active.unwrap();
-        let session = desktop.sessions.get_mut(&id).unwrap();
+        let session = desktop.active_session_mut().unwrap();
         let answer = session.prompt.answer.clone();
 
         // When a new approval replaces the question, Enter alone cannot approve it.
@@ -472,8 +455,7 @@ fn approval_requires_an_explicit_choice(cx: &mut TestAppContext) {
         assert!(answer.read(cx).text.is_empty());
         desktop.key(&key("enter"), w, cx);
         assert!(rx.try_recv().is_err());
-        desktop.key(&key("up"), w, cx);
-        desktop.key(&key("enter"), w, cx);
+        desktop.press_keys("up enter", w, cx);
         let Ok(Command::Respond {
             request_id,
             response: UserResponse::Approval(oven_app::ApprovalDecision::Approved),
@@ -497,9 +479,7 @@ fn escape_closes_search_and_panel_before_cancelling_once(cx: &mut TestAppContext
         let session = desktop.sessions.get_mut(&id).unwrap();
         session.tx = tx;
         let mut frame = session.frame.clone();
-        frame.levels.phase = AppPhase::Running {
-            turn_id: TurnId::next(),
-        };
+        frame.start_turn();
         session.update(frame, cx);
         let turn = session.frame.levels.phase.turn_id();
         session.switch_panel(Panel::Files);
@@ -511,8 +491,7 @@ fn escape_closes_search_and_panel_before_cancelling_once(cx: &mut TestAppContext
         desktop.key(&key("escape"), w, cx);
         assert_eq!(desktop.sessions[&id].panel(), Panel::Session);
         assert!(rx.try_recv().is_err());
-        desktop.key(&key("escape"), w, cx);
-        desktop.key(&key("escape"), w, cx);
+        desktop.press_keys("escape escape", w, cx);
         // Then even repeated Escape sends only one cancellation for this turn.
         assert!(matches!(rx.try_recv(), Ok(Command::Cancel { turn_id }) if Some(turn_id) == turn));
         assert!(rx.try_recv().is_err());
@@ -535,23 +514,19 @@ fn error_banner_fits_the_message_and_keeps_actions_visible(cx: &mut TestAppConte
             cx.set_global(d.lang);
         });
         ui.session(|s, _, _| s.local_error(Key::CredentialRejected));
-        let short = ui.cx.debug_bounds("global-toast").unwrap();
+        let short = ui.bounds("global-toast");
         assert!((short.center().x - viewport.width / 2.).abs() <= px(1.));
-        let copy = ui.cx.debug_bounds("copy-issue").unwrap();
-        ui.cx.simulate_click(copy.center(), Default::default());
-        assert_eq!(
-            cx.read_from_clipboard().unwrap().text().unwrap(),
-            Locale::Zh.get(Key::CredentialRejected)
-        );
+        ui.click("copy-issue");
+        crate::ui::assert_clipboard(&ui.cx, Locale::Zh.get(Key::CredentialRejected));
         ui.session(|s, _, _| s.local_error("请在设置中更新 API 密钥后重试。".repeat(20)));
-        let long = ui.cx.debug_bounds("global-toast").unwrap();
+        let long = ui.bounds("global-toast");
         assert!(short.size.width < long.size.width);
         assert!(long.size.width <= px(540.));
         assert!(short.size.height < long.size.height);
-        let dismiss = ui.cx.debug_bounds("dismiss-error").unwrap();
+        let dismiss = ui.bounds("dismiss-error");
         assert!(dismiss.right() <= long.right());
         ui.cx.simulate_click(dismiss.center(), Default::default());
-        assert!(ui.cx.debug_bounds("global-toast").is_none());
+        assert!(!ui.visible("global-toast"));
     }
 }
 
@@ -565,14 +540,14 @@ fn copying_an_error_keeps_the_banner_and_actions_visible(cx: &mut TestAppContext
             crate::i18n::Caption::Diagnostic(Key::HistoryFailed, details.as_str().into()).into(),
         )
     });
-    let copy = ui.cx.debug_bounds("copy-open-error").unwrap();
+    let copy = ui.bounds("copy-open-error");
     ui.cx.simulate_click(copy.center(), Default::default());
-    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), details);
-    let feedback = ui.cx.debug_bounds("copied-toast").unwrap();
-    let banner = ui.cx.debug_bounds("global-toast").unwrap();
+    crate::ui::assert_clipboard(&ui.cx, &details);
+    let feedback = ui.bounds("copied-toast");
+    let banner = ui.bounds("global-toast");
     assert!(banner.size.width < px(540.));
     assert!(feedback.bottom() <= banner.top());
     ui.advance_frame(1600);
-    assert!(ui.cx.debug_bounds("copied-toast").is_none());
-    assert_eq!(ui.cx.debug_bounds("copy-open-error").unwrap(), copy);
+    assert!(!ui.visible("copied-toast"));
+    assert_eq!(ui.bounds("copy-open-error"), copy);
 }

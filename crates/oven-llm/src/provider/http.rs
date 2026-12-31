@@ -357,25 +357,36 @@ mod tests {
         ProviderError::InvalidProviderConfig(err.to_string())
     }
 
-    #[tokio::test]
-    async fn a_refused_request_reports_the_reason_the_provider_gave() {
+    async fn post_error(url: impl Into<String>) -> ProviderError {
+        post_json(&client(), HeaderMap::new(), url.into(), b"{}".to_vec())
+            .await
+            .unwrap_err()
+    }
+
+    async fn refused_request(response: ResponseTemplate) -> ProviderError {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/chat/completions"))
-            .respond_with(ResponseTemplate::new(404).set_body_string(
-                r#"{"error":{"message":"No endpoints found for that model.","code":404},"user_id":"u1"}"#,
-            ))
+            .respond_with(response)
             .mount(&server)
             .await;
+        post_error(format!("{}/chat/completions", server.uri())).await
+    }
 
-        let err = post_json(
-            &client(),
-            HeaderMap::new(),
-            format!("{}/chat/completions", server.uri()),
-            b"{}".to_vec(),
-        )
-        .await
-        .unwrap_err();
+    #[track_caller]
+    fn assert_config_error(err: ProviderError, url: &str) {
+        assert!(
+            matches!(err, ProviderError::InvalidProviderConfig(_)),
+            "unexpected error: {err}"
+        );
+        assert!(err.to_string().contains(url), "{err} should quote the url");
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_reports_the_reason_the_provider_gave() {
+        let err = refused_request(ResponseTemplate::new(404).set_body_string(
+                r#"{"error":{"message":"No endpoints found for that model.","code":404},"user_id":"u1"}"#,
+            )).await;
 
         assert!(
             matches!(&err, ProviderError::Api { status: 404, body } if body == "No endpoints found for that model."),
@@ -385,24 +396,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_error_page_is_one_line_and_cut_to_what_a_row_can_hold() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/chat/completions"))
-            .respond_with(ResponseTemplate::new(502).set_body_string(format!(
-                "<html>\n<body>{}</body>\n</html>",
-                "gateway is down ".repeat(40)
-            )))
-            .mount(&server)
-            .await;
-
-        let err = post_json(
-            &client(),
-            HeaderMap::new(),
-            format!("{}/chat/completions", server.uri()),
-            b"{}".to_vec(),
-        )
-        .await
-        .unwrap_err();
+        let err = refused_request(ResponseTemplate::new(502).set_body_string(format!(
+            "<html>\n<body>{}</body>\n</html>",
+            "gateway is down ".repeat(40)
+        )))
+        .await;
 
         let ProviderError::Api { body, .. } = &err else {
             panic!("expected an api error, got {err}");
@@ -414,21 +412,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_request_without_a_body_names_the_status() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/chat/completions"))
-            .respond_with(ResponseTemplate::new(429))
-            .mount(&server)
-            .await;
-
-        let err = post_json(
-            &client(),
-            HeaderMap::new(),
-            format!("{}/chat/completions", server.uri()),
-            b"{}".to_vec(),
-        )
-        .await
-        .unwrap_err();
+        let err = refused_request(ResponseTemplate::new(429)).await;
 
         assert!(
             matches!(&err, ProviderError::RateLimit { body, .. } if body == "Too Many Requests"),
@@ -438,25 +422,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_rate_limit_reads_the_retry_after_header() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/chat/completions"))
-            .respond_with(
-                ResponseTemplate::new(429)
-                    .insert_header("retry-after", "7")
-                    .set_body_string(r#"{"error":{"message":"quota exceeded"}}"#),
-            )
-            .mount(&server)
-            .await;
-
-        let err = post_json(
-            &client(),
-            HeaderMap::new(),
-            format!("{}/chat/completions", server.uri()),
-            b"{}".to_vec(),
+        let err = refused_request(
+            ResponseTemplate::new(429)
+                .insert_header("retry-after", "7")
+                .set_body_string(r#"{"error":{"message":"quota exceeded"}}"#),
         )
-        .await
-        .unwrap_err();
+        .await;
 
         assert!(
             matches!(&err, ProviderError::RateLimit { retry_after_ms: Some(ms), body } if *ms == 7000 && body == "quota exceeded"),
@@ -466,23 +437,9 @@ mod tests {
 
     #[tokio::test]
     async fn post_json_reports_malformed_url_instead_of_panicking() {
-        let err = post_json(
-            &client(),
-            HeaderMap::new(),
-            MALFORMED_BASE_URL.to_string(),
-            b"{}".to_vec(),
-        )
-        .await
-        .unwrap_err();
+        let err = post_error(MALFORMED_BASE_URL).await;
 
-        assert!(
-            matches!(err, ProviderError::InvalidProviderConfig(_)),
-            "unexpected error: {err}"
-        );
-        assert!(
-            err.to_string().contains(MALFORMED_BASE_URL),
-            "{err} should quote the url"
-        );
+        assert_config_error(err, MALFORMED_BASE_URL);
     }
 
     #[tokio::test]
@@ -499,34 +456,13 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert!(
-            matches!(err, ProviderError::InvalidProviderConfig(_)),
-            "unexpected error: {err}"
-        );
-        assert!(
-            err.to_string().contains(MALFORMED_BASE_URL),
-            "{err} should quote the base url"
-        );
+        assert_config_error(err, MALFORMED_BASE_URL);
     }
 
     #[tokio::test]
     async fn post_json_reports_non_http_scheme_as_config_error() {
-        let err = post_json(
-            &client(),
-            HeaderMap::new(),
-            NON_HTTP_BASE_URL.to_string(),
-            b"{}".to_vec(),
-        )
-        .await
-        .unwrap_err();
+        let err = post_error(NON_HTTP_BASE_URL).await;
 
-        assert!(
-            matches!(err, ProviderError::InvalidProviderConfig(_)),
-            "unexpected error: {err}"
-        );
-        assert!(
-            err.to_string().contains(NON_HTTP_BASE_URL),
-            "{err} should quote the url"
-        );
+        assert_config_error(err, NON_HTTP_BASE_URL);
     }
 }

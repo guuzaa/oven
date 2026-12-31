@@ -94,12 +94,9 @@ pub fn projects(home: &Path, change: Option<(PathBuf, bool)>) -> Result<Vec<Path
             roots.truncate(12);
             tx.execute("DELETE FROM desktop_projects", [])?;
             for (i, root) in roots.iter().enumerate() {
-                let root = root
-                    .to_str()
-                    .ok_or_else(|| std::io::Error::other("non-UTF8 project path"))?;
                 tx.execute(
                     "INSERT OR IGNORE INTO desktop_projects VALUES(?1,?2)",
-                    (i as i64, root),
+                    (i as i64, crate::database::project_path(root)?),
                 )?;
             }
         }

@@ -3,12 +3,11 @@
 use crate::{
     Result,
     chat::Anchor,
-    database::{imported, state_snapshot},
+    database::{imported, project_path, state_snapshot},
     import, state,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::{
-    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -28,11 +27,6 @@ pub struct Snapshot {
     pub sides: Vec<Arc<Anchor>>,
 }
 
-fn path(root: &Path) -> Result<&str> {
-    root.to_str()
-        .ok_or_else(|| io::Error::other("non-UTF8 project path").into())
-}
-
 impl Key {
     fn slot(&self) -> Result<(&str, &str, String)> {
         let (owner, origin) = match (&self.session, &self.origin) {
@@ -40,7 +34,7 @@ impl Key {
             (None, Some(anchor)) => (anchor.session.as_str(), serde_json::to_string(anchor)?),
             _ => ("", String::new()),
         };
-        Ok((path(&self.root)?, owner, origin))
+        Ok((project_path(&self.root)?, owner, origin))
     }
 
     pub fn load(&self, home: &Path) -> Result<Snapshot> {
@@ -101,7 +95,10 @@ pub(crate) fn remove(tx: &Transaction<'_>, id: &str) -> Result<()> {
 
 pub(crate) fn forget(tx: &Transaction<'_>, root: &Path) -> Result<()> {
     if imported(tx, MARKER, "")? {
-        tx.execute("DELETE FROM desktop_drafts WHERE root=?1", [path(root)?])?;
+        tx.execute(
+            "DELETE FROM desktop_drafts WHERE root=?1",
+            [project_path(root)?],
+        )?;
     }
     Ok(())
 }

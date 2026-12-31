@@ -37,14 +37,14 @@ impl<'a> MakeWriter<'a> for Capture {
     }
 }
 
-fn capture(projected: impl FnOnce()) -> String {
+fn capture(event: AgentEvent) -> String {
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt()
         .with_target(false)
         .with_ansi(false)
         .with_writer(capture.clone())
         .finish();
-    tracing::subscriber::with_default(subscriber, projected);
+    tracing::subscriber::with_default(subscriber, || project(&envelope(event)));
     let written = capture.0.lock().unwrap().clone();
     String::from_utf8(written).expect("the log is text")
 }
@@ -100,6 +100,47 @@ async fn wait_for(path: &Path, marker: &str) -> String {
     panic!("the trace did not reach the disk: {path:?}");
 }
 
+fn keep_traces(keep: usize) -> TraceSettings {
+    TraceSettings {
+        keep,
+        ..Default::default()
+    }
+}
+
+fn start_writer(
+    dir: &Path,
+    run: TraceRun,
+    settings: TraceSettings,
+) -> (
+    mpsc::UnboundedSender<Arc<AppEvent>>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (sender, rx) = mpsc::unbounded_channel();
+    let writer =
+        TraceWriter::new(dir.to_owned(), run, rx, settings).expect("the run keeps a trace");
+    (sender, tokio::spawn(writer.run_temporary()))
+}
+
+async fn write_events(
+    dir: &Path,
+    run: TraceRun,
+    settings: TraceSettings,
+    events: impl IntoIterator<Item = AppEvent>,
+) -> PathBuf {
+    let path = trace_path(dir, run.id());
+    let (sender, task) = start_writer(dir, run, settings);
+    for event in events {
+        sender.send(Arc::new(event)).unwrap();
+    }
+    drop(sender);
+    task.await.expect("the writer finishes when the bus stops");
+    path
+}
+
+async fn event_count(dir: &Path, id: &str) -> usize {
+    read_trace(dir, id, None).await.unwrap().events.len()
+}
+
 /// Writes a trace of two events, and returns the file it wrote.
 async fn write_trace(dir: &Path) -> PathBuf {
     write_trace_at(dir, TraceSettings::default()).await
@@ -108,18 +149,7 @@ async fn write_trace(dir: &Path) -> PathBuf {
 /// Writes a trace of two events, as deep as it is asked for, and
 /// returns the file it wrote.
 async fn write_trace_at(dir: &Path, settings: TraceSettings) -> PathBuf {
-    let run = start(Some("session-1"));
-    let path = trace_path(dir, run.id());
-    let (sender, events) = mpsc::unbounded_channel();
-    let writer =
-        TraceWriter::new(dir.to_path_buf(), run, events, settings).expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run_temporary());
-    for index in 1..=2 {
-        sender.send(Arc::new(event(index))).unwrap();
-    }
-    drop(sender);
-    task.await.expect("the writer finishes when the bus stops");
-    path
+    write_events(dir, start(Some("session-1")), settings, (1..=2).map(event)).await
 }
 
 #[tokio::test]
@@ -127,15 +157,7 @@ async fn the_trace_is_on_the_disk_at_the_end_of_a_turn() {
     let dir = tempdir::TempDir::new("oven-trace-flush").unwrap();
     let run = start(Some("session-1"));
     let path = trace_path(dir.path(), run.id());
-    let (sender, events) = mpsc::unbounded_channel();
-    let writer = TraceWriter::new(
-        dir.path().to_path_buf(),
-        run,
-        events,
-        TraceSettings::default(),
-    )
-    .expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run_temporary());
+    let (sender, task) = start_writer(dir.path(), run, TraceSettings::default());
 
     sender.send(Arc::new(event(1))).unwrap();
     sender.send(Arc::new(completed())).unwrap();
@@ -149,13 +171,11 @@ async fn the_trace_is_on_the_disk_at_the_end_of_a_turn() {
 
 #[test]
 fn a_retried_call_is_one_line() {
-    let line = capture(|| {
-        project(&envelope(AgentEvent::Turn(TurnEvent::ProviderRetried {
-            retry: 1,
-            waited_ms: 30_000,
-            status: Some(429),
-        })));
-    });
+    let line = capture(AgentEvent::Turn(TurnEvent::ProviderRetried {
+        retry: 1,
+        waited_ms: 30_000,
+        status: Some(429),
+    }));
 
     assert!(line.contains("provider asked again"), "{line}");
     assert!(line.contains("agent_id=1"), "{line}");
@@ -167,21 +187,19 @@ fn a_retried_call_is_one_line() {
 
 #[test]
 fn a_rejected_reply_says_what_the_provider_sent() {
-    let line = capture(|| {
-        project(&envelope(AgentEvent::Turn(TurnEvent::StepRejected {
-            index: 2,
-            error: AgentError::from("the model returned no answer"),
-            stop_reason: Some(StopReason::EndTurn),
-            blocks: 1,
-            usage: Some(Usage {
-                input_tokens: 1200,
-                output_tokens: 653,
-                cache_read_tokens: None,
-                reasoning_tokens: 653,
-            }),
-            provider_ms: 410,
-        })));
-    });
+    let line = capture(AgentEvent::Turn(TurnEvent::StepRejected {
+        index: 2,
+        error: AgentError::from("the model returned no answer"),
+        stop_reason: Some(StopReason::EndTurn),
+        blocks: 1,
+        usage: Some(Usage {
+            input_tokens: 1200,
+            output_tokens: 653,
+            cache_read_tokens: None,
+            reasoning_tokens: 653,
+        }),
+        provider_ms: 410,
+    }));
 
     assert!(line.contains("the reply cannot end the turn"), "{line}");
     assert!(line.contains("index=2"), "{line}");
@@ -197,17 +215,15 @@ fn a_rejected_reply_says_what_the_provider_sent() {
 
 #[test]
 fn a_finished_call_says_how_long_it_took() {
-    let line = capture(|| {
-        project(&envelope(AgentEvent::Tool(ToolEvent::Finished {
-            call_id: oven_proto::ToolCallId(7),
-            name: "file_read".into(),
-            result: ToolResult::Success {
-                output: "ok".into(),
-            },
-            detail: None,
-            duration_ms: 42,
-        })));
-    });
+    let line = capture(AgentEvent::Tool(ToolEvent::Finished {
+        call_id: oven_proto::ToolCallId(7),
+        name: "file_read".into(),
+        result: ToolResult::Success {
+            output: "ok".into(),
+        },
+        detail: None,
+        duration_ms: 42,
+    }));
 
     assert!(line.contains("tool finished"), "{line}");
     assert!(line.contains("name=file_read"), "{line}");
@@ -263,18 +279,13 @@ async fn a_trace_is_read_back_as_the_events_it_holds() {
 #[tokio::test]
 async fn a_run_without_events_is_still_a_run() {
     let dir = tempdir::TempDir::new("oven-trace-empty").unwrap();
-    let run = start(Some("session-1"));
-    let (sender, events) = mpsc::unbounded_channel();
-    let writer = TraceWriter::new(
-        dir.path().to_path_buf(),
-        run,
-        events,
+    write_events(
+        dir.path(),
+        start(Some("session-1")),
         TraceSettings::default(),
+        [],
     )
-    .expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run_temporary());
-    drop(sender);
-    task.await.unwrap();
+    .await;
 
     let traces = list_traces(dir.path()).await.unwrap();
     assert_eq!(traces.len(), 1, "the run left a trace behind");
@@ -456,22 +467,14 @@ async fn the_tail_keeps_the_last_events_only() {
 #[tokio::test]
 async fn a_tail_still_says_where_the_run_started() {
     let dir = tempdir::TempDir::new("oven-trace-tail-base").unwrap();
-    let run = start(Some("session-1"));
-    let path = trace_path(dir.path(), run.id());
-    let (sender, events) = mpsc::unbounded_channel();
-    let writer = TraceWriter::new(
-        dir.path().to_path_buf(),
-        run,
-        events,
+    let events = [(1, 100), (2, 200), (3, 300)].map(|(index, ms)| timed(index, ms));
+    let path = write_events(
+        dir.path(),
+        start(Some("session-1")),
         TraceSettings::default(),
+        events,
     )
-    .expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run_temporary());
-    for (index, elapsed_ms) in [(1, 100), (2, 200), (3, 300)] {
-        sender.send(Arc::new(timed(index, elapsed_ms))).unwrap();
-    }
-    drop(sender);
-    task.await.unwrap();
+    .await;
     let id = path.file_stem().unwrap().to_str().unwrap().to_owned();
 
     let trace = read_trace(dir.path(), &id, Some(1)).await.unwrap();
@@ -540,10 +543,7 @@ async fn a_workspace_keeps_only_the_newest_traces() {
 #[tokio::test]
 async fn a_workspace_keeps_as_many_traces_as_it_is_told() {
     let dir = tempdir::TempDir::new("oven-trace-keep-three").unwrap();
-    let settings = TraceSettings {
-        keep: 3,
-        ..TraceSettings::default()
-    };
+    let settings = keep_traces(3);
     for _ in 0..4 {
         write_trace_at(dir.path(), settings).await;
     }
@@ -555,10 +555,7 @@ async fn a_workspace_keeps_as_many_traces_as_it_is_told() {
 #[tokio::test]
 async fn a_workspace_that_keeps_no_limit_keeps_every_trace() {
     let dir = tempdir::TempDir::new("oven-trace-keep-all").unwrap();
-    let settings = TraceSettings {
-        keep: 0,
-        ..TraceSettings::default()
-    };
+    let settings = keep_traces(0);
     for _ in 0..3 {
         write_trace_at(dir.path(), settings).await;
     }
@@ -567,21 +564,13 @@ async fn a_workspace_that_keeps_no_limit_keeps_every_trace() {
     assert_eq!(traces.len(), 3, "nothing is pruned");
 }
 
-/// Writes a trace of one event, and returns the file it wrote.
-async fn write_event(dir: &Path, settings: TraceSettings, event: AppEvent) -> PathBuf {
-    let run = start(Some("session-1"));
-    let path = trace_path(dir, run.id());
-    let (sender, events) = mpsc::unbounded_channel();
-    let writer =
-        TraceWriter::new(dir.to_path_buf(), run, events, settings).expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run_temporary());
-    sender.send(Arc::new(event)).unwrap();
-    drop(sender);
-    task.await.expect("the writer finishes when the bus stops");
-    path
+/// Writes one event and reads the trace back from disk.
+async fn written_event(name: &str, settings: TraceSettings, event: AppEvent) -> String {
+    let dir = tempdir::TempDir::new(name).unwrap();
+    let path = write_events(dir.path(), start(Some("session-1")), settings, [event]).await;
+    std::fs::read_to_string(path).unwrap()
 }
 
-/// The event that carries a word as it was said.
 fn said(text: &str) -> AppEvent {
     AppEvent::new(AppEventKind::Agent(envelope(AgentEvent::Stream(
         StreamEvent::TextDelta {
@@ -607,19 +596,15 @@ fn printed(output: &str) -> AppEvent {
 
 #[tokio::test]
 async fn the_skeleton_leaves_out_the_text_as_it_streamed() {
-    let dir = tempdir::TempDir::new("oven-trace-shape").unwrap();
-    let path = write_event(dir.path(), TraceSettings::default(), said("hello")).await;
-
-    let written = std::fs::read_to_string(&path).unwrap();
+    let written = written_event("oven-trace-shape", TraceSettings::default(), said("hello")).await;
     assert!(!written.contains("text_delta"), "{written}");
     assert!(!written.contains("hello"), "{written}");
 }
 
 #[tokio::test]
 async fn the_full_trace_keeps_every_word() {
-    let dir = tempdir::TempDir::new("oven-trace-full").unwrap();
-    let path = write_event(
-        dir.path(),
+    let written = written_event(
+        "oven-trace-full",
         TraceSettings {
             mode: TraceMode::Full,
             ..TraceSettings::default()
@@ -627,8 +612,6 @@ async fn the_full_trace_keeps_every_word() {
         said("hello"),
     )
     .await;
-
-    let written = std::fs::read_to_string(&path).unwrap();
     assert!(written.contains("text_delta"), "{written}");
     assert!(written.contains("hello"), "{written}");
 }
@@ -655,14 +638,12 @@ async fn a_quiet_run_has_no_writer() {
 
 #[tokio::test]
 async fn the_skeleton_omits_tool_output() {
-    let dir = tempdir::TempDir::new("oven-trace-output").unwrap();
-    let path = write_event(
-        dir.path(),
+    let written = written_event(
+        "oven-trace-output",
         TraceSettings::default(),
         printed("private body"),
     )
     .await;
-    let written = std::fs::read_to_string(path).unwrap();
     assert!(!written.contains("private body"));
     assert!(written.contains("success"));
 }
@@ -691,13 +672,8 @@ async fn active_trace_allows_data_io_and_recovers_an_abandoned_lock() {
     let id = run.id().to_owned();
     let path = trace_path(dir.path(), &id);
     let marker = path.with_extension("lock");
-    let (tx, rx) = mpsc::unbounded_channel();
-    let settings = TraceSettings {
-        keep: 0,
-        ..Default::default()
-    };
-    let writer = TraceWriter::new(dir.path().into(), run, rx, settings).unwrap();
-    let task = tokio::spawn(writer.run_temporary());
+    let settings = keep_traces(0);
+    let (tx, task) = start_writer(dir.path(), run, settings);
     tx.send(Arc::new(completed())).unwrap();
     wait_for(&path, "completed").await;
     assert!(marker.exists());
@@ -711,26 +687,12 @@ async fn active_trace_allows_data_io_and_recovers_an_abandoned_lock() {
     data.try_lock().unwrap();
     data.unlock().unwrap();
     drop(data);
-    assert_eq!(
-        read_trace(dir.path(), &id, None)
-            .await
-            .unwrap()
-            .events
-            .len(),
-        1
-    );
+    assert_eq!(event_count(dir.path(), &id).await, 1);
     tx.send(Arc::new(completed())).unwrap();
     drop(tx);
     task.await.unwrap();
     assert!(!marker.exists());
-    assert_eq!(
-        read_trace(dir.path(), &id, None)
-            .await
-            .unwrap()
-            .events
-            .len(),
-        2
-    );
+    assert_eq!(event_count(dir.path(), &id).await, 2);
 
     // A killed writer leaves a marker but no OS lock.
     std::fs::write(&marker, b"").unwrap();
@@ -799,13 +761,8 @@ async fn trace_pruning_skips_active_writers() {
     let run = start(None);
     let id = run.id().to_owned();
     let path = trace_path(dir.path(), &id);
-    let (tx, rx) = mpsc::unbounded_channel();
-    let settings = TraceSettings {
-        keep: 1,
-        ..Default::default()
-    };
-    let writer = TraceWriter::new(dir.path().into(), run, rx, settings).unwrap();
-    let task = tokio::spawn(writer.run_temporary());
+    let settings = keep_traces(1);
+    let (tx, task) = start_writer(dir.path(), run, settings);
     wait_for(&path, "run").await;
     for _ in 0..2 {
         write_trace_at(dir.path(), settings).await;
@@ -819,14 +776,7 @@ async fn trace_pruning_skips_active_writers() {
     tx.send(Arc::new(completed())).unwrap();
     drop(tx);
     task.await.unwrap();
-    assert_eq!(
-        read_trace(dir.path(), &id, None)
-            .await
-            .unwrap()
-            .events
-            .len(),
-        1
-    );
+    assert_eq!(event_count(dir.path(), &id).await, 1);
 }
 
 #[tokio::test]
@@ -853,23 +803,7 @@ fn set_modified(path: &Path, when: SystemTime) {
 /// Writes the trace of a run that belonged to a session, and returns
 /// the file it wrote.
 async fn write_run(dir: &Path, run: TraceRun) -> PathBuf {
-    let path = trace_path(dir, run.id());
-    let (sender, events) = mpsc::unbounded_channel();
-    let writer = TraceWriter::new(
-        dir.to_path_buf(),
-        run,
-        events,
-        TraceSettings {
-            keep: 0,
-            ..TraceSettings::default()
-        },
-    )
-    .expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run_temporary());
-    sender.send(Arc::new(event(1))).unwrap();
-    drop(sender);
-    task.await.expect("the writer finishes when the bus stops");
-    path
+    write_events(dir, run, keep_traces(0), [event(1)]).await
 }
 
 /// A run of a session, named and placed in time.
@@ -972,10 +906,7 @@ async fn the_runs_of_a_session_are_read_back_together() {
 #[tokio::test]
 async fn concurrent_trace_shutdown_keeps_one_complete_run() {
     let dir = tempdir::TempDir::new("oven-trace-concurrent").unwrap();
-    let settings = TraceSettings {
-        keep: 1,
-        ..Default::default()
-    };
+    let settings = keep_traces(1);
     let (a, b) = tokio::join!(
         write_trace_at(dir.path(), settings),
         write_trace_at(dir.path(), settings)
@@ -983,14 +914,7 @@ async fn concurrent_trace_shutdown_keeps_one_complete_run() {
     assert_ne!(a.exists(), b.exists());
     let traces = list_traces(dir.path()).await.unwrap();
     assert_eq!(traces.len(), 1);
-    assert_eq!(
-        read_trace(dir.path(), &traces[0].id, None)
-            .await
-            .unwrap()
-            .events
-            .len(),
-        2
-    );
+    assert_eq!(event_count(dir.path(), &traces[0].id).await, 2);
 }
 
 #[tokio::test]

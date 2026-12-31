@@ -49,19 +49,9 @@ impl Render for ContextHint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let meter = &self.meter;
-        column()
+        t.hint_panel()
             .debug_selector(|| "context-hint".into())
             .w(px(300.))
-            .p_3()
-            .gap_1()
-            .rounded(px(ui::PANEL_RADIUS))
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .shadow_lg()
-            .text_size(px(ui::LABEL))
-            .line_height(px(19.))
-            .text_color(rgb(t.ink))
             .child(
                 bar()
                     .justify_between()
@@ -94,28 +84,26 @@ impl Render for ContextHint {
                     .child(row.tokens.clone())
                     .child(div().w(px(54.)).text_right().child(row.percent.clone()))
             }))
-            .when_some(self.cache.clone(), |b, cache| {
-                b.child(t.muted(cache).debug_selector(|| "cache-details".into()))
-            })
-            .when_some(meter.speed.clone(), |panel, speed| {
-                panel.child(
-                    bar()
-                        .mt_1()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(rgb(t.line))
-                        .justify_between()
-                        .child(t.muted(self.lang.get(Key::ContextSpeed)))
-                        .child(speed),
-                )
-            })
+            .children(
+                self.cache
+                    .clone()
+                    .map(|cache| t.muted(cache).debug_selector(|| "cache-details".into())),
+            )
+            .children(meter.speed.clone().map(|speed| {
+                bar()
+                    .mt_1()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(rgb(t.line))
+                    .justify_between()
+                    .child(t.muted(self.lang.get(Key::ContextSpeed)))
+                    .child(speed)
+            }))
     }
 }
 
 fn usage_meter(t: Theme, id: &'static str, meter: &UsageMeter) -> Stateful<Div> {
-    bar()
-        .id(id)
-        .debug_selector(move || id.into())
+    ui::named(bar(), id)
         .role(Role::Meter)
         .gap_1()
         .child(t.muted(format!("{} {}", meter.label, meter.percent)))
@@ -177,17 +165,15 @@ impl Desktop {
             .px_3()
             .gap_1()
             .when_some(self.git_branch.clone(), |b, branch| {
-                b.child(Icon::Fork.draw(13.).text_color(rgb(t.muted)))
+                b.child(Icon::Fork.tinted(13., t.muted))
                     .child(t.muted_marquee(branch).min_w_0().truncate())
             })
             .child(div().flex_1())
-            .when(self.escape_stops_draft(id, cx), |row| {
-                row.child(
-                    t.muted(self.t(Key::EscapeStop))
-                        .debug_selector(|| "queue-stop-hint".into())
-                        .flex_shrink_0(),
-                )
-            })
+            .children(self.escape_stops_draft(id, cx).then(|| {
+                t.muted(self.t(Key::EscapeStop))
+                    .debug_selector(|| "queue-stop-hint".into())
+                    .flex_shrink_0()
+            }))
             .map(|b| {
                 if let Some(meter) = context {
                     b.child(context_meter(t, self.lang, meter, metrics, cache))

@@ -9,36 +9,21 @@ use oven_host::display_path;
 impl Desktop {
     pub(super) fn schedule_overlay(&self, panel: &Panel, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let header = bar()
-            .px_4()
-            .h(px(ui::HEADER))
-            .flex_shrink_0()
-            .border_b_1()
-            .border_color(rgb(t.line))
-            .child(Icon::Clock.draw(18.))
-            .child(
-                div()
-                    .flex_1()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(16.))
-                    .child(self.t(Key::Schedules)),
-            )
+        let header = self
+            .dialog_header(Icon::Clock, Key::Schedules, None)
             .when(panel.form.is_none(), |b| {
                 b.child(
-                    t.icon_button(
-                        "schedules-refresh",
-                        self.t(Key::Reload),
-                        Icon::Refresh.draw(16.),
-                    )
-                    .w(px(32.))
-                    .on_click(cx.listener(|s, _, _, cx| s.schedule_request(Operation::List, cx))),
+                    self.icon_button("schedules-refresh", Key::Reload, Icon::Refresh.draw(16.))
+                        .w(px(32.))
+                        .on_click(
+                            cx.listener(|s, _, _, cx| s.schedule_request(Operation::List, cx)),
+                        ),
                 )
                 .child(if self.active.is_some() {
-                    t.button("schedule-new", self.t(Key::ScheduleNew), true)
-                        .debug_selector(|| "schedule-new".into())
+                    self.button("schedule-new", Key::ScheduleNew, true)
                         .on_click(cx.listener(|s, _, _, cx| s.edit_schedule(None, cx)))
                 } else {
-                    t.button("schedule-open", self.t(Key::Open), true)
+                    self.button("schedule-open", Key::Open, true)
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.back_schedule(cx);
                             s.choose(cx)
@@ -46,13 +31,9 @@ impl Desktop {
                 })
             })
             .child(
-                t.icon_button(
-                    "schedules-close",
-                    self.t(Key::Dismiss),
-                    Icon::Close.draw(18.),
-                )
-                .w(px(32.))
-                .on_click(cx.listener(|s, _, _, cx| s.back_schedule(cx))),
+                self.icon_button("schedules-close", Key::Dismiss, Icon::Close.draw(18.))
+                    .w(px(32.))
+                    .on_click(cx.listener(|s, _, _, cx| s.back_schedule(cx))),
             );
         let body = if let Some(form) = &panel.form {
             self.schedule_form(form, w, cx)
@@ -82,9 +63,7 @@ impl Desktop {
                     })),
             )
             .child(
-                t.modal_surface()
-                    .id("schedules-dialog")
-                    .debug_selector(|| "schedules-dialog".into())
+                ui::named(t.modal_surface(), "schedules-dialog")
                     .max_w(px(680.))
                     .max_h(relative(1.))
                     .overflow_hidden()
@@ -96,35 +75,31 @@ impl Desktop {
                             .scrollable()
                             .child(body),
                     )
-                    .when_some(panel.error.as_ref(), |b, error| {
-                        b.child(self.inline_error(error, cx).px_4().py_2())
-                    })
-                    .when(panel.form.is_some(), |b| {
-                        b.child(
-                            bar()
-                                .justify_end()
-                                .px_4()
-                                .pb_3()
-                                .flex_shrink_0()
-                                .child(
-                                    t.button("schedule-cancel", self.t(Key::CancelDelete), false)
-                                        .on_click(cx.listener(|s, _, _, cx| s.back_schedule(cx))),
+                    .children(
+                        panel
+                            .error
+                            .as_ref()
+                            .map(|error| self.inline_error(error, cx).px_4().py_2()),
+                    )
+                    .children(panel.form.is_some().then(|| {
+                        bar()
+                            .justify_end()
+                            .px_4()
+                            .pb_3()
+                            .child(
+                                self.button("schedule-cancel", Key::CancelDelete, false)
+                                    .on_click(cx.listener(|s, _, _, cx| s.back_schedule(cx))),
+                            )
+                            .child(
+                                t.button(
+                                    "schedule-save",
+                                    self.lang
+                                        .choose(panel.saving, Key::Running, Key::ScheduleSave),
+                                    true,
                                 )
-                                .child(
-                                    t.button(
-                                        "schedule-save",
-                                        self.t(if panel.saving {
-                                            Key::Running
-                                        } else {
-                                            Key::ScheduleSave
-                                        }),
-                                        true,
-                                    )
-                                    .debug_selector(|| "schedule-save".into())
-                                    .on_click(cx.listener(|s, _, w, cx| s.save_schedule(w, cx))),
-                                ),
-                        )
-                    }),
+                                .on_click(cx.listener(|s, _, w, cx| s.save_schedule(w, cx))),
+                            )
+                    })),
             )
     }
 
@@ -137,7 +112,6 @@ impl Desktop {
                 .map(|(i, freq)| {
                     let active = form.frequency == freq;
                     t.segment(("schedule-frequency", i), self.t(freq.label()), active)
-                        .debug_selector(move || format!("schedule-frequency-{i}"))
                         .flex_1()
                         .on_click(cx.listener(move |s, _, w, cx| {
                             if let Some(panel) = s.schedules.as_mut()
@@ -202,22 +176,17 @@ impl Desktop {
             matches!(item.task.timing,Timing::Once(at) if at<=chrono::Local::now().timestamp());
         let actions = bar()
             .gap_1()
-            .flex_shrink_0()
             .when(!item.running(), |b| {
                 b.child(
-                    t.button(("run", i), self.t(Key::ScheduleNow), false)
+                    self.button(("run", i), Key::ScheduleNow, false)
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.schedule_request(Operation::Run(start.clone()), cx)
                         })),
                 )
                 .child(
-                    t.icon_button(
-                        ("schedule-edit", i),
-                        self.t(Key::Edit),
-                        Icon::NotebookPen.draw(16.),
-                    )
-                    .w(px(32.))
-                    .on_click(cx.listener(move |s, _, _, cx| s.edit_schedule(Some(i), cx))),
+                    self.icon_button(("schedule-edit", i), Key::Edit, Icon::NotebookPen.draw(16.))
+                        .w(px(32.))
+                        .on_click(cx.listener(move |s, _, _, cx| s.edit_schedule(Some(i), cx))),
                 )
             })
             .when(!expired, |b| {
@@ -227,34 +196,32 @@ impl Desktop {
                     (Key::SchedulePause, Icon::Pause)
                 };
                 b.child(
-                    t.icon_button(("schedule-toggle", i), self.t(label), icon.draw(17.))
+                    self.icon_button(("schedule-toggle", i), label, icon.draw(17.))
                         .w(px(32.))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.schedule_request(Operation::Enable(id.clone(), enable), cx)
                         })),
                 )
             })
-            .when(!item.running(), |b| {
-                b.child(
-                    t.icon_button(
-                        ("schedule-delete", i),
-                        self.t(Key::ScheduleDelete),
-                        Icon::Trash.draw(16.),
-                    )
-                    .w(px(32.))
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        let delete = delete.clone();
-                        s.confirm_warning(
-                            Key::ScheduleDelete,
-                            &name,
-                            Key::ScheduleDelete,
-                            w,
-                            cx,
-                            move |s, _, cx| s.schedule_request(Operation::Delete(delete), cx),
-                        );
-                    })),
+            .children((!item.running()).then(|| {
+                self.icon_button(
+                    ("schedule-delete", i),
+                    Key::ScheduleDelete,
+                    Icon::Trash.draw(16.),
                 )
-            });
+                .w(px(32.))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    let delete = delete.clone();
+                    s.confirm_warning(
+                        Key::ScheduleDelete,
+                        &name,
+                        Key::ScheduleDelete,
+                        w,
+                        cx,
+                        move |s, _, cx| s.schedule_request(Operation::Delete(delete), cx),
+                    );
+                }))
+            }));
         column()
             .px_4()
             .py_3()
@@ -264,12 +231,9 @@ impl Desktop {
             .child(
                 bar()
                     .child(
-                        div()
-                            .min_w_0()
+                        t.row_label(item.task.name.clone())
                             .flex_1()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(t.marquee(item.task.name.clone())),
+                            .font_weight(FontWeight::MEDIUM),
                     )
                     .child(actions),
             )
@@ -305,17 +269,11 @@ impl Desktop {
                         .when_some(last.session.clone(), |b, session| {
                             let root = item.task.root.clone();
                             b.child(
-                                t.button(
-                                    ("schedule-session", i),
-                                    self.t(Key::ScheduleSession),
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    move |s, _, _, cx| {
+                                self.button(("schedule-session", i), Key::ScheduleSession, false)
+                                    .on_click(cx.listener(move |s, _, _, cx| {
                                         s.back_schedule(cx);
                                         s.open(root.clone(), Some(session.clone()), cx);
-                                    },
-                                )),
+                                    })),
                             )
                         }),
                 )

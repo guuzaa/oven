@@ -117,10 +117,9 @@ pub fn resolve_reasoning(
             ReasoningEffort::Off if supported.contains(&ReasoningEffort::Off) => {
                 ReasoningIntent::Off
             }
-            other => match clamp_level(other, supported) {
-                Some(level) => ReasoningIntent::At(level),
-                None => ReasoningIntent::Unset,
-            },
+            other => {
+                clamp_level(other, supported).map_or(ReasoningIntent::Unset, ReasoningIntent::At)
+            }
         },
     }
 }
@@ -143,15 +142,11 @@ pub fn channels(intent: ReasoningIntent, dialect: Dialect, support: &EffortSuppo
     } else {
         None
     };
-    let level = match intent {
-        ReasoningIntent::Unset | ReasoningIntent::On => None,
-        ReasoningIntent::Off => Some("none"),
-        ReasoningIntent::At(effort) => effort.keyword(),
-    };
-    let toggle = match intent {
-        ReasoningIntent::Unset => None,
-        ReasoningIntent::Off => Some(false),
-        ReasoningIntent::On | ReasoningIntent::At(_) => Some(true),
+    let (level, toggle) = match intent {
+        ReasoningIntent::Unset => (None, None),
+        ReasoningIntent::Off => (Some("none"), Some(false)),
+        ReasoningIntent::On => (None, Some(true)),
+        ReasoningIntent::At(effort) => (effort.keyword(), Some(true)),
     };
     let (level, toggle) = match support {
         EffortSupport::Toggle | EffortSupport::Budget { .. } => (None, toggle),
@@ -207,6 +202,38 @@ mod tests {
     use std::borrow::Cow;
 
     use super::*;
+    use ReasoningEffort::{Budget, High, Low, Max, Medium, Off};
+    use ReasoningIntent::{At, On, Unset};
+
+    #[track_caller]
+    fn assert_resolution(
+        requested: ReasoningEffort,
+        support: &EffortSupport,
+        expected: ReasoningIntent,
+    ) {
+        assert_eq!(
+            resolve_reasoning(Some(requested), support),
+            expected,
+            "{requested:?} on {support:?}"
+        );
+    }
+
+    #[track_caller]
+    fn assert_dialect(
+        intent: ReasoningIntent,
+        dialect: Dialect,
+        level: Option<&'static str>,
+        toggle: Option<bool>,
+    ) {
+        assert_eq!(
+            channels(intent, dialect, &EffortSupport::Unknown),
+            Channels {
+                level,
+                toggle,
+                budget_tokens: None
+            }
+        );
+    }
 
     fn levels(levels: &[ReasoningEffort]) -> EffortSupport {
         EffortSupport::Levels(Cow::Owned(levels.to_vec()))
@@ -218,180 +245,110 @@ mod tests {
             EffortSupport::Unknown,
             EffortSupport::Unsupported,
             EffortSupport::Toggle,
-            levels(&[ReasoningEffort::Low]),
+            levels(&[Low]),
         ] {
-            assert_eq!(resolve_reasoning(None, &support), ReasoningIntent::Unset);
+            assert_eq!(resolve_reasoning(None, &support), Unset);
         }
     }
 
     #[test]
     fn an_unsupported_model_sends_nothing() {
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::High), &EffortSupport::Unsupported),
-            ReasoningIntent::Unset
-        );
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Off), &EffortSupport::Unsupported),
-            ReasoningIntent::Unset
-        );
+        assert_resolution(High, &EffortSupport::Unsupported, Unset);
+        assert_resolution(Off, &EffortSupport::Unsupported, Unset);
     }
 
     #[test]
     fn an_unknown_model_passes_the_intent_through() {
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::High), &EffortSupport::Unknown),
-            ReasoningIntent::At(ReasoningEffort::High)
-        );
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Off), &EffortSupport::Unknown),
-            ReasoningIntent::Off
-        );
+        assert_resolution(High, &EffortSupport::Unknown, At(High));
+        assert_resolution(Off, &EffortSupport::Unknown, ReasoningIntent::Off);
     }
 
     #[test]
     fn a_toggle_only_model_folds_a_level_into_on() {
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::High), &EffortSupport::Toggle),
-            ReasoningIntent::On
-        );
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Off), &EffortSupport::Toggle),
-            ReasoningIntent::Off
-        );
+        assert_resolution(High, &EffortSupport::Toggle, On);
+        assert_resolution(Off, &EffortSupport::Toggle, ReasoningIntent::Off);
     }
 
     #[test]
     fn a_level_is_clamped_down_to_the_supported_set() {
-        let support = levels(&[ReasoningEffort::Low, ReasoningEffort::High]);
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Medium), &support),
-            ReasoningIntent::At(ReasoningEffort::Low)
-        );
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Max), &support),
-            ReasoningIntent::At(ReasoningEffort::High)
-        );
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::High), &support),
-            ReasoningIntent::At(ReasoningEffort::High)
-        );
+        let support = levels(&[Low, High]);
+        assert_resolution(Medium, &support, At(Low));
+        assert_resolution(Max, &support, At(High));
+        assert_resolution(High, &support, At(High));
     }
 
     #[test]
     fn a_level_weaker_than_the_whole_set_falls_to_the_weakest() {
-        let support = levels(&[ReasoningEffort::Medium, ReasoningEffort::High]);
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Low), &support),
-            ReasoningIntent::At(ReasoningEffort::Medium)
-        );
+        let support = levels(&[Medium, High]);
+        assert_resolution(Low, &support, At(Medium));
     }
 
     #[test]
     fn a_set_without_off_lowers_the_request_to_the_weakest_level() {
-        let support = levels(&[ReasoningEffort::Low, ReasoningEffort::High]);
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Off), &support),
-            ReasoningIntent::At(ReasoningEffort::Low)
-        );
+        let support = levels(&[Low, High]);
+        assert_resolution(Off, &support, At(Low));
     }
 
     #[test]
     fn a_set_with_off_keeps_the_request_off() {
-        let support = levels(&[ReasoningEffort::Off, ReasoningEffort::Low]);
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Off), &support),
-            ReasoningIntent::Off
-        );
+        let support = levels(&[Off, Low]);
+        assert_resolution(Off, &support, ReasoningIntent::Off);
     }
 
     #[test]
     fn a_budget_is_not_a_named_level() {
-        let support = levels(&[ReasoningEffort::Low, ReasoningEffort::High]);
-        assert_eq!(
-            resolve_reasoning(Some(ReasoningEffort::Budget(2048)), &support),
-            ReasoningIntent::Unset
-        );
+        let support = levels(&[Low, High]);
+        assert_resolution(Budget(2048), &support, Unset);
     }
 
     #[test]
     fn the_level_dialect_fills_only_the_level_channel() {
-        let channels = channels(
-            ReasoningIntent::At(ReasoningEffort::High),
-            Dialect::Level,
-            &EffortSupport::Unknown,
-        );
-        assert_eq!(channels.level, Some("high"));
-        assert_eq!(channels.toggle, None);
+        assert_dialect(At(High), Dialect::Level, Some("high"), None);
     }
 
     #[test]
     fn the_toggle_dialect_fills_only_the_toggle_channel() {
-        let channels = channels(
-            ReasoningIntent::At(ReasoningEffort::High),
-            Dialect::Toggle,
-            &EffortSupport::Unknown,
-        );
-        assert_eq!(channels.level, None);
-        assert_eq!(channels.toggle, Some(true));
+        assert_dialect(At(High), Dialect::Toggle, None, Some(true));
     }
 
     #[test]
     fn the_permissive_dialect_fills_both_channels() {
-        let channels = channels(
-            ReasoningIntent::At(ReasoningEffort::High),
-            Dialect::Both,
-            &EffortSupport::Unknown,
-        );
-        assert_eq!(channels.level, Some("high"));
-        assert_eq!(channels.toggle, Some(true));
+        assert_dialect(At(High), Dialect::Both, Some("high"), Some(true));
     }
 
     #[test]
     fn off_fills_the_level_channel_with_none_and_the_toggle_with_false() {
-        let channels = channels(ReasoningIntent::Off, Dialect::Both, &EffortSupport::Unknown);
-        assert_eq!(channels.level, Some("none"));
-        assert_eq!(channels.toggle, Some(false));
+        assert_dialect(
+            ReasoningIntent::Off,
+            Dialect::Both,
+            Some("none"),
+            Some(false),
+        );
     }
 
     #[test]
     fn on_fills_the_toggle_channel_only() {
-        let channels = channels(ReasoningIntent::On, Dialect::Both, &EffortSupport::Unknown);
-        assert_eq!(channels.level, None);
-        assert_eq!(channels.toggle, Some(true));
+        assert_dialect(On, Dialect::Both, None, Some(true));
     }
 
     #[test]
     fn a_model_with_levels_uses_the_level_channel_whatever_the_dialect() {
-        let support = levels(&[ReasoningEffort::Low, ReasoningEffort::High]);
-        let channels = channels(
-            ReasoningIntent::At(ReasoningEffort::High),
-            Dialect::Both,
-            &support,
-        );
+        let support = levels(&[Low, High]);
+        let channels = channels(At(High), Dialect::Both, &support);
         assert_eq!(channels.level, Some("high"));
         assert_eq!(channels.toggle, None);
     }
 
     #[test]
     fn a_switch_only_model_uses_the_switch_channel_whatever_the_dialect() {
-        let channels = channels(
-            ReasoningIntent::At(ReasoningEffort::High),
-            Dialect::Both,
-            &EffortSupport::Toggle,
-        );
+        let channels = channels(At(High), Dialect::Both, &EffortSupport::Toggle);
         assert_eq!(channels.level, None);
         assert_eq!(channels.toggle, Some(true));
     }
 
     #[test]
     fn a_budget_has_no_level_word() {
-        let channels = channels(
-            ReasoningIntent::At(ReasoningEffort::Budget(2048)),
-            Dialect::Both,
-            &EffortSupport::Unknown,
-        );
-        assert_eq!(channels.level, None);
-        assert_eq!(channels.toggle, Some(true));
+        assert_dialect(At(Budget(2048)), Dialect::Both, None, Some(true));
     }
 
     fn assert_channels(
@@ -401,7 +358,7 @@ mod tests {
         label: &str,
     ) {
         // 不表态与不支持都不发任何字段。
-        if matches!(resolved, ReasoningIntent::Unset) {
+        if matches!(resolved, Unset) {
             assert_eq!(channels, Channels::default(), "{label}");
         }
 
@@ -434,22 +391,15 @@ mod tests {
             ("unknown", EffortSupport::Unknown),
             ("unsupported", EffortSupport::Unsupported),
             ("toggle", EffortSupport::Toggle),
-            (
-                "levels",
-                levels(&[
-                    ReasoningEffort::Off,
-                    ReasoningEffort::Low,
-                    ReasoningEffort::High,
-                ]),
-            ),
+            ("levels", levels(&[Off, Low, High])),
         ];
         let intents = [
             ("unset", None),
-            ("off", Some(ReasoningEffort::Off)),
-            ("low", Some(ReasoningEffort::Low)),
-            ("high", Some(ReasoningEffort::High)),
-            ("max", Some(ReasoningEffort::Max)),
-            ("budget", Some(ReasoningEffort::Budget(2048))),
+            ("off", Some(Off)),
+            ("low", Some(Low)),
+            ("high", Some(High)),
+            ("max", Some(Max)),
+            ("budget", Some(Budget(2048))),
         ];
         let dialects = [
             ("level", Dialect::Level),

@@ -91,10 +91,8 @@ oven.on("before_step", async (ctx, arg) => {
     .unwrap();
     assert!(first.is_err() && queued.is_err() && !broken.active());
 
-    let waiting = JsRuntime
-        .load(source.into(), Box::new(|_| {}))
-        .await
-        .unwrap();
+    let fresh = || JsRuntime.load(source.into(), Box::new(|_| {}));
+    let waiting = fresh().await.unwrap();
     let call = |arg| waiting.invoke("before_step", json!({}), json!(arg), &blocked);
     let (first, queued) = tokio::time::timeout(Duration::from_secs(1), async {
         tokio::join!(biased; call("waiting"), call("next"))
@@ -105,20 +103,14 @@ oven.on("before_step", async (ctx, arg) => {
     assert!(first.unwrap_err().contains("exited unexpectedly"));
     assert!(queued.is_err() && !waiting.active());
 
-    let healthy = JsRuntime
-        .load(source.into(), Box::new(|_| {}))
-        .await
-        .unwrap();
+    let healthy = fresh().await.unwrap();
     let call = |arg| healthy.invoke("before_step", json!({}), json!(arg), &TestHost);
     assert_eq!(call("storage").await.unwrap(), json!([["key"], null, 3]));
     assert!(call("throw").await.unwrap_err().contains("bad input"));
     assert_eq!(call("first").await.unwrap(), json!([1, 42]));
     assert_eq!(call("second").await.unwrap(), json!([2, 42]));
     healthy.release_turn();
-    let hung = JsRuntime
-        .load(source.into(), Box::new(|_| {}))
-        .await
-        .unwrap();
+    let hung = fresh().await.unwrap();
     let (timeout, other) = tokio::join!(
         hung.invoke("before_step", json!({}), json!("hang"), &TestHost),
         call("other")

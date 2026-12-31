@@ -1,4 +1,4 @@
-use crate::desktop::{Caption, Desktop, Field, Key, LocalSessionId, Panel, runtime};
+use crate::desktop::{Caption, Desktop, Field, Key, LocalSessionId, Panel, Session, runtime};
 use crate::i18n::error::describe;
 use gpui::{App, Context, Entity, PathPromptOptions, UniformListScrollHandle, Window};
 use oven_app::{AgentMode, memory::Evidence};
@@ -151,9 +151,8 @@ impl Notes {
             self.edit(cx);
         } else if self.editing {
             self.editing = false;
-            self.description
-                .update(cx, |f, cx| f.set(String::new(), cx));
-            self.body.update(cx, |f, cx| f.set(String::new(), cx));
+            self.description.update(cx, Field::clear);
+            self.body.update(cx, Field::clear);
         }
     }
 
@@ -193,28 +192,34 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        let session = self.sessions.get_mut(&id).unwrap();
-        if session.frame.levels.permissions.settings.guard_context() {
+    fn note_session(&mut self, cx: &mut Context<Self>) -> Option<(LocalSessionId, &mut Session)> {
+        let id = self.active?;
+        let session = self.sessions.get_mut(&id)?;
+        if session.frame.guard_context() {
             session.notes.error = Some(Caption::Diagnostic(
                 Key::NoteSummary,
                 "Memory disabled by session permissions".into(),
             ));
             cx.notify();
-            return;
+            return None;
         }
+        Some((id, session))
+    }
+
+    pub(in crate::desktop) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((id, session)) = self.note_session(cx) else {
+            return;
+        };
         let n = &mut session.notes;
         if n.busy || index >= n.rows.len() || n.selected.is_some() {
             return;
         }
         n.select(Some(index), cx);
-        self.refocus = true;
-        cx.notify();
-        let Some(evidence) = Evidence::from_note(&n.rows[index]) else {
+        let check = Evidence::from_note(&n.rows[index]).map(|e| (e, session.root.clone()));
+        self.request_refocus(cx);
+        let Some((evidence, root)) = check else {
             return;
         };
-        let root = session.root.clone();
         let job = self.workers.rt.spawn(async move {
             let status = match evidence.changed(&root).await {
                 Some(true) => Key::CodeChanged,
@@ -274,21 +279,13 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        let session = self.sessions.get_mut(&id).unwrap();
-        if session.frame.levels.permissions.settings.guard_context() {
-            session.notes.error = Some(Caption::Diagnostic(
-                Key::NoteSummary,
-                "Memory disabled by session permissions".into(),
-            ));
-            cx.notify();
+        let Some((id, session)) = self.note_session(cx) else {
             return;
-        }
+        };
         if session.notes.busy || session.notes.selected.is_some() {
             return;
         }
         let root = session.root.clone();
-        let rt = self.workers.rt.handle().clone();
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -296,6 +293,7 @@ impl Desktop {
             prompt: None,
         });
         session.notes.busy = true;
+        let rt = self.workers.rt.handle().clone();
         cx.notify();
         let job = async move {
             let Some(path) = picker.await??.and_then(|mut p| p.pop()) else {
@@ -325,22 +323,16 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn reload_notes(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        let session = self.sessions.get_mut(&id).unwrap();
-        if session.frame.levels.permissions.settings.guard_context() {
-            session.notes.error = Some(Caption::Diagnostic(
-                Key::NoteSummary,
-                "Memory disabled by session permissions".into(),
-            ));
-            cx.notify();
+        let Some((id, session)) = self.note_session(cx) else {
             return;
-        }
+        };
         if session.notes.busy || session.notes.selected.is_some() {
             return;
         }
         session.notes.busy = true;
         session.notes.error = None;
-        let job = self.workers.rt.spawn(load(session.root.clone()));
+        let root = session.root.clone();
+        let job = self.workers.rt.spawn(load(root));
         Self::on_result(job, cx, move |s, result, _| {
             let visible = s.memory_session() == Some(id);
             let Some(n) = s.finish_note_task(id) else {
@@ -361,16 +353,9 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn save_note(&mut self, expire: bool, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        let session = self.sessions.get_mut(&id).unwrap();
-        if session.frame.levels.permissions.settings.guard_context() {
-            session.notes.error = Some(Caption::Diagnostic(
-                Key::NoteSummary,
-                "Memory disabled by session permissions".into(),
-            ));
-            cx.notify();
+        let Some((id, session)) = self.note_session(cx) else {
             return;
-        }
+        };
         let n = &mut session.notes;
         let Some(index) = n.selected else { return };
         if n.busy || n.body.read(cx).composing() || n.description.read(cx).composing() {
@@ -410,7 +395,7 @@ impl Desktop {
                     if n.importing {
                         n.results = Results::default();
                         n.scroll = UniformListScrollHandle::new();
-                        n.search.update(cx, |f, cx| f.set(String::new(), cx));
+                        n.search.update(cx, Field::clear);
                         n.importing = false;
                     }
                     n.rows[index] = note;

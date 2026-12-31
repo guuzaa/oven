@@ -13,6 +13,7 @@ use secrecy::SecretString;
 
 use crate::provider::catalog;
 use crate::provider::completions::{CompletionsProvider, provider::LlamaCppProvider};
+use crate::provider::endpoint::Endpoint;
 use crate::provider::model::ModelInfo;
 use crate::provider::ollama::OllamaProvider;
 use crate::provider::responses::ResponsesProvider;
@@ -31,7 +32,7 @@ use crate::provider::{Provider, ProviderError, ProviderKind, ProviderName};
 ///     .unwrap();
 /// assert_eq!(provider.provider_name(), ProviderName::DeepSeek);
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ProviderBuilder {
     client: Option<reqwest::Client>,
     kind: Option<ProviderKind>,
@@ -40,20 +41,6 @@ pub struct ProviderBuilder {
     base_url: Option<String>,
     extra_headers: HeaderMap,
     known_models: Vec<ModelInfo>,
-}
-
-impl Default for ProviderBuilder {
-    fn default() -> Self {
-        Self {
-            client: None,
-            kind: None,
-            provider_name: None,
-            api_key: None,
-            base_url: None,
-            extra_headers: HeaderMap::new(),
-            known_models: Vec::new(),
-        }
-    }
 }
 
 impl ProviderBuilder {
@@ -151,7 +138,21 @@ impl ProviderBuilder {
     /// - 缺失 `provider_name` / `api_key` → `InvalidProviderConfig`
     /// - 不支持的组合 → `UnsupportedProvider`
     pub fn build(self) -> Result<Box<dyn Provider>, ProviderError> {
-        let provider_name = self.provider_name.clone().ok_or_else(|| {
+        let (kind, endpoint) = self.into_endpoint()?;
+        match kind {
+            ProviderKind::Completions => Ok(Box::new(CompletionsProvider::from_endpoint(endpoint))),
+            ProviderKind::Responses => Ok(Box::new(ResponsesProvider::from_endpoint(endpoint))),
+            ProviderKind::LlamaCpp => Ok(Box::new(LlamaCppProvider::from_endpoint(endpoint))),
+            ProviderKind::Ollama => Ok(Box::new(OllamaProvider::from_endpoint(endpoint))),
+            ProviderKind::Messages => Err(ProviderError::UnsupportedProvider {
+                kind,
+                name: endpoint.provider_name,
+            }),
+        }
+    }
+
+    fn into_endpoint(self) -> Result<(ProviderKind, Endpoint), ProviderError> {
+        let provider_name = self.provider_name.ok_or_else(|| {
             ProviderError::InvalidProviderConfig("missing required field `provider_name`".into())
         })?;
         let kind = if let Some(kind) = self.kind {
@@ -167,7 +168,7 @@ impl ProviderBuilder {
                 name: provider_name,
             });
         };
-        let api_key = match self.api_key.clone() {
+        let api_key = match self.api_key {
             Some(key) => key,
             None if kind.local_url().is_some() => SecretString::default(),
             None => {
@@ -176,15 +177,7 @@ impl ProviderBuilder {
                 ));
             }
         };
-        self.build_one(kind, provider_name, api_key)
-    }
 
-    fn build_one(
-        self,
-        kind: ProviderKind,
-        provider_name: ProviderName,
-        api_key: SecretString,
-    ) -> Result<Box<dyn Provider>, ProviderError> {
         let mut models = catalog::models_for(&provider_name, kind);
         models.extend(self.known_models);
 
@@ -215,44 +208,20 @@ impl ProviderBuilder {
                 format!("{base}{suffix}")
             }
         };
-        match kind {
-            ProviderKind::Completions => Ok(Box::new(CompletionsProvider::with_client(
-                base_url,
-                provider_name,
-                api_key,
-                models,
-                self.extra_headers,
-                client,
-            ))),
-            ProviderKind::Responses => Ok(Box::new(ResponsesProvider::with_client(
-                base_url,
-                provider_name,
-                api_key,
-                models,
-                self.extra_headers,
-                client,
-            ))),
-            ProviderKind::LlamaCpp => Ok(Box::new(LlamaCppProvider::with_client(
-                local_base("/v1"),
-                provider_name,
-                api_key,
-                models,
-                self.extra_headers,
-                client,
-            ))),
-            ProviderKind::Ollama => Ok(Box::new(OllamaProvider::with_client(
-                local_base("/api"),
-                provider_name,
-                api_key,
-                models,
-                self.extra_headers,
-                client,
-            ))),
-            ProviderKind::Messages => Err(ProviderError::UnsupportedProvider {
-                kind,
-                name: provider_name,
-            }),
-        }
+        let base_url = match kind {
+            ProviderKind::LlamaCpp => local_base("/v1"),
+            ProviderKind::Ollama => local_base("/api"),
+            _ => base_url,
+        };
+        let endpoint = Endpoint::new(
+            base_url,
+            provider_name,
+            api_key,
+            models,
+            self.extra_headers,
+            client,
+        );
+        Ok((kind, endpoint))
     }
 }
 
@@ -309,54 +278,45 @@ mod tests {
         }
     }
 
+    #[track_caller]
+    fn assert_invalid(builder: ProviderBuilder) {
+        assert!(matches!(
+            builder.build(),
+            Err(ProviderError::InvalidProviderConfig(_))
+        ));
+    }
+
     #[test]
     fn missing_required_fields_fail() {
-        let err = ProviderBuilder::completions()
-            .api_key("k")
-            .build()
-            .err()
-            .unwrap();
-        assert!(matches!(err, ProviderError::InvalidProviderConfig(_)));
+        assert_invalid(ProviderBuilder::completions().api_key("k"));
 
-        let err = ProviderBuilder::completions()
-            .provider_name(ProviderName::DeepSeek)
-            .build()
-            .err()
-            .unwrap();
-        assert!(matches!(err, ProviderError::InvalidProviderConfig(_)));
+        assert_invalid(ProviderBuilder::completions().provider_name(ProviderName::DeepSeek));
     }
 
     #[test]
     fn extra_config_without_base_url_fails() {
-        let err = ProviderBuilder::completions()
-            .provider_name(ProviderName::Custom("x".into()))
-            .api_key("k")
-            .known_models(vec![ModelInfo::minimal(
-                "m",
-                ProviderName::Custom("x".into()),
-            )])
-            .build()
-            .err()
-            .unwrap();
-        assert!(matches!(err, ProviderError::InvalidProviderConfig(_)));
+        let name = ProviderName::Custom("x".into());
+        let model = ModelInfo::minimal("m", name.clone());
+        let without_url =
+            |builder: ProviderBuilder| builder.provider_name(name.clone()).api_key("k");
+        assert_invalid(without_url(ProviderBuilder::completions()).known_models(vec![model]));
 
         let mut headers = HeaderMap::new();
         headers.insert("x-test", "1".parse().unwrap());
-        let err = ProviderBuilder::new(ProviderKind::Completions)
-            .provider_name(ProviderName::Custom("x".into()))
+        assert_invalid(
+            without_url(ProviderBuilder::new(ProviderKind::Completions)).extra_headers(headers),
+        );
+    }
+
+    fn deepseek() -> ProviderBuilder {
+        ProviderBuilder::completions()
+            .provider_name(ProviderName::DeepSeek)
             .api_key("k")
-            .extra_headers(headers)
-            .build()
-            .err()
-            .unwrap();
-        assert!(matches!(err, ProviderError::InvalidProviderConfig(_)));
     }
 
     #[test]
     fn preset_catalog_preserved_and_models_appended() {
-        let provider = ProviderBuilder::completions()
-            .provider_name(ProviderName::DeepSeek)
-            .api_key("k")
+        let provider = deepseek()
             .add_model(ModelInfo::minimal("custom-extra", ProviderName::DeepSeek))
             .build()
             .unwrap();
@@ -378,12 +338,7 @@ mod tests {
         let mut override_model = ModelInfo::minimal("deepseek-v4-flash", ProviderName::DeepSeek);
         override_model.context_window = 42_000;
 
-        let provider = ProviderBuilder::completions()
-            .provider_name(ProviderName::DeepSeek)
-            .api_key("k")
-            .add_model(override_model)
-            .build()
-            .unwrap();
+        let provider = deepseek().add_model(override_model).build().unwrap();
 
         let resolved = provider
             .resolve_model(&crate::ModelId::from("deepseek-v4-flash"))
@@ -443,9 +398,7 @@ mod tests {
 
     #[test]
     fn base_url_keeps_preset_catalog() {
-        let provider = ProviderBuilder::completions()
-            .provider_name(ProviderName::DeepSeek)
-            .api_key("k")
+        let provider = deepseek()
             .base_url("https://example.com")
             .add_model(ModelInfo::minimal("custom-extra", ProviderName::DeepSeek))
             .build()

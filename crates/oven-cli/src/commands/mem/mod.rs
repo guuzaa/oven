@@ -3,13 +3,10 @@
 mod edit;
 
 use std::path::Path;
-use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Subcommand};
 use oven_app::AppError;
 use oven_app::memory;
-
-use crate::commands::report;
 
 #[derive(Debug, ClapArgs)]
 pub(crate) struct Args {
@@ -67,11 +64,7 @@ pub(crate) struct RefArg {
     pub(crate) memory_ref: String,
 }
 
-pub(crate) async fn run(args: &Args, root: &Path) -> ExitCode {
-    report(execute(args, root).await)
-}
-
-async fn execute(args: &Args, root: &Path) -> Result<String, AppError> {
+pub(crate) async fn run(args: &Args, root: &Path) -> Result<String, AppError> {
     // Leave the normal load unpolled for index, which scans just one scope.
     let store = memory::open(root);
     match &args.command {

@@ -9,10 +9,7 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     let original = run.step("Given a completed assistant reply", |desktop, _, cx| {
         let active = desktop.active?;
         let session = desktop.sessions.get_mut(&active)?;
-        session
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("继续".into(), cx));
+        session.set_draft("继续", cx);
         session.send(cx);
         Some(active)
     })?;
@@ -26,10 +23,7 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
             session.frame.live.last()?.model.as_deref(),
             Some("fixture/second")
         );
-        session
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("补充要求".into(), cx));
+        session.set_draft("补充要求", cx);
         Some(())
     })?;
     #[cfg(debug_assertions)]
@@ -61,8 +55,7 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     run.app
         .simulate_mouse_down(answer, gpui::MouseButton::Right, Default::default());
     run.step("Then its menu offers Copy and Fork", |desktop, w, cx| {
-        let active = desktop.active?;
-        let session = desktop.sessions.get_mut(&active)?;
+        let session = desktop.sessions.get_mut(&desktop.active?)?;
         let crate::desktop::menu::Subject::Message(index) = desktop.menu.as_ref()?.subject else {
             panic!("unexpected AnswerMenu state");
         };
@@ -86,10 +79,7 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
         run.app.simulate_click(branch.center(), Default::default());
     }
     #[cfg(not(debug_assertions))]
-    run.step("Branch the first answer", |d, _, cx| {
-        d.branch(1, cx);
-        Some(())
-    })?;
+    run.perform("Branch the first answer", |d, _, cx| d.branch(1, cx))?;
     run.step("Then the new session retains the reply", |desktop, _, _| {
         let active = desktop.active?;
         assert_ne!(active, original);
@@ -141,11 +131,8 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
         "Given a separate draft with an attachment",
         |desktop, w, cx| {
-            let session = desktop.sessions.get_mut(&desktop.active?)?;
-            session
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set("未发送的草稿".into(), cx));
+            let session = desktop.active_session_mut()?;
+            session.set_draft("未发送的草稿", cx);
             session.composer.draft.update(cx, |f, cx| {
                 f.insert_item(
                     crate::ui::input::inline::Item::Image(
@@ -187,7 +174,7 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
             session.composer.input().read(cx).text,
             "未发送的草稿\u{fffc}"
         );
-        assert_eq!(session.composer.draft.read(cx).images().count(), 1);
+        assert_eq!(session.draft(cx).images().count(), 1);
         assert_eq!(session.frame.history.blocks.first()?.kind, BlockKind::User);
         let original = (
             desktop.active?,
@@ -263,7 +250,7 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
                 session.composer.input().read(cx).text,
                 "未发送的草稿\u{fffc}"
             );
-            assert_eq!(session.composer.draft.read(cx).images().count(), 1);
+            assert_eq!(session.draft(cx).images().count(), 1);
             if !session.idle() || session.frame.history.blocks.first()?.body != "修改后的输入"
             {
                 return None;

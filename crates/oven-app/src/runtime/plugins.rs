@@ -16,6 +16,10 @@ use std::{
     sync::Arc,
 };
 
+fn plugin_error(message: impl Into<String>) -> Report {
+    Report::new(Code::RequestFailed, message)
+}
+
 pub(super) fn disable_id(input: &Input) -> Option<&str> {
     let Input::Slash { name, args } = input else {
         return None;
@@ -336,7 +340,7 @@ impl Runtime {
         for id in ids {
             if let Err(error) = self.activate(&id, false).await {
                 self.plugins.entries.get_mut(&id).unwrap().info.error = Some(error.clone());
-                self.emit_error(Report::new(Code::RequestFailed, error));
+                self.emit_error(plugin_error(error));
             }
         }
         self.publish_plugins();
@@ -571,13 +575,13 @@ impl Runtime {
                 });
                 self.shared.notify(message)
             }
-            Err(e) => self.emit_error(Report::new(Code::RequestFailed, e)),
+            Err(e) => self.emit_error(plugin_error(e)),
         }
     }
 
     async fn reload_plugins(&mut self) {
         let Some(home) = self.plugins.home.clone() else {
-            self.emit_error(Report::new(Code::RequestFailed, "plugins disabled"));
+            self.emit_error(plugin_error("plugins disabled"));
             return;
         };
         let grants: Vec<_> = self
@@ -620,7 +624,7 @@ impl Runtime {
         }
         self.plugins.diagnostics = (!errors.is_empty()).then(|| errors.join("\n"));
         if let Some(errors) = &self.plugins.diagnostics {
-            self.emit_error(Report::new(Code::RequestFailed, errors.clone()));
+            self.emit_error(plugin_error(errors.clone()));
             return;
         }
         self.plugins.pending.clear();
@@ -767,61 +771,37 @@ impl Runtime {
         name: &str,
         args: &str,
         queued: &QueuedInput,
-    ) {
+    ) -> Result<(), Report> {
         self.control.approvals.legacy_context = true;
         let generation = queued.plugin_generation;
         // A bundled command is instantiated only on dequeue. It never joins the
         // installed plugin registry or receives callbacks on other turns.
         let plugin = if let Some(generation) = generation {
-            let Some(handle) = self
-                .plugins
+            self.plugins
                 .entries
                 .values()
                 .find(|p| p.info.generation == Some(generation))
                 .and_then(|p| p.handle.clone())
-            else {
-                self.emit_error(Report::new(
-                    Code::RequestFailed,
-                    format!("Expired plugin command /{name}"),
-                ));
-                return;
-            };
-            handle
+                .ok_or_else(|| plugin_error(format!("Expired plugin command /{name}")))?
         } else {
-            let Some(source) = oven_js::command_source(name) else {
-                self.emit_error(Report::new(
-                    Code::RequestFailed,
-                    format!("Unknown bundled command /{name}"),
-                ));
-                return;
-            };
+            let source = oven_js::command_source(name)
+                .ok_or_else(|| plugin_error(format!("Unknown bundled command /{name}")))?;
             let backend = oven_js::JsRuntime;
-            match self
+            let handle = self
                 .control
                 .drive(backend.load(source.into(), Box::new(|_| {})))
                 .await
-            {
-                Ok(handle) => Active::bundled_command(handle, &self.shared, &self.root),
-                Err(error) => {
-                    self.emit_error(Report::new(Code::RequestFailed, error));
-                    return;
-                }
-            }
+                .map_err(plugin_error)?;
+            Active::bundled_command(handle, &self.shared, &self.root)
         };
-        let Some(reg) = plugin
+        let reg = plugin
             .registrations()
             .iter()
             .find(|r| r.name == name && matches!(r.kind.as_str(), "command" | "prompt"))
-        else {
-            self.emit_error(Report::new(Code::RequestFailed, "Unknown plugin command"));
-            return;
-        };
+            .ok_or_else(|| plugin_error("Unknown plugin command"))?;
         if generation.is_none() {
             for tool in plugin.registrations().iter().filter(|r| r.kind == "tool") {
-                if let Err(error) = self.check_tool_name(&tool.name) {
-                    self.emit_error(Report::new(Code::RequestFailed, error));
-                    return;
-                }
+                self.check_tool_name(&tool.name).map_err(plugin_error)?;
             }
         }
         // Bind command state to this turn even if validation fails before it starts.
@@ -832,41 +812,27 @@ impl Runtime {
             let dir =
                 super::trace_directory(&self.root, self.session.as_ref().map(|s| s.dir.as_path()));
             let read = crate::trace::usage_context(dir.as_deref(), oven_host::now_ms());
-            match self.control.drive(read).await {
-                Ok(data) => ctx["usage"] = data["usage"].clone(),
-                Err(error) => {
-                    self.emit_error(crate::errors::report(&error, Code::TraceFailed));
-                    return;
-                }
-            }
+            let data = self
+                .control
+                .drive(read)
+                .await
+                .map_err(|e| crate::errors::report(&e, Code::TraceFailed))?;
+            ctx["usage"] = data["usage"].clone();
         }
         let result = self
             .control
             .drive(plugin.call(&key, ctx, json!(args), None))
             .await;
         self.retire_stopped_plugins();
-        let output = match result {
-            Ok(v) => v,
-            Err(e) => {
-                self.emit_error(Report::new(
-                    Code::RequestFailed,
-                    format!("plugin {}: {e}", plugin.manifest().id),
-                ));
-                return;
-            }
-        };
+        let output =
+            result.map_err(|e| plugin_error(format!("plugin {}: {e}", plugin.manifest().id)))?;
+        let valid_text = |s: &&str| !s.trim().is_empty() && s.len() <= 65536;
         if reg.kind == "command" && output["type"] == "display" {
             plugin.release_turn();
-            let Some(content) = output["content"]
+            let content = output["content"]
                 .as_str()
-                .filter(|s| !s.trim().is_empty() && s.len() <= 65536)
-            else {
-                self.emit_error(Report::new(
-                    Code::RequestFailed,
-                    "Expected nonempty display content up to 64 KiB",
-                ));
-                return;
-            };
+                .filter(valid_text)
+                .ok_or_else(|| plugin_error("Expected nonempty display content up to 64 KiB"))?;
             self.shared.state.send_modify(|state| {
                 state.plugin_review = Some(Arc::new(oven_proto::PluginReview {
                     display_only: true,
@@ -875,31 +841,19 @@ impl Runtime {
                 }));
             });
             self.shared.notify(content.to_owned());
-            return;
+            return Ok(());
         }
-        let input = output.as_str().or_else(|| output["user_input"].as_str());
-        let Some(input) = input.filter(|s| !s.trim().is_empty() && s.len() <= 65536) else {
-            self.emit_error(Report::new(
-                Code::RequestFailed,
-                "Expected a nonempty plugin prompt up to 64 KiB",
-            ));
-            return;
-        };
+        let input = output
+            .as_str()
+            .or_else(|| output["user_input"].as_str())
+            .filter(valid_text)
+            .ok_or_else(|| plugin_error("Expected a nonempty plugin prompt up to 64 KiB"))?;
         let instructions = if let Some(value) = output.get("instructions") {
-            let Ok(lines) = serde_json::from_value::<Vec<String>>(value.clone()) else {
-                self.emit_error(Report::new(
-                    Code::RequestFailed,
-                    "Expected instructions array",
-                ));
-                return;
-            };
+            let lines = serde_json::from_value::<Vec<String>>(value.clone())
+                .map_err(|_| plugin_error("Expected instructions array"))?;
             let text = lines.join("\n");
             if !plugin.manifest().capabilities.contains("prompt") || text.len() > 16384 {
-                self.emit_error(Report::new(
-                    Code::RequestFailed,
-                    "Invalid prompt capability or size",
-                ));
-                return;
+                return Err(plugin_error("Invalid prompt capability or size"));
             }
             text
         } else {
@@ -919,6 +873,7 @@ impl Runtime {
             None,
         )
         .await;
+        Ok(())
     }
 }
 

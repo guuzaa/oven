@@ -335,9 +335,8 @@ impl Desktop {
         let outcome = match end {
             Some(TurnEnd::Completed(_)) => Some(false),
             Some(TurnEnd::Failed(_)) => Some(true),
-            Some(TurnEnd::Cancelled(_)) => None,
             None if finished && frame.error.is_some() => Some(true),
-            _ => None,
+            Some(TurnEnd::Cancelled(_)) | None => None,
         };
         #[cfg(any(target_os = "macos", windows))]
         if session.frame.levels.session.id != frame.levels.session.id

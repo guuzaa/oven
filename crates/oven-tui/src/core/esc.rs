@@ -58,34 +58,23 @@ mod tests {
 
     #[test]
     fn esc_action_priority_queue_then_viewer_then_cancel_then_rewind() {
-        assert!(matches!(
-            EscAction::new(Some(InputId(1)), true, true, false, true),
-            EscAction::PopQueue(InputId(1))
-        ));
-        assert!(matches!(
-            EscAction::new(Some(InputId(1)), true, true, true, false),
-            EscAction::PopQueue(InputId(1))
-        ));
-        assert!(matches!(
-            EscAction::new(None, true, true, false, true),
-            EscAction::CloseViewer
-        ));
-        assert!(matches!(
-            EscAction::new(None, false, true, false, true),
-            EscAction::Cancel
-        ));
-        assert!(matches!(
-            EscAction::new(None, false, false, true, true),
-            EscAction::Ignore
-        ));
-        assert!(matches!(
-            EscAction::new(None, false, false, false, true),
-            EscAction::Rewind
-        ));
-        assert!(matches!(
-            EscAction::new(None, false, false, false, false),
-            EscAction::Ignore
-        ));
+        use EscAction::{Cancel, CloseViewer, Ignore, PopQueue, Rewind};
+        let id = InputId(1);
+        for (queued, focused, busy, rewinding, can_rewind, expected) in [
+            (Some(id), true, true, false, true, PopQueue(id)),
+            (Some(id), true, true, true, false, PopQueue(id)),
+            (None, true, true, false, true, CloseViewer),
+            (None, false, true, false, true, Cancel),
+            (None, false, false, true, true, Ignore),
+            (None, false, false, false, true, Rewind),
+            (None, false, false, false, false, Ignore),
+        ] {
+            assert_eq!(
+                EscAction::new(queued, focused, busy, rewinding, can_rewind),
+                expected,
+                "{queued:?}, focused={focused}, busy={busy}, rewinding={rewinding}, can_rewind={can_rewind}"
+            );
+        }
     }
 
     #[test]

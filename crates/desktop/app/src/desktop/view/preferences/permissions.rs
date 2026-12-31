@@ -45,10 +45,9 @@ impl Desktop {
         let id = self.active?;
         let session = self.active_session()?;
         let current = crate::desktop::permissions::effective_key(&session.frame.levels.permissions);
-        let mut row = bar().px(px(ROW_INSET)).py_3().gap_2().child(
+        let mut row = bar().px(px(ROW_INSET)).py_3().child(
             column()
                 .flex_1()
-                .min_w_0()
                 .child(self.t(Key::ProjectEnvironment))
                 .child(self.theme.muted(format!(
                     "{} · {}",
@@ -60,11 +59,7 @@ impl Desktop {
             row = row.child(
                 self.config_button(
                     "edit-project-environment",
-                    self.theme.button(
-                        "edit-project-environment",
-                        self.t(Key::ProjectReview),
-                        false,
-                    ),
+                    self.button("edit-project-environment", Key::ProjectReview, false),
                     cx,
                 )
                 .on_click(cx.listener(move |s, _, _, cx| s.edit_project(id, cx))),
@@ -101,7 +96,6 @@ impl Desktop {
             bar()
                 .px(px(ROW_INSET))
                 .py_3()
-                .gap_2()
                 .child(div().flex_1().child(self.t(label)))
                 .child(buttons)
         };
@@ -120,7 +114,6 @@ impl Desktop {
                     .aria_description(self.t(hint))
                     .child(
                         column()
-                            .min_w_0()
                             .flex_1()
                             .child(self.t(title))
                             .child(self.settings_hint(hint)),

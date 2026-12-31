@@ -42,7 +42,7 @@ fn session_width(app: &mut VisualTestContext) -> gpui::Pixels {
 // update so a late sandbox result cannot replace that fixture mid-drag.
 #[cfg(debug_assertions)]
 fn layout_conversation(d: &mut Desktop, cx: &mut Context<Desktop>) -> Option<()> {
-    let session = d.sessions.get_mut(&d.active?)?;
+    let session = d.active_session_mut()?;
     if !session.frame.levels.permissions.sandbox_probed {
         return None;
     }
@@ -163,7 +163,7 @@ fn sidebar_skills_opens_the_local_catalog_and_restores_the_draft(cx: &mut TestAp
     isolated(cx, module_path!(), common::project, |run| {
         let session = run.step("Open the conversation", |d, _, _| d.active)?;
         run.app.simulate_input("未发送的草稿");
-        run.click_setting("skills-nav");
+        run.click("skills-nav");
         run.step(
             "Load local skills without opening the marketplace",
             |d, _, _| {
@@ -209,7 +209,7 @@ fn sidebar_skills_opens_the_local_catalog_and_restores_the_draft(cx: &mut TestAp
             assert!(form[0].read(cx).focus.is_focused(w));
             Some(())
         })?;
-        run.click_setting("skill-save");
+        run.click("skill-save");
         run.step("An incomplete skill stays editable", |d, w, cx| {
             let page = d.skills.as_ref()?;
             if page.busy {
@@ -238,13 +238,12 @@ fn sidebar_skills_opens_the_local_catalog_and_restores_the_draft(cx: &mut TestAp
         })?;
         assert!(std::fs::read_to_string(&file)?.contains("先运行测试。"));
         assert!(run.app.debug_bounds("skill-row-0").is_some());
-        run.click_setting("skills-back");
-        run.step("Return to the same draft", |d, w, cx| {
+        run.click("skills-back");
+        run.perform("Return to the same draft", |d, w, cx| {
             assert_eq!(d.active, Some(session));
-            let draft = d.sessions[&session].composer.draft.read(cx);
+            let draft = d.sessions[&session].draft(cx);
             assert_eq!(draft.text, "未发送的草稿");
             assert!(draft.focus.is_focused(w));
-            Some(())
         })
     });
 }
@@ -270,28 +269,22 @@ fn check_config_draft(desktop: &mut Desktop, cx: &mut Context<Desktop>) -> bool 
 
 fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
     fixture_home(".settings-test")?;
-    run.step("Given a project with default settings", |desktop, _, cx| {
-        desktop.show_settings(cx);
-        Some(())
+    run.perform("Given a project with default settings", |desktop, _, cx| {
+        desktop.show_settings(cx)
     })?;
-    run.step("When opening General", |desktop, w, cx| {
+    run.perform("When opening General", |desktop, w, cx| {
         assert!(desktop.preferences.open);
         assert!(desktop.preferences.section.is_none());
         assert!(desktop.preferences.config.is_none());
         assert!(!desktop.preferences.busy);
-        desktop.key(&key("down"), w, cx);
-        desktop.key(&key("enter"), w, cx);
-        Some(())
+        desktop.press_keys("down enter", w, cx);
     })?;
-    run.step("When opening the default mode picker", |desktop, w, cx| {
+    run.perform("When opening the default mode picker", |desktop, w, cx| {
         assert_eq!(desktop.preferences.section, Some(Section::General));
-        desktop.key(&key("down"), w, cx);
-        desktop.key(&key("enter"), w, cx);
-        Some(())
+        desktop.press_keys("down enter", w, cx);
     })?;
-    run.step("When choosing Agent", |desktop, _, _| {
-        assert_eq!(desktop.preferences.dropdown, Some(Dropdown::Mode));
-        Some(())
+    run.perform("When choosing Agent", |desktop, _, _| {
+        assert_eq!(desktop.preferences.dropdown, Some(Dropdown::Mode))
     })?;
     #[cfg(debug_assertions)]
     {
@@ -308,7 +301,7 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
     }
     #[cfg(not(debug_assertions))]
     run.app.simulate_keystrokes("down enter");
-    run.step(
+    run.perform(
         "Then the default changes and can be reset",
         |desktop, w, cx| {
             assert!(desktop.preferences.dropdown.is_none());
@@ -316,23 +309,17 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
                 cx.global::<crate::runtime::preferences::General>().mode,
                 Some(AgentMode::Agent)
             );
-            desktop.key(&key("enter"), w, cx);
-            desktop.key(&key("up"), w, cx);
-            desktop.key(&key("enter"), w, cx);
+            desktop.press_keys("enter up enter", w, cx);
             assert_eq!(
                 cx.global::<crate::runtime::preferences::General>().mode,
                 None
             );
-            desktop.key(&key("down"), w, cx);
-            desktop.key(&key("down"), w, cx);
-            desktop.key(&key("enter"), w, cx);
-            Some(())
+            desktop.press_keys("down down enter", w, cx);
         },
     )?;
-    run.step("When navigating language choices", |desktop, w, cx| {
+    run.perform("When navigating language choices", |desktop, w, cx| {
         assert_eq!(desktop.preferences.dropdown, Some(Dropdown::Language));
-        desktop.key(&key("down"), w, cx);
-        desktop.key(&key("up"), w, cx);
+        desktop.press_keys("down up", w, cx);
         assert!(
             desktop
                 .preferences
@@ -342,12 +329,7 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
         );
         desktop.key(&key("enter"), w, cx);
         assert!(desktop.preferences.dropdown.is_none());
-        desktop.key(&key("escape"), w, cx);
-        desktop.key(&key("down"), w, cx);
-        desktop.key(&key("down"), w, cx);
-        desktop.key(&key("down"), w, cx);
-        desktop.key(&key("enter"), w, cx);
-        Some(())
+        desktop.press_keys("escape down down down enter", w, cx);
     })?;
     run.step(
         "Then config edits survive section changes",
@@ -388,20 +370,14 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
-    run.step("When navigating past Plugins", |desktop, w, cx| {
+    run.perform("When navigating past Plugins", |desktop, w, cx| {
         assert_eq!(desktop.preferences.section, Some(Section::Plugins));
-        desktop.key(&key("escape"), w, cx);
-        desktop.key(&key("down"), w, cx);
-        desktop.key(&key("enter"), w, cx);
-        Some(())
+        desktop.press_keys("escape down enter", w, cx);
     })?;
     if cfg!(any(target_os = "macos", windows)) {
-        run.step("Then Browser follows Plugins", |desktop, w, cx| {
+        run.perform("Then Browser follows Plugins", |desktop, w, cx| {
             assert_eq!(desktop.preferences.section, Some(Section::Browser));
-            desktop.key(&key("escape"), w, cx);
-            desktop.key(&key("down"), w, cx);
-            desktop.key(&key("enter"), w, cx);
-            Some(())
+            desktop.press_keys("escape down enter", w, cx);
         })?;
     }
     extensions(run)
@@ -441,7 +417,7 @@ fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
         run.app.debug_bounds("settings-dialog").unwrap().size.height
     };
     #[cfg(debug_assertions)]
-    run.click_setting("mcp-remote");
+    run.click("mcp-remote");
     #[cfg(not(debug_assertions))]
     {
         // The remote half of the transport switch sits above the server name.
@@ -500,8 +476,7 @@ fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
         let ext = desktop.preferences.extension.as_ref()?;
         assert!(ext.editing);
         assert!(ext.fields[0].read(cx).focus.is_focused(w));
-        desktop.key(&key("escape"), w, cx);
-        desktop.key(&key("escape"), w, cx);
+        desktop.press_keys("escape escape", w, cx);
         desktop.close_settings(cx);
         Some(())
     })
@@ -517,38 +492,33 @@ fn preferred_mode() -> AgentMode {
 
 fn default_mode(run: &mut Scenario) -> anyhow::Result<()> {
     fixture_home(".settings-test")?;
-    run.step(
+    run.perform(
         "Given a user who wants to set a default mode",
         |d, _, cx| {
             assert_eq!(
                 cx.global::<crate::runtime::preferences::General>().mode,
                 None
             );
-            d.show_settings(cx);
-            d.show_section(Section::General, cx);
+            d.open_settings_section(Section::General, cx);
             d.open_dropdown(Dropdown::Mode, cx);
-            Some(())
         },
     )?;
-    run.step(
+    run.perform(
         "When they select a default mode and close settings",
         |d, w, cx| {
             if oven_app::PTC_SUPPORTED {
                 d.key(&key("down"), w, cx);
             }
-            d.key(&key("down"), w, cx);
-            d.key(&key("enter"), w, cx);
+            d.press_keys("down enter", w, cx);
             assert!(d.preferences.dropdown.is_none());
             d.close_settings(cx);
-            Some(())
         },
     )?;
-    run.step("Then the selected mode is saved", |_, _, cx| {
+    run.perform("Then the selected mode is saved", |_, _, cx| {
         assert_eq!(
             cx.global::<crate::runtime::preferences::General>().mode,
             Some(preferred_mode())
         );
-        Some(())
     })
 }
 
@@ -578,26 +548,23 @@ fn shortcut_editor_saves_and_reloads_without_triggering_recorded_actions(cx: &mu
     use oven_app::keybindings::{self, Client, Keymap, Shortcut};
     isolated(cx, module_path!(), common::restart, |run| {
         let path = keybindings::path().unwrap();
-        run.step("Open the shortcuts page", |d, _, cx| {
+        run.perform("Open the shortcuts page", |d, _, cx| {
             commands::install(cx);
-            d.show_settings(cx);
-            d.show_section(Section::Keybindings, cx);
-            Some(())
+            d.open_settings_section(Section::Keybindings, cx);
         })?;
         if !restarted() {
             assert!(!path.exists());
-            run.click_setting("bind-app.settings-0");
+            run.click("bind-app.settings-0");
             run.app.simulate_keystrokes("secondary-w");
-            run.step("Recording close must keep the window open", |d, _, _| {
+            run.perform("Recording close must keep the window open", |d, _, _| {
                 let e = d.preferences.shortcuts.as_ref().unwrap();
                 assert_eq!(e.change.as_ref().unwrap().conflict, Some(Shortcut::Close));
-                Some(())
             })?;
             run.app.simulate_keystrokes("escape");
             assert!(!path.exists());
-            run.click_setting("bind-app.settings-0");
+            run.click("bind-app.settings-0");
             run.app.simulate_keystrokes("f6");
-            run.click_setting("save-key");
+            run.click("save-key");
             run.step("The new binding is applied after saving", |d, _, cx| {
                 let e = d.preferences.shortcuts.as_ref().unwrap();
                 if e.busy {
@@ -614,20 +581,13 @@ fn shortcut_editor_saves_and_reloads_without_triggering_recorded_actions(cx: &mu
                 .primary(Shortcut::Settings),
             "F6"
         );
-        run.step("Close settings", |d, _, cx| {
-            d.close_settings(cx);
-            Some(())
-        })?;
+        run.perform("Close settings", |d, _, cx| d.close_settings(cx))?;
         run.app.simulate_keystrokes("secondary-,");
-        run.step("Original shortcut is no longer bound", |d, _, _| {
-            assert!(!d.preferences.open);
-            Some(())
+        run.perform("Original shortcut is no longer bound", |d, _, _| {
+            assert!(!d.preferences.open)
         })?;
         run.app.simulate_keystrokes("f6");
-        run.step("New shortcut works", |d, _, _| {
-            assert!(d.preferences.open);
-            Some(())
-        })?;
+        run.perform("New shortcut works", |d, _, _| assert!(d.preferences.open))?;
         Ok(())
     });
 }
@@ -636,10 +596,8 @@ fn shortcut_editor_saves_and_reloads_without_triggering_recorded_actions(cx: &mu
 #[gpui::test]
 fn shortcut_search_restores_focus_after_recording(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, |run| {
-        run.step("Open shortcuts", |d, _, cx| {
-            d.show_settings(cx);
-            d.show_section(Section::Keybindings, cx);
-            Some(())
+        run.perform("Open shortcuts", |d, _, cx| {
+            d.open_settings_section(Section::Keybindings, cx);
         })?;
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         run.app.simulate_input("work");
@@ -695,14 +653,12 @@ fn add_shortcut_dialog_can_cancel_retry_and_save_an_alternate_key(cx: &mut TestA
     use oven_app::keybindings::{self, Client, Keymap, Shortcut};
     isolated(cx, module_path!(), common::project, |run| {
         let path = keybindings::path().unwrap();
-        run.step("Open shortcut settings", |d, _, cx| {
-            d.show_settings(cx);
-            d.show_section(Section::Keybindings, cx);
-            Some(())
+        run.perform("Open shortcut settings", |d, _, cx| {
+            d.open_settings_section(Section::Keybindings, cx);
         })?;
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         let add = run.app.debug_bounds("add-app.settings").unwrap();
-        run.click_setting("add-app.settings");
+        run.click("add-app.settings");
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         let dialog = run.app.debug_bounds("settings-dialog").unwrap();
         assert!(dialog.contains(&run.app.debug_bounds("cancel-key").unwrap().center()));
@@ -716,15 +672,15 @@ fn add_shortcut_dialog_can_cancel_retry_and_save_an_alternate_key(cx: &mut TestA
             assert_eq!(editor.status, Some(Key::ShortcutInvalid));
             Some(())
         })?;
-        run.click_setting("settings-close");
+        run.click("settings-close");
         run.step("Close only the shortcut dialog", |d, _, _| {
             assert_eq!(d.preferences.section, Some(Section::Keybindings));
             assert!(!d.preferences.shortcuts.as_ref()?.dialog_open());
             Some(())
         })?;
-        run.click_setting("add-app.settings");
+        run.click("add-app.settings");
         run.app.simulate_keystrokes("f6");
-        run.click_setting("record-again");
+        run.click("record-again");
         run.app.simulate_keystrokes("f7");
         run.app.update(|w, cx| w.simulate_next_frame(cx));
         let dialog = run.app.debug_bounds("settings-dialog").unwrap();
@@ -732,7 +688,7 @@ fn add_shortcut_dialog_can_cancel_retry_and_save_an_alternate_key(cx: &mut TestA
         let body = run.app.debug_bounds("shortcut-dialog-body").unwrap();
         assert!(dialog.contains(&body.center()) && body.size.height > px(60.));
         assert!(!path.exists());
-        run.click_setting("save-key");
+        run.click("save-key");
         run.step("Saving closes the dialog", |d, _, _| {
             let editor = d.preferences.shortcuts.as_ref()?;
             (!editor.dialog_open()).then_some(())
@@ -757,15 +713,13 @@ fn editing_tui_shortcuts_preserves_desktop_overrides(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, |run| {
         let path = keybindings::path().unwrap();
         std::fs::write(&path, "# keep this\n[desktop]\n\"view.usage\"=[]\n")?;
-        run.step("Open shortcut settings", |d, _, cx| {
-            d.show_settings(cx);
-            d.show_section(Section::Keybindings, cx);
-            Some(())
+        run.perform("Open shortcut settings", |d, _, cx| {
+            d.open_settings_section(Section::Keybindings, cx);
         })?;
-        run.click_setting("shortcuts-tui");
-        run.click_setting("bind-mode.next-0");
+        run.click("shortcuts-tui");
+        run.click("bind-mode.next-0");
         run.app.simulate_keystrokes("f7");
-        run.click_setting("save-key");
+        run.click("save-key");
         for (button, expected) in [
             (None, "F7"),
             (Some("undo-keys"), "Shift+Tab"),
@@ -773,9 +727,9 @@ fn editing_tui_shortcuts_preserves_desktop_overrides(cx: &mut TestAppContext) {
             (Some("reset-keys"), "Shift+Tab"),
         ] {
             if let Some(button) = button {
-                run.click_setting(button);
+                run.click(button);
                 if button == "reset-keys" {
-                    run.click_setting("save-key");
+                    run.click("save-key");
                 }
             }
             run.step("Only TUI mode changes", |d, _, cx| {
@@ -817,8 +771,7 @@ fn storage_cleanup_confirms_then_refreshes_the_report(cx: &mut TestAppContext) {
         fs::create_dir_all(&logs)?;
         let backup = logs.join("oven.log.1");
         let lang = run.step("Open disk usage", |d, _, cx| {
-            d.show_settings(cx);
-            d.show_section(Section::Storage, cx);
+            d.open_settings_section(Section::Storage, cx);
             Some(d.lang)
         })?;
         run.step("Check the initial scan", |d, w, _| {
@@ -829,27 +782,21 @@ fn storage_cleanup_confirms_then_refreshes_the_report(cx: &mut TestAppContext) {
             Some(())
         })?;
         fs::write(&backup, b"old")?;
-        run.step("Refresh the chart", |d, w, cx| {
-            d.activate_storage(0, w, cx);
-            Some(())
-        })?;
+        run.perform("Refresh the chart", |d, w, cx| d.activate_storage(0, w, cx))?;
         run.step("Preview cleanup", |d, w, cx| {
             let state = &d.preferences.storage;
             if state.pending.is_some() {
                 return None;
             }
             assert!(state.enabled(1));
-            d.key(&key("tab"), w, cx);
-            d.key(&key("tab"), w, cx);
-            d.key(&key("enter"), w, cx);
+            d.press_keys("tab tab enter", w, cx);
             Some(())
         })?;
         run.app.simulate_prompt_answer(lang.get(Key::CancelDelete));
-        run.step("Cancel keeps the backup", |d, w, cx| {
+        run.perform("Cancel keeps the backup", |d, w, cx| {
             assert!(backup.exists());
             assert!(d.preferences.storage.enabled(1));
             d.key(&key("enter"), w, cx);
-            Some(())
         })?;
         run.app
             .simulate_prompt_answer(lang.get(Key::StorageCleanup));
@@ -863,11 +810,9 @@ fn storage_cleanup_confirms_then_refreshes_the_report(cx: &mut TestAppContext) {
             d.close_settings(cx);
             Some(())
         })?;
-        run.step("Reopen with reduced motion", |d, _, cx| {
+        run.perform("Reopen with reduced motion", |d, _, cx| {
             cx.set_reduce_motion(true);
-            d.show_settings(cx);
-            d.show_section(Section::Storage, cx);
-            Some(())
+            d.open_settings_section(Section::Storage, cx);
         })?;
         run.step("Check the refreshed report", |d, w, _| {
             let state = &d.preferences.storage;

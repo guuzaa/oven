@@ -76,11 +76,11 @@ impl Desktop {
         }
         let previous = (*change.preference).clone();
         let target = change.target;
-        let job = self.workers.background(async move {
-            tokio::task::spawn_blocking(move || runtime::settings::save_ptc(&previous, target))
-                .await
-                .unwrap_or(Err(Key::ConfigFailed))
-        });
+        let job = self
+            .workers
+            .background(runtime::settings::blocking(move || {
+                runtime::settings::save_ptc(&previous, target)
+            }));
         self.preferences.busy = true;
         self.preferences.status = None;
         cx.notify();
@@ -170,7 +170,7 @@ impl Desktop {
                 }))
                 .child(
                     bar().child(
-                        self.config_button(id, t.button(id, self.t(title), false), cx)
+                        self.config_button(id, self.button(id, title, false), cx)
                             .on_click(
                                 cx.listener(move |s, _, w, cx| s.change_ptc(change.clone(), w, cx)),
                             ),

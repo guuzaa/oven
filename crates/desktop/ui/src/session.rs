@@ -28,7 +28,7 @@ impl Theme {
         self.icon_button(
             "add-attachment",
             lang.get(Key::AddAttachment),
-            Icon::Paperclip.draw(18.).text_color(rgb(self.muted)),
+            Icon::Paperclip.tinted(18., self.muted),
         )
         .px_2()
     }
@@ -97,7 +97,7 @@ impl Theme {
                 .tooltip(hint(self, hint_text))
                 .w(px(CONTROL))
                 .rounded_full()
-                .child(icon.draw(19.).text_color(rgb(self.muted)))
+                .child(icon.tinted(19., self.muted))
         };
         let settings = button(
             "preferences",
@@ -123,7 +123,7 @@ impl Theme {
                     .flex_1()
                     .text_color(rgb(self.muted))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(Icon::Oven.draw(20.).text_color(rgb(self.muted)))
+                    .child(Icon::Oven.tinted(20., self.muted))
                     .child("Oven"),
             )
             .child(settings)

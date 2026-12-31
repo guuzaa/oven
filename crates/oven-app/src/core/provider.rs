@@ -301,13 +301,26 @@ mod tests {
         }
     }
 
-    fn declared<const N: usize>(
-        entries: [(&str, ModelMetadata); N],
-    ) -> BTreeMap<String, ModelMetadata> {
-        entries
-            .into_iter()
-            .map(|(id, metadata)| (id.to_owned(), metadata))
-            .collect()
+    fn declared_model(
+        vendor: &str,
+        base_url: Option<&str>,
+        id: &str,
+        metadata: ModelMetadata,
+    ) -> ModelInfo {
+        let provider = ProviderConfig {
+            name: Some(vendor.into()),
+            api_key: Some("k".into()),
+            base_url: base_url.map(str::to_owned),
+            // Preset providers should resolve a declaration even with no selected model.
+            model: base_url.map(|_| id.to_owned()),
+            models: BTreeMap::from([(id.into(), metadata)]),
+            ..Default::default()
+        };
+        build_client(&provider)
+            .unwrap()
+            .resolve_model(&ModelId::from(id))
+            .expect("declared model should resolve")
+            .clone()
     }
 
     #[test]
@@ -325,68 +338,43 @@ mod tests {
 
     #[test]
     fn configured_model_params_resolve_via_provider() {
-        let provider = ProviderConfig {
-            name: Some("myproxy".into()),
-            base_url: Some("https://example.com/v1".into()),
-            api_key: Some("k".into()),
-            model: Some("my-model".into()),
-            models: declared([(
-                "my-model",
-                ModelMetadata {
-                    context_window: Some(200_000),
-                    ..Default::default()
-                },
-            )]),
-            ..Default::default()
-        };
-        let client = build_client(&provider).unwrap();
-        let info = client
-            .resolve_model(&ModelId::from("my-model"))
-            .expect("configured model should resolve");
+        let info = declared_model(
+            "myproxy",
+            Some("https://example.com/v1"),
+            "my-model",
+            ModelMetadata {
+                context_window: Some(200_000),
+                ..Default::default()
+            },
+        );
         assert_eq!(info.context_window, 200_000);
     }
 
     #[test]
     fn configured_model_params_override_preset_catalog() {
-        let provider = ProviderConfig {
-            name: Some("deepseek".into()),
-            api_key: Some("k".into()),
-            models: declared([(
-                "deepseek-v4-flash",
-                ModelMetadata {
-                    context_window: Some(42_000),
-                    ..Default::default()
-                },
-            )]),
-            ..Default::default()
-        };
-        let client = build_client(&provider).unwrap();
-        let info = client
-            .resolve_model(&ModelId::from("deepseek-v4-flash"))
-            .expect("preset model should resolve");
+        let info = declared_model(
+            "deepseek",
+            None,
+            "deepseek-v4-flash",
+            ModelMetadata {
+                context_window: Some(42_000),
+                ..Default::default()
+            },
+        );
         assert_eq!(info.context_window, 42_000);
     }
 
     #[test]
     fn declared_model_defaults_to_supported_capabilities() {
-        let provider = ProviderConfig {
-            name: Some("stepfun".into()),
-            base_url: Some("https://api.stepfun.com/v1".into()),
-            api_key: Some("k".into()),
-            model: Some("step-5-preview".into()),
-            models: declared([(
-                "step-5-preview",
-                ModelMetadata {
-                    context_window: Some(1_000_000),
-                    ..Default::default()
-                },
-            )]),
-            ..Default::default()
-        };
-        let client = build_client(&provider).unwrap();
-        let info = client
-            .resolve_model(&ModelId::from("step-5-preview"))
-            .expect("declared model should resolve");
+        let info = declared_model(
+            "stepfun",
+            Some("https://api.stepfun.com/v1"),
+            "step-5-preview",
+            ModelMetadata {
+                context_window: Some(1_000_000),
+                ..Default::default()
+            },
+        );
         assert!(info.capabilities.supports_system_prompt);
         assert!(info.capabilities.supports_tools);
         assert!(info.capabilities.supports_streaming);
@@ -396,25 +384,16 @@ mod tests {
 
     #[test]
     fn declared_model_limits_and_capabilities_are_configurable() {
-        let provider = ProviderConfig {
-            name: Some("myproxy".into()),
-            base_url: Some("https://example.com/v1".into()),
-            api_key: Some("k".into()),
-            model: Some("my-model".into()),
-            models: declared([(
-                "my-model",
-                ModelMetadata {
-                    max_output_tokens: Some(8192),
-                    supports_vision: Some(false),
-                    ..Default::default()
-                },
-            )]),
-            ..Default::default()
-        };
-        let client = build_client(&provider).unwrap();
-        let info = client
-            .resolve_model(&ModelId::from("my-model"))
-            .expect("declared model should resolve");
+        let info = declared_model(
+            "myproxy",
+            Some("https://example.com/v1"),
+            "my-model",
+            ModelMetadata {
+                max_output_tokens: Some(8192),
+                supports_vision: Some(false),
+                ..Default::default()
+            },
+        );
         assert_eq!(info.max_output_tokens, 8192);
         assert!(!info.capabilities.supports_vision);
         assert!(info.capabilities.supports_tools);

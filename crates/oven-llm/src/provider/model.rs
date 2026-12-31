@@ -67,18 +67,10 @@ impl ModelInfo {
     /// 用户声明的模型：窗口和输出上限保持 0（未知），能力默认支持。
     /// 推理档位取该厂商的默认值。
     pub fn declared(id: impl Into<String>, provider: ProviderName) -> Self {
-        let id = id.into();
-        let effort_support = model_support(&provider, &id);
-        Self {
-            id,
-            provider,
-            context_window: 0,
-            max_output_tokens: 0,
-            capabilities: ModelCapabilities::supported(),
-            effort_support,
-            pricing: None,
-            protocols: Vec::new(),
-        }
+        let mut model = Self::minimal(id, provider);
+        model.capabilities = ModelCapabilities::supported();
+        model.effort_support = model_support(&model.provider, &model.id);
+        model
     }
 
     /// 构造一个仅包含 `id`/`provider` 的最小 `ModelInfo`，其余字段填充为

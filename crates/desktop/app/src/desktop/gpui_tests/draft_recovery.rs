@@ -74,8 +74,7 @@ fn unread_draft_is_preserved_across_eviction_and_first_save(cx: &mut TestAppCont
             let next = fixture::add_session(d, cx);
             let s = d.sessions.get_mut(&next).unwrap();
             s.tx = tx.clone();
-            s.frame.levels.session.id = Some(format!("other-{i}"));
-            s.frame.levels.session.persisted = true;
+            s.frame.mark_saved(format!("other-{i}"));
             d.active = previous;
             d.activate(next, cx);
         }
@@ -87,11 +86,11 @@ fn unread_draft_is_preserved_across_eviction_and_first_save(cx: &mut TestAppCont
         d.activate(id, cx);
         assert_eq!(d.active, Some(id));
         let s = &d.sessions[&id];
-        assert_eq!(s.composer.draft.read(cx).text, "replacement");
+        assert_eq!(s.draft(cx).text, "replacement");
         assert!(s.draft_unsaved(cx));
     });
     ui.cx.simulate_keystrokes("secondary-a backspace");
-    ui.session(|s, _, cx| assert!(s.composer.draft.read(cx).text.is_empty()));
+    ui.session(|s, _, cx| assert!(s.draft(cx).text.is_empty()));
     flush(&mut ui);
     ui.cx.simulate_input("replacement");
     ui.step(|d, _, cx| {

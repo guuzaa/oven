@@ -4,12 +4,7 @@ use crate::core::error::AppError;
 pub struct Compact;
 
 impl SlashCommand for Compact {
-    fn name(&self) -> &'static str {
-        "compact"
-    }
-    fn description(&self) -> &'static str {
-        "Compact conversation history into a summary."
-    }
+    command_metadata!("compact", "Compact conversation history into a summary.");
     fn execute(
         &self,
         cx: &mut CommandContext<'_>,

@@ -5,13 +5,10 @@ mod ls;
 mod rm;
 
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Subcommand};
 use oven_app::AppError;
 use oven_app::config::AppConfig;
-
-use crate::commands::report;
 
 /// The scales a token count is written in.
 pub(crate) const THOUSAND: u32 = 1_000;
@@ -27,6 +24,17 @@ pub(crate) struct Context {
     /// The user file on its own, so a secret it does not hold is never
     /// copied into it.
     pub(crate) user_config: AppConfig,
+}
+
+#[cfg(test)]
+fn context(config: &str) -> Context {
+    let config: AppConfig = toml::from_str(config).unwrap();
+    Context {
+        user_path: Some(PathBuf::from("/tmp/does-not-exist/config.toml")),
+        project_path: PathBuf::from("/tmp/does-not-exist/.oven.toml"),
+        user_config: config.clone(),
+        config,
+    }
 }
 
 impl Context {
@@ -54,6 +62,14 @@ impl Context {
         self.user_path
             .as_deref()
             .ok_or_else(|| AppError::Runtime("no user config directory on this platform".into()))
+    }
+
+    #[cfg(test)]
+    async fn written(&self) -> AppConfig {
+        AppConfig::load_file(self.user_path().unwrap())
+            .await
+            .unwrap()
+            .unwrap()
     }
 
     /// The key the user file holds for `slug`, without what the project adds.
@@ -91,12 +107,8 @@ enum ModelCommand {
     Rm(rm::Args),
 }
 
-pub(crate) async fn run(args: &Args, root: &Path) -> ExitCode {
-    report(execute(args, root).await)
-}
-
 /// `oven model` with no subcommand is `oven model ls`.
-async fn execute(args: &Args, root: &Path) -> Result<String, AppError> {
+pub(crate) async fn run(args: &Args, root: &Path) -> Result<String, AppError> {
     let ctx = Context::load(root).await?;
     match args.command.as_ref() {
         Some(ModelCommand::Add(args)) => add::run(&ctx, args).await,

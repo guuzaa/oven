@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::gpui_tests::fixture;
 use crate::desktop::menu::Subject;
 use oven_client::schedule::{Operation, Task, Timing};
 
@@ -44,9 +45,8 @@ fn restart_restores_window_and_selected_session_independently_of_tui(cx: &mut Te
             )?;
             // Startup may already have migrated cwd_latest.json to SQLite.
             oven_store::sessions::record(&sessions, &root.to_string_lossy(), "newer")?;
-            run.step("select older chat", |d, _, cx| {
-                d.open(root.clone(), Some("upgrade-fixture".into()), cx);
-                Some(())
+            run.perform("select older chat", |d, _, cx| {
+                d.open(root.clone(), Some("upgrade-fixture".into()), cx)
             })?;
             run.app.simulate_resize(size);
         }
@@ -54,8 +54,7 @@ fn restart_restores_window_and_selected_session_independently_of_tui(cx: &mut Te
             .join("upgrade-fixture.jsonl")
             .metadata()?
             .modified()?;
-        run.step("selected chat and window size", |d, w, _| {
-            let session = d.active_session()?;
+        run.session("selected chat and window size", |session, w, _| {
             assert_eq!(session.root, root);
             assert_eq!(session.saved_id(), Some("upgrade-fixture"));
             assert_eq!(w.window_bounds().get_bounds().size, size);
@@ -94,16 +93,13 @@ fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestApp
         let writer = std::fs::File::create(home.join(".oven/sessions/upgrade-fixture.lock"))?;
         writer.try_lock()?;
         let root = std::env::current_dir()?.canonicalize()?;
-        run.step("open locked session", |d, _, cx| {
-            d.open(root.clone(), Some("upgrade-fixture".into()), cx);
-            Some(())
+        run.perform("open locked session", |d, _, cx| {
+            d.open(root.clone(), Some("upgrade-fixture".into()), cx)
         })?;
         let lang = run.step("local draft", |d, w, cx| {
             let c = &d.sessions[&d.active?];
             assert!(c.read_only());
-            c.composer
-                .draft
-                .update(cx, |f, cx| f.set("unsent".into(), cx));
+            c.set_draft("unsent", cx);
             d.confirm_workspace(root.clone(), w, cx);
             Some(d.lang)
         })?;
@@ -114,9 +110,7 @@ fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestApp
             let error = &d.error.as_ref()?.message;
             assert!(d.sidebar.contains(&root));
             assert!(
-                d.sessions
-                    .values()
-                    .any(|c| c.composer.draft.read(cx).text == "unsent"),
+                d.sessions.values().any(|c| c.draft(cx).text == "unsent"),
                 "lost draft after {error:?}"
             );
             Some(())
@@ -145,23 +139,17 @@ fn hidden_writer_blocks_deletion_without_losing_active_session(cx: &mut TestAppC
         workers
             .rt
             .block_on(oven_client::schedules(Operation::Save { id: None, task }))?;
-        run.step("open writable chat", |d, _, cx| {
-            d.open(root.clone(), Some("upgrade-fixture".into()), cx);
-            Some(())
+        run.perform("open writable chat", |d, _, cx| {
+            d.open(root.clone(), Some("upgrade-fixture".into()), cx)
         })?;
         let (id, lang) = run.step("edit draft and delete project", |d, w, cx| {
             let id = d.active?;
             let session = d.sessions.get_mut(&id)?;
             assert!(!session.read_only());
-            session
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set("unsent".into(), cx));
+            session.set_draft("unsent", cx);
             session.composer.draft.update(cx, |f, cx| {
                 f.insert_item(
-                    crate::ui::input::inline::Item::Image(
-                        oven_app::images::from_bytes(include_bytes!("button.png")).unwrap(),
-                    ),
+                    crate::ui::input::inline::Item::Image(fixture::button_image()),
                     cx,
                 )
             });
@@ -178,8 +166,8 @@ fn hidden_writer_blocks_deletion_without_losing_active_session(cx: &mut TestAppC
                 return None;
             }
             assert_eq!(d.active, Some(id));
-            assert_eq!(session.composer.draft.read(cx).text, "unsent\u{fffc}");
-            assert_eq!(session.composer.draft.read(cx).images().count(), 1);
+            assert_eq!(session.draft(cx).text, "unsent\u{fffc}");
+            assert_eq!(session.draft(cx).images().count(), 1);
             assert!(session.idle() && !session.read_only());
             Some(())
         })?;
@@ -212,16 +200,12 @@ fn replacing_a_schedule_during_delete_confirmation_preserves_project_and_draft(
             },
         };
         let original = schedules(create("original"))?[0].id.clone();
-        run.step("open saved session", |d, _, cx| {
-            d.open(root.clone(), Some("upgrade-fixture".into()), cx);
-            Some(())
+        run.perform("open saved session", |d, _, cx| {
+            d.open(root.clone(), Some("upgrade-fixture".into()), cx)
         })?;
         let (id, lang) = run.step("request workspace deletion", |d, w, cx| {
             let id = d.active?;
-            d.sessions[&id]
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set("keep me".into(), cx));
+            d.sessions[&id].set_draft("keep me", cx);
             d.confirm_workspace(root.clone(), w, cx);
             Some((id, d.lang))
         })?;
@@ -249,7 +233,7 @@ fn replacing_a_schedule_during_delete_confirmation_preserves_project_and_draft(
             assert!(d.deleting.is_none() && d.sidebar.contains(&root));
             assert_eq!(d.active, Some(id));
             assert_eq!(session.saved_id(), Some("upgrade-fixture"));
-            assert_eq!(session.composer.draft.read(cx).text, "keep me");
+            assert_eq!(session.draft(cx).text, "keep me");
             assert!(!session.read_only());
             Some(())
         })?;
@@ -434,17 +418,13 @@ fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContex
     isolated(cx, module_path!(), common::restart, |run| {
         let root = std::env::current_dir()?.canonicalize()?;
         if !restarted() {
-            run.step("edit fresh workspace", |d, _, cx| {
-                d.active_session()?
-                    .composer
-                    .draft
-                    .update(cx, |f, cx| f.set("workspace".into(), cx));
+            run.session("edit fresh workspace", |session, _, cx| {
+                session.set_draft("workspace", cx);
                 Some(())
             })?;
         }
-        run.step("open saved parent", |d, _, cx| {
-            d.open(root.clone(), Some("upgrade-fixture".into()), cx);
-            Some(())
+        run.perform("open saved parent", |d, _, cx| {
+            d.open(root.clone(), Some("upgrade-fixture".into()), cx)
         })?;
         run.step(
             "recover parent and open unsent side question",
@@ -466,13 +446,11 @@ fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContex
                     text: "保留的回答".into(),
                 });
                 if restarted() {
-                    assert_eq!(c.composer.draft.read(cx).text, "parent");
+                    assert_eq!(c.draft(cx).text, "parent");
                     assert!(!c.draft_unsaved(cx));
                     assert_eq!(c.reading.recovered_sides[0].anchor.as_ref(), Some(&anchor));
                 } else {
-                    c.composer
-                        .draft
-                        .update(cx, |f, cx| f.set("parent".into(), cx));
+                    c.set_draft("parent", cx);
                 }
                 d.open_side_chat(None, anchor, gpui::point(px(400.), px(400.)), cx);
                 Some(())
@@ -481,10 +459,10 @@ fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContex
         run.step("side draft with image and file",|d,_,cx| {
             let c=&d.sessions[&d.side_id()?];
             if restarted() {
-                let f=c.composer.draft.read(cx);
+                let f=c.draft(cx);
                 assert_eq!(f.text,"侧问\u{fffc}\u{fffc}");
                 assert!(matches!(&f.items[0].item,Item::File {path,bytes:Some(17)} if path.to_str()==Some("文档.md")));
-                let image = oven_app::images::from_bytes(include_bytes!("button.png")).unwrap();
+                let image = fixture::button_image();
                 assert_eq!(f.images().next().unwrap().read().unwrap(),image.read().unwrap());
                 assert!(!c.draft_unsaved(cx));
                 c.composer.draft.update(cx,|f,cx| f.set(String::new(),cx));
@@ -492,7 +470,7 @@ fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContex
                 c.composer.draft.update(cx,|f,cx| {
                     f.set("侧问".into(),cx);
                     f.insert_item(Item::File{path:"文档.md".into(),bytes:Some(17)},cx);
-                    f.insert_item(Item::Image(oven_app::images::from_bytes(include_bytes!("button.png")).unwrap()),cx);
+                    f.insert_item(Item::Image(fixture::button_image()),cx);
                 });
             }
             d.close_side(cx);
@@ -502,15 +480,11 @@ fn unsent_workspace_and_side_drafts_recover_after_restart(cx: &mut TestAppContex
             d.unsaved_changes(cx).is_empty().then_some(())
         })?;
         if restarted() {
-            run.step("reopen fresh workspace", |d, _, cx| {
-                d.open(root.clone(), None, cx);
-                Some(())
+            run.perform("reopen fresh workspace", |d, _, cx| {
+                d.open(root.clone(), None, cx)
             })?;
-            run.step("original workspace draft", |d, _, cx| {
-                assert_eq!(
-                    d.active_session()?.composer.draft.read(cx).text,
-                    "workspace"
-                );
+            run.session("original workspace draft", |session, _, cx| {
+                assert_eq!(session.draft(cx).text, "workspace");
                 Some(())
             })?;
             let key = oven_store::drafts::Key {

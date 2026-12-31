@@ -39,19 +39,13 @@ impl Theme {
         let label = label.into();
         self.menu_item(id, selected, focused)
             .aria_label(label.clone())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(self.marquee(label)),
-            )
+            .child(self.row_label(label).flex_1())
             .child(self.menu_check(selected))
     }
 
     pub fn menu_check(self, selected: bool) -> Div {
         div().size(px(16.)).flex_shrink_0().when(selected, |slot| {
-            slot.child(Icon::Check.draw(16.).text_color(rgb(self.ink)))
+            slot.child(Icon::Check.tinted(16., self.ink))
         })
     }
 

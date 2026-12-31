@@ -8,7 +8,7 @@ mod usage;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::SystemTime;
 use usage::is_pinned;
 
@@ -42,7 +42,34 @@ pub struct MemoryStore {
     index: RwLock<Index>,
 }
 
+fn io_error(err: io::Error) -> MemoryError {
+    MemoryError::Io {
+        message: err.to_string(),
+    }
+}
+
+fn note_error(err: io::Error, scope: MemoryScope, id: &MemoryId) -> MemoryError {
+    if err.kind() == io::ErrorKind::NotFound {
+        MemoryError::NotFound {
+            scope,
+            id: id.clone(),
+        }
+    } else {
+        io_error(err)
+    }
+}
+
 impl MemoryStore {
+    fn read_index(&self) -> RwLockReadGuard<'_, Index> {
+        self.index.read().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn write_index(&self) -> RwLockWriteGuard<'_, Index> {
+        self.index
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
     pub async fn load(roots: MemoryRoots) -> Self {
         // Keep the filesystem traversal off the async executor without
         // dispatching a blocking task for every stat, read and pin lookup.
@@ -101,20 +128,9 @@ impl MemoryStore {
 
     pub async fn read(&self, scope: MemoryScope, id: &MemoryId) -> Result<Memory, MemoryError> {
         let path = self.path(scope, id).await?;
-        let raw = match fs::read_to_string(&path).await {
-            Ok(raw) => raw,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(MemoryError::NotFound {
-                    scope,
-                    id: id.clone(),
-                });
-            }
-            Err(err) => {
-                return Err(MemoryError::Io {
-                    message: err.to_string(),
-                });
-            }
-        };
+        let raw = fs::read_to_string(&path)
+            .await
+            .map_err(|err| note_error(err, scope, id))?;
         parse(id.clone(), scope, &raw)
     }
 
@@ -181,11 +197,7 @@ impl MemoryStore {
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => PutOutcome::Created,
-            Err(err) => {
-                return Err(MemoryError::Io {
-                    message: err.to_string(),
-                });
-            }
+            Err(err) => return Err(io_error(err)),
         };
         if matches!(outcome, PutOutcome::Created) {
             for entry in self
@@ -244,9 +256,7 @@ impl MemoryStore {
         };
         if let Err(err) = result {
             warn!(path = %oven_host::display_path(&path), error = %err, "memory write failed");
-            return Err(MemoryError::Io {
-                message: err.to_string(),
-            });
+            return Err(io_error(err));
         }
         self.note_written(&memory, &path).await;
         self.refresh_listing(memory.scope, &memory.id).await;
@@ -285,9 +295,6 @@ impl MemoryStore {
         let _guard = self.mutation.lock().await;
         let scope = entry.scope;
         let id = &entry.id;
-        let io_error = |err: io::Error| MemoryError::Io {
-            message: err.to_string(),
-        };
         if entry.pinned || is_pinned(&self.roots, scope, id).await.map_err(io_error)? {
             return Ok(false);
         }
@@ -309,67 +316,40 @@ impl MemoryStore {
 
     async fn forget_locked(&self, scope: MemoryScope, id: &MemoryId) -> Result<(), MemoryError> {
         let path = self.path(scope, id).await?;
-        match fs::remove_file(&path).await {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if self.contains(scope, id) {
-                    self.remove_index(scope, id).await;
-                    self.record_change(scope, id, None);
-                    self.refresh_listing(scope, id).await;
-                }
-                return Err(MemoryError::NotFound {
-                    scope,
-                    id: id.clone(),
-                });
-            }
-            Err(err) => {
-                return Err(MemoryError::Io {
-                    message: err.to_string(),
-                });
-            }
+        let result = fs::remove_file(&path)
+            .await
+            .map_err(|err| note_error(err, scope, id));
+        if result.is_ok()
+            || (matches!(result, Err(MemoryError::NotFound { .. })) && self.contains(scope, id))
+        {
+            self.remove_index(scope, id).await;
+            self.record_change(scope, id, None);
+            self.refresh_listing(scope, id).await;
         }
-        self.remove_index(scope, id).await;
-        self.record_change(scope, id, None);
-        self.refresh_listing(scope, id).await;
-        Ok(())
+        result
     }
 
     /// The catalog as the model receives it: its text, and how many of the
     /// indexed memories it holds.
     pub fn catalog(&self) -> Option<Catalog> {
-        let guard = self
-            .index
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        render_refs(guard.notes.values())
+        render_refs(self.read_index().notes.values())
     }
 
     pub async fn path(&self, scope: MemoryScope, id: &MemoryId) -> Result<PathBuf, MemoryError> {
         let root = self.scope_root(scope)?;
         let path = memory_path(root, id);
-        bundle::check_path(root, &path)
-            .await
-            .map_err(|e| MemoryError::Io {
-                message: e.to_string(),
-            })?;
+        bundle::check_path(root, &path).await.map_err(io_error)?;
         Ok(path)
     }
 
     /// Whether a memory with this scope and id is in the index.
     pub fn contains(&self, scope: MemoryScope, id: &MemoryId) -> bool {
-        let guard = self
-            .index
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.notes.contains_key(&(scope, id.clone()))
+        self.read_index().notes.contains_key(&(scope, id.clone()))
     }
 
     /// The scopes a memory id is indexed under, in scope order.
     pub fn scopes_of(&self, id: &MemoryId) -> Vec<MemoryScope> {
-        let guard = self
-            .index
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.read_index();
         [MemoryScope::Workspace, MemoryScope::User]
             .into_iter()
             .filter(|scope| guard.notes.contains_key(&(*scope, id.clone())))
@@ -377,18 +357,11 @@ impl MemoryStore {
     }
 
     pub fn entries(&self) -> Vec<IndexEntry> {
-        let guard = self
-            .index
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.notes.values().cloned().collect()
+        self.read_index().notes.values().cloned().collect()
     }
 
     fn upsert(&self, memory: &Memory, modified: SystemTime) {
-        let mut guard = self
-            .index
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.write_index();
         let prior = guard.notes.get(&(memory.scope, memory.id.clone()));
         let pinned = prior.is_some_and(|e| e.pinned);
         let reads = prior.map_or(0, |e| e.reads);
@@ -412,11 +385,7 @@ impl MemoryStore {
         if let Err(err) = oven_store::blocking(move || db.remove(&note)).await {
             warn!(%err,"could not remove memory usage");
         }
-        let mut guard = self
-            .index
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.remove(scope, id);
+        self.write_index().remove(scope, id);
     }
 
     fn scope_root(&self, scope: MemoryScope) -> Result<&Path, MemoryError> {
@@ -546,20 +515,17 @@ fn scan_folder<T>(
                 continue;
             }
         };
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() => meta,
-            Ok(_) => continue,
-            Err(err) => {
-                warn!(path = %oven_host::display_path(&path), error = %err, "skipping unreadable memory file");
-                continue;
-            }
+        let unreadable = |err: &io::Error| {
+            warn!(path = %oven_host::display_path(&path), error = %err, "skipping unreadable memory file");
         };
-        let raw = match fs::read_to_string(&path) {
-            Ok(raw) => raw,
-            Err(err) => {
-                warn!(path = %oven_host::display_path(&path), error = %err, "skipping unreadable memory file");
-                continue;
-            }
+        let Ok(meta) = fs::symlink_metadata(&path).inspect_err(unreadable) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path).inspect_err(unreadable) else {
+            continue;
         };
         let memory = match parse(id, scope, &raw) {
             Ok(memory) => memory,
@@ -638,6 +604,37 @@ mod tests {
 
     const BODY_TOKEN: &str = "BODY-NOT-IN-CATALOG";
 
+    fn workspace_dir(name: &str) -> (tempdir::TempDir, PathBuf) {
+        let tmp = tempdir::TempDir::new(name).unwrap();
+        let workspace = tmp.path().join("workspace");
+        (tmp, workspace)
+    }
+
+    fn assert_missing(err: MemoryError, id: MemoryId) {
+        assert_eq!(
+            err,
+            MemoryError::NotFound {
+                scope: MemoryScope::Workspace,
+                id: id.clone(),
+            }
+        );
+        assert_eq!(err.to_string(), format!("{NOT_FOUND}: workspace/{id}"));
+    }
+
+    async fn catalog_with_kept_note(workspace: PathBuf) -> crate::Catalog {
+        let catalog = load_workspace(workspace).await.catalog().unwrap();
+        assert!(catalog.text.contains("- workspace/ok kept"));
+        catalog
+    }
+
+    async fn load_workspace(workspace: PathBuf) -> MemoryStore {
+        MemoryStore::load(MemoryRoots {
+            workspace,
+            user: None,
+        })
+        .await
+    }
+
     fn memory_file(kind: MemoryKind, description: &str) -> String {
         format!(
             "---\nkind: {}\ndescription: {description}\n---\n\n{BODY_TOKEN}\n",
@@ -654,8 +651,7 @@ mod tests {
 
     #[tokio::test]
     async fn editor_scan_matches_index_and_rereads_bodies_in_id_order() {
-        let tmp = tempdir::TempDir::new("editor-scan").unwrap();
-        let workspace = tmp.path().join("workspace");
+        let (tmp, workspace) = workspace_dir("editor-scan");
         let user = tmp.path().join("user");
         let changed = write_memory(&workspace, "z", MemoryKind::Fact, "last");
         write_memory(
@@ -693,8 +689,7 @@ mod tests {
 
     #[tokio::test]
     async fn loads_both_scopes_from_their_roots() {
-        let tmp = tempdir::TempDir::new("mem-scopes").unwrap();
-        let workspace = tmp.path().join("workspace");
+        let (tmp, workspace) = workspace_dir("mem-scopes");
         let user = tmp.path().join("user");
         write_memory(
             &workspace,
@@ -729,46 +724,27 @@ mod tests {
 
     #[tokio::test]
     async fn skips_invalid_filename() {
-        let tmp = tempdir::TempDir::new("mem-bad-name").unwrap();
-        let workspace = tmp.path().join("workspace");
+        let (_tmp, workspace) = workspace_dir("mem-bad-name");
         write_memory(&workspace, "ok", MemoryKind::Fact, "kept");
-        std::fs::write(
-            workspace.join("Bad.md"),
-            memory_file(MemoryKind::Fact, "rejected"),
-        )
-        .unwrap();
-        let store = MemoryStore::load(MemoryRoots {
-            workspace,
-            user: None,
-        })
-        .await;
-        let catalog = store.catalog().unwrap();
-        assert!(catalog.text.contains("- workspace/ok kept"));
+        write_memory(&workspace, "Bad", MemoryKind::Fact, "rejected");
+        let catalog = catalog_with_kept_note(workspace).await;
         assert!(!catalog.text.contains("rejected"));
         assert!(!catalog.text.contains("Bad"));
     }
 
     #[tokio::test]
     async fn skips_unparsable_file() {
-        let tmp = tempdir::TempDir::new("mem-unparsable").unwrap();
-        let workspace = tmp.path().join("workspace");
+        let (_tmp, workspace) = workspace_dir("mem-unparsable");
         write_memory(&workspace, "ok", MemoryKind::Fact, "kept");
         std::fs::write(workspace.join("broken.md"), "no frontmatter").unwrap();
-        let store = MemoryStore::load(MemoryRoots {
-            workspace,
-            user: None,
-        })
-        .await;
-        let catalog = store.catalog().unwrap();
-        assert!(catalog.text.contains("- workspace/ok kept"));
+        let catalog = catalog_with_kept_note(workspace).await;
         assert!(!catalog.text.contains("broken"));
         assert!(!catalog.text.contains("no frontmatter"));
     }
 
     #[tokio::test]
     async fn loads_nested_notes_but_ignores_temp_and_non_markdown() {
-        let tmp = tempdir::TempDir::new("mem-ignore").unwrap();
-        let workspace = tmp.path().join("workspace");
+        let (_tmp, workspace) = workspace_dir("mem-ignore");
         write_memory(&workspace, "ok", MemoryKind::Fact, "kept");
         std::fs::write(
             workspace.join(".ok.md.tmp-1-1"),
@@ -780,20 +756,13 @@ mod tests {
             memory_file(MemoryKind::Fact, "plain text"),
         )
         .unwrap();
-        let nested = workspace.join("nested");
-        std::fs::create_dir_all(&nested).unwrap();
-        std::fs::write(
-            nested.join("hidden-fact.md"),
-            memory_file(MemoryKind::Fact, "nested fact"),
-        )
-        .unwrap();
-        let store = MemoryStore::load(MemoryRoots {
-            workspace,
-            user: None,
-        })
-        .await;
-        let catalog = store.catalog().unwrap();
-        assert!(catalog.text.contains("- workspace/ok kept"));
+        write_memory(
+            &workspace.join("nested"),
+            "hidden-fact",
+            MemoryKind::Fact,
+            "nested fact",
+        );
+        let catalog = catalog_with_kept_note(workspace).await;
         assert!(!catalog.text.contains("temp file"));
         assert!(!catalog.text.contains("plain text"));
         assert!(catalog.text.contains("workspace/nested/ (1 memory)"));
@@ -813,19 +782,14 @@ mod tests {
 
     #[tokio::test]
     async fn read_sees_a_body_edited_after_load() {
-        let tmp = tempdir::TempDir::new("mem-read-edit").unwrap();
-        let workspace = tmp.path().join("workspace");
+        let (_tmp, workspace) = workspace_dir("mem-read-edit");
         let path = write_memory(
             &workspace,
             "proxy-requires-http2",
             MemoryKind::Fact,
             "proxy fact",
         );
-        let store = MemoryStore::load(MemoryRoots {
-            workspace,
-            user: None,
-        })
-        .await;
+        let store = load_workspace(workspace).await;
         std::fs::write(
             &path,
             "---\nkind: fact\ndescription: proxy fact\n---\n\nedited body\n",
@@ -845,33 +809,17 @@ mod tests {
     #[tokio::test]
     async fn read_unknown_id_is_not_found() {
         let tmp = tempdir::TempDir::new("mem-read-missing").unwrap();
-        let store = MemoryStore::load(MemoryRoots {
-            workspace: tmp.path().join("workspace"),
-            user: None,
-        })
-        .await;
+        let store = load_workspace(tmp.path().join("workspace")).await;
         let id = MemoryId::new("missing").unwrap();
         let err = store.read(MemoryScope::Workspace, &id).await.unwrap_err();
-        assert_eq!(
-            err,
-            MemoryError::NotFound {
-                scope: MemoryScope::Workspace,
-                id: id.clone(),
-            }
-        );
-        assert_eq!(err.to_string(), format!("{NOT_FOUND}: workspace/{id}"));
+        assert_missing(err, id);
     }
 
     #[tokio::test]
     async fn read_user_scope_without_a_root_is_unavailable() {
-        let tmp = tempdir::TempDir::new("mem-read-no-user").unwrap();
-        let workspace = tmp.path().join("workspace");
+        let (_tmp, workspace) = workspace_dir("mem-read-no-user");
         write_memory(&workspace, "shared-id", MemoryKind::Fact, "workspace only");
-        let store = MemoryStore::load(MemoryRoots {
-            workspace,
-            user: None,
-        })
-        .await;
+        let store = load_workspace(workspace).await;
         let err = store
             .read(MemoryScope::User, &MemoryId::new("shared-id").unwrap())
             .await
@@ -882,8 +830,7 @@ mod tests {
 
     #[tokio::test]
     async fn orders_by_mtime_without_sleeping() {
-        let tmp = tempdir::TempDir::new("mem-mtime").unwrap();
-        let workspace = tmp.path().join("workspace");
+        let (_tmp, workspace) = workspace_dir("mem-mtime");
         let older = write_memory(&workspace, "older", MemoryKind::Fact, "old fact");
         let newer = write_memory(&workspace, "newer", MemoryKind::Fact, "new fact");
         // SetFileTime needs FILE_WRITE_ATTRIBUTES; a read-only handle is denied on Windows.
@@ -895,15 +842,18 @@ mod tests {
                 .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
                 .unwrap();
         }
-        let store = MemoryStore::load(MemoryRoots {
-            workspace,
-            user: None,
-        })
-        .await;
+        let store = load_workspace(workspace).await;
         let catalog = store.catalog().unwrap();
         let new_at = catalog.text.find("- workspace/newer new fact").unwrap();
         let old_at = catalog.text.find("- workspace/older old fact").unwrap();
         assert!(new_at < old_at);
+    }
+
+    async fn put_fact(store: &MemoryStore, id: &str, description: &str, body: &str) {
+        store
+            .put(sample(id, description, body, None))
+            .await
+            .unwrap();
     }
 
     fn sample(id: &str, description: &str, body: &str, source: Option<&str>) -> Memory {
@@ -921,11 +871,7 @@ mod tests {
     async fn workspace_store(name: &str) -> (tempdir::TempDir, PathBuf, MemoryStore) {
         let tmp = tempdir::TempDir::new(name).unwrap();
         let workspace = tmp.path().join("workspace");
-        let store = MemoryStore::load(MemoryRoots {
-            workspace: workspace.clone(),
-            user: None,
-        })
-        .await;
+        let store = load_workspace(workspace.clone()).await;
         (tmp, workspace, store)
     }
 
@@ -983,15 +929,7 @@ mod tests {
     #[tokio::test]
     async fn put_replaced_quotes_a_file_written_behind_the_store() {
         let (_tmp, workspace, store) = workspace_store("mem-put-replace").await;
-        store
-            .put(sample(
-                "proxy-requires-http2",
-                "indexed fact",
-                "body\n",
-                None,
-            ))
-            .await
-            .unwrap();
+        put_fact(&store, "proxy-requires-http2", "indexed fact", "body\n").await;
         std::fs::write(
             workspace.join("proxy-requires-http2.md"),
             "---\nkind: fact\ndescription: from disk\n---\n\nsecret\n",
@@ -1064,10 +1002,7 @@ mod tests {
     #[tokio::test]
     async fn put_disk_failure_leaves_the_index_unchanged() {
         let (_tmp, workspace, store) = workspace_store("mem-put-disk").await;
-        store
-            .put(sample("kept", "kept fact", "body\n", None))
-            .await
-            .unwrap();
+        put_fact(&store, "kept", "kept fact", "body\n").await;
         let before = store.catalog();
         std::fs::remove_dir_all(&workspace).unwrap();
         std::fs::write(&workspace, "not a directory").unwrap();
@@ -1105,14 +1040,8 @@ mod tests {
     #[tokio::test]
     async fn forget_removes_the_file_and_the_index_entry() {
         let (_tmp, workspace, store) = workspace_store("mem-forget").await;
-        store
-            .put(sample("proxy-requires-http2", "proxy fact", "body\n", None))
-            .await
-            .unwrap();
-        store
-            .put(sample("kept", "kept fact", "body\n", None))
-            .await
-            .unwrap();
+        put_fact(&store, "proxy-requires-http2", "proxy fact", "body\n").await;
+        put_fact(&store, "kept", "kept fact", "body\n").await;
         store
             .forget(
                 MemoryScope::Workspace,
@@ -1129,21 +1058,11 @@ mod tests {
     #[tokio::test]
     async fn forget_unknown_id_is_not_found() {
         let (_tmp, workspace, store) = workspace_store("mem-forget-missing").await;
-        store
-            .put(sample("kept", "kept fact", "body\n", None))
-            .await
-            .unwrap();
+        put_fact(&store, "kept", "kept fact", "body\n").await;
         let before = store.catalog();
         let id = MemoryId::new("missing").unwrap();
         let err = store.forget(MemoryScope::Workspace, &id).await.unwrap_err();
-        assert_eq!(
-            err,
-            MemoryError::NotFound {
-                scope: MemoryScope::Workspace,
-                id: id.clone(),
-            }
-        );
-        assert_eq!(err.to_string(), format!("{NOT_FOUND}: workspace/{id}"));
+        assert_missing(err, id);
         assert_eq!(store.catalog(), before);
         assert!(workspace.join("kept.md").is_file());
     }
@@ -1153,10 +1072,7 @@ mod tests {
         let (_tmp, root, store) = workspace_store("changes").await;
         let m = sample("a", "initial", "body", None);
         store.put(m.clone()).await.unwrap();
-        store
-            .put(sample("a", "changed", "body", None))
-            .await
-            .unwrap();
+        put_fact(&store, "a", "changed", "body").await;
         assert!(!store.delta().unwrap().contains("initial"));
         std::fs::remove_file(root.join("a.md")).unwrap();
         assert!(store.forget(m.scope, &m.id).await.is_err());
@@ -1221,10 +1137,7 @@ mod tests {
         let store = MemoryStore::load(roots()).await;
         let m = sample("older", "old", "body", None);
         store.put(m.clone()).await.unwrap();
-        store
-            .put(sample("later", "new", "body", None))
-            .await
-            .unwrap();
+        put_fact(&store, "later", "new", "body").await;
         store.set_pin(m.scope, &m.id, true).await.unwrap();
         store.record_read(m.scope, &m.id).await;
         let reopened = MemoryStore::load(roots()).await;
@@ -1273,11 +1186,7 @@ mod tests {
         for id in ["build", "index", "log"] {
             std::fs::write(dir.join(format!("{id}.md")), raw).unwrap();
         }
-        let store = MemoryStore::load(MemoryRoots {
-            workspace: dir.clone(),
-            user: None,
-        })
-        .await;
+        let store = load_workspace(dir.clone()).await;
         assert_eq!(store.entries().len(), 1);
         assert_eq!(store.entries()[0].description, "Build");
         for id in ["index", "log"] {
@@ -1403,11 +1312,7 @@ mod tests {
         );
         store.set_pin(scope, &id, true).await.unwrap();
         store.record_read(scope, &id).await;
-        let reopened = MemoryStore::load(MemoryRoots {
-            workspace: root.clone(),
-            user: None,
-        })
-        .await;
+        let reopened = load_workspace(root.clone()).await;
         assert_eq!(reopened.entries().len(), 4);
         assert!(reopened.entries().iter().all(|e| e.pinned == (e.id == id)));
         assert_eq!(
@@ -1492,18 +1397,12 @@ mod tests {
     async fn automatic_index_uses_cached_siblings_until_rebuild() {
         let (_tmp, root, store) = workspace_store("cached-siblings").await;
         let scope = MemoryScope::Workspace;
-        store
-            .put(sample("rust/a", "cached", "private body", None))
-            .await
-            .unwrap();
+        put_fact(&store, "rust/a", "cached", "private body").await;
         let dir = root.join("rust");
         let index = || std::fs::read_to_string(dir.join("index.md")).unwrap();
         std::fs::write(dir.join("a.md"), memory_file(MemoryKind::Fact, "external")).unwrap();
         write_memory(&dir, "c", MemoryKind::Fact, "extra");
-        store
-            .put(sample("rust/b", "new", "other", None))
-            .await
-            .unwrap();
+        put_fact(&store, "rust/b", "new", "other").await;
         assert!(index().contains("cached") && index().contains("(b.md)"));
         assert!(!index().contains("external") && !index().contains("extra"));
         let a = MemoryId::new("rust/a").unwrap();
@@ -1530,10 +1429,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        store
-            .put(sample("rust/build", "revised", "new", None))
-            .await
-            .unwrap();
+        put_fact(&store, "rust/build", "revised", "new").await;
         let frozen = store.freeze_catalog().unwrap();
         assert!(frozen.text.contains("workspace/rust/ (3 memories)"));
         assert!(!frozen.text.contains("revised"));

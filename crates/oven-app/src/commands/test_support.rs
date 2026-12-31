@@ -1,29 +1,18 @@
 use super::CommandContext;
 use crate::capabilities::subagent::Subagents;
-use async_trait::async_trait;
-use futures::stream::BoxStream;
+use crate::test_support::Completion;
 use oven_agent::Agent;
 use oven_llm::{
-    CallOptions, ModelId, ModelInfo, Provider, ProviderError, ProviderName, Request, Response,
-    Result as LlmResult, Router, StreamEvent,
+    CallOptions, ModelId, ModelInfo, ProviderError, ProviderName, Request, Response,
+    Result as LlmResult, Router,
 };
 
 struct MockProvider(ProviderName);
 
-#[async_trait]
-impl Provider for MockProvider {
-    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "unused".into(),
-        })
-    }
+impl Completion for MockProvider {
+    const STREAM_ERROR: &'static str = "unused";
 
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> LlmResult<BoxStream<'static, LlmResult<StreamEvent>>> {
+    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
         Err(ProviderError::Api {
             status: 500,
             body: "unused".into(),
@@ -41,7 +30,7 @@ impl Provider for MockProvider {
 
 pub(super) fn fresh_agent(name: ProviderName) -> Agent {
     let mut router = Router::new();
-    router.register(Box::new(MockProvider(name)));
+    router.register(MockProvider(name).boxed());
     Agent::new(router, Vec::new())
 }
 

@@ -42,12 +42,7 @@ struct Snapshot {
 impl Snapshot {
     fn new(desktop: &Desktop, c: &Session, session: LocalSessionId) -> Self {
         Self {
-            style: TranscriptContext {
-                session,
-                panel: c.panel(),
-                theme: desktop.theme,
-                lang: desktop.lang,
-            },
+            style: desktop.transcript_context(session, c.panel()),
             activity: c.activity.revision,
             reading: c.reading.revision,
             can_branch: desktop.active == Some(session) && desktop.can_branch(c),
@@ -121,13 +116,12 @@ impl Transcript {
 impl Render for Transcript {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let transcript = cx.weak_entity();
-        let view = self.owner.clone();
-        let owner = view.upgrade().unwrap();
+        let owner = self.owner.upgrade().unwrap();
         let desktop = owner.read(cx);
         let c = &desktop.sessions[&self.session];
         let side = desktop.active != Some(self.session);
         let snapshot = Snapshot::new(desktop, c, self.session);
-        let style = snapshot.style;
+        let pane = snapshot.style.clone().bind(self.owner.clone());
         let can_branch = snapshot.can_branch;
         self.last = Some(snapshot);
         let width = if side {
@@ -144,10 +138,10 @@ impl Render for Transcript {
         let scroll = reply.clone();
         let waiting = !c.frame.outbox.waiting.is_empty();
         let render_item = move |index: usize, w: &mut Window, cx: &mut App| {
-            let Some(entity) = view.upgrade() else {
+            let Some(entity) = pane.owner.upgrade() else {
                 return div().into_any_element();
             };
-            let Some(c) = entity.read(cx).sessions.get(&style.session) else {
+            let Some(c) = entity.read(cx).sessions.get(&pane.style.target.session) else {
                 return div().into_any_element();
             };
             let listener = transcript.clone();
@@ -157,19 +151,19 @@ impl Render for Transcript {
             let item = div()
                 .w_full()
                 .when(index == 0 && !side, |b| b.pt(px(ui::HEADER)))
-                .when(archived, |b| b.child(archive::navigation(c, &view, style)))
+                .when(archived, |b| b.child(archive::navigation(c, &pane)))
                 .on_scroll(move |_, _, cx| {
                     let _ = listener.update(cx, |view, cx| view.hide_popup(cx));
                 })
-                .child(transcript_item(
-                    c, index, &view, style, can_branch, w, width,
-                ))
+                .child(transcript_item(c, index, &pane, can_branch, w, width))
                 .into_any_element();
             if let Some(turn) = c.requested_manifest(index) {
-                load_manifest(&view, style, index, turn, cx);
+                pane.defer(cx, move |app, id, cx| {
+                    app.read_manifest(id, index, turn, cx)
+                });
             }
             if load {
-                archive::load_visible(&view, style, cx);
+                pane.defer(cx, |app, id, cx| app.read_archive(id, false, true, cx));
             }
             item
         };
@@ -277,7 +271,7 @@ impl Desktop {
             .justify_center()
             .px_6()
             .gap_3()
-            .child(Icon::Oven.draw(36.).text_color(rgb(t.ink)))
+            .child(Icon::Oven.tinted(36., t.ink))
             .child(heading(self.t(Key::WorkspaceRequired)).text_center())
             .child(
                 t.muted(self.t(Key::ChooseHint))
@@ -296,7 +290,7 @@ impl Desktop {
                     .bg(rgb(t.primary))
                     .text_color(rgb(t.page))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.page)))
+                    .child(Icon::FolderOpen.tinted(17., t.page))
                     .child(self.t(Key::Open))
                     .child(div().text_size(px(12.)).opacity(0.8).child(shortcut))
                     .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
@@ -323,9 +317,9 @@ impl Desktop {
                         .id("workspace-path")
                         .flex_shrink_0()
                         .tooltip(ui::hint(t, oven_host::display_path(root)))
-                        .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.muted))),
+                        .child(Icon::FolderOpen.tinted(17., t.muted)),
                 )
-                .child(div().min_w_0().truncate().child(t.marquee(workspace)))
+                .child(t.row_label(workspace))
                 .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
         })
     }
@@ -350,8 +344,8 @@ impl Desktop {
                     .line_clamp(2)
                     .child(self.t(Key::Start).replace("{workspace}", &workspace)),
             )
-            .when_some(
-                match session.frame.levels.permissions.settings.profile {
+            .children(
+                (match session.frame.levels.permissions.settings.profile {
                     oven_app::PermissionProfile::Workspace
                     | oven_app::PermissionProfile::Limited
                     | oven_app::PermissionProfile::FilesOnly => Some(format!(
@@ -376,22 +370,24 @@ impl Desktop {
                         .to_owned(),
                     ),
                     oven_app::PermissionProfile::Legacy => None,
-                },
-                |panel, notice| {
-                    panel.child(
-                        t.muted(notice)
-                            .text_size(px(ui::LABEL))
-                            .max_w(px(440.))
-                            .text_center(),
-                    )
-                },
+                })
+                .map(|notice| {
+                    t.muted(notice)
+                        .text_size(px(ui::LABEL))
+                        .max_w(px(440.))
+                        .text_center()
+                }),
             );
-        column().flex_1().justify_center().overflow_hidden().when(
-            session.composer.draft.read(cx).items.is_empty()
-                && session.frame.plugin_review.is_none()
-                && session.command_suggestions(self.lang, cx).is_empty(),
-            |b| b.child(ui::reveal(intro, "intro")),
-        )
+        column()
+            .flex_1()
+            .justify_center()
+            .overflow_hidden()
+            .children(
+                (session.composer.draft.read(cx).items.is_empty()
+                    && session.frame.plugin_review.is_none()
+                    && session.command_suggestions(self.lang, cx).is_empty())
+                .then(|| ui::reveal(intro, "intro")),
+            )
     }
 
     pub(super) fn empty_panel(&self, icon: Icon, title: Key, hint: Key) -> Div {
@@ -402,7 +398,7 @@ impl Desktop {
             .justify_center()
             .text_center()
             .gap_2()
-            .child(icon.draw(28.).text_color(rgb(t.muted)))
+            .child(icon.tinted(28., t.muted))
             .child(heading(self.t(title)))
             .child(t.muted(self.t(hint)))
     }
@@ -460,23 +456,18 @@ impl Desktop {
             }
             return transcript.into_any_element();
         }
-        let view = cx.weak_entity();
         let i = self.active.unwrap();
-        let style = TranscriptContext {
-            session: i,
-            panel: Panel::Files,
-            theme: t,
-            lang: self.lang,
-        };
+        let pane = self
+            .transcript_context(i, Panel::Files)
+            .bind(cx.weak_entity());
         let rows = list(state.clone(), move |index, _, cx| {
-            let Some(entity) = view.upgrade() else {
+            let Some(entity) = pane.owner.upgrade() else {
                 return div().into_any_element();
             };
             let Some(c) = entity.read(cx).sessions.get(&i) else {
                 return div().into_any_element();
             };
-            c.files
-                .render(index, c.shown_files(), &c.changes, view.clone(), style)
+            c.files.render(index, c.shown_files(), &c.changes, &pane)
         })
         .flex_1()
         .w_full();
@@ -545,26 +536,24 @@ fn activity_child(
     div()
         .w_full()
         .pl(px(inset))
-        .when(first_slice || !last, |el| {
-            el.child(
-                tree_guide(
-                    t,
-                    false,
-                    last,
-                    first_slice.then(|| px(center).into()),
-                    "activity-tree-end",
-                )
-                .left(px(31.))
-                .debug_selector(|| "activity-guide".into()),
+        .children((first_slice || !last).then(|| {
+            tree_guide(
+                t,
+                false,
+                last,
+                first_slice.then(|| px(center).into()),
+                "activity-tree-end",
             )
-        })
+            .left(px(31.))
+            .debug_selector(|| "activity-guide".into())
+        }))
         .child(content)
         .into_any_element()
 }
 
 // GPUI only requests visible items and a small overdraw region. Keep the
 // outline excerpt out of selection, clipboard and edit actions.
-fn loading_history(c: &Session, index: usize, style: TranscriptContext) -> AnyElement {
+fn loading_history(c: &Session, index: usize, style: &TranscriptContext) -> AnyElement {
     if let Some(viewport) = &c.viewport {
         viewport.send_replace(index);
     }
@@ -576,7 +565,7 @@ fn loading_history(c: &Session, index: usize, style: TranscriptContext) -> AnyEl
         .into_any_element()
 }
 
-fn status(index: usize, style: TranscriptContext, waiting: bool) -> AnyElement {
+fn status(index: usize, style: &TranscriptContext, waiting: bool) -> AnyElement {
     let t = style.theme;
     let (id, label) = if waiting {
         ("waiting-for-reply", style.lang.get(Key::AwaitingReply))
@@ -629,43 +618,26 @@ fn process_label(
     }
 }
 
-fn load_manifest(
-    view: &WeakEntity<Desktop>,
-    style: TranscriptContext,
-    position: usize,
-    turn: std::sync::Arc<crate::model::WorkspaceChanges>,
-    cx: &mut gpui::App,
-) {
-    let target = view.clone();
-    cx.defer(move |cx| {
-        let _ = target.update(cx, |app, cx| {
-            if style.current(app).is_some() {
-                app.read_manifest(style.session, position, turn, cx);
-            }
-        });
-    });
-}
-
 fn transcript_item(
     c: &Session,
     index: usize,
-    view: &WeakEntity<Desktop>,
-    style: TranscriptContext,
+    pane: &TranscriptView,
     can_branch: bool,
     w: &Window,
     width: Pixels,
 ) -> AnyElement {
+    let style = &pane.style;
     let t = style.theme;
     let item = c.activity.item(index);
     match item {
         Item::Compacting | Item::Waiting => status(index, style, item == Item::Waiting),
-        Item::Decision(raw) => decision_row(c, raw, view, style),
+        Item::Decision(raw) => decision_row(c, raw, pane),
         Item::Block(raw) | Item::Slice(raw, _) => {
             let Some(row) = Activity::block(&c.frame, raw) else {
                 return div().into_any_element();
             };
             if row.summary {
-                return archive::summary(c, row, raw, index, view, style);
+                return archive::summary(c, row, raw, index, pane);
             }
             if let Some(index) = c.frame.history.deferred_message(raw) {
                 return loading_history(c, index, style);
@@ -687,13 +659,14 @@ fn transcript_item(
                 }
                 _ => activity::RenderSlice::whole(row),
             };
-            let target = view.clone();
-            let clear = view.clone();
+            let source = style.target;
+            let target = pane.owner.clone();
+            let clear = pane.owner.clone();
             let content = div()
                 .id(("reply-slice", index))
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = clear.update(cx, |app, cx| {
-                        if let Some(session) = style.current(app)
+                        if let Some(session) = source.current(app)
                             && session.reading.has_anchor()
                         {
                             session.reading.clear_selection();
@@ -704,7 +677,7 @@ fn transcript_item(
                 .w_full()
                 .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
                     let _ = target.update(cx, |s, cx| {
-                        let Some(session) = style.current(s) else {
+                        let Some(session) = source.current(s) else {
                             return;
                         };
                         session.reading.clear_selection();
@@ -712,20 +685,16 @@ fn transcript_item(
                         cx.notify();
                     });
                 })
-                .child(c.transcript_row(raw, row, (index, slice), view.clone(), style, can_branch))
+                .child(c.transcript_row(raw, row, (index, slice), pane, can_branch))
                 .into_any_element();
             activity_child(content, branch, row, slice.start == 0, t)
         }
-        Item::Summary { .. } => summary_row(c, item, view, style),
+        Item::Summary { .. } => summary_row(c, item, pane),
     }
 }
 
-fn decision_row(
-    c: &Session,
-    raw: usize,
-    view: &WeakEntity<Desktop>,
-    style: TranscriptContext,
-) -> AnyElement {
+fn decision_row(c: &Session, raw: usize, pane: &TranscriptView) -> AnyElement {
+    let style = &pane.style;
     use crate::model::session_title;
     let t = style.theme;
     let rows = &c.frame.history.blocks;
@@ -760,45 +729,34 @@ fn decision_row(
             label.push_str(&title);
         }
     }
-    let target = view.clone();
     div()
         .px_6()
         .child(
             t.control(("decision", raw))
-                .debug_selector(move || format!("decision-{raw}"))
                 .aria_label(label.clone())
                 .aria_expanded(false)
                 .justify_start()
                 .w_full()
-                .gap_2()
-                .child(icon.draw(14.).text_color(rgb(t.muted)))
-                .child(div().min_w_0().truncate().child(t.marquee(label)))
-                .on_click(move |_, _, cx| {
-                    let _ = target.update(cx, |app, cx| {
-                        if let Some(session) = style.current(app)
-                            && let Some(index) = session.activity.reveal_slice(
-                                raw,
-                                0,
-                                &session.frame.history.blocks,
-                                &session.list,
-                            )
-                        {
-                            session.list.pause_following_tail();
-                            session.list.scroll_to_reveal_item(index);
-                            cx.notify();
-                        }
-                    });
-                }),
+                .child(icon.tinted(14., t.muted))
+                .child(t.row_label(label))
+                .on_click(pane.session_click(move |session, _, cx| {
+                    if let Some(index) = session.activity.reveal_slice(
+                        raw,
+                        0,
+                        &session.frame.history.blocks,
+                        &session.list,
+                    ) {
+                        session.list.pause_following_tail();
+                        session.list.scroll_to_reveal_item(index);
+                        cx.notify();
+                    }
+                })),
         )
         .into_any_element()
 }
 
-fn summary_row(
-    c: &Session,
-    item: Item,
-    view: &WeakEntity<Desktop>,
-    style: TranscriptContext,
-) -> AnyElement {
+fn summary_row(c: &Session, item: Item, pane: &TranscriptView) -> AnyElement {
+    let style = &pane.style;
     let t = style.theme;
     let Item::Summary {
         first,
@@ -827,7 +785,6 @@ fn summary_row(
         && c.frame.levels.phase.is_active()
         && c.frame.pending.is_none()
         && first + thoughts + tools == c.frame.history.blocks.len() + c.frame.live.len();
-    let toggle = view.clone();
     let button = bar()
         .id(("process", first))
         .debug_selector(|| "process-toggle".into())
@@ -840,27 +797,22 @@ fn summary_row(
             label.clone()
         })
         .when(title != label, |b| b.tooltip(ui::hint(t, label)))
-        .on_click(move |_, _, cx| {
-            let _ = toggle.update(cx, |app, cx| {
-                let Some(session) = style.current(app) else {
-                    return;
-                };
-                // Grow the group below the pointer instead of lifting it to follow the tail.
-                if !open {
-                    session.list.pause_following_tail();
-                }
-                if live {
-                    session
-                        .activity
-                        .refresh_live(&session.frame, &session.list, Some(first));
-                } else {
-                    session
-                        .activity
-                        .toggle(first, &session.frame.history.blocks, &session.list);
-                }
-                cx.notify();
-            });
-        });
+        .on_click(pane.session_click(move |session, _, cx| {
+            // Grow the group below the pointer instead of lifting it to follow the tail.
+            if !open {
+                session.list.pause_following_tail();
+            }
+            if live {
+                session
+                    .activity
+                    .refresh_live(&session.frame, &session.list, Some(first));
+            } else {
+                session
+                    .activity
+                    .toggle(first, &session.frame.history.blocks, &session.list);
+            }
+            cx.notify();
+        }));
     let container = div().px_6().h(px(40.)).flex().items_center();
     if !live && duration_ms.is_some() {
         return container

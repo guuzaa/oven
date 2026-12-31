@@ -2,6 +2,12 @@ pub(crate) mod typing;
 use super::{Change, Edit, Format, HeadingLevel, insert, lines, remove};
 use std::ops::Range;
 
+fn ordered_digits<'a>(token: &'a str, suffix: &[char]) -> Option<&'a str> {
+    let digits = token.strip_suffix(suffix)?;
+    ((1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(digits)
+}
+
 struct Marker<'a> {
     kind: Format,
     prefix: &'a str,
@@ -24,10 +30,7 @@ impl<'a> Marker<'a> {
                 Format::Heading(HeadingLevel::try_from(token.len()).ok()?)
             }
             _ => {
-                let digits = token.strip_suffix(['.', ')'])?;
-                if !(1..=9).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
+                ordered_digits(token, &['.', ')'])?;
                 Format::Ordered
             }
         };
@@ -202,5 +205,5 @@ pub fn newline(text: &str, r: Range<usize>) -> Edit {
         return remove(line.start + keep..line.end);
     }
     let next = marker.map_or_else(String::new, |m| m.next());
-    insert(r.start, &format!("\n{outer}{next}"))
+    insert(r.start, format!("\n{outer}{next}"))
 }

@@ -1,16 +1,12 @@
-use crate::test_support::MockProvider;
+use crate::test_support::{scripted, spawn_app, text_reply, tool_reply, usage};
 use async_trait::async_trait;
 
 use mockall::mock;
-use oven_llm::{
-    ContentBlock as LlmContentBlock, Provider, Response, Role, StopReason, ToolUse, Usage,
-};
+use oven_llm::{Provider, Response};
 
 use crate::AppBuilder;
 use crate::capabilities::mcp::{McpRegistry, client::*};
 use crate::core::config::AppConfig;
-use crate::runtime::spawn_runtime;
-use oven_proto::AppId;
 
 #[test]
 fn tool_name_sanitizes_server_id() {
@@ -62,36 +58,17 @@ mock! {
     }
 }
 
-fn usage(input: u32, output: u32) -> Usage {
-    Usage {
-        input_tokens: input,
-        output_tokens: output,
-        cache_read_tokens: None,
-        reasoning_tokens: 0,
-    }
-}
-
-fn text_response(text: &str) -> Response {
-    Response {
-        id: "resp".into(),
-        model: "mock".into(),
-        role: Role::Assistant,
-        content: vec![LlmContentBlock::text(text)],
-        stop_reason: Some(StopReason::EndTurn),
-        usage: Some(usage(1, 1)),
-    }
-}
-
-async fn spawn_app(app: &AppBuilder, provider: Box<dyn Provider>) -> crate::App {
-    let agent = app.build_agent_with_provider(provider).await.unwrap();
-    spawn_runtime(
-        AppId::next(),
-        agent,
-        None,
-        app.root().to_path_buf(),
-        app.config().clone(),
-        None,
-    )
+fn echo_provider() -> Box<dyn Provider> {
+    let echo = Response {
+        id: "r1".into(),
+        ..tool_reply(
+            "call-1",
+            "test_echo",
+            serde_json::json!({"text": "hi"}),
+            usage(2, 1),
+        )
+    };
+    scripted(vec![echo, text_reply("done", usage(1, 1))])
 }
 
 fn tool_context() -> TurnContext {
@@ -251,23 +228,7 @@ async fn mcp_tools_mounted_on_agent() {
         .await
         .with_mcp_connector(Arc::new(connector));
 
-    let mock = MockProvider::new(vec![
-        Response {
-            id: "r1".into(),
-            model: "mock".into(),
-            role: Role::Assistant,
-            content: vec![LlmContentBlock::ToolUse(ToolUse::new(
-                "call-1",
-                "test_echo",
-                serde_json::json!({"text": "hi"}),
-            ))],
-            stop_reason: Some(StopReason::ToolUse),
-            usage: Some(usage(2, 1)),
-        },
-        text_response("done"),
-    ]);
-
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let handle = spawn_app(&app, echo_provider()).await;
     let out = handle.prompt("use the echo tool").await.unwrap();
     handle.shutdown().await;
     assert_eq!(out, "done");
@@ -372,23 +333,7 @@ url = "http://{addr}/mcp"
         .with_config(cfg)
         .await;
 
-    let mock = MockProvider::new(vec![
-        Response {
-            id: "r1".into(),
-            model: "mock".into(),
-            role: Role::Assistant,
-            content: vec![LlmContentBlock::ToolUse(ToolUse::new(
-                "call-1",
-                "test_echo",
-                serde_json::json!({"text": "hi"}),
-            ))],
-            stop_reason: Some(StopReason::ToolUse),
-            usage: Some(usage(2, 1)),
-        },
-        text_response("done"),
-    ]);
-
-    let handle = spawn_app(&app, Box::new(mock)).await;
+    let handle = spawn_app(&app, echo_provider()).await;
     let out = handle.prompt("use the echo tool").await.unwrap();
     handle.shutdown().await;
     assert_eq!(out, "done");

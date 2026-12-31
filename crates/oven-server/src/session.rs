@@ -588,9 +588,7 @@ mod tests {
         assert_eq!(m.close_at(false), Some(Instant::now()));
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn background_work_keeps_an_idle_session_alive_until_it_finishes() {
-        use oven_proto::{AgentId, AppPhase, NodeInfo, NodeStatus, TurnId};
+    async fn test_session(id: &str, phase: oven_proto::AppPhase) -> (tempfile::TempDir, AppState) {
         let root = tempfile::tempdir().unwrap();
         let seed = oven_app::AppBuilder::new(root.path())
             .open_interactive()
@@ -598,8 +596,15 @@ mod tests {
             .unwrap();
         let mut state = seed.state();
         seed.shutdown().await;
-        state.levels.phase = AppPhase::Idle;
-        state.levels.session.id = Some("background".into());
+        state.levels.phase = phase;
+        state.levels.session.id = Some(id.into());
+        (root, state)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_work_keeps_an_idle_session_alive_until_it_finishes() {
+        use oven_proto::{AgentId, AppPhase, NodeInfo, NodeStatus, TurnId};
+        let (root, mut state) = test_session("background", AppPhase::Idle).await;
         state.levels.subagents = Arc::new(vec![NodeInfo {
             dialog: Default::default(),
             id: AgentId(2),
@@ -655,15 +660,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn expiry_wins_over_a_join_already_queued_at_the_deadline() {
         use oven_proto::{AppPhase, TurnId};
-        let root = tempfile::tempdir().unwrap();
-        let seed = oven_app::AppBuilder::new(root.path())
-            .open_interactive()
-            .await
-            .unwrap();
-        let mut state = seed.state();
-        seed.shutdown().await;
-        state.levels.phase = AppPhase::Awaiting { turn_id: TurnId(1) };
-        state.levels.session.id = Some("waiting".into());
+        let (root, state) =
+            test_session("waiting", AppPhase::Awaiting { turn_id: TurnId(1) }).await;
         let (app, mut bridge) = App::connected(root.path().to_owned(), state, None, Vec::new());
         let (tx, rx) = mpsc::channel(4);
         let actor = tokio::spawn(run(

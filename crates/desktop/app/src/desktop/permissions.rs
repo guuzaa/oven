@@ -45,7 +45,7 @@ pub(super) struct Row {
 }
 
 impl Row {
-    fn new(id: &'static str, label: &str, action: Action) -> Self {
+    fn new(id: &'static str, label: impl Into<String>, action: Action) -> Self {
         Self {
             id,
             label: label.into(),
@@ -55,7 +55,15 @@ impl Row {
             danger: false,
         }
     }
-    fn hint(mut self, hint: &str) -> Self {
+    fn back(lang: Locale) -> Self {
+        Self::new(
+            "permission-back",
+            lang.get(Key::PermissionMenu),
+            Action::Open(Page::Main),
+        )
+    }
+
+    fn hint(mut self, hint: impl Into<String>) -> Self {
         self.description = Some(hint.into());
         self
     }
@@ -206,12 +214,12 @@ fn grant_count(p: &PermissionState) -> usize {
         + usize::from(p.settings.profile == Profile::FullAccess)
 }
 
-fn submit(arg: &str) -> Action {
+fn submit(arg: impl Into<String>) -> Action {
     Action::Submit(arg.into())
 }
 
 impl Menu {
-    fn main_rows(&self, c: &Session, lang: Locale) -> Vec<Row> {
+    fn main_rows(c: &Session, lang: Locale) -> Vec<Row> {
         let t = |key| lang.get(key);
         let mut info = Row::new(
             "permission-info",
@@ -261,7 +269,7 @@ impl Menu {
         })
     }
 
-    fn access_rows(&self, frame: &Frame, lang: Locale) -> Vec<Row> {
+    fn access_rows(frame: &Frame, lang: Locale) -> Vec<Row> {
         let l = &frame.levels;
         let p = &l.permissions;
         let profile = p.settings.profile;
@@ -274,12 +282,12 @@ impl Menu {
             && l.mode == AgentMode::Agent
             && p.settings.approval == ApprovalMode::OnRequest;
         let full = profile == Profile::FullAccess;
+        let workspace = matches!(
+            profile,
+            Profile::Workspace | Profile::Limited | Profile::FilesOnly
+        );
         vec![
-            Row::new(
-                "permission-back",
-                t(Key::PermissionMenu),
-                Action::Open(Page::Main),
-            ),
+            Row::back(lang),
             Row::new(
                 "permission-read",
                 t(Key::PermissionRead),
@@ -289,16 +297,11 @@ impl Menu {
             .checked(profile == Profile::ReadOnly),
             Row::new(
                 "permission-workspace",
-                t(
-                    if matches!(
-                        profile,
-                        Profile::FilesOnly | Profile::Limited | Profile::Workspace
-                    ) {
-                        effective_key(p)
-                    } else {
-                        Key::PermissionWorkspace
-                    },
-                ),
+                t(if workspace {
+                    effective_key(p)
+                } else {
+                    Key::PermissionWorkspace
+                }),
                 if full || profile == Profile::Native {
                     submit("workspace")
                 } else {
@@ -312,10 +315,7 @@ impl Menu {
             } else {
                 workspace_hint(l)
             }))
-            .checked(matches!(
-                profile,
-                Profile::Workspace | Profile::Limited | Profile::FilesOnly
-            )),
+            .checked(workspace),
             if profile == Profile::Native {
                 Row::new("permission-native", t(Key::ProjectNative), Action::Disabled)
                     .hint(t(native_hint(l)))
@@ -330,17 +330,17 @@ impl Menu {
                         Action::Disabled
                     },
                 )
-                .hint(t(if allow || full {
-                    Key::PermissionFullHint
-                } else {
-                    Key::PermissionFullOff
-                }))
+                .hint(lang.choose(
+                    allow || full,
+                    Key::PermissionFullHint,
+                    Key::PermissionFullOff,
+                ))
                 .checked(full)
             },
         ]
     }
 
-    fn detail_rows(&self, c: &Session, lang: Locale) -> Vec<Row> {
+    fn detail_rows(c: &Session, lang: Locale) -> Vec<Row> {
         let levels = &c.frame.levels;
         let p = &levels.permissions;
         let t = |key| lang.get(key);
@@ -365,11 +365,7 @@ impl Menu {
         } else {
             Key::PermissionPrivacy
         };
-        let mut rows = vec![Row::new(
-            "permission-back",
-            t(Key::PermissionMenu),
-            Action::Open(Page::Main),
-        )];
+        let mut rows = vec![Row::back(lang)];
         if c.sandbox_unavailable() {
             if let Some(row) = host_row(c, lang) {
                 rows.push(row);
@@ -382,7 +378,7 @@ impl Menu {
             }
         }
         rows.extend([
-            Row::new("permission-current", t(effective_key(p)), Action::Disabled).hint(&format!(
+            Row::new("permission-current", t(effective_key(p)), Action::Disabled).hint(format!(
                 "{}\n{}",
                 c.root.display(),
                 t(access)
@@ -395,21 +391,17 @@ impl Menu {
             .hint(t(approval)),
             Row::new(
                 "permission-current-grants",
-                &format!("{} · {}", t(Key::PermissionGrants), grant_count(p)),
+                format!("{} · {}", t(Key::PermissionGrants), grant_count(p)),
                 Action::Open(Page::Grants),
             ),
         ]);
         rows
     }
 
-    fn grant_rows(&self, c: &Session, lang: Locale) -> Vec<Row> {
+    fn grant_rows(c: &Session, lang: Locale) -> Vec<Row> {
         let p = &c.frame.levels.permissions;
         let t = |key| lang.get(key);
-        let mut rows = vec![Row::new(
-            "permission-back",
-            t(Key::PermissionMenu),
-            Action::Open(Page::Main),
-        )];
+        let mut rows = vec![Row::back(lang)];
         if grant_count(p) > 0 {
             rows.push(
                 Row::new(
@@ -429,7 +421,7 @@ impl Menu {
         if p.settings.profile == Profile::FullAccess {
             rows.push(Row::new(
                 "permission-revoke-full",
-                &format!("{} · {}", t(Key::PermissionRevoke), t(Key::PermissionFull)),
+                format!("{} · {}", t(Key::PermissionRevoke), t(Key::PermissionFull)),
                 submit("workspace"),
             ));
         }
@@ -439,7 +431,7 @@ impl Menu {
                 Row::new(
                     "permission-revoke-origin",
                     origin,
-                    submit(&format!("revoke {origin}")),
+                    submit(format!("revoke {origin}")),
                 )
                 .hint(t(Key::PermissionRevoke)),
             );
@@ -450,18 +442,14 @@ impl Menu {
     pub fn rows(&self, c: &Session, lang: Locale) -> Vec<Row> {
         let p = &c.frame.levels.permissions;
         let t = |key| lang.get(key);
-        let cancel = Row::new("permission-cancel", t(Key::PermissionCancel), Action::Close);
+        let cancel = || Row::new("permission-cancel", t(Key::PermissionCancel), Action::Close);
         match self.page {
-            Page::Main => self.main_rows(c, lang),
-            Page::Access => self.access_rows(&c.frame, lang),
-            Page::Info => self.detail_rows(c, lang),
-            Page::Grants => self.grant_rows(c, lang),
+            Page::Main => Self::main_rows(c, lang),
+            Page::Access => Self::access_rows(&c.frame, lang),
+            Page::Info => Self::detail_rows(c, lang),
+            Page::Grants => Self::grant_rows(c, lang),
             Page::Approval => vec![
-                Row::new(
-                    "permission-back",
-                    t(Key::PermissionMenu),
-                    Action::Open(Page::Main),
-                ),
+                Row::back(lang),
                 Row::new(
                     "permission-on-request",
                     t(Key::PermissionAsk),
@@ -473,15 +461,15 @@ impl Menu {
                 )
                 .checked(p.settings.approval == ApprovalMode::OnRequest),
                 Row::new("permission-never", t(Key::PermissionNever), submit("never"))
-                    .hint(t(if p.approval_locked {
-                        Key::PermissionLocked
-                    } else {
-                        Key::PermissionNeverHint
-                    }))
+                    .hint(lang.choose(
+                        p.approval_locked,
+                        Key::PermissionLocked,
+                        Key::PermissionNeverHint,
+                    ))
                     .checked(p.settings.approval == ApprovalMode::Never),
             ],
             Page::Read => vec![
-                cancel,
+                cancel(),
                 Row::new(
                     "permission-confirm-read",
                     t(Key::PermissionRead),
@@ -498,7 +486,7 @@ impl Menu {
                     Some(token) => Row::new(
                         "permission-confirm-full",
                         t(Key::PermissionConfirm),
-                        submit(&format!("confirm-full {token}")),
+                        submit(format!("confirm-full {token}")),
                     )
                     .danger(),
                     None => Row::new("permission-wait", t(Key::PermissionWait), Action::Disabled),
@@ -509,13 +497,13 @@ impl Menu {
                         t(Key::PermissionFull),
                         Action::Disabled,
                     )
-                    .hint(&format!(
+                    .hint(format!(
                         "{}\n{}\n{}",
                         c.root.display(),
                         t(Key::PermissionFullHint),
                         t(Key::PermissionRisk)
                     )),
-                    cancel,
+                    cancel(),
                     confirm,
                 ]
             }
@@ -552,7 +540,7 @@ fn host_row(c: &Session, lang: Locale) -> Option<Row> {
             Key::PermissionHostHint,
         )
     };
-    Some(Row::new("permission-host", &title, action).hint(lang.get(hint)))
+    Some(Row::new("permission-host", title, action).hint(lang.get(hint)))
 }
 
 impl Session {

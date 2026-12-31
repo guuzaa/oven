@@ -248,9 +248,7 @@ impl Desktop {
         let hover = hover::HoverGroup::default();
         let indicator = resize_indicator(selector, self.theme.focus);
         let left = (edge - px(RESIZE_INSET)).max(min_left);
-        let handle = div()
-            .id(id)
-            .debug_selector(move || id.into())
+        let handle = ui::named(div(), id)
             .absolute()
             .top_0()
             .bottom_0()
@@ -667,19 +665,9 @@ impl TurnPreview {
 impl Render for TurnPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = self.t;
-        column()
+        t.hint_panel()
             .debug_selector(|| "turn-preview".into())
             .w(px(320.))
-            .p_3()
-            .gap_1()
-            .rounded(px(ui::PANEL_RADIUS))
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .shadow_lg()
-            .text_size(px(ui::LABEL))
-            .line_height(px(19.))
-            .text_color(rgb(t.ink))
             .child(
                 div()
                     .truncate()

@@ -403,18 +403,52 @@ impl Message {
     ///
     /// 非文本内容块（思考、图片、工具调用与结果）不计入。
     pub fn text(&self) -> String {
-        self.content
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect()
+        collect_text(&self.content)
+    }
+}
+
+pub(super) fn collect_text(content: &[ContentBlock]) -> String {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) mod test_blocks {
+    use super::{ContentBlock, ImageSource};
+
+    pub(crate) fn png(data: &str) -> ContentBlock {
+        ContentBlock::Image {
+            source: ImageSource::Base64 {
+                media_type: "image/png".into(),
+                data: data.into(),
+            },
+        }
+    }
+
+    pub(crate) fn remote_image(url: &str) -> ContentBlock {
+        ContentBlock::Image {
+            source: ImageSource::Url { url: url.into() },
+        }
+    }
+
+    pub(crate) fn tool_result(id: &str, text: &str, is_error: bool) -> ContentBlock {
+        ContentBlock::ToolResult {
+            tool_use_id: id.into(),
+            content: vec![ContentBlock::text(text)],
+            images: Vec::new(),
+            is_error,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::test_blocks::{png, remote_image, tool_result};
     use super::*;
 
     #[test]
@@ -487,12 +521,7 @@ mod tests {
 
     #[test]
     fn content_block_image_base64_serializes_correctly() {
-        let block = ContentBlock::Image {
-            source: ImageSource::Base64 {
-                media_type: "image/png".to_string(),
-                data: "AAAA".to_string(),
-            },
-        };
+        let block = png("AAAA");
         let json = serde_json::to_value(&block).unwrap();
         assert_eq!(json["type"], "image");
         assert_eq!(json["source"]["type"], "base64");
@@ -502,11 +531,7 @@ mod tests {
 
     #[test]
     fn content_block_image_url_serializes_correctly() {
-        let block = ContentBlock::Image {
-            source: ImageSource::Url {
-                url: "https://example.com/a.png".to_string(),
-            },
-        };
+        let block = remote_image("https://example.com/a.png");
         let json = serde_json::to_value(&block).unwrap();
         assert_eq!(json["type"], "image");
         assert_eq!(json["source"]["type"], "url");
@@ -696,12 +721,7 @@ mod tests {
 
     #[test]
     fn content_block_tool_result_serializes_correctly() {
-        let block = ContentBlock::ToolResult {
-            tool_use_id: "tool_1".to_string(),
-            images: Vec::new(),
-            content: vec![ContentBlock::text("42 度")],
-            is_error: true,
-        };
+        let block = tool_result("tool_1", "42 度", true);
         let json = serde_json::to_value(&block).unwrap();
         assert_eq!(json["type"], "tool_result");
         assert_eq!(json["tool_use_id"], "tool_1");
@@ -746,63 +766,53 @@ mod tests {
         }
     }
 
-    #[test]
-    fn message_system_constructor() {
-        let msg = Message::system("be helpful");
-        assert_eq!(msg.role, Role::System);
-        assert_eq!(msg.text(), "be helpful");
+    #[track_caller]
+    fn assert_text_message(msg: Message, role: Role, expected: &str) {
+        assert_eq!(msg.role, role);
+        assert_eq!(msg.content.len(), 1);
+        assert_eq!(msg.text(), expected);
         match &msg.content[..] {
-            [ContentBlock::Text { text }] => assert_eq!(text, "be helpful"),
+            [ContentBlock::Text { text }] => assert_eq!(text, expected),
             _ => panic!("expected single text block"),
         }
+    }
+
+    #[test]
+    fn message_system_constructor() {
+        assert_text_message(Message::system("be helpful"), Role::System, "be helpful");
     }
 
     #[test]
     fn message_user_constructor() {
-        let msg = Message::user(vec![ContentBlock::text("hi")]);
-        assert_eq!(msg.role, Role::User);
-        assert_eq!(msg.content.len(), 1);
-        assert_eq!(msg.text(), "hi");
+        assert_text_message(
+            Message::user(vec![ContentBlock::text("hi")]),
+            Role::User,
+            "hi",
+        );
     }
 
     #[test]
     fn message_user_text_constructor() {
-        let msg = Message::user_text("hi");
-        assert_eq!(msg.role, Role::User);
-        assert_eq!(msg.text(), "hi");
-        match &msg.content[..] {
-            [ContentBlock::Text { text }] => assert_eq!(text, "hi"),
-            _ => panic!("expected single text block"),
-        }
+        assert_text_message(Message::user_text("hi"), Role::User, "hi");
     }
 
     #[test]
     fn message_assistant_constructor() {
-        let msg = Message::assistant(vec![ContentBlock::text("hi")]);
-        assert_eq!(msg.role, Role::Assistant);
-        assert_eq!(msg.content.len(), 1);
-        assert_eq!(msg.text(), "hi");
+        assert_text_message(
+            Message::assistant(vec![ContentBlock::text("hi")]),
+            Role::Assistant,
+            "hi",
+        );
     }
 
     #[test]
     fn message_assistant_text_constructor() {
-        let msg = Message::assistant_text("hi");
-        assert_eq!(msg.role, Role::Assistant);
-        match &msg.content[..] {
-            [ContentBlock::Text { text }] => assert_eq!(text, "hi"),
-            _ => panic!("expected single text block"),
-        }
-        assert_eq!(msg.text(), "hi");
+        assert_text_message(Message::assistant_text("hi"), Role::Assistant, "hi");
     }
 
     #[test]
     fn message_tool_constructor() {
-        let msg = Message::tool(vec![ContentBlock::ToolResult {
-            tool_use_id: "t1".into(),
-            images: Vec::new(),
-            content: vec![ContentBlock::text("ok")],
-            is_error: false,
-        }]);
+        let msg = Message::tool(vec![tool_result("t1", "ok", false)]);
         assert_eq!(msg.role, Role::Tool);
         assert_eq!(msg.content.len(), 1);
         assert!(msg.text().is_empty());
@@ -812,24 +822,20 @@ mod tests {
     fn message_tool_result_constructor() {
         let msg = Message::tool_result("t1", "ok", false);
         assert_eq!(msg.role, Role::Tool);
-        match &msg.content[..] {
-            [
-                ContentBlock::ToolResult {
-                    tool_use_id,
-                    content,
-                    is_error,
-                    ..
-                },
-            ] => {
-                assert_eq!(tool_use_id, "t1");
-                assert!(!is_error);
-                match &content[..] {
-                    [ContentBlock::Text { text }] => assert_eq!(text, "ok"),
-                    _ => panic!("expected single text content"),
-                }
-            }
-            _ => panic!("expected single ToolResult block"),
-        }
+        let [
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+                ..
+            },
+        ] = msg.content.as_slice()
+        else {
+            panic!("expected single ToolResult block");
+        };
+        assert_eq!(tool_use_id, "t1");
+        assert!(!is_error);
+        assert!(matches!(content.as_slice(), [ContentBlock::Text { text }] if text == "ok"));
     }
 
     #[test]

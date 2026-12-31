@@ -23,11 +23,9 @@ fn install(root: &Path) {
 }
 
 async fn open(root: &Path, responses: Vec<Response>) -> (App, Arc<Mutex<Vec<Request>>>) {
-    let captured = Arc::new(Mutex::new(Vec::new()));
-    let mut provider = WindowedProvider::new(100000, responses);
-    provider.image_requests = Some(captured.clone());
+    let (provider, captured) = capturing_provider(responses);
     let mut router = Router::new();
-    router.register(Box::new(provider));
+    router.register(provider.boxed());
     let agent = Agent::new(
         router,
         vec![
@@ -186,7 +184,7 @@ async fn forge_resume_scans_again_and_rejects_missing_evidence() {
     install(root);
     let app = spawn_runtime(
         AppId::next(),
-        agent_from(Box::new(MockProvider::new(vec![scan(), plan()]))),
+        agent_from(scripted(vec![scan(), plan()])),
         None,
         root.into(),
         AppConfig {

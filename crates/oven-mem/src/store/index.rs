@@ -133,9 +133,7 @@ pub struct TopicPage {
 }
 impl MemoryStore {
     pub(super) fn siblings(&self, memory: &crate::Memory) -> Vec<IndexEntry> {
-        self.index
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
+        self.read_index()
             .directory(memory.scope, memory.id.directory())
             .notes
     }
@@ -195,7 +193,7 @@ impl MemoryStore {
                 return Err(MemoryError::IdTooLong);
             }
         }
-        let index = self.index.read().unwrap_or_else(|e| e.into_inner());
+        let index = self.read_index();
         let Some(folder) = index.folders.get(&(scope, path.to_owned())) else {
             return Ok(None);
         };

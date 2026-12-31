@@ -152,13 +152,7 @@ async fn change(project: &Project, prompt: &mut dyn Prompter) -> Result<bool, Ap
 
 #[tokio::main(flavor = "current_thread")]
 pub(crate) async fn run(root: &Path, action: Action) -> ExitCode {
-    match manage(root, action, &mut Stdin::new()).await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    super::finish(manage(root, action, &mut Stdin::new()).await)
 }
 
 async fn manage(root: &Path, action: Action, prompt: &mut dyn Prompter) -> Result<(), AppError> {

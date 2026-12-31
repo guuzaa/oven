@@ -282,87 +282,77 @@ impl Control {
         delivery: Delivery,
         deferred: bool,
     ) -> Result<(), AppError> {
-        if self.native() && (queued.unattended || self.approvals.disconnected) {
+        let input = &queued.input;
+        let unattended = queued.unattended || self.approvals.disconnected;
+        if self.native() && unattended {
             return Err(AppError::Runtime(
                 "Native requires an interactive controller.".into(),
             ));
         }
-        if let Input::Slash { name, args } = &queued.input
-            && name == "watch"
-        {
-            if queued.unattended || self.approvals.disconnected {
-                return Err(AppError::Runtime(
-                    "Watch requires a live controller.".into(),
-                ));
+        match input {
+            Input::Slash { name, args } if name == "watch" => {
+                if unattended {
+                    return Err(AppError::Runtime(
+                        "Watch requires a live controller.".into(),
+                    ));
+                }
+                let response = self
+                    .shared
+                    .watches()
+                    .slash(args)
+                    .map_err(|error| AppError::Runtime(error.into()))?;
+                self.shared.notify(response);
+                return Ok(());
             }
-            let response = self
-                .shared
-                .watches()
-                .slash(args)
-                .map_err(|error| AppError::Runtime(error.into()))?;
-            self.shared.notify(response);
-            return Ok(());
-        }
-        if let Input::Slash { name, args } = &queued.input
-            && name == "permissions"
-        {
-            if !args.trim().is_empty()
-                && (deferred || queued.unattended || self.approvals.disconnected)
-            {
-                return Err(AppError::Runtime(
-                    "Permission changes require a live controller".into(),
-                ));
+            Input::Slash { name, args } if name == "permissions" => {
+                if !args.trim().is_empty() && (deferred || unattended) {
+                    return Err(AppError::Runtime(
+                        "Permission changes require a live controller".into(),
+                    ));
+                }
+                return self.permissions_command(args);
             }
-            return self.permissions_command(args);
-        }
-        if self.selection().permissions().guard_context()
-            && matches!(queued.input, Input::Shell(_))
-            && (deferred || self.lifecycle.phase().is_active() || self.approvals.disconnected)
-        {
-            return Err(AppError::Runtime(
-                "Manual host commands require an idle controller".into(),
-            ));
-        }
-        if matches!(queued.input, Input::Shell(_)) && self.selection().permissions().guard_context()
-        {
-            queued.manual_controller = Some(self.approvals.controller_epoch);
-        }
-        if let Input::Slash { name, .. } = &queued.input {
-            if let Some(id) = super::plugins::disable_id(&queued.input) {
-                self.disable_plugin_handles(id);
+            Input::Shell(_) if self.selection.borrow().permissions().guard_context() => {
+                if deferred || self.lifecycle.phase().is_active() || self.approvals.disconnected {
+                    return Err(AppError::Runtime(
+                        "Manual host commands require an idle controller".into(),
+                    ));
+                }
+                queued.manual_controller = Some(self.approvals.controller_epoch);
             }
-            queued.plugin_generation = self
-                .shared
-                .state
-                .borrow()
-                .plugins
-                .iter()
-                .find(|p| p.commands.iter().any(|(n, _)| n == name))
-                .and_then(|p| p.generation);
+            Input::Slash { name, .. } => {
+                if let Some(id) = super::plugins::disable_id(input) {
+                    self.disable_plugin_handles(id);
+                }
+                queued.plugin_generation = self
+                    .shared
+                    .state
+                    .borrow()
+                    .plugins
+                    .iter()
+                    .find(|p| p.commands.iter().any(|(n, _)| n == name))
+                    .and_then(|p| p.generation);
+            }
+            Input::Edit { .. } if !self.lifecycle.phase().is_idle() => {
+                return Err(Report::new(
+                    Code::AgentBusy,
+                    "Wait for the current turn to finish before editing.",
+                )
+                .into());
+            }
+            _ => {}
         }
-        let input = &queued.input;
-        if matches!(input, Input::Edit { .. }) && !self.lifecycle.phase().is_idle() {
-            return Err(Report::new(
-                Code::AgentBusy,
-                "Wait for the current turn to finish before editing.",
-            )
-            .into());
-        }
-        if let Input::Edit {
-            images: Some(images),
-            ..
-        } = input
-            && !images.is_empty()
-        {
-            crate::images::validate_attachments(images)?;
-            self.shared.check_vision()?;
-        }
-        if let Input::Images { images, .. } = input {
+        let attachments = match input {
+            Input::Edit { images, .. } => images.as_ref().filter(|images| !images.is_empty()),
+            Input::Images { images, .. } => Some(images),
+            _ => None,
+        };
+        if let Some(images) = attachments {
             crate::images::validate_attachments(images)?;
             self.shared.check_vision()?;
         }
         if self.lifecycle.phase().is_active() {
-            if let Input::Slash { name, args } = input {
+            let bundled_command = if let Input::Slash { name, args } = input {
                 if name == "mode" {
                     return self.mode_command(args);
                 }
@@ -375,17 +365,14 @@ impl Control {
                 {
                     return self.apply_policy(outcome);
                 }
-            }
-            if let Input::Slash { name, args } = input
-                && name == Model::NAME
-            {
-                self.model_command(args);
-                return Ok(());
-            }
-            let bundled_command = matches!(
-                input,
-                Input::Slash { name, .. } if self.shared.state.borrow().has_bundled_command(name)
-            );
+                if name == Model::NAME {
+                    self.model_command(args);
+                    return Ok(());
+                }
+                self.shared.state.borrow().has_bundled_command(name)
+            } else {
+                false
+            };
             if !bundled_command
                 && queued.plugin_generation.is_none()
                 && self.shared.apply_now(input)
@@ -559,10 +546,15 @@ mod tests {
     use crate::core::event::EventBus;
     use crate::core::state::app_state;
     use crate::runtime::scheduler::Scheduler;
+    use crate::test_support::pending_approval;
     use oven_agent::{Agent, CancellationToken, PendingRequest, UserRequest};
     use oven_llm::Router;
-    use oven_proto::AppPhase;
+    use oven_proto::ApprovalDecision::{
+        AllowSessionOrigin, Approved, ConfirmHostOnce, Rejected, ReviewHost,
+    };
+    use oven_proto::UserResponse::{Approval, LoopLimit};
     use oven_proto::{AnswerResponse, AppEvent, ApprovalDecision, LoopLimitDecision, SessionState};
+    use oven_proto::{AppPhase, ApprovalScope, ApprovalSpec, ToolView};
     use oven_proto::{TurnId, UserRequestId, UserResponse};
     use tokio::sync::{mpsc, oneshot};
 
@@ -672,18 +664,27 @@ mod tests {
         assert!(!c.selection().permissions().allow_host_exception);
     }
 
+    fn allow_full_access(c: &mut Control, root: std::path::PathBuf) {
+        std::fs::create_dir(&root).unwrap();
+        let guarded = oven_host::GuardedRoot::new(&root).unwrap();
+        c.approvals.full_root = Some((root, guarded));
+        c.config
+            .permissions
+            .get_or_insert_default()
+            .allow_full_access = Some(true);
+    }
+
     #[test]
     fn permissions_receipts_keep_queries_and_confirmations_complete() {
         use oven_proto::{PermissionReceipt as Receipt, PermissionSettings};
         use std::time::Duration;
         let mut c = control();
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("workspace-name-".repeat(4));
-        std::fs::create_dir(&root).unwrap();
-        c.approvals.full_root = Some((root.clone(), oven_host::GuardedRoot::new(&root).unwrap()));
-        let policy = c.config.permissions.get_or_insert_default();
-        policy.allow_full_access = Some(true);
-        policy.allow_host_exception = Some(true);
+        allow_full_access(&mut c, dir.path().join("workspace-name-".repeat(4)));
+        c.config
+            .permissions
+            .get_or_insert_default()
+            .allow_host_exception = Some(true);
         let mut events = subscribe(&c.shared);
         let mut submit = |c: &mut Control, arg: &str| {
             c.permissions_command(arg).unwrap();
@@ -748,27 +749,15 @@ mod tests {
         assert!(c.permissions_command("full-access").is_err());
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("project");
-        std::fs::create_dir(&root).unwrap();
-        c.approvals.full_root = Some((root.clone(), oven_host::GuardedRoot::new(&root).unwrap()));
-        c.config
-            .permissions
-            .get_or_insert_default()
-            .allow_full_access = Some(true);
+        allow_full_access(&mut c, root.clone());
         c.permissions_command("full-access-ui").unwrap();
         let published = c.shared.state.borrow().levels.permissions.clone();
         assert!(published.full_access_allowed);
         let token = published.full_access_challenge.unwrap();
         assert_eq!(published.settings.profile, Workspace);
         c.permissions_command("cancel-full").unwrap();
-        assert!(
-            c.shared
-                .state
-                .borrow()
-                .levels
-                .permissions
-                .full_access_challenge
-                .is_none()
-        );
+        let published = c.shared.state.borrow().levels.permissions.clone();
+        assert!(published.full_access_challenge.is_none());
         assert!(
             c.permissions_command(&format!("confirm-full {token}"))
                 .is_err()
@@ -831,30 +820,44 @@ mod tests {
         ids
     }
 
+    fn approval(
+        control: &Control,
+        scope: ApprovalScope,
+        name: &str,
+        summary: impl Into<String>,
+    ) -> (PendingRequest, oneshot::Receiver<ApprovalDecision>) {
+        let (responder, reply) = oneshot::channel();
+        let request_id = UserRequestId::next();
+        let request = UserRequest::ApproveTool {
+            spec: Box::new(ApprovalSpec {
+                operation_id: UserRequestId::next(),
+                policy_epoch: control.selection().epoch(),
+                controller_epoch: 0,
+                principal: oven_proto::Principal::Agent,
+                scope,
+            }),
+            call_id: oven_proto::ToolCallId::next(),
+            name: name.into(),
+            view: ToolView::named(summary),
+            responder,
+        };
+        (
+            PendingRequest {
+                request_id,
+                request,
+            },
+            reply,
+        )
+    }
+
     fn web(
         control: &Control,
         origin: &str,
     ) -> (PendingRequest, oneshot::Receiver<ApprovalDecision>) {
-        let (responder, reply) = oneshot::channel();
-        let request = PendingRequest {
-            request_id: UserRequestId::next(),
-            request: UserRequest::ApproveTool {
-                spec: Box::new(oven_proto::ApprovalSpec {
-                    operation_id: UserRequestId::next(),
-                    policy_epoch: control.selection().epoch(),
-                    controller_epoch: 0,
-                    principal: oven_proto::Principal::Agent,
-                    scope: oven_proto::ApprovalScope::WebGet {
-                        origin: origin.into(),
-                    },
-                }),
-                call_id: oven_proto::ToolCallId::next(),
-                name: "web_fetch".into(),
-                view: oven_proto::ToolView::named(format!("GET {origin}/")),
-                responder,
-            },
+        let scope = ApprovalScope::WebGet {
+            origin: origin.into(),
         };
-        (request, reply)
+        approval(control, scope, "web_fetch", format!("GET {origin}/"))
     }
 
     fn host_controller() -> Control {
@@ -903,64 +906,31 @@ mod tests {
 
     #[test]
     fn identical_host_commands_each_require_fresh_review_and_confirmation() {
-        use oven_proto::{AgentEvent, ApprovalDecision::*, ApprovalScope, ToolEvent};
         let mut c = host_controller();
         c.permissions_command("host-once").unwrap();
-        let id = TurnId::next();
-        c.begin_turn(id, CancellationToken::new());
+        let id = start_turn(&mut c);
         let pending = [(); 2].map(|()| {
-            let (responder, reply) = oneshot::channel();
-            let request_id = UserRequestId::next();
-            let request = UserRequest::ApproveTool {
-                spec: Box::new(oven_proto::ApprovalSpec {
-                    operation_id: UserRequestId::next(),
-                    policy_epoch: c.selection().epoch(),
-                    controller_epoch: 0,
-                    principal: oven_proto::Principal::Agent,
-                    scope: ApprovalScope::HostOnce,
-                }),
-                call_id: oven_proto::ToolCallId::next(),
-                name: "shell".into(),
-                view: oven_proto::ToolView::named("echo identical"),
-                responder,
-            };
-            assert!(c.submit(
-                id,
-                PendingRequest {
-                    request_id,
-                    request
-                }
-            ));
+            let (pending, reply) = approval(&c, ApprovalScope::HostOnce, "shell", "echo identical");
+            let request_id = pending.request_id;
+            assert!(c.submit(id, pending));
             (request_id, reply)
         });
-        let answer = UserResponse::Approval;
         for (review, mut reply) in pending {
-            assert!(!c.respond(review, answer(Approved)));
-            assert!(!c.respond(review, answer(ConfirmHostOnce)));
-            assert!(c.respond(review, answer(ReviewHost)));
+            assert!(!c.respond(review, Approval(Approved)));
+            assert!(!c.respond(review, Approval(ConfirmHostOnce)));
+            assert!(c.respond(review, Approval(ReviewHost)));
             assert!(matches!(
                 reply.try_recv(),
                 Err(oneshot::error::TryRecvError::Empty)
             ));
-            let Some((
-                _,
-                AgentEvent::Tool(ToolEvent::ApprovalRequested {
-                    request_id,
-                    spec: Some(spec),
-                    view,
-                    ..
-                }),
-            )) = c.shared.state.borrow().pending_request.clone()
-            else {
-                panic!("missing confirmation")
-            };
+            let (request_id, view, spec) = pending_approval(&c.shared.state.borrow());
             assert_eq!(spec.scope, ApprovalScope::HostOnce);
             assert_eq!(view.summary, "echo identical");
             assert_ne!(request_id, review);
-            assert!(!c.respond(review, answer(ConfirmHostOnce)));
-            assert!(c.respond(request_id, answer(ConfirmHostOnce)));
+            assert!(!c.respond(review, Approval(ConfirmHostOnce)));
+            assert!(c.respond(request_id, Approval(ConfirmHostOnce)));
             assert_eq!(reply.try_recv().unwrap(), ConfirmHostOnce);
-            assert!(!c.respond(request_id, answer(ConfirmHostOnce)));
+            assert!(!c.respond(request_id, Approval(ConfirmHostOnce)));
         }
         assert_eq!(phase(&c.shared), AppPhase::Running { turn_id: id });
     }
@@ -984,25 +954,24 @@ mod tests {
             assert!(c.submit(id, req));
         }
         assert_eq!(c.shared.state.borrow().levels.permissions.pending, 4);
-        let answer = UserResponse::Approval;
-        assert!(!c.respond(pending[0].0, answer(ApprovalDecision::ConfirmHostOnce)));
-        assert!(c.respond(pending[0].0, answer(ApprovalDecision::Approved)));
-        assert_eq!(pending[0].1.try_recv().unwrap(), ApprovalDecision::Approved);
+        assert!(!c.respond(pending[0].0, Approval(ConfirmHostOnce)));
+        assert!(c.respond(pending[0].0, Approval(Approved)));
+        assert_eq!(pending[0].1.try_recv().unwrap(), Approved);
         assert!(pending[1].1.try_recv().is_err());
-        assert!(c.respond(pending[1].0, answer(ApprovalDecision::AllowSessionOrigin)));
-        assert_eq!(pending[2].1.try_recv().unwrap(), ApprovalDecision::Approved);
+        assert!(c.respond(pending[1].0, Approval(AllowSessionOrigin)));
+        assert_eq!(pending[2].1.try_recv().unwrap(), Approved);
         assert!(pending[3].1.try_recv().is_err());
         assert_eq!(c.shared.state.borrow().levels.permissions.pending, 1);
-        assert!(c.respond(pending[3].0, answer(ApprovalDecision::Rejected)));
+        assert!(c.respond(pending[3].0, Approval(Rejected)));
         let (req, mut rx) = web(&c, "https://example.org");
         assert!(c.submit(id, req));
-        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Rejected);
+        assert_eq!(rx.try_recv().unwrap(), Rejected);
         c.end_turn();
         let id = TurnId::next();
         c.begin_turn(id, token.clone());
         let (req, mut rx) = web(&c, "https://docs.rs");
         assert!(c.submit(id, req));
-        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Approved);
+        assert_eq!(rx.try_recv().unwrap(), Approved);
         c.permissions_command("revoke https://docs.rs").unwrap();
         assert!(token.is_cancelled());
         assert!(c.approvals.origins.is_empty());
@@ -1012,44 +981,29 @@ mod tests {
     fn takeover_reissues_only_the_pending_request_and_disconnect_declines() {
         let mut c = control();
         c.permissions_command("workspace").unwrap();
-        let id = TurnId::next();
-        c.begin_turn(id, CancellationToken::new());
+        let id = start_turn(&mut c);
         let (req, mut rx) = web(&c, "https://docs.rs");
         let first = req.request_id;
         c.submit(id, req);
         let (limit, mut answer) = loop_limit();
         c.submit(id, limit);
         c.controller_changed(true);
-        let Some((
-            _,
-            oven_proto::AgentEvent::Tool(oven_proto::ToolEvent::ApprovalRequested {
-                request_id,
-                spec: Some(spec),
-                ..
-            }),
-        )) = c.shared.state.borrow().pending_request.clone()
-        else {
-            panic!()
-        };
+        let (request_id, _, spec) = pending_approval(&c.shared.state.borrow());
         assert_ne!(first, request_id);
         assert_eq!(spec.controller_epoch, 1);
-        assert!(!c.respond(first, UserResponse::Approval(ApprovalDecision::Approved)));
+        assert!(!c.respond(first, Approval(Approved)));
         c.controller_changed(false);
-        assert_eq!(rx.try_recv().unwrap(), ApprovalDecision::Rejected);
+        assert_eq!(rx.try_recv().unwrap(), Rejected);
         assert_eq!(answer.try_recv().unwrap(), LoopLimitDecision::Exit);
         assert!(c.shared.state.borrow().pending_request.is_none());
-        assert!(!c.respond(
-            request_id,
-            UserResponse::Approval(ApprovalDecision::Approved)
-        ));
+        assert!(!c.respond(request_id, Approval(Approved)));
     }
 
     #[tokio::test]
     async fn dropped_waiter_cannot_create_a_grant_or_block_the_queue() {
         let mut c = control();
         c.permissions_command("workspace").unwrap();
-        let turn = TurnId::next();
-        c.begin_turn(turn, CancellationToken::new());
+        let turn = start_turn(&mut c);
         let (request, rx) = web(&c, "https://docs.rs");
         let old = request.request_id;
         c.submit(turn, request);
@@ -1060,12 +1014,9 @@ mod tests {
         let closed = c.lifecycle.wait_closed().await;
         assert_eq!(closed, old);
         c.advance(Some(closed));
-        assert!(!c.respond(
-            old,
-            UserResponse::Approval(ApprovalDecision::AllowSessionOrigin)
-        ));
+        assert!(!c.respond(old, Approval(AllowSessionOrigin)));
         assert!(c.approvals.origins.is_empty());
-        assert!(c.respond(active, UserResponse::LoopLimit(LoopLimitDecision::Exit)));
+        assert!(c.respond(active, LoopLimit(LoopLimitDecision::Exit)));
         assert_eq!(answer.try_recv().unwrap(), LoopLimitDecision::Exit);
     }
 
@@ -1084,10 +1035,7 @@ mod tests {
         c.permissions_command("read-only").unwrap();
         assert!(token.is_cancelled());
         assert!(rx.try_recv().is_err() && answer.try_recv().is_err());
-        assert!(!c.respond(
-            old,
-            UserResponse::Approval(ApprovalDecision::AllowSessionOrigin)
-        ));
+        assert!(!c.respond(old, Approval(AllowSessionOrigin)));
         assert!(c.permissions_command("workspace").is_err());
         assert_eq!(c.shared.state.borrow().levels.permissions.pending, 0);
     }
@@ -1095,8 +1043,7 @@ mod tests {
     #[test]
     fn queue_is_bounded_and_cancellation_drops_all_responders() {
         let mut c = control();
-        let id = TurnId::next();
-        c.begin_turn(id, CancellationToken::new());
+        let id = start_turn(&mut c);
         let mut replies = Vec::new();
         for _ in 0..17 {
             let (req, rx) = loop_limit();
@@ -1113,6 +1060,26 @@ mod tests {
                 .all(|r| matches!(r.try_recv(), Err(oneshot::error::TryRecvError::Closed)))
         );
         assert_eq!(c.shared.state.borrow().levels.permissions.pending, 0);
+    }
+
+    fn start_turn(control: &mut Control) -> TurnId {
+        let id = TurnId::next();
+        control.begin_turn(id, CancellationToken::new());
+        id
+    }
+
+    fn awaiting_loop() -> (
+        Control,
+        TurnId,
+        UserRequestId,
+        oneshot::Receiver<LoopLimitDecision>,
+    ) {
+        let mut control = control();
+        let turn = start_turn(&mut control);
+        let (request, reply) = loop_limit();
+        let id = request.request_id;
+        assert!(control.submit(turn, request));
+        (control, turn, id, reply)
     }
 
     fn loop_limit() -> (PendingRequest, oneshot::Receiver<LoopLimitDecision>) {
@@ -1167,8 +1134,7 @@ mod tests {
     #[test]
     fn reconnect_observes_phase_request_and_revision_together() {
         let mut control = control();
-        let id = TurnId::next();
-        control.begin_turn(id, CancellationToken::new());
+        let id = start_turn(&mut control);
         let before = control.shared.state.borrow().clone();
         let (request, _reply) = loop_limit();
         let request_id = request.request_id;
@@ -1187,49 +1153,27 @@ mod tests {
         assert_eq!(cancelled.levels.phase, AppPhase::Cancelling { turn_id: id });
         assert!(cancelled.pending_request.is_none());
         assert!(cancelled.revision > awaiting.revision);
-        assert!(!control.respond(
-            request_id,
-            UserResponse::LoopLimit(LoopLimitDecision::Continue)
-        ));
+        assert!(!control.respond(request_id, LoopLimit(LoopLimitDecision::Continue)));
         control.end_turn();
         assert_eq!(resolved_ids(&mut events), [request_id]);
     }
 
     #[test]
     fn cancellation_hides_the_request_before_the_turn_ends() {
-        let mut control = control();
-        let turn_id = TurnId::next();
-        control.begin_turn(turn_id, CancellationToken::new());
-        let (request, _reply) = loop_limit();
-        assert!(control.submit(turn_id, request));
-        assert_eq!(
-            control
-                .shared
-                .state
-                .borrow()
-                .pending_request
-                .as_ref()
-                .unwrap()
-                .0,
-            turn_id
-        );
+        let (mut control, turn_id, _, _reply) = awaiting_loop();
+        let pending = control.shared.state.borrow().pending_request.clone();
+        assert_eq!(pending.unwrap().0, turn_id);
         control.cancel(turn_id);
         assert!(control.shared.state.borrow().pending_request.is_none());
     }
 
     #[test]
     fn a_request_moves_the_phase_to_awaiting_until_it_is_answered() {
-        let mut control = control();
-        let turn_id = TurnId::next();
-        control.begin_turn(turn_id, CancellationToken::new());
-        let (request, mut reply) = loop_limit();
-        let request_id = request.request_id;
-
-        assert!(control.submit(turn_id, request));
+        let (mut control, turn_id, request_id, mut reply) = awaiting_loop();
         assert_eq!(phase(&control.shared), AppPhase::Awaiting { turn_id });
 
         let mut events = subscribe(&control.shared);
-        control.respond(request_id, UserResponse::LoopLimit(LoopLimitDecision::Exit));
+        control.respond(request_id, LoopLimit(LoopLimitDecision::Exit));
 
         assert_eq!(phase(&control.shared), AppPhase::Running { turn_id });
         assert_eq!(reply.try_recv().unwrap(), LoopLimitDecision::Exit);
@@ -1249,44 +1193,26 @@ mod tests {
 
     #[test]
     fn a_reply_of_the_wrong_kind_keeps_the_request_open() {
-        let mut control = control();
-        let turn_id = TurnId::next();
-        control.begin_turn(turn_id, CancellationToken::new());
-        let (request, mut reply) = loop_limit();
-        let request_id = request.request_id;
-        control.submit(turn_id, request);
+        let (mut control, turn_id, request_id, mut reply) = awaiting_loop();
 
         let mut events = subscribe(&control.shared);
-        control.respond(
-            request_id,
-            UserResponse::Approval(ApprovalDecision::Approved),
-        );
+        control.respond(request_id, Approval(Approved));
         control.respond(request_id, UserResponse::Answer(AnswerResponse::Declined));
 
         assert_eq!(phase(&control.shared), AppPhase::Awaiting { turn_id });
         assert!(reply.try_recv().is_err());
         assert!(resolved_ids(&mut events).is_empty());
 
-        control.respond(
-            request_id,
-            UserResponse::LoopLimit(LoopLimitDecision::Continue),
-        );
+        control.respond(request_id, LoopLimit(LoopLimitDecision::Continue));
 
         assert_eq!(reply.try_recv().unwrap(), LoopLimitDecision::Continue);
     }
 
     #[test]
     fn a_reply_to_another_request_is_ignored() {
-        let mut control = control();
-        let turn_id = TurnId::next();
-        control.begin_turn(turn_id, CancellationToken::new());
-        let (request, _reply) = loop_limit();
-        control.submit(turn_id, request);
+        let (mut control, turn_id, _, _reply) = awaiting_loop();
 
-        control.respond(
-            UserRequestId::next(),
-            UserResponse::LoopLimit(LoopLimitDecision::Exit),
-        );
+        control.respond(UserRequestId::next(), LoopLimit(LoopLimitDecision::Exit));
 
         assert_eq!(phase(&control.shared), AppPhase::Awaiting { turn_id });
     }
@@ -1295,22 +1221,14 @@ mod tests {
     fn respond_with_no_turn_running_does_nothing() {
         let mut control = control();
 
-        control.respond(
-            UserRequestId::next(),
-            UserResponse::LoopLimit(LoopLimitDecision::Exit),
-        );
+        control.respond(UserRequestId::next(), LoopLimit(LoopLimitDecision::Exit));
 
         assert_eq!(phase(&control.shared), AppPhase::Idle);
     }
 
     #[test]
     fn ending_a_turn_resolves_the_request_it_was_still_holding() {
-        let mut control = control();
-        let turn_id = TurnId::next();
-        control.begin_turn(turn_id, CancellationToken::new());
-        let (request, _reply) = loop_limit();
-        let request_id = request.request_id;
-        control.submit(turn_id, request);
+        let (mut control, _, request_id, _reply) = awaiting_loop();
         let mut events = subscribe(&control.shared);
 
         control.end_turn();
@@ -1320,12 +1238,7 @@ mod tests {
 
     #[test]
     fn a_later_request_waits_for_the_head() {
-        let mut control = control();
-        let turn_id = TurnId::next();
-        control.begin_turn(turn_id, CancellationToken::new());
-        let (first, _reply) = loop_limit();
-        let first_id = first.request_id;
-        control.submit(turn_id, first);
+        let (mut control, turn_id, first_id, _reply) = awaiting_loop();
         let mut events = subscribe(&control.shared);
         let (second, _reply) = loop_limit();
         let second_id = second.request_id;
@@ -1333,7 +1246,7 @@ mod tests {
         assert!(control.submit(turn_id, second));
 
         assert!(resolved_ids(&mut events).is_empty());
-        let exit = UserResponse::LoopLimit(LoopLimitDecision::Exit);
+        let exit = LoopLimit(LoopLimitDecision::Exit);
         assert!(!control.respond(second_id, exit.clone()));
         assert!(control.respond(first_id, exit.clone()));
         assert_eq!(resolved_ids(&mut events), vec![first_id]);

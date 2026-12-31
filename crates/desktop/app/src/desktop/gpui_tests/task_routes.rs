@@ -1,10 +1,9 @@
 use super::{AppPhase, Arc, TestAppContext, TurnId, Ui, fixture};
-use crate::model::Projection;
+use crate::model::{Projection, agent_event};
 use oven_app::{
-    AgentEvent, AgentEventEnvelope, AgentId, AppEventKind, HistoryEntry, NodeInfo, NodeStatus,
-    ToolCallId, ToolEvent, ToolResult, ToolView,
+    AgentEvent, AgentId, NodeInfo, NodeStatus, ToolCallId, ToolEvent, ToolResult, ToolView,
 };
-use oven_llm::{ContentBlock, Message, ToolUse};
+use oven_llm::{ContentBlock, Message};
 use tokio::sync::mpsc;
 
 fn node(parent: AgentId, id: u64, call: ToolCallId) -> NodeInfo {
@@ -31,8 +30,7 @@ const FIRST: &str = "task-open-agent-81";
 const SECOND: &str = "task-open-agent-82";
 
 fn click_agent(ui: &mut Ui, selector: &'static str, id: u64) {
-    let target = ui.cx.debug_bounds(selector).unwrap();
-    ui.cx.simulate_click(target.center(), Default::default());
+    ui.click(selector);
     ui.session(|s, _, _| assert_eq!(s.selected_child().map(|n| n.id), Some(AgentId(id))));
 }
 
@@ -51,15 +49,8 @@ fn task_links_follow_the_call_across_reverse_completion_commit_and_session_switc
     state.levels.phase = AppPhase::Running { turn_id };
     state.levels.subagents = Arc::new(vec![node(parent, 82, b), node(parent, 81, a)]);
     let mut projection = Projection::new(state.clone(), None);
-    let mut send = |tool| {
-        projection.event(&AppEventKind::Agent(AgentEventEnvelope {
-            agent_id: parent,
-            turn_id,
-            at: 1,
-            elapsed_ms: 0,
-            event: AgentEvent::Tool(tool),
-        }))
-    };
+    let mut send =
+        |tool| projection.event(&agent_event(parent, turn_id, 1, AgentEvent::Tool(tool)));
     for call_id in [a, b] {
         send(ToolEvent::Started {
             name: "task".into(),
@@ -85,17 +76,13 @@ fn task_links_follow_the_call_across_reverse_completion_commit_and_session_switc
         s.update(projection.snapshot(), cx);
         d.active.unwrap()
     });
-    let first = ui.cx.debug_bounds(FIRST).unwrap();
-    let second = ui.cx.debug_bounds(SECOND).unwrap();
+    let first = ui.bounds(FIRST);
+    let second = ui.bounds(SECOND);
     assert!(first.top() < second.top());
     click_agent(&mut ui, SECOND, 82);
 
     let tool = |id, name| {
-        ContentBlock::ToolUse(ToolUse::new(
-            id,
-            name,
-            serde_json::json!({"description":"same question"}),
-        ))
+        ContentBlock::tool_use(id, name, serde_json::json!({"description":"same question"}))
     };
     state.history = [
         Message::user_text("delegate"),
@@ -110,12 +97,7 @@ fn task_links_follow_the_call_across_reverse_completion_commit_and_session_switc
         Message::assistant_text("done"),
     ]
     .into_iter()
-    .map(|message| HistoryEntry {
-        message: Arc::new(message),
-        timestamp: 1,
-        model: None,
-        thinking_ms: None,
-    })
+    .map(fixture::history_entry)
     .collect();
     state.levels.phase = AppPhase::Idle;
     let nodes = Arc::make_mut(&mut state.levels.subagents);
@@ -139,6 +121,6 @@ fn task_links_follow_the_call_across_reverse_completion_commit_and_session_switc
     nodes[0].dialog = Default::default();
     projection.reconcile(&state);
     ui.session(|s, _, cx| s.update(projection.snapshot(), cx));
-    assert!(ui.cx.debug_bounds(SECOND).is_none());
-    assert!(ui.cx.debug_bounds(FIRST).is_none());
+    assert!(!ui.visible(SECOND));
+    assert!(!ui.visible(FIRST));
 }

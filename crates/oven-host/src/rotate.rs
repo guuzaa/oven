@@ -285,7 +285,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::fs;
     use std::io::{ErrorKind, Write};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::thread;
 
     const TEST_MAX_BYTES: u64 = 8;
@@ -304,6 +304,15 @@ mod tests {
         dir.path().join("oven.log.1")
     }
 
+    fn write_chunks(path: &Path, chunks: &[&[u8]]) -> RotatingFile {
+        let mut file = RotatingFile::open_with(path, TEST_MAX_BYTES, LOG_MAX_FILES).unwrap();
+        for chunk in chunks {
+            file.write_all(chunk).unwrap();
+        }
+        file.sync().unwrap();
+        file
+    }
+
     fn names(dir: &tempdir::TempDir) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir.path())
             .unwrap()
@@ -317,9 +326,7 @@ mod tests {
     fn writes_under_limit_stay_in_one_file() {
         let dir = tmp();
         let path = log_path(&dir);
-        let mut file = RotatingFile::open_with(&path, TEST_MAX_BYTES, LOG_MAX_FILES).unwrap();
-        file.write_all(b"abcd").unwrap();
-        file.sync().unwrap();
+        let _file = write_chunks(&path, &[b"abcd"]);
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "abcd");
         assert!(!backup_path(&dir).exists());
@@ -329,11 +336,7 @@ mod tests {
     fn crossing_limit_rotates_to_backup() {
         let dir = tmp();
         let path = log_path(&dir);
-        let mut file = RotatingFile::open_with(&path, TEST_MAX_BYTES, LOG_MAX_FILES).unwrap();
-        file.write_all(b"AAAA").unwrap();
-        file.write_all(b"BBBB").unwrap();
-        file.write_all(b"CCCC").unwrap();
-        file.sync().unwrap();
+        let _file = write_chunks(&path, &[b"AAAA", b"BBBB", b"CCCC"]);
 
         assert_eq!(fs::read_to_string(backup_path(&dir)).unwrap(), "AAAABBBB");
         assert_eq!(fs::read_to_string(&path).unwrap(), "CCCC");
@@ -343,13 +346,7 @@ mod tests {
     fn third_rotation_deletes_oldest() {
         let dir = tmp();
         let path = log_path(&dir);
-        let mut file = RotatingFile::open_with(&path, TEST_MAX_BYTES, LOG_MAX_FILES).unwrap();
-        file.write_all(b"AAAA").unwrap();
-        file.write_all(b"BBBB").unwrap();
-        file.write_all(b"CCCC").unwrap();
-        file.write_all(b"DDDD").unwrap();
-        file.write_all(b"EEEE").unwrap();
-        file.sync().unwrap();
+        let _file = write_chunks(&path, &[b"AAAA", b"BBBB", b"CCCC", b"DDDD", b"EEEE"]);
 
         assert_eq!(names(&dir), ["oven.log", "oven.log.1"]);
         assert_eq!(fs::read_to_string(backup_path(&dir)).unwrap(), "CCCCDDDD");
@@ -361,9 +358,7 @@ mod tests {
         let dir = tmp();
         let path = log_path(&dir);
         fs::write(&path, b"XXXXXXXXXXXX").unwrap();
-        let mut file = RotatingFile::open_with(&path, TEST_MAX_BYTES, LOG_MAX_FILES).unwrap();
-        file.write_all(b"yy").unwrap();
-        file.sync().unwrap();
+        let _file = write_chunks(&path, &[b"yy"]);
 
         assert_eq!(
             fs::read_to_string(backup_path(&dir)).unwrap(),
@@ -376,9 +371,7 @@ mod tests {
     fn creates_missing_parent_dir() {
         let dir = tmp();
         let path = dir.path().join("nested").join("oven.log");
-        let mut file = RotatingFile::open_with(&path, TEST_MAX_BYTES, LOG_MAX_FILES).unwrap();
-        file.write_all(b"hi").unwrap();
-        file.sync().unwrap();
+        let _file = write_chunks(&path, &[b"hi"]);
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "hi");
     }
@@ -387,9 +380,7 @@ mod tests {
     fn sync_makes_writes_visible() {
         let dir = tmp();
         let path = log_path(&dir);
-        let mut file = RotatingFile::open_with(&path, TEST_MAX_BYTES, LOG_MAX_FILES).unwrap();
-        file.write_all(b"hello").unwrap();
-        file.sync().unwrap();
+        let _file = write_chunks(&path, &[b"hello"]);
         assert_eq!(fs::read_to_string(&path).unwrap(), "hello");
     }
 

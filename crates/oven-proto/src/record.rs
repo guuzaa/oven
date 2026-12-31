@@ -160,6 +160,17 @@ fn session_format_without_version() -> u32 {
 mod tests {
     use super::*;
 
+    fn session_meta(format_version: u32, working_dir: Option<String>) -> SessionMeta {
+        SessionMeta {
+            archive: None,
+            title: None,
+            root: "/ws".into(),
+            created_at: 1,
+            format_version,
+            working_dir,
+        }
+    }
+
     #[test]
     fn a_record_survives_the_wire() {
         let record = Record::Thinking {
@@ -172,14 +183,7 @@ mod tests {
 
     #[test]
     fn the_format_version_survives_the_wire() {
-        let meta = SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_VERSION,
-            working_dir: None,
-        };
+        let meta = session_meta(SESSION_FORMAT_VERSION, None);
         let json = serde_json::to_string(&Record::SessionMeta(meta)).unwrap();
         assert!(
             json.contains(&format!(r#""format_version":{SESSION_FORMAT_VERSION}"#)),
@@ -201,41 +205,20 @@ mod tests {
 
     #[test]
     fn the_working_dir_survives_the_wire() {
-        let meta = SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_VERSION,
-            working_dir: Some("/ws".into()),
-        };
+        let meta = session_meta(SESSION_FORMAT_VERSION, Some("/ws".into()));
         let json = serde_json::to_string(&Record::SessionMeta(meta)).unwrap();
         assert!(json.contains(r#""working_dir":"/ws""#), "{json}");
     }
 
     #[test]
     fn a_file_this_build_cannot_read_is_not_readable_by_it() {
-        let meta = SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_VERSION + 1,
-            working_dir: None,
-        };
+        let meta = session_meta(SESSION_FORMAT_VERSION + 1, None);
         assert!(!meta.is_readable_by_this_build());
     }
 
     #[test]
     fn a_format_below_the_first_is_not_readable_by_this_build() {
-        let meta = SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_WITHOUT_VERSION - 1,
-            working_dir: None,
-        };
+        let meta = session_meta(SESSION_FORMAT_WITHOUT_VERSION - 1, None);
         assert!(!meta.is_readable_by_this_build());
     }
 
@@ -251,14 +234,7 @@ mod tests {
 
     #[test]
     fn a_meta_written_in_an_older_format_drops_what_it_does_not_know() {
-        let meta = SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_VERSION,
-            working_dir: Some("/ws".into()),
-        };
+        let meta = session_meta(SESSION_FORMAT_VERSION, Some("/ws".into()));
 
         let older = meta.for_version(SESSION_FORMAT_WITHOUT_VERSION);
         assert_eq!(older.format_version, SESSION_FORMAT_WITHOUT_VERSION);
@@ -268,14 +244,7 @@ mod tests {
 
     #[test]
     fn a_meta_written_in_its_own_format_keeps_everything() {
-        let meta = SessionMeta {
-            archive: None,
-            title: None,
-            root: "/ws".into(),
-            created_at: 1,
-            format_version: SESSION_FORMAT_VERSION,
-            working_dir: Some("/ws".into()),
-        };
+        let meta = session_meta(SESSION_FORMAT_VERSION, Some("/ws".into()));
 
         assert_eq!(meta.for_version(SESSION_FORMAT_VERSION), meta);
     }

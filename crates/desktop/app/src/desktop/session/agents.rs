@@ -176,8 +176,7 @@ impl Session {
         }) {
             let view = self.dock.agents.views.get_mut(&id).unwrap();
             view.submission = Some((self.commands_sent, draft.text.clone()));
-            view.draft
-                .update(cx, |field, cx| field.set(String::new(), cx));
+            view.draft.update(cx, Field::clear);
         }
     }
 }

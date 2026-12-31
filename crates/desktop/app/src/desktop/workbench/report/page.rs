@@ -5,9 +5,42 @@ use quick_xml::{
     escape::escape,
     events::{BytesStart, Event},
 };
+use std::fmt::Write;
 
 const HEADER: &str = r#"<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:light dark}body{font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}</style>"#;
 const LIMIT: usize = 256 * 1024;
+
+// Group by tag length. Resolve directly from the input, including mixed case,
+// and keep canonical names on the stack without allocating for each tag.
+const ELEMENTS: &[&[&str]] = &[
+    &[],
+    &["b", "i", "p", "s"],
+    &[
+        "br", "dd", "dl", "dt", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "td",
+        "th", "tr", "ul",
+    ],
+    &["div", "nav", "pre", "sub", "sup"],
+    &[
+        "body", "code", "head", "html", "main", "mark", "meta", "span",
+    ],
+    &[
+        "aside", "input", "label", "meter", "small", "style", "table", "tbody", "tfoot", "thead",
+        "title",
+    ],
+    &["figure", "footer", "header", "strong"],
+    &["article", "caption", "details", "section", "summary"],
+    &["progress"],
+    &[],
+    &["blockquote", "figcaption"],
+];
+
+fn element_name(bytes: &[u8]) -> Option<&'static str> {
+    ELEMENTS
+        .get(bytes.len())?
+        .iter()
+        .copied()
+        .find(|tag| bytes.eq_ignore_ascii_case(tag.as_bytes()))
+}
 
 // CSP also blocks resource requests in CSS. Reject references here so an
 // incomplete report falls back to source instead of silently losing content.
@@ -26,10 +59,8 @@ fn inline_css(text: &str) -> bool {
         .any(|s| lower.contains(s))
 }
 
-fn element(tag: &BytesStart<'_>, output: &mut String) -> Option<String> {
-    let name = std::str::from_utf8(tag.name().as_ref())
-        .ok()?
-        .to_ascii_lowercase();
+fn element(tag: &BytesStart<'_>, output: &mut String) -> Option<&'static str> {
+    let name = element_name(tag.name().as_ref())?;
     if name == "meta" {
         // Replace metadata, including any CSP. Reject refresh redirects.
         for (i, attr) in tag.html_attributes().enumerate() {
@@ -45,70 +76,8 @@ fn element(tag: &BytesStart<'_>, output: &mut String) -> Option<String> {
         }
         return Some(name);
     }
-    if !matches!(
-        name.as_str(),
-        "html"
-            | "head"
-            | "body"
-            | "title"
-            | "style"
-            | "main"
-            | "header"
-            | "nav"
-            | "aside"
-            | "footer"
-            | "article"
-            | "section"
-            | "figure"
-            | "figcaption"
-            | "div"
-            | "span"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-            | "p"
-            | "br"
-            | "hr"
-            | "pre"
-            | "code"
-            | "blockquote"
-            | "strong"
-            | "em"
-            | "small"
-            | "b"
-            | "i"
-            | "s"
-            | "mark"
-            | "ul"
-            | "ol"
-            | "li"
-            | "dl"
-            | "dt"
-            | "dd"
-            | "sup"
-            | "sub"
-            | "table"
-            | "caption"
-            | "thead"
-            | "tbody"
-            | "tfoot"
-            | "tr"
-            | "th"
-            | "td"
-            | "details"
-            | "summary"
-            | "label"
-            | "input"
-            | "meter"
-            | "progress"
-    ) {
-        return None;
-    }
     output.push('<');
-    output.push_str(&name);
+    output.push_str(name);
     let mut typed = false;
     for (i, attr) in tag.html_attributes().enumerate() {
         if i >= 16 {
@@ -119,7 +88,7 @@ fn element(tag: &BytesStart<'_>, output: &mut String) -> Option<String> {
             .ok()?
             .to_ascii_lowercase();
         let value = std::str::from_utf8(&attr.value).ok()?;
-        match (name.as_str(), key.as_str()) {
+        match (name, key.as_str()) {
             (
                 _,
                 "id" | "class" | "lang" | "dir" | "title" | "aria-hidden" | "aria-label" | "role",
@@ -135,11 +104,7 @@ fn element(tag: &BytesStart<'_>, output: &mut String) -> Option<String> {
                 if value.parse::<f64>().is_ok_and(f64::is_finite) => {}
             _ => return None,
         }
-        output.push(' ');
-        output.push_str(&key);
-        output.push_str("=\"");
-        output.push_str(&escape(value));
-        output.push('"');
+        write!(output, " {key}=\"{}\"", escape(value)).ok()?;
     }
     if name == "input" && !typed {
         return None;
@@ -156,13 +121,13 @@ pub fn render(source: &str) -> Option<String> {
     // HTML void elements have no closing tag. Balance the rest explicitly.
     reader.config_mut().check_end_names = false;
     let mut output = String::from(HEADER);
-    let mut stack = Vec::<String>::new();
+    let mut stack = Vec::<&str>::new();
     let mut count = 0;
     let mut rows = 0;
     let mut content = false;
     loop {
         let event = reader.read_event().ok()?;
-        let css = stack.last().is_some_and(|s| s == "style");
+        let css = stack.last() == Some(&"style");
         match &event {
             Event::Start(tag) | Event::Empty(tag) if !css => {
                 count += 1;
@@ -176,13 +141,10 @@ pub fn render(source: &str) -> Option<String> {
                         return None;
                     }
                 }
-                content |= !matches!(
-                    name.as_str(),
-                    "html" | "head" | "body" | "meta" | "title" | "style"
-                );
-                if !matches!(name.as_str(), "meta" | "input" | "hr" | "br") {
+                content |= !matches!(name, "html" | "head" | "body" | "meta" | "title" | "style");
+                if !matches!(name, "meta" | "input" | "hr" | "br") {
                     if matches!(event, Event::Empty(_)) {
-                        output.push_str(&format!("</{name}>"));
+                        write!(output, "</{name}>").ok()?;
                     } else {
                         stack.push(name);
                     }
@@ -193,7 +155,7 @@ pub fn render(source: &str) -> Option<String> {
                 if !tag.name().as_ref().eq_ignore_ascii_case(name.as_bytes()) {
                     return None;
                 }
-                output.push_str(&format!("</{name}>"));
+                write!(output, "</{name}>").ok()?;
             }
             Event::Text(data) => {
                 let text = std::str::from_utf8(data).ok()?;
@@ -255,7 +217,14 @@ pub fn open(window: &gpui::Window, html: &str) -> anyhow::Result<wry::WebView> {
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{ELEMENTS, element_name, render};
+
+    #[test]
+    fn report_element_lookup_keeps_html_case_insensitive() {
+        for &tag in ELEMENTS.iter().copied().flatten() {
+            assert_eq!(element_name(tag.to_ascii_uppercase().as_bytes()), Some(tag));
+        }
+    }
 
     #[test]
     fn report_rebuilds_the_sample_and_replaces_metadata() {

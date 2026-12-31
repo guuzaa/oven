@@ -102,23 +102,14 @@ impl WindowState {
     pub fn save(&self) -> std::io::Result<()> {
         edit_sync(|table| {
             set(table, LAST_WINDOW_SAVE, chrono::Utc::now().timestamp());
-            if let Some(display) = self.display {
-                set(table, DISPLAY, display.to_string());
-            } else {
-                table.remove(DISPLAY);
-            }
-            if self.maximized && self.size.is_some() {
-                set(table, MAXIMIZED, true);
-            } else {
-                table.remove(MAXIMIZED);
-            }
-            if let Some(size) = self.size {
-                set(table, WIDTH, f64::from(size.width));
-                set(table, HEIGHT, f64::from(size.height));
-            } else {
-                table.remove(WIDTH);
-                table.remove(HEIGHT);
-            }
+            set_optional(table, DISPLAY, self.display.map(|d| d.to_string()));
+            set_optional(
+                table,
+                MAXIMIZED,
+                (self.maximized && self.size.is_some()).then_some(true),
+            );
+            set_optional(table, WIDTH, self.size.map(|s| f64::from(s.width)));
+            set_optional(table, HEIGHT, self.size.map(|s| f64::from(s.height)));
             if let Some(session) = &self.session
                 && let Some(root) = session.root.to_str()
             {
@@ -396,15 +387,21 @@ fn set(table: &mut toml_edit::DocumentMut, key: &str, value: impl Into<toml_edit
     table[key] = toml_edit::Item::Value(value);
 }
 
+fn set_optional(
+    table: &mut toml_edit::DocumentMut,
+    key: &str,
+    value: Option<impl Into<toml_edit::Value>>,
+) {
+    if let Some(value) = value {
+        set(table, key, value);
+    } else {
+        table.remove(key);
+    }
+}
+
 pub async fn save_language(lang: impl Into<Option<Locale>>) -> std::io::Result<()> {
     let lang = lang.into();
-    edit(move |table| match lang {
-        Some(lang) => set(table, "language", lang.code()),
-        None => {
-            table.remove("language");
-        }
-    })
-    .await
+    edit(move |table| set_optional(table, "language", lang.map(Locale::code))).await
 }
 
 #[cfg(any(windows, test))]
@@ -421,11 +418,7 @@ pub async fn save_general(g: General) -> std::io::Result<()> {
         };
         set(table, "appearance", appearance);
         set(table, "theme", g.preset.id());
-        if let Some(family) = g.font_family {
-            set(table, "font_family", family);
-        } else {
-            table.remove("font_family");
-        }
+        set_optional(table, "font_family", g.font_family);
         set(table, "font_size", i64::from(g.font_size));
         set(table, "expand_steps", g.expand_steps);
         set(table, "all_replies", g.all_replies);
@@ -435,11 +428,11 @@ pub async fn save_general(g: General) -> std::io::Result<()> {
         set(table, "browser_screenshots", g.browser_screenshots);
         set(table, "browser_files", g.browser_files);
         set(table, "browser_diagnostics", g.browser_diagnostics);
-        if let Some(mode) = g.mode {
-            set(table, "mode", mode.label());
-        } else {
-            table.remove("mode");
-        }
+        set_optional(
+            table,
+            "mode",
+            g.mode.as_ref().map(oven_app::AgentMode::label),
+        );
     })
     .await
 }
@@ -451,11 +444,7 @@ pub async fn save_layout(previous: Layout, current: Layout) -> std::io::Result<(
             set(table, "sidebar_open", current.sidebar_open);
         }
         if previous.sidebar_width != current.sidebar_width {
-            if let Some(width) = current.sidebar_width {
-                set(table, "sidebar_width", f64::from(width));
-            } else {
-                table.remove("sidebar_width");
-            }
+            set_optional(table, "sidebar_width", current.sidebar_width.map(f64::from));
         }
         if previous.workbench_open != current.workbench_open {
             set(table, "workspace_open", current.workbench_open);

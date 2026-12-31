@@ -3,14 +3,11 @@
 pub(crate) mod render;
 
 use std::path::Path;
-use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args as ClapArgs, Subcommand};
 use oven_app::AppError;
 use oven_app::trace;
-
-use crate::commands::report;
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 
@@ -77,11 +74,7 @@ struct PruneArgs {
     older_than: Option<u64>,
 }
 
-pub(crate) async fn run(args: &Args, root: &Path) -> ExitCode {
-    report(execute(args, root).await)
-}
-
-async fn execute(args: &Args, root: &Path) -> Result<String, AppError> {
+pub(crate) async fn run(args: &Args, root: &Path) -> Result<String, AppError> {
     let dir = oven_app::dirs::traces_dir()
         .ok_or_else(|| AppError::Runtime("cannot locate Oven home".into()))?;
     let temporary = dir.join("runs");

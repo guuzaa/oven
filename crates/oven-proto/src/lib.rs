@@ -63,3 +63,15 @@ pub mod browser;
 pub mod codec;
 pub mod local;
 pub mod schedule;
+
+#[cfg(test)]
+#[track_caller]
+fn assert_wire_round_trip<T>(value: &T) -> String
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let json = serde_json::to_string(value).unwrap();
+    let decoded = serde_json::from_str::<T>(&json).unwrap();
+    assert_eq!(&decoded, value, "the wire form must round-trip");
+    json
+}

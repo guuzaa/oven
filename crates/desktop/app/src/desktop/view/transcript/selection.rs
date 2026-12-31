@@ -1,16 +1,17 @@
 use super::markdown::RichText;
 use super::{
-    Activity, BlockId, BlockKind, Reading, Styles, Theme, TranscriptContext, passage::Passage,
+    Activity, BlockId, BlockKind, Reading, Styles, Theme, TranscriptContext, TranscriptView,
+    passage::Passage,
 };
 use crate::desktop::session::links::{locate, message_key};
 use crate::ui::input::inline::{Item, Quote, QuotePart};
 use crate::{
     desktop::{Desktop, LocalSessionId, Panel, menu::Subject},
-    ui::{Icon, input::clicked_range},
+    ui::{Icon, MONO, input::clicked_range},
 };
 use gpui::{
     AnyElement, Context, Div, HighlightStyle, MouseButton, Pixels, Point, SharedString, StyledText,
-    TextLayout, WeakEntity, Window, combine_highlights, div, prelude::*, px, rgb,
+    TextLayout, Window, combine_highlights, div, prelude::*, px, rgb,
 };
 use oven_store::chat::Anchor;
 use std::{ops::Range, sync::Arc};
@@ -609,19 +610,20 @@ fn reveal_after_layout(
     block: Div,
     index: BlockId,
     start: usize,
-    style: TranscriptContext,
+    pane: &TranscriptView,
     layout: TextLayout,
-    view: WeakEntity<Desktop>,
 ) -> Div {
+    let target = pane.style.target;
+    let owner = pane.owner.clone();
     block.on_children_prepainted(move |_, _, cx| {
         let Some(point) = layout.position_for_index(start) else {
             return;
         };
-        let view = view.clone();
+        let view = owner.clone();
         cx.defer(move |cx| {
             let _ = view.update(cx, |s, cx| {
-                let side = s.active != Some(style.session);
-                let Some(session) = style.current(s) else {
+                let side = s.active != Some(target.session);
+                let Some(session) = target.current(s) else {
                     return;
                 };
                 if session.reading.reveal != Some((index, start)) {
@@ -652,15 +654,7 @@ pub(super) fn inline_code(
         return (styled, block);
     }
     let layout = styled.layout().clone();
-    let family = if cfg!(windows) {
-        "Consolas"
-    } else if cfg!(target_os = "macos") {
-        "Menlo"
-    } else {
-        "monospace"
-    };
-    let styled =
-        styled.with_font_family_overrides(inline.iter().map(|r| (r.clone(), family.into())));
+    let styled = styled.with_font_family_overrides(inline.iter().map(|r| (r.clone(), MONO.into())));
     let bg = gpui::canvas(
         |_, _, _| (),
         move |_, _, w, _| {
@@ -695,7 +689,7 @@ fn file_styles(styles: Styles, files: &[(Range<usize>, std::path::PathBuf)]) -> 
     combine_highlights(styles, files.iter().map(|(r, _)| (r.clone(), style))).collect()
 }
 
-impl TranscriptContext {
+impl crate::desktop::view::TranscriptTarget {
     pub(super) fn open_file(
         self,
         path: &std::path::Path,
@@ -730,16 +724,16 @@ fn file_links(
     files: Vec<(Range<usize>, std::path::PathBuf)>,
     index: BlockId,
     len: usize,
-    style: TranscriptContext,
+    pane: &TranscriptView,
     layout: &TextLayout,
-    view: &WeakEntity<Desktop>,
 ) -> Div {
-    if files.is_empty() || style.panel != Panel::Session {
+    let target = pane.style.target;
+    if files.is_empty() || target.panel != Panel::Session {
         return block.cursor_text();
     }
     let whole = files[0].0 == (0..len);
     let layout = layout.clone();
-    let view = view.clone();
+    let view = pane.owner.clone();
     block
         .cursor_text()
         .when(whole, |b| b.cursor_pointer())
@@ -754,7 +748,7 @@ fn file_links(
                 return;
             };
             let _ = view.update(cx, |app, cx| {
-                let Some(session) = style.current(app) else {
+                let Some(session) = target.current(app) else {
                     return;
                 };
                 let Some(sel) = &session.reading.selection else {
@@ -766,7 +760,7 @@ fn file_links(
                 {
                     return;
                 }
-                style.open_file(path, false, app, w, cx);
+                target.open_file(path, false, app, w, cx);
             });
         })
 }
@@ -923,9 +917,9 @@ impl Reading {
         index: BlockId,
         body: String,
         styles: Styles,
-        presentation: (TranscriptContext, bool),
+        pane: &TranscriptView,
+        tool: bool,
         block: Div,
-        view: WeakEntity<Desktop>,
     ) -> AnyElement {
         block
             .child(self.selectable(
@@ -935,9 +929,9 @@ impl Reading {
                     styles,
                     ..Default::default()
                 },
-                presentation,
+                pane,
+                tool,
                 div(),
-                view,
             ))
             .into_any_element()
     }
@@ -947,10 +941,10 @@ impl Reading {
         mut styles: Styles,
         index: BlockId,
         body: &str,
-        style: TranscriptContext,
+        style: &TranscriptContext,
     ) -> Styles {
         let t = style.theme;
-        if style.panel == Panel::Session {
+        if style.target.panel == Panel::Session {
             styles =
                 markers_background(styles, self.side_markers(index, body), t.selection_marker());
             styles = markers_background(styles, self.markers(index, body), t.quote_marker());
@@ -960,7 +954,7 @@ impl Reading {
             .as_ref()
             .and_then(|s| s.highlight(index, body))
         {
-            styles = if style.panel == Panel::Session {
+            styles = if style.target.panel == Panel::Session {
                 background(styles, range, t.selection_marker())
             } else {
                 selection_styles(styles, range, t)
@@ -973,9 +967,9 @@ impl Reading {
         &self,
         index: BlockId,
         text: RichText,
-        presentation: (TranscriptContext, bool),
+        pane: &TranscriptView,
+        tool: bool,
         block: Div,
-        view: WeakEntity<Desktop>,
     ) -> Div {
         let RichText {
             text,
@@ -987,29 +981,26 @@ impl Reading {
         } = text;
         let body = SharedString::from(text);
         let styles = file_styles(styles, &files);
-        let (style, tool) = presentation;
+        let style = &pane.style;
+        let target = style.target;
         let t = style.theme;
         let plain = !streaming && styles.is_empty() && inline.is_empty();
         let mut styles = self.mark_text(styles, index, &body, style);
         let styled = StyledText::new(body.clone());
         let layout = styled.layout().clone();
         let (styled, block) = inline_code(styled, block, inline, t);
-        let block = block.when(
-            plain && styles.len() >= DENSE_MARKS && !body.contains('\n'),
-            |b| {
-                b.child(super::marker_layer::behind_text(
-                    layout.clone(),
-                    std::mem::take(&mut styles),
-                ))
-            },
+        let block = block.children(
+            (plain && styles.len() >= DENSE_MARKS && !body.contains('\n')).then(|| {
+                super::marker_layer::behind_text(layout.clone(), std::mem::take(&mut styles))
+            }),
         );
-        let block = file_links(block, files, index, body.len(), style, &layout, &view);
+        let block = file_links(block, files, index, body.len(), pane, &layout);
         let block = if let Some((_, start)) = self.reveal.filter(|(id, _)| *id == index) {
-            reveal_after_layout(block, index, start, style, layout.clone(), view.clone())
+            reveal_after_layout(block, index, start, pane, layout.clone())
         } else {
             block
         };
-        let content = if style.panel != Panel::Session {
+        let content = if target.panel != Panel::Session {
             styled.with_highlights(styles).into_any_element()
         } else if streaming {
             super::stream::LiveText {
@@ -1025,12 +1016,13 @@ impl Reading {
                 .into_any_element()
         };
         let click_layout = layout.clone();
-        let click_view = view.clone();
+        let view = pane.owner.clone();
+        let click_view = pane.owner.clone();
         let context_layout = layout.clone();
-        let context_view = view.clone();
+        let context_view = pane.owner.clone();
         let drag = layout.clone();
         let drag_body = body.clone();
-        let weak = view.clone();
+        let weak = pane.owner.clone();
         block
             .debug_selector(move || format!("text-{}-{}-{}", index.0, index.1, index.2))
             .text_color(rgb(t.ink))
@@ -1043,11 +1035,11 @@ impl Reading {
                     .line_height(px(21.))
             })
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                if style.panel != Panel::Session {
+                if target.panel != Panel::Session {
                     return;
                 }
                 let _ = context_view.update(cx, |app, cx| {
-                    let Some(session) = style.current(app) else {
+                    let Some(session) = target.current(app) else {
                         return;
                     };
                     let pos = context_layout.index_for_position(e.position).ok();
@@ -1067,34 +1059,34 @@ impl Reading {
                 };
                 let range = hit(&layout, &body, e.position, clicks);
                 let _ = weak.update(cx, |app, cx| {
-                    let Some(session) = style.current(app) else {
+                    let Some(session) = target.current(app) else {
                         return;
                     };
-                    session.dock.selection = style.panel;
-                    let dock = session.panel() != style.panel;
+                    session.dock.selection = target.panel;
+                    let dock = session.panel() != target.panel;
                     if dock {
                         app.active_session().unwrap().dock.focus.focus(w, cx);
                     } else {
                         app.focus.focus(w, cx);
                     }
                     if !e.modifiers.shift
-                        || !app.extend_reading(style.panel, index, &body, range.clone(), true)
+                        || !app.extend_reading(target.panel, index, &body, range.clone(), true)
                     {
-                        app.begin_reading(style.panel, index, body.clone(), range, clicks);
+                        app.begin_reading(target.panel, index, body.clone(), range, clicks);
                     }
                     cx.stop_propagation();
                     cx.notify();
                 });
             })
             .on_mouse_up(MouseButton::Left, move |e, _, cx| {
-                if e.click_count != 1 || e.modifiers.shift || style.panel != Panel::Session {
+                if e.click_count != 1 || e.modifiers.shift || target.panel != Panel::Session {
                     return;
                 }
                 let Ok(offset) = click_layout.index_for_position(e.position) else {
                     return;
                 };
                 let _ = click_view.update(cx, |app, cx| {
-                    if app.active == Some(style.session) && app.reading_id() == app.active {
+                    if app.active == Some(target.session) && app.reading_id() == app.active {
                         app.open_marker(index, offset, cx);
                     }
                 });
@@ -1104,11 +1096,11 @@ impl Reading {
                     return;
                 }
                 let _ = view.update(cx, |app, cx| {
-                    let Some(session) = style.current(app) else {
+                    let Some(session) = target.current(app) else {
                         return;
                     };
-                    if session.dock.selection != style.panel
-                        || app.reading_id() != Some(style.session)
+                    if session.dock.selection != target.panel
+                        || app.reading_id() != Some(target.session)
                     {
                         return;
                     }
@@ -1119,7 +1111,7 @@ impl Reading {
                         return;
                     }
                     let range = hit(&drag, &drag_body, e.position, sel.clicks);
-                    if app.extend_reading(style.panel, index, &drag_body, range, false) {
+                    if app.extend_reading(target.panel, index, &drag_body, range, false) {
                         cx.notify();
                     }
                 });
@@ -1201,7 +1193,7 @@ impl Desktop {
                     .px_2()
                     .h(px(26.))
                     .gap_1()
-                    .child(icon.draw(14.).text_color(rgb(t.ink)))
+                    .child(icon.tinted(14., t.ink))
                     .child(self.t(key))
                     .on_click(
                         cx.listener(move |app, _, w, cx| app.message_action(index, key, w, cx)),

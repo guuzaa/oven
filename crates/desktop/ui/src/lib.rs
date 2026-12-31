@@ -78,6 +78,13 @@ pub fn hint(t: Theme, text: impl Into<SharedString>) -> impl Fn(&mut Window, &mu
     move |_, cx| cx.new(|_| Hint(t, text.clone())).into()
 }
 
+/// Give named controls and rows the same test selector as their GPUI identity.
+/// A more specific debug_selector can still override it.
+pub fn named(row: Div, id: impl Into<ElementId>) -> Stateful<Div> {
+    let id = id.into();
+    row.debug_selector(|| id.to_string()).id(id)
+}
+
 pub fn column() -> Div {
     div().flex().flex_col().min_h_0().min_w_0()
 }
@@ -103,6 +110,11 @@ impl Theme {
     #[track_caller]
     pub fn muted_marquee(self, label: impl Into<SharedString>) -> Div {
         self.muted_text().child(self.marquee(label))
+    }
+
+    #[track_caller]
+    pub fn row_label(self, label: impl Into<SharedString>) -> Div {
+        div().min_w_0().truncate().child(self.marquee(label))
     }
 
     pub fn shortcut(self, label: impl Into<SharedString>) -> Div {

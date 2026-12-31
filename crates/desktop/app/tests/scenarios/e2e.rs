@@ -43,9 +43,8 @@ struct Composer<'a> {
 fn drive(run: &mut Scenario, steps: impl FnOnce(&mut Composer) -> Result<()>) -> Result<()> {
     run.app
         .update(|_, cx| crate::desktop::commands::install(cx));
-    run.step("focus the composer", |desktop, w, cx| {
-        let session = desktop.sessions.get(&desktop.active?)?;
-        let draft = session.composer.draft.read(cx);
+    run.session("focus the composer", |session, w, cx| {
+        let draft = session.draft(cx);
         (session.idle() && draft.focus.is_focused(w) && draft.bounds().size.width > px(0.))
             .then_some(())
     })?;
@@ -68,9 +67,8 @@ impl Composer<'_> {
     }
 
     fn inspect<T>(&mut self, check: impl Fn(&Field) -> Result<T>) -> Result<T> {
-        self.run.step("inspect draft", |desktop, _, cx| {
-            let session = desktop.sessions.get(&desktop.active?)?;
-            Some(check(session.composer.draft.read(cx)))
+        self.run.session("inspect draft", |session, _, cx| {
+            Some(check(session.draft(cx)))
         })?
     }
 
@@ -119,7 +117,7 @@ impl Composer<'_> {
         // A fast 503 can restore the draft before the next frame.
         self.press("enter");
         self.run.step("service busy", |desktop, _, _| {
-            let session = desktop.sessions.get(&desktop.active?)?;
+            let session = desktop.active_session()?;
             let error = session.error()?;
             assert_eq!(
                 error.render(desktop.lang),
@@ -135,8 +133,7 @@ impl Composer<'_> {
     }
 
     fn expect_compacted(&mut self, summary: &str) -> Result<()> {
-        self.run.step("automatic compaction", |desktop, _, _| {
-            let session = desktop.sessions.get(&desktop.active?)?;
+        self.run.session("automatic compaction", |session, _, _| {
             if !session.idle() {
                 return None;
             }
@@ -158,8 +155,7 @@ impl Composer<'_> {
     fn expect_reply(&mut self, expected: &str) -> Result<()> {
         self.replies += 1;
         self.run
-            .step(&format!("wait for reply {expected:?}"), |desktop, _, _| {
-                let session = desktop.sessions.get(&desktop.active?)?;
+            .session(&format!("wait for reply {expected:?}"), |session, _, _| {
                 assert!(
                     session.error().is_none(),
                     "reply failed: {:?}",
@@ -247,13 +243,8 @@ impl Composer<'_> {
     }
 
     fn expect_popup(&mut self, selector: &'static str, above: bool) -> Result<()> {
-        let (field, caret) = self.run.step("layout visible caret", |desktop, _, cx| {
-            let draft = desktop
-                .sessions
-                .get(&desktop.active?)?
-                .composer
-                .draft
-                .read(cx);
+        let (field, caret) = self.run.session("layout visible caret", |session, _, cx| {
+            let draft = session.draft(cx);
             let field = draft.bounds();
             let caret = draft.caret_bounds()?;
             (field.size.height > px(200.) && field.contains(&caret.center()))
@@ -359,8 +350,8 @@ scenario!(suggestions, &[Chat("Finished", "Confirmed")], |ui| {
         ui.press("shift-enter");
     }
     ui.input("@READ")?;
-    ui.run.step("README suggestion", |desktop, _, _| {
-        let mentions = &desktop.sessions.get(&desktop.active?)?.composer.mentions;
+    ui.run.session("README suggestion", |session, _, _| {
+        let mentions = &session.composer.mentions;
         (mentions.matches.first()?.as_str() == "README.md").then_some(())
     })?;
     ui.expect_popup("mention-list", true)?;
@@ -414,8 +405,7 @@ scenario!(
                     .executor()
                     .advance_clock(std::time::Duration::from_secs(1));
                 ui.run
-                    .step("check transcript around outline hover", |desktop, _, _| {
-                        let session = desktop.sessions.get(&desktop.active?)?;
+                    .session("check transcript around outline hover", |session, _, _| {
                         assert_eq!(session.list.logical_scroll_top(), anchor);
                         assert_eq!(session.list.item_count(), session.activity.len());
                         assert_eq!(session.frame.history.blocks[1].body, LONG_ANSWER);
@@ -520,8 +510,7 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                         .find_map(|id| ui.run.app.debug_bounds(id))
                         .ok_or_else(|| anyhow::anyhow!("missing child row"))?;
                     ui.run.app.simulate_click(row.center(), Default::default());
-                    ui.run.step("open saved child", |d, _, _| {
-                        let c = d.active_session()?;
+                    ui.run.session("open saved child", |c, _, _| {
                         assert_eq!(c.chat.origin.as_ref()?.start, 5);
                         assert_eq!(c.frame.history.blocks.len(), 2);
                         Some(())
@@ -538,8 +527,7 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                 ui.replies = 0;
                 ui.expect_reply("detail")?;
                 ui.run
-                    .step("only the selected excerpt is sent", |d, _, _| {
-                        let c = d.active_session()?;
+                    .session("only the selected excerpt is sent", |c, _, _| {
                         assert_eq!(
                             c.frame.history.blocks[0].body.trim(),
                             "@\"sample-0.md\" why?\n> same"
@@ -547,8 +535,7 @@ fn side_chat_and_quotes_survive_restart(cx: &mut TestAppContext) {
                         Some(())
                     })?;
                 ui.click("parent-chat")?;
-                ui.run.step("return to source", |d, _, _| {
-                    let c = d.active_session()?;
+                ui.run.session("return to source", |c, _, _| {
                     (c.chat.origin.is_none() && c.idle() && !c.read_only()).then_some(())
                 })?;
                 ui.select_word(4.)?;
@@ -632,13 +619,13 @@ impl Composer<'_> {
             }
             self.run.step("attachment belongs to popup", |d, _, cx| {
                 let c = &d.sessions[&d.side_id().expect("popup")];
-                let draft = c.composer.draft.read(cx);
+                let draft = c.draft(cx);
                 assert_eq!(draft.items.len(), 1, "{action}");
                 let crate::ui::input::inline::Item::File { path, .. } = &draft.items[0].item else {
                     panic!("expected a file after {action}");
                 };
                 assert_eq!(path, &c.root.join(&expected));
-                let main = d.active_session()?.composer.draft.read(cx);
+                let main = d.active_session()?.draft(cx);
                 assert!(main.text.is_empty() && main.items.is_empty());
                 Some(())
             })?;
@@ -672,7 +659,7 @@ impl Composer<'_> {
             for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
                 self.run.app.simulate_resize(size);
                 let field = self.run.step("layout side chat", |d, _, cx| {
-                    Some(d.sessions[&child].composer.draft.read(cx).bounds())
+                    Some(d.sessions[&child].draft(cx).bounds())
                 })?;
                 let popup = self.bounds("side-popup")?;
                 ensure!(
@@ -705,15 +692,14 @@ impl Composer<'_> {
         self.press("tab");
         self.run.app.simulate_input("why?");
         self.press("escape");
-        self.run.step("dismiss draft", |d, _, cx| {
+        self.run.perform("dismiss draft", |d, _, cx| {
             assert!(d.side_id().is_none());
-            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
-            Some(())
+            assert_eq!(d.sessions[&child].draft(cx).items.len(), 1);
         })?;
         self.open_yellow()?;
         self.run.step("restore draft", |d, w, cx| {
             assert_eq!(d.side_id(), Some(child));
-            let draft = d.sessions[&child].composer.draft.read(cx);
+            let draft = d.sessions[&child].draft(cx);
             assert_eq!(draft.text, "\u{fffc} why?");
             assert_eq!(draft.items.len(), 1);
             assert!(draft.focus.is_focused(w));
@@ -745,16 +731,15 @@ impl Composer<'_> {
         self.click("selection-quote")?;
         self.run.step("quote only in child", |d, _, cx| {
             assert_eq!(d.side_id(), Some(child));
-            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
-            assert!(d.active_session()?.composer.draft.read(cx).items.is_empty());
+            assert_eq!(d.sessions[&child].draft(cx).items.len(), 1);
+            assert!(d.active_session()?.draft(cx).items.is_empty());
             Some(())
         })?;
         self.click("side-expand")?;
-        self.run.step("expand same session", |d, _, cx| {
+        self.run.perform("expand same session", |d, _, cx| {
             assert_eq!(d.active, Some(child));
             assert!(d.side_id().is_none());
-            assert_eq!(d.sessions[&child].composer.draft.read(cx).items.len(), 1);
-            Some(())
+            assert_eq!(d.sessions[&child].draft(cx).items.len(), 1);
         })?;
         self.check_side_source("composer")?;
         ensure!(
@@ -812,9 +797,11 @@ scenario!(
         ui.input("more")?;
         ui.send()?;
         ui.expect_compacted(SUMMARY)?;
-        let link = ui.run.step("verify link after compaction", |d, _, _| {
-            d.active_session()?.chat.links.first().cloned()
-        })?;
+        let link = ui
+            .run
+            .session("verify link after compaction", |session, _, _| {
+                session.chat.links.first().cloned()
+            })?;
         let home = oven_app::dirs::config_home().unwrap();
         ensure!(oven_store::chat::links(&home, &link.target)?.contains(&link));
         Ok(())
