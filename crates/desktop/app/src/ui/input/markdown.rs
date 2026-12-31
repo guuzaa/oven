@@ -102,7 +102,7 @@ impl Field {
     pub(super) fn styled_input(&mut self, theme: Theme, lang: Locale) -> (AnyElement, InputLayout) {
         let empty = self.text.is_empty();
         let mut value = if empty {
-            lang.get(self.hint).to_owned()
+            lang.get(self.placeholder()).to_owned()
         } else if self.secret {
             "•".repeat(self.text.chars().count())
         } else {

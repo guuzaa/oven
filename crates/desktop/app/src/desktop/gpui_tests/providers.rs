@@ -15,6 +15,103 @@ fn setup_command(session: &mut Session, cx: &mut Context<Desktop>) -> Option<Str
     }
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn fallback_model_stays_unselected_until_setup(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_accessibility_activation();
+    ui.step(|d, _, cx| {
+        d.observe_composer(d.active.unwrap(), cx);
+        let levels = &mut d.active_session_mut().unwrap().frame.levels;
+        levels.model = "deepseek/deepseek-v4-flash".into();
+        levels.provider.name = Some("deepseek".into());
+        levels.models.push(oven_app::ModelChoice {
+            id: levels.model.clone(),
+            provider: "deepseek".into(),
+            supports_vision: None,
+            effort_support: oven_llm::EffortSupport::Toggle,
+        });
+    });
+    let labels = |ui: &mut Ui| {
+        ui.cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            let tree: serde_json::Value =
+                serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+            tree["nodes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .filter_map(|node| node["aria"]["label"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = labels(&mut ui);
+    assert!(before.iter().any(|s| s == Locale::En.get(Key::Models)));
+    assert!(
+        before
+            .iter()
+            .any(|s| s == Locale::En.get(Key::DraftBeforeSetup))
+    );
+    assert!(!before.iter().any(|s| s.contains("deepseek")));
+    assert!(ui.cx.debug_bounds("effort").is_none());
+    let send = ui.cx.debug_bounds("send").unwrap();
+    let model = ui.cx.debug_bounds("model").unwrap();
+    ui.cx.simulate_click(model.center(), Default::default());
+    ui.advance_frame(160);
+    assert!(ui.cx.debug_bounds("model-menu").is_some());
+    assert!(
+        !labels(&mut ui)
+            .iter()
+            .any(|s| s.to_lowercase().contains("deepseek"))
+    );
+    ui.cx.simulate_keystrokes("escape");
+    ui.cx.simulate_keystrokes("enter");
+    ui.session(|c, _, cx| {
+        assert_eq!(c.panel(), Panel::Session);
+        assert!(!c.can_submit_message(cx));
+        assert!(c.current_model_group().is_none());
+    });
+    ui.cx.simulate_input("My task");
+    ui.cx.simulate_click(send.center(), Default::default());
+    ui.session(|c, _, _| assert_eq!(c.panel(), Panel::Providers));
+    ui.cx.simulate_keystrokes("escape");
+    ui.session(|c, _, cx| {
+        assert_eq!(c.composer.draft.read(cx).text, "My task");
+        c.frame.levels.provider.has_api_key = true;
+        assert_eq!(c.current_model_group().as_deref(), Some("deepseek"));
+    });
+    let after = labels(&mut ui);
+    assert!(after.iter().any(|s| s == "deepseek/deepseek-v4-flash"));
+    assert!(after.iter().any(|s| s == Locale::En.get(Key::Draft)));
+    assert!(ui.cx.debug_bounds("effort").is_some());
+    assert_eq!(ui.cx.debug_bounds("send"), Some(send));
+    let model = ui.cx.debug_bounds("model").unwrap();
+    ui.cx.simulate_click(model.center(), Default::default());
+    ui.advance_frame(160);
+    assert!(
+        ui.cx
+            .debug_bounds("model-choice-deepseek/deepseek-v4-flash")
+            .is_some()
+    );
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn local_model_appears_without_a_key_once_selected(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|c, _, _| {
+        let levels = &mut c.frame.levels;
+        levels.provider.name = Some("ollama".into());
+        levels.model = "ollama/qwen3:8b".into();
+    });
+    ui.session(|c, _, _| {
+        assert!(c.active_model().is_none());
+        c.frame.levels.provider.model = Some("qwen3:8b".into());
+        assert_eq!(c.active_model(), Some("ollama/qwen3:8b"));
+        assert!(c.draft_placeholder().is_none());
+    });
+}
+
 #[gpui::test]
 fn local_presets_need_only_a_model(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
@@ -211,6 +308,7 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
             })
             .collect();
         session.frame.levels.model = "openai/example".into();
+        session.frame.levels.provider.has_api_key = true;
         session.switch_panel(Panel::Models);
     });
     ui.step(|desktop, _, cx| {

@@ -23,15 +23,17 @@ impl Desktop {
 
     pub(super) fn model_controls(&self, c: &Session, compact: bool, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let effort = self.effort_trigger(c, compact, cx);
+        let (full, provider, effort) = if let Some(model) = c.active_model() {
+            (
+                SharedString::from(model.to_owned()),
+                c.frame.levels.provider.name.as_deref(),
+                self.effort_trigger(c, compact, cx),
+            )
+        } else {
+            (self.t(Key::Models).into(), None, None)
+        };
         let open = c.model_menu;
         let session = self.active.unwrap();
-        let name = &c.frame.levels.model;
-        let full: SharedString = if name.is_empty() {
-            self.t(Key::Models).into()
-        } else {
-            name.clone().into()
-        };
         let label = ModelId::from(full.as_str()).wire_id().to_owned();
         let button = bar()
             .id("model")
@@ -43,7 +45,7 @@ impl Desktop {
             .when(!open && label != full.as_str(), |b| {
                 b.tooltip(ui::hint(t, full))
             })
-            .when_some(c.frame.levels.provider.name.as_deref(), |b, provider| {
+            .when_some(provider, |b, provider| {
                 b.child(
                     Icon::provider(provider)
                         .draw(15.)

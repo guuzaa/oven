@@ -258,6 +258,10 @@ impl Desktop {
             cx.notify();
             return;
         }
+        if c.frame.levels.provider.needs_setup() {
+            self.open_panel(Panel::Providers, cx);
+            return;
+        }
         let index = edit.index;
         let field = edit.field.read(cx);
         let attachments = field.fragment(0..field.text.len());

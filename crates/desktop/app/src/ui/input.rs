@@ -36,6 +36,7 @@ pub struct Field {
     owner: Option<WeakEntity<crate::Desktop>>,
     expanded: std::cell::Cell<bool>,
     fill_height: std::cell::Cell<bool>,
+    placeholder: std::cell::Cell<Option<Key>>,
     draft_layout: std::cell::Cell<Option<DraftLayout>>,
     menu: Option<Point<Pixels>>,
     pub focus: FocusHandle,
@@ -128,6 +129,7 @@ impl Field {
     // edits. Let the field measure itself again whenever wrapping may change.
     pub fn composer_input(
         field: &Entity<Self>,
+        placeholder: Option<Key>,
         session_width: Option<Pixels>,
         expanded: bool,
         progress: f32,
@@ -135,6 +137,9 @@ impl Field {
         cx: &App,
     ) -> AnyElement {
         let state = field.read(cx);
+        if state.placeholder.replace(placeholder) != placeholder {
+            state.draft_layout.take();
+        }
         // Editing switches immediately, but the field keeps filling the card
         // until the closing animation has finished.
         state.expanded.set(expanded);
@@ -142,8 +147,8 @@ impl Field {
         if state.fill_height.replace(fill) != fill {
             state.reveal.set(true);
         }
-        let Some(width) = session_width else {
-            // A review panel can reflow the same draft at a different width.
+        let Some(width) = session_width.filter(|_| !w.is_a11y_active()) else {
+            // Cached paint doesn't replay the input's accessibility node.
             state.draft_layout.take();
             return field.clone().into_any_element();
         };
@@ -175,6 +180,10 @@ impl Field {
         self.layout
             .as_ref()
             .map_or(px(24.), |layout| layout.height().clamp(px(24.), px(112.)))
+    }
+
+    fn placeholder(&self) -> Key {
+        self.placeholder.get().unwrap_or(self.hint)
     }
 
     fn enter_inserts_newline(&self) -> bool {
@@ -213,6 +222,7 @@ impl Field {
         cx.new(|cx| Self {
             expanded: Default::default(),
             fill_height: Default::default(),
+            placeholder: Default::default(),
             items: vec![],
             owner: None,
             imports: Default::default(),
@@ -1014,7 +1024,7 @@ impl Render for Field {
             } else {
                 Role::TextInput
             })
-            .aria_label(cx.global::<Locale>().get(self.hint))
+            .aria_label(cx.global::<Locale>().get(self.placeholder()))
             .relative()
             .w_full()
             .min_h(px(match self.hint {

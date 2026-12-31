@@ -1904,6 +1904,7 @@ fn permission_levels_keep_model_and_effort_clickable_in_narrow_windows(cx: &mut 
                 cx.set_global(lang);
                 d.lang = lang;
                 let levels = &mut d.active_session_mut().unwrap().frame.levels;
+                levels.provider.has_api_key = true;
                 levels.model = "deepseek/deepseek-v4-flash:responses".into();
                 levels.reasoning_effort = Some(oven_llm::ReasoningEffort::Medium);
                 levels.permissions.settings.profile = profile;

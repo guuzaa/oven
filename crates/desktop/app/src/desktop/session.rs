@@ -583,7 +583,8 @@ impl Session {
             self.close_pickers();
         }
         if self.effort_cursor.is_some()
-            && (frame.levels.model != self.frame.levels.model
+            && (frame.levels.provider.needs_setup()
+                || frame.levels.model != self.frame.levels.model
                 || frame.levels.effort_support() != self.frame.levels.effort_support())
         {
             self.close_pickers();
@@ -942,6 +943,14 @@ impl Session {
             self.model_detail = None;
         }
     }
+
+    // The runtime supplies a fallback model ID even before the first provider is set up.
+    pub(super) fn active_model(&self) -> Option<&str> {
+        let levels = &self.frame.levels;
+        (!levels.model.is_empty() && !levels.provider.needs_setup())
+            .then_some(levels.model.as_str())
+    }
+
     pub(super) fn open_model_menu(&mut self, cx: &mut App) {
         if self.read_only() {
             return;
@@ -1095,6 +1104,14 @@ impl Session {
         self.pending().is_none() && self.composer.edit.is_none()
     }
 
+    pub(super) fn draft_placeholder(&self) -> Option<Key> {
+        (self.showing_draft()
+            && !self.read_only()
+            && !self.access_changed
+            && self.frame.levels.provider.needs_setup())
+        .then_some(Key::DraftBeforeSetup)
+    }
+
     pub(super) fn draft_needs_setup(&self, cx: &App) -> bool {
         if self.access_changed || !self.frame.levels.provider.needs_setup() {
             return false;
@@ -1127,30 +1144,33 @@ impl Session {
         if self.pending().is_some() || self.composer.input().read(cx).images().next().is_none() {
             return false;
         }
-        let levels = &self.frame.levels;
-        let active = oven_llm::ModelId::without_variant(&levels.model);
-        levels
+        let Some(model) = self.active_model() else {
+            return false;
+        };
+        let active = oven_llm::ModelId::without_variant(model);
+        self.frame
+            .levels
             .models
             .iter()
             .any(|m| m.id == active && m.supports_vision == Some(false))
     }
 
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
+        let draft = self.composer.draft.read(cx);
         if self.access_changed
             || self.reconnecting
             || self.composer.edit.is_some()
             || self.read_only()
             || !(self.frame.levels.phase.is_idle() || self.frame.levels.phase.is_active())
             || self.frame.pending.is_some()
-            || self.composer.draft.read(cx).composing()
+            || draft.composing()
+            || draft.importing()
+            || (draft.items.is_empty() && draft.text.trim().is_empty())
         {
             return false;
         }
-        self.draft_needs_setup(cx)
-            || (!self.image_model_mismatch(cx)
-                && !self.composer.draft.read(cx).importing()
-                && (!self.composer.draft.read(cx).items.is_empty()
-                    || !self.composer.draft.read(cx).text.trim().is_empty()))
+        !self.image_model_mismatch(cx)
+            && (!self.frame.levels.phase.is_active() || !self.draft_needs_setup(cx))
     }
 
     fn submit_message(&mut self, cx: &mut App) {

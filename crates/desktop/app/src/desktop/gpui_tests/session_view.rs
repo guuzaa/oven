@@ -661,6 +661,7 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     ui.session(|session, _, cx| {
         session.tx = tx;
+        session.frame.levels.provider.has_api_key = true;
         start_streaming(session, cx);
     });
     ui.step(|_, _, _| {});
@@ -1062,9 +1063,9 @@ fn plugin_command_shows_send_before_provider_setup(cx: &mut TestAppContext) {
         s.observe_composer(id, cx);
     });
     ui.cx.simulate_input("/pluginsx");
-    assert!(ui.cx.debug_bounds("choose-provider").is_some());
+    ui.session(|c, _, cx| assert!(c.draft_needs_setup(cx)));
     ui.cx.simulate_keystrokes("backspace");
-    assert!(ui.cx.debug_bounds("choose-provider").is_none());
+    ui.session(|c, _, cx| assert!(!c.draft_needs_setup(cx)));
     // Plain /plugins opens settings. Explicit subcommands still go to the owner.
     ui.cx.simulate_input(" inspect forge");
     let send = ui.cx.debug_bounds("send").unwrap();
@@ -1073,7 +1074,7 @@ fn plugin_command_shows_send_before_provider_setup(cx: &mut TestAppContext) {
         matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "/plugins inspect forge")
     );
     ui.step(|_, _, _| {});
-    assert!(ui.cx.debug_bounds("choose-provider").is_some());
+    ui.session(|c, _, cx| assert!(!c.can_submit_message(cx)));
 }
 
 #[cfg(debug_assertions)]
@@ -1201,6 +1202,7 @@ fn saved_attachments_copy_edit_and_resend(cx: &mut TestAppContext) {
     ui.session(|session, _, cx| {
         session.tx = tx;
         let mut frame = session.frame.clone();
+        frame.levels.provider.has_api_key = true;
         frame.levels.session.id = Some("saved".into());
         frame.levels.session.persisted = true;
         let mut row = Block::with_images(body.into(), vec![a.clone(), b.clone()]);
@@ -1273,6 +1275,7 @@ fn editable_message(
     ui.session(|session, _, cx| {
         session.tx = tx;
         let mut frame = session.frame.clone();
+        frame.levels.provider.has_api_key = true;
         frame.levels.session.id = Some("saved".into());
         frame.levels.session.persisted = true;
         let mut row = Block::new(BlockKind::User, "original");
@@ -1291,6 +1294,28 @@ fn editable_message(
             .update(cx, |f, cx| f.set("draft".into(), cx));
     });
     (ui, rx)
+}
+
+#[gpui::test]
+fn setup_preserves_both_the_message_edit_and_draft(cx: &mut TestAppContext) {
+    let (mut ui, rx) = editable_message(cx);
+    ui.step(|d, w, cx| {
+        d.active_session_mut()
+            .unwrap()
+            .frame
+            .levels
+            .provider
+            .has_api_key = false;
+        d.message_action(0, Key::Edit, w, cx);
+    });
+    ui.cx.simulate_keystrokes("x enter");
+    ui.session(|s, _, _| assert_eq!(s.panel(), Panel::Providers));
+    ui.cx.simulate_keystrokes("escape");
+    ui.session(|s, _, cx| {
+        assert_eq!(s.composer.input().read(cx).text, "originalx");
+        assert_eq!(s.composer.draft.read(cx).text, "draft");
+    });
+    assert!(rx.is_empty());
 }
 
 #[cfg(debug_assertions)]
@@ -1333,7 +1358,6 @@ fn editing_uses_the_same_compact_effort_control_as_the_draft(cx: &mut TestAppCon
         cx.set_global(Locale::En);
         d.lang = Locale::En;
         let levels = &mut d.active_session_mut().unwrap().frame.levels;
-        levels.provider.has_api_key = true;
         levels.model = "deepseek/deepseek-v4-flash".into();
         levels.reasoning_effort = Some(oven_llm::ReasoningEffort::High);
     });
@@ -1355,7 +1379,6 @@ fn edit_can_switch_models_without_losing_the_message_or_draft(cx: &mut TestAppCo
     let (mut ui, mut rx) = editable_message(cx);
     ui.cx.simulate_resize(crate::minimum_size());
     ui.session(|s, _, _| {
-        s.frame.levels.provider.has_api_key = true;
         s.frame.levels.models.push(oven_app::ModelChoice {
             id: "openai/next".into(),
             provider: "openai".into(),

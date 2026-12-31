@@ -148,7 +148,6 @@ pub(super) struct ControlsKey {
     theme: Theme,
     lang: Locale,
     phase: oven_app::AppPhase,
-    setup: bool,
     read_only: bool,
     enabled: bool,
     mode: AgentMode,
@@ -160,7 +159,7 @@ pub(super) struct ControlsKey {
     planning: bool,
     effort: Option<oven_llm::ReasoningEffort>,
     support: oven_llm::EffortSupport,
-    model: String,
+    model: Option<String>,
 }
 
 impl Snapshot for ControlsKey {
@@ -173,7 +172,6 @@ impl Snapshot for ControlsKey {
             theme: s.theme,
             lang: s.lang,
             phase: levels.phase.clone(),
-            setup: c.draft_needs_setup(cx),
             read_only: c.read_only(),
             enabled: c.can_submit_message(cx),
             mode: levels.mode,
@@ -185,7 +183,7 @@ impl Snapshot for ControlsKey {
             planning: levels.planning,
             effort: levels.reasoning_effort,
             support: levels.effort_support(),
-            model: levels.model.clone(),
+            model: c.active_model().map(str::to_owned),
         }
     }
 }

@@ -301,7 +301,7 @@ impl Desktop {
         }
     }
 
-    fn send_button(&self, id: &'static str, label: Key, enabled: bool) -> Stateful<Div> {
+    pub(super) fn send_button(&self, id: &'static str, label: Key, enabled: bool) -> Stateful<Div> {
         let t = self.theme;
         let stop = label == Key::Stop;
         let icon = if stop { Icon::Stop } else { Icon::Send };
@@ -328,11 +328,6 @@ impl Desktop {
     fn composer_action(&self, c: &Session, stop: bool, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
-        if !c.read_only() && !stop && c.draft_needs_setup(cx) {
-            return self
-                .action("send", self.t(Key::Providers), true, cx, Self::send_draft)
-                .debug_selector(|| "choose-provider".into());
-        }
         let enabled = !c.read_only() && (stop || c.can_submit_message(cx));
         let (id, label, hint) = if c.read_only() {
             ("send", Key::Send, Key::ReadOnlySession)
@@ -482,9 +477,7 @@ impl Desktop {
             );
         }
         if phase.is_idle() || phase.is_active() {
-            let stop = !c.read_only()
-                && phase.is_active()
-                && (pending.is_some() || !c.can_submit_message(cx) || c.draft_needs_setup(cx));
+            let stop = !c.read_only() && phase.is_active() && !c.can_submit_message(cx);
             controls = controls.child(self.composer_action(c, stop, cx));
         }
         controls
@@ -658,7 +651,12 @@ impl Desktop {
         let editing = c.composer.edit.is_some() && pending.is_none();
         let controls = if editing {
             self.edit_controls(w, c, cx).into_any_element()
-        } else if expanded || c.composer.expanded || c.picker_open() || pending.is_some() {
+        } else if expanded
+            || c.composer.expanded
+            || c.picker_open()
+            || pending.is_some()
+            || w.is_a11y_active()
+        {
             self.composer_controls(w, c, cx).into_any_element()
         } else {
             self.regions
@@ -730,6 +728,7 @@ impl Desktop {
                             )
                             .child(Field::composer_input(
                                 input,
+                                c.draft_placeholder(),
                                 (!expanded
                                     && pending.is_none()
                                     && c.background_panel() == Panel::Session)
@@ -754,17 +753,14 @@ impl Desktop {
                             card.child(field)
                         }
                     })
-                    .when(
-                        c.image_model_mismatch(cx) && !c.draft_needs_setup(cx),
-                        |card| {
-                            card.child(
-                                t.muted(self.t(Key::VisionUnavailable))
-                                    .debug_selector(|| "draft-vision-warning".into())
-                                    .text_color(rgb(t.bad))
-                                    .flex_shrink_0(),
-                            )
-                        },
-                    )
+                    .when(c.image_model_mismatch(cx), |card| {
+                        card.child(
+                            t.muted(self.t(Key::VisionUnavailable))
+                                .debug_selector(|| "draft-vision-warning".into())
+                                .text_color(rgb(t.bad))
+                                .flex_shrink_0(),
+                        )
+                    })
                     .child(controls)
                     .when(pending.is_none_or(|p| p.free), |card| {
                         card.child(

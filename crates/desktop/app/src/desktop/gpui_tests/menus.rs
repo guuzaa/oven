@@ -70,6 +70,7 @@ fn composer_pickers_share_surface_and_selection(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|c, _, _| {
         let levels = &mut c.frame.levels;
+        levels.provider.has_api_key = true;
         levels.models.push(oven_app::ModelChoice {
             id: levels.model.clone(),
             provider: "openai".into(),
@@ -147,6 +148,22 @@ fn composer_pickers_share_surface_and_selection(cx: &mut TestAppContext) {
 #[gpui::test]
 fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut TestAppContext) {
     use oven_llm::{EffortSupport, ReasoningEffort};
+    let check_position = |ui: &mut Ui| {
+        let menu = ui.cx.debug_bounds("effort-menu").unwrap();
+        let button = ui.cx.debug_bounds("effort").unwrap();
+        let composer = ui.cx.debug_bounds("composer").unwrap();
+        assert!(menu.top() >= px(0.) && menu.bottom() <= composer.top());
+        assert!(menu.left() >= composer.left() && menu.right() <= composer.right());
+        // Center on the trigger until the menu reaches the composer's right inset.
+        let center = button
+            .center()
+            .x
+            .min(composer.right() - px(8.) - menu.size.width / 2.);
+        assert!(
+            (menu.center().x - center).abs() <= px(1.),
+            "{menu:?} vs {button:?}"
+        );
+    };
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     ui.session(|c, _, cx| {
@@ -154,6 +171,7 @@ fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut Test
         c.composer
             .draft
             .update(cx, |draft, cx| draft.set("keep me".into(), cx));
+        c.frame.levels.provider.has_api_key = true;
         c.frame.levels.model = "deepseek/deepseek-v4-flash:responses".into();
         c.frame.levels.reasoning_effort = Some(ReasoningEffort::Medium);
     });
@@ -175,17 +193,7 @@ fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut Test
             assert_eq!(button.left() - model.right(), px(1.));
             ui.cx.simulate_click(button.center(), Default::default());
             ui.advance_frame(160);
-            let menu = ui.cx.debug_bounds("effort-menu").unwrap();
-            assert!(
-                menu.top() >= px(0.)
-                    && menu.bottom() <= ui.cx.debug_bounds("composer").unwrap().top()
-            );
-            let composer = ui.cx.debug_bounds("composer").unwrap();
-            assert!(menu.left() >= composer.left() && menu.right() <= composer.right());
-            assert!(
-                (menu.center().x - button.center().x).abs() <= px(1.),
-                "{menu:?} vs {button:?}"
-            );
+            check_position(&mut ui);
             assert!(ui.cx.debug_bounds("effort-medium").is_none());
             ui.cx.debug_bounds("effort-high").unwrap();
             ui.session(|c, _, _| assert_eq!(c.effort_cursor, Some(3)));
@@ -200,9 +208,7 @@ fn effort_menu_tracks_model_capabilities_without_editing_the_draft(cx: &mut Test
     ui.cx.simulate_resize(crate::minimum_size());
     ui.advance_frame(0);
     ui.advance_frame(16);
-    let resized = ui.cx.debug_bounds("effort").unwrap();
-    let menu = ui.cx.debug_bounds("effort-menu").unwrap();
-    assert!((menu.center().x - resized.center().x).abs() <= px(1.));
+    check_position(&mut ui);
     ui.cx.simulate_keystrokes("down enter");
     assert!(
         matches!(rx.try_recv(), Ok(Command::Submit {input: oven_app::Input::Slash {name, args}}) if name == "model" && args == "deepseek/deepseek-v4-flash:responses max")
@@ -232,6 +238,7 @@ fn composer_model_and_effort_share_a_compact_separator(cx: &mut TestAppContext) 
         cx.set_global(Locale::Zh);
         d.lang = Locale::Zh;
         let levels = &mut d.active_session_mut().unwrap().frame.levels;
+        levels.provider.has_api_key = true;
         levels.model = "deepseek/deepseek-v4-flash".into();
         levels.reasoning_effort = Some(oven_llm::ReasoningEffort::High);
     });
@@ -255,7 +262,10 @@ fn composer_model_and_effort_share_a_compact_separator(cx: &mut TestAppContext) 
 fn composer_model_hides_vendor_until_hover(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let mut button = |id: &str| {
-        ui.session(|session, _, _| session.frame.levels.model = id.into());
+        ui.session(|session, _, _| {
+            session.frame.levels.provider.has_api_key = true;
+            session.frame.levels.model = id.into();
+        });
         ui.advance_frame(0);
         ui.cx.debug_bounds("model").unwrap()
     };
@@ -272,7 +282,10 @@ fn composer_model_hides_vendor_until_hover(cx: &mut TestAppContext) {
 #[gpui::test]
 fn composer_arrows_follow_the_hovered_group_without_moving_buttons(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.session(|c, _, _| c.frame.levels.model = "deepseek/deepseek-v4-flash".into());
+    ui.session(|c, _, _| {
+        c.frame.levels.provider.has_api_key = true;
+        c.frame.levels.model = "deepseek/deepseek-v4-flash".into();
+    });
     ui.advance_frame(0);
     let mode = ui.cx.debug_bounds("mode").unwrap();
     let model = ui.cx.debug_bounds("model").unwrap();

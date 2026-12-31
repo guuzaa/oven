@@ -182,35 +182,12 @@ impl Desktop {
         let pending = c.pending();
         let stop =
             c.frame.levels.phase.is_active() && pending.is_none() && !c.can_submit_message(cx);
-        let setup = pending.is_none() && c.draft_needs_setup(cx);
         let enabled =
             !c.read_only() && (stop || c.can_submit_message(cx) || pending.is_some_and(|p| p.free));
-        let (icon, label) = if stop {
-            (Icon::Stop, Key::Stop)
-        } else if setup {
-            (Icon::Settings, Key::Providers)
-        } else {
-            (Icon::Send, Key::Send)
-        };
-        let send = t
-            .base_control("side-send", t.send_hover)
-            .debug_selector(|| "side-send".into())
-            .rounded_full()
-            .size(px(32.))
-            .flex_shrink_0()
-            .aria_label(self.t(label))
+        let label = if stop { Key::Stop } else { Key::Send };
+        let send = self
+            .send_button("side-send", label, enabled)
             .tooltip(ui::hint(t, self.t(label)))
-            .bg(rgb(if !enabled {
-                t.selected
-            } else if stop {
-                t.primary
-            } else {
-                t.send
-            }))
-            .child(
-                icon.draw(18.)
-                    .text_color(rgb(if enabled { t.page } else { t.muted })),
-            )
             .when(enabled, |b| {
                 b.on_click(cx.listener(move |s, _, _, cx| {
                     s.submit_side(id, stop, cx);
@@ -235,12 +212,15 @@ impl Desktop {
                     bar()
                         .items_end()
                         .gap_1()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Field::composer_input(input, None, false, 0., w, cx)),
-                        )
+                        .child(div().flex_1().min_w_0().child(Field::composer_input(
+                            input,
+                            c.draft_placeholder(),
+                            None,
+                            false,
+                            0.,
+                            w,
+                            cx,
+                        )))
                         .child(send),
                 )
             });

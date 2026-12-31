@@ -49,12 +49,12 @@ fn local_commands_can_be_sent_without_provider_setup(cx: &mut TestAppContext) {
             d.observe_composer(id, cx);
         });
         ui.cx.simulate_input(&format!("/{command}x"));
-        assert!(ui.cx.debug_bounds("choose-provider").is_some());
+        ui.session(|c, _, cx| assert!(c.draft_needs_setup(cx)));
         ui.cx.simulate_keystrokes("backspace");
         if !args.is_empty() {
             ui.cx.simulate_input(args);
         }
-        assert!(ui.cx.debug_bounds("choose-provider").is_none(), "{command}");
+        ui.session(|c, _, cx| assert!(!c.draft_needs_setup(cx), "{command}"));
         let send = ui.cx.debug_bounds("send").unwrap();
         ui.cx.simulate_click(send.center(), Default::default());
         if command == "permissions" {

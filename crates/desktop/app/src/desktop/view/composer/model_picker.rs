@@ -38,7 +38,7 @@ impl Session {
 
     pub(in crate::desktop) fn current_model_group(&self) -> Option<String> {
         let levels = &self.frame.levels;
-        let active = ModelId::without_variant(&levels.model);
+        let active = ModelId::without_variant(self.active_model()?);
         levels
             .models
             .iter()
@@ -46,9 +46,25 @@ impl Session {
             .map(|m| group_name(m).to_owned())
     }
 
-    pub(in crate::desktop::view) fn model_picker<'a>(&'a self, query: &'a str) -> ModelPicker<'a> {
+    pub(in crate::desktop::view) fn model_choices(&self) -> impl Iterator<Item = &ModelChoice> {
+        // The runtime also inserts its current ID into the catalog before setup.
         let levels = &self.frame.levels;
-        ModelPicker::new(&levels.models, &levels.model, query)
+        let fallback = levels
+            .provider
+            .needs_setup()
+            .then(|| ModelId::without_variant(&levels.model));
+        levels
+            .models
+            .iter()
+            .filter(move |m| Some(m.id.as_str()) != fallback)
+    }
+
+    pub(in crate::desktop::view) fn model_picker<'a>(&'a self, query: &'a str) -> ModelPicker<'a> {
+        ModelPicker::new(
+            self.model_choices(),
+            self.active_model().unwrap_or_default(),
+            query,
+        )
     }
 
     pub(super) fn preview_model<'a>(&'a self, cx: &'a App) -> Option<&'a ModelChoice> {
@@ -57,17 +73,18 @@ impl Session {
             return self.model_picker(query).preview(None);
         };
         // Recheck the exact target without grouping the entire catalog for each effort key.
-        self.frame
-            .levels
-            .models
-            .iter()
+        self.model_choices()
             .find(|m| m.id == *id)
             .filter(|m| matches_filter(m, &query.to_lowercase()))
     }
 }
 
 impl<'a> ModelPicker<'a> {
-    fn new(models: &'a [ModelChoice], model: &'a str, query: &'a str) -> Self {
+    fn new(
+        models: impl IntoIterator<Item = &'a ModelChoice>,
+        model: &'a str,
+        query: &'a str,
+    ) -> Self {
         let active = ModelId::without_variant(model);
         let query = query.trim();
         let filter = query.to_lowercase();
@@ -267,10 +284,7 @@ impl Desktop {
         }
         if session.model_menu
             && !session
-                .frame
-                .levels
-                .models
-                .iter()
+                .model_choices()
                 .any(|m| m.id == choice.id && m.provider == choice.provider)
         {
             return;
@@ -493,7 +507,6 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
-        let levels = &c.frame.levels;
         let picker = c.model_picker(&c.model.read(cx).text);
         let has_matches = !picker.groups.is_empty();
         let can_switch = c.model_cursor.is_none() && picker.valid_id();
@@ -509,11 +522,7 @@ impl Desktop {
                 t.muted_marquee(format!(
                     "{}   {}",
                     self.t(Key::ActiveModel),
-                    if levels.model.is_empty() {
-                        self.t(Key::NotSelected)
-                    } else {
-                        &levels.model
-                    }
+                    c.active_model().unwrap_or_else(|| self.t(Key::NotSelected))
                 ))
                 .truncate(),
             )

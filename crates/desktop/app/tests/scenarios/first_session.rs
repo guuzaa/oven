@@ -300,6 +300,10 @@ fn open_first_setup(
     if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
         return None;
     }
+    session
+        .composer
+        .draft
+        .update(cx, |f, cx| f.set("首次对话测试".into(), cx));
     if !session.can_submit_message(cx) {
         return None;
     }
@@ -398,7 +402,6 @@ fn submit_first_setup(
         (&session.setup.endpoint, url.as_str()),
         (&session.setup.model, "first"),
         (&session.setup.key, "rejected"),
-        (&session.composer.draft, "首次对话测试"),
     ] {
         field.update(cx, |f, cx| f.set(value.to_owned(), cx));
     }

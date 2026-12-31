@@ -215,6 +215,25 @@ fn keyboard_scrolls_to_effective_budget_and_preserves_the_active_variant(cx: &mu
 }
 
 #[gpui::test]
+fn missing_active_provider_keeps_other_configured_models_available(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let mut rx = models(&mut ui);
+    ui.session(|s, _, _| {
+        let levels = &mut s.frame.levels;
+        levels.provider.has_api_key = false;
+        levels.configured_providers.remove(0);
+        levels.model = "openai/shared:responses".into();
+        levels.models.reverse();
+    });
+    ui.cx.simulate_resize(size(px(1080.), px(760.)));
+    click(&mut ui, "model");
+    assert!(ui.cx.debug_bounds("model-choice-openai/shared").is_none());
+    assert!(ui.cx.debug_bounds("model-preview-other/shared").is_some());
+    ui.cx.simulate_keystrokes("down enter");
+    command(&mut rx, "other/shared");
+}
+
+#[gpui::test]
 fn missing_provider_opens_setup_without_sending_or_losing_the_draft(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let mut rx = models(&mut ui);

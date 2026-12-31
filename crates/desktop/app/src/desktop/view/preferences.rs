@@ -1180,21 +1180,22 @@ impl Desktop {
             ))
             .child(offer("title-off", NO_TITLE, self.t(Key::NoTitle).into()));
         if let Some(session) = self.active_session() {
-            let levels = &session.frame.levels;
-            let models = std::iter::once(&levels.model)
+            let active = session.active_model();
+            let current = active.map(oven_llm::ModelId::without_variant);
+            let models = active
+                .into_iter()
                 .chain(
-                    levels
-                        .models
-                        .iter()
-                        .map(|m| &m.id)
-                        .filter(|id| *id != &levels.model),
+                    session
+                        .model_choices()
+                        .map(|m| m.id.as_str())
+                        .filter(|id| Some(*id) != current),
                 )
                 .filter(|id| AppConfig::valid_title_model(id) && id.contains('/'));
             for (id, model) in ["title-model-0", "title-model-1", "title-model-2"]
                 .into_iter()
                 .zip(models)
             {
-                choices = choices.child(offer(id, model, model.clone()));
+                choices = choices.child(offer(id, model, model.to_owned()));
             }
         }
         self.settings_card([column()

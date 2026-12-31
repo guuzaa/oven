@@ -295,6 +295,24 @@ fn usage_and_schedule_editor_leave_side_approval_for_explicit_review(cx: &mut Te
 }
 
 #[gpui::test]
+fn side_chat_setup_opens_only_for_a_nonempty_draft(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, rx) = show_popup(&mut ui, false);
+    ui.cx.simulate_keystrokes("enter");
+    ui.step(|d, _, _| assert_eq!(d.side_id(), Some(child)));
+    ui.cx.simulate_input("Explain the quote");
+    ui.cx.simulate_keystrokes("enter");
+    ui.step(|d, _, cx| {
+        assert!(d.side_id().is_none());
+        assert_eq!(d.active, Some(child));
+        let session = &d.sessions[&child];
+        assert_eq!(session.panel(), Panel::Providers);
+        assert_eq!(session.composer.draft.read(cx).text, "Explain the quote");
+        assert!(rx.is_empty());
+    });
+}
+
+#[gpui::test]
 fn a_first_side_chat_quote_keeps_watch_text_in_the_user_message(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (child, mut rx) = show_popup(&mut ui, false);

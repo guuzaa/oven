@@ -89,12 +89,10 @@ impl Desktop {
         if c.read_only() || c.composer_field().read(cx).composing() {
             return;
         }
-        if !stop && c.pending().is_none() && c.draft_needs_setup(cx) {
-            self.activate(id, cx);
-            self.open_panel(Panel::Providers, cx);
-            return;
-        }
         self.session_action(id, cx, |s, cx| if stop { s.cancel() } else { s.send(cx) });
+        if self.sessions[&id].panel() == Panel::Providers {
+            self.activate(id, cx);
+        }
         cx.notify();
     }
 }

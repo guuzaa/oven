@@ -847,6 +847,7 @@ catalog! {
     PlanHelp:"先列步骤，再跟踪进度。可以修改文件、运行命令","Lists the steps and tracks progress. Can edit files and run commands.","手順を整理し、進捗を記録します。ファイルの編集やコマンドの実行もできます。","작업 순서를 정하고 진행 상황을 기록합니다. 파일 수정과 명령 실행도 가능합니다.";
     AskHelp:"可读取文件并回答问题。每次运行命令前都会请您确认","Reads the workspace to answer questions. Asks before running commands.","ワークスペースを調べて質問に答えます。コマンドの実行前に許可を求めます。","작업 공간을 살펴보고 질문에 답합니다. 명령을 실행하기 전에 허락을 구합니다.";
     Draft:"描述任务，用 @ 引用文件","Describe a task or type @ to reference a file…","依頼内容を入力。@ でファイルを指定…","할 일을 입력하세요. @로 파일을 참조할 수 있습니다…";
+    DraftBeforeSetup:"先描述任务，发送时再选择服务商","Describe a task, then choose a provider…","依頼内容を入力し、送信時にプロバイダーを選択","할 일을 입력한 뒤 제공업체를 선택하세요";
     ManagePlugins:"查看和管理插件","View and manage plugins","プラグインを表示・管理","플러그인 보기 및 관리";
     CommandModel:"选择本次对话使用的模型","Choose a model for this conversation","この会話のモデルを選択","이 대화에 사용할 모델 선택";
     CommandMode:"切换会话模式","Switch conversation mode","会話モードを切り替える","대화 모드 전환";

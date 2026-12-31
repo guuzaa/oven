@@ -10,7 +10,7 @@ use oven_llm::{EffortSupport, ModelId, ReasoningEffort};
 
 impl Session {
     fn preview_effort(&self, model: &ModelChoice) -> Option<ReasoningEffort> {
-        (ModelId::without_variant(&self.frame.levels.model) == model.id)
+        (ModelId::without_variant(self.active_model()?) == model.id)
             .then(|| self.effective_effort(&model.effort_support))
     }
 

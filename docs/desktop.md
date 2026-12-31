@@ -464,14 +464,18 @@ or the most recent available desktop workspace. To switch workspaces in a new
 session, use the folder button above the draft. Oven loads `~/.oven/config.toml`,
 the workspace's `.oven.toml`, memory and configured integrations.
 
-If prompted, choose a provider and enter an API key. Review the model ID
+If you skipped setup, the composer shows **Select a model**. You can write
+your first message right away. When you press **Send**, Oven asks you to
+choose a provider and keeps your draft. After setup, press **Send** again
+to send the message.
+
+Enter an API key if the provider requires one. Review the model ID
 and base URL before choosing **Save and use**. This activates the model
 and updates the user configuration shared with the CLI. Use the model
 button below the draft to switch later. If setup fails, correct the fields
 and choose **Retry**. Oven scrolls to the first invalid field. Tab and
 Shift+Tab keep the focused field in view. The form keeps your entries while
 it stays open and clears the API key on success or when you leave the form.
-The message draft stays in the session.
 
 If the model list request returns HTTP 401 or 403, Oven keeps the previous
 configuration and highlights the key field. Check the endpoint, key and
