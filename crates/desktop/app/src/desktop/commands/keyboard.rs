@@ -71,21 +71,17 @@ impl Session {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn escape_stops_draft(&self, id: LocalSessionId, cx: &App) -> bool {
+    fn escape_stops_side_reply(&self, c: &Session, cx: &App) -> bool {
         use oven_app::AppPhase;
-        let Some(c) = self.sessions.get(&id) else {
-            return false;
-        };
         matches!(
             c.frame.levels.phase,
             AppPhase::Running { .. } | AppPhase::Awaiting { .. } | AppPhase::Compacting { .. }
-        ) && self.reading_id() == Some(id)
-            && c.panel() == Panel::Session
+        ) && c.panel() == Panel::Session
             && !c.composer.expanded
             && !c.picker_open()
             && !c.composer.mentions.open()
             && !c.reading.has_selection()
-            && c.has_followup_draft(self.side_id().is_some(), cx)
+            && c.has_side_followup(cx)
             && self.visible_commands(c, cx).is_empty()
     }
 
@@ -155,7 +151,7 @@ impl Desktop {
             if self.side_id().is_some() && self.dismiss_selection(w) {
                 self.request_refocus(cx);
             } else if let Some(id) = self.side_id()
-                && self.escape_stops_draft(id, cx)
+                && self.escape_stops_side_reply(&self.sessions[&id], cx)
             {
                 self.submit_side(id, true, cx);
             } else {

@@ -517,8 +517,7 @@ fn escape_stops_only_the_side_reply_and_preserves_its_followup(cx: &mut TestAppC
         c.set_draft("保留追问", cx);
     });
     assert_eq!(ui.bounds("side-send").size, send_size);
-    assert!(ui.visible("side-queue-stop-hint"));
-    ui.assert_hidden(&["side-cancel", "queue-stop-hint"]);
+    ui.assert_hidden(&["side-cancel", "side-queue-stop-hint", "queue-stop-hint"]);
     ui.cx.simulate_keystrokes("escape");
     assert!(matches!(rx.try_recv(), Ok(Command::Cancel { turn_id }) if turn_id == turn));
     ui.step(|d, _, cx| {

@@ -93,10 +93,6 @@ impl Desktop {
             .child(Icon::Chat.tinted(16., t.muted))
             .child(self.t(Key::SideChat))
             .child(div().flex_1())
-            .children(self.escape_stops_draft(id, cx).then(|| {
-                t.muted(self.t(Key::EscapeStop))
-                    .debug_selector(|| "side-queue-stop-hint".into())
-            }))
             .children(session.is_some().then(|| {
                 self.icon_button("side-expand", Key::OpenSidePage, Icon::External.draw(16.))
                     .on_click(cx.listener(move |s, _, _, cx| {

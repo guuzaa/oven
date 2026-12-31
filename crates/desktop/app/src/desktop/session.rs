@@ -1158,10 +1158,8 @@ impl Session {
         .then(|| field.text.trim_start()["/watch".len()..].trim())
     }
 
-    pub(super) fn has_followup_draft(&self, side: bool, cx: &App) -> bool {
-        self.can_submit_message(cx)
-            && self.watch_args(cx).is_none()
-            && (side || self.typed_command(cx).is_none())
+    pub(super) fn has_side_followup(&self, cx: &App) -> bool {
+        self.can_submit_message(cx) && self.watch_args(cx).is_none()
     }
 
     pub(super) fn message_action(&self, cx: &App) -> Option<(Key, bool)> {

@@ -91,11 +91,11 @@ the first page. Select a background notification to open the session that
 needs input or has finished.
 
 During a reply, type a follow-up to switch **Stop** to **Send**.
-Press Enter or click **Send** to queue your message. When **Esc to stop**
-appears, press Esc to stop the reply and keep your draft. In a side chat,
-this stops the side reply and keeps the popup open. **Stop** returns when
-the composer is empty. Queued messages appear below the reply with
-a moving clock. Text and images wait in send order.
+Press Enter or click **Send** to queue your message. Press Esc to stop
+the reply and keep your draft. In a side chat, Esc stops the side reply
+and keeps the popup open. **Stop** returns when the composer is empty.
+Queued messages appear below the reply with a moving clock. Text and
+images wait in send order.
 Use **×** beside a waiting message to return it to the composer for editing.
 Read-only sessions can see waiting messages.
 

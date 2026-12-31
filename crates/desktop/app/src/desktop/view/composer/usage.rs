@@ -146,15 +146,14 @@ fn context_meter(
 }
 
 impl Desktop {
-    pub(in crate::desktop::view) fn usage_bar(&self, cx: &App) -> Div {
+    pub(in crate::desktop::view) fn usage_bar(&self) -> Div {
         let t = self.theme;
-        let id = self.active.unwrap();
-        let c = &self.sessions[&id];
-        let metrics = c.frame.metrics();
+        let frame = &self.active_session().unwrap().frame;
+        let metrics = frame.metrics();
         let (context, cache) = crate::i18n::token_usage(
             self.lang,
             metrics.usage,
-            c.frame.levels.context_window,
+            frame.levels.context_window,
             metrics.provider_ms,
         );
         bar()
@@ -169,11 +168,6 @@ impl Desktop {
                     .child(t.muted_marquee(branch).min_w_0().truncate())
             })
             .child(div().flex_1())
-            .children(self.escape_stops_draft(id, cx).then(|| {
-                t.muted(self.t(Key::EscapeStop))
-                    .debug_selector(|| "queue-stop-hint".into())
-                    .flex_shrink_0()
-            }))
             .map(|b| {
                 if let Some(meter) = context {
                     b.child(context_meter(t, self.lang, meter, metrics, cache))

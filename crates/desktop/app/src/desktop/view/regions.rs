@@ -25,7 +25,7 @@ impl Regions {
                     .into_any_element()
             }),
             workspace: Region::new(cx, |s, _, cx| s.workspace_picker(cx).into_any_element()),
-            usage: Region::new(cx, |s, _, cx| s.usage_bar(cx).into_any_element()),
+            usage: Region::new(cx, |s, _, _| s.usage_bar().into_any_element()),
             controls: Region::new(cx, |s, w, cx| {
                 s.composer_controls(w, s.active_session().unwrap(), cx)
                     .into_any_element()
@@ -65,18 +65,15 @@ impl Snapshot for WorkspaceKey {
 
 #[derive(PartialEq)]
 pub(super) struct UsageKey {
-    escape_stops_draft: bool,
     branch: Option<String>,
     metrics: crate::model::ResponseMetrics,
     window: Option<u32>,
 }
 
 impl Snapshot for UsageKey {
-    fn capture(s: &Desktop, _: &Window, cx: &App) -> Self {
-        let id = s.active.unwrap();
-        let frame = &s.sessions[&id].frame;
+    fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
+        let frame = &s.active_session().unwrap().frame;
         Self {
-            escape_stops_draft: s.escape_stops_draft(id, cx),
             branch: s.git_branch.clone(),
             metrics: frame.metrics(),
             window: frame.levels.context_window,

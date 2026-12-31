@@ -689,8 +689,9 @@ fn stopping_a_reply_with_escape_keeps_the_unsent_draft(cx: &mut TestAppContext) 
         assert_eq!(session.message_action(cx), Some((Key::Send, true)));
         session.frame.levels.phase.turn_id().unwrap()
     });
-    ui.cx.simulate_keystrokes("escape escape");
+    ui.cx.simulate_keystrokes("escape");
     assert!(matches!(rx.try_recv(), Ok(Command::Cancel { turn_id }) if turn_id == turn));
+    ui.cx.simulate_keystrokes("escape");
     assert!(rx.try_recv().is_err());
     ui.session(|session, _, cx| assert_eq!(session.draft(cx).text, "save for later"));
 }
@@ -718,8 +719,7 @@ fn streaming_followups_share_one_button_and_queue_for_next_turn(cx: &mut TestApp
         #[cfg(debug_assertions)]
         {
             ui.step(|_, _, _| {});
-            assert!(!ui.visible("cancel"));
-            assert!(ui.visible("queue-stop-hint"));
+            ui.assert_hidden(&["cancel", "queue-stop-hint"]);
             let send = ui.bounds("send");
             assert_eq!(send.size, send_size);
             if text == "first" {
