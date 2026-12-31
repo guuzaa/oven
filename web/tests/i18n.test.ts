@@ -66,6 +66,9 @@ test("the homepage distinguishes the README slogan from the product description"
   assert.equal(title, "Lightweight by design. Fast by default.");
   assert.equal(light + " " + fast, title);
   assert.equal(description, "A lightweight, open-source harness for the terminal and desktop.");
+  for (const { messages, lang } of locales) {
+    assert.match(messages.home.description, /\bharness\b/, lang);
+  }
   const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
   assert.ok(readme.includes(`**${title}**`));
   assert.ok(readme.includes("Oven is " + description[0].toLowerCase() + description.slice(1)));
