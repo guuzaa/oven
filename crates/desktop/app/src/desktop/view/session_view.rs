@@ -4,7 +4,6 @@ use super::*;
 pub(in crate::desktop) use follow::ReplyFollow;
 use unicode_segmentation::UnicodeSegmentation;
 
-const WAITING_TITLE: &str = "let's get cooked";
 const SHOW_LATEST_DISTANCE: f32 = 120.;
 const HIDE_LATEST_DISTANCE: f32 = 48.;
 
@@ -570,7 +569,7 @@ fn loading_history(c: &Session, index: usize, style: TranscriptContext) -> AnyEl
 fn status(index: usize, style: TranscriptContext, waiting: bool) -> AnyElement {
     let t = style.theme;
     let (id, label) = if waiting {
-        ("waiting-for-reply", WAITING_TITLE)
+        ("waiting-for-reply", style.lang.get(Key::AwaitingReply))
     } else {
         ("compacting", style.lang.get(Key::Compacting))
     };
@@ -650,6 +649,7 @@ fn transcript_item(
     let item = c.activity.item(index);
     match item {
         Item::Compacting | Item::Waiting => status(index, style, item == Item::Waiting),
+        Item::Decision(raw) => decision_row(c, raw, view, style),
         Item::Block(raw) | Item::Slice(raw, _) => {
             let Some(row) = Activity::block(&c.frame, raw) else {
                 return div().into_any_element();
@@ -708,6 +708,79 @@ fn transcript_item(
         }
         Item::Summary { .. } => summary_row(c, item, view, style),
     }
+}
+
+fn decision_row(
+    c: &Session,
+    raw: usize,
+    view: &WeakEntity<Desktop>,
+    style: TranscriptContext,
+) -> AnyElement {
+    use crate::model::session_title;
+    let t = style.theme;
+    let rows = &c.frame.history.blocks;
+    let reply = &rows[raw];
+    let question = raw.checked_sub(1).and_then(|i| match &rows[i].kind {
+        BlockKind::Question(options) => Some((&rows[i].body, options)),
+        _ => None,
+    });
+    let skipped = reply.kind == BlockKind::Skipped;
+    let icon = if skipped { Icon::Forward } else { Icon::Check };
+    let mut label = if skipped {
+        style.lang.get(Key::Skipped).to_owned()
+    } else {
+        let selected = question.is_some_and(|(_, opts)| opts.iter().any(|o| o.label == reply.body));
+        let key = if selected {
+            Key::AnswerSelected
+        } else {
+            Key::Answered
+        };
+        let preview = session_title(&reply.body);
+        let more = if preview == reply.body.trim() {
+            ""
+        } else {
+            "…"
+        };
+        format!("{} {preview}{more}", style.lang.get(key))
+    };
+    if let Some((text, _)) = question {
+        let title = session_title(text);
+        if !title.is_empty() {
+            label.push_str(" · ");
+            label.push_str(&title);
+        }
+    }
+    let target = view.clone();
+    div()
+        .px_6()
+        .child(
+            t.control(("decision", raw))
+                .debug_selector(move || format!("decision-{raw}"))
+                .aria_label(label.clone())
+                .aria_expanded(false)
+                .justify_start()
+                .w_full()
+                .gap_2()
+                .child(icon.draw(14.).text_color(rgb(t.muted)))
+                .child(div().min_w_0().truncate().child(t.marquee(label)))
+                .on_click(move |_, _, cx| {
+                    let _ = target.update(cx, |app, cx| {
+                        if let Some(session) = style.current(app)
+                            && let Some(index) = session.activity.reveal_slice(
+                                raw,
+                                0,
+                                &session.frame.history.blocks,
+                                &session.list,
+                            )
+                        {
+                            session.list.pause_following_tail();
+                            session.list.scroll_to_reveal_item(index);
+                            cx.notify();
+                        }
+                    });
+                }),
+        )
+        .into_any_element()
 }
 
 fn summary_row(

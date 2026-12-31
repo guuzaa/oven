@@ -99,6 +99,12 @@ impl Desktop {
             .child(Icon::Chat.draw(16.).text_color(rgb(t.muted)))
             .child(self.t(Key::SideChat))
             .child(div().flex_1())
+            .when(self.escape_stops_draft(id, cx), |title| {
+                title.child(
+                    t.muted(self.t(Key::EscapeStop))
+                        .debug_selector(|| "side-queue-stop-hint".into()),
+                )
+            })
             .when(session.is_some(), |row| {
                 row.child(
                     t.icon_button(
@@ -180,19 +186,6 @@ impl Desktop {
         c.reading.glass.latest.set(None);
         let input = c.composer_field();
         let pending = c.pending();
-        let stop =
-            c.frame.levels.phase.is_active() && pending.is_none() && !c.can_submit_message(cx);
-        let enabled =
-            !c.read_only() && (stop || c.can_submit_message(cx) || pending.is_some_and(|p| p.free));
-        let label = if stop { Key::Stop } else { Key::Send };
-        let send = self
-            .send_button("side-send", label, enabled)
-            .tooltip(ui::hint(t, self.t(label)))
-            .when(enabled, |b| {
-                b.on_click(cx.listener(move |s, _, _, cx| {
-                    s.submit_side(id, stop, cx);
-                }))
-            });
         let card = t
             .composer_card(input.read(cx).focus.is_focused(w))
             .relative()
@@ -221,7 +214,8 @@ impl Desktop {
                             w,
                             cx,
                         )))
-                        .child(send),
+                        .when_some(pending, |b, p| b.child(self.answer_controls(c, p.id, cx)))
+                        .child(self.message_controls(c, cx)),
                 )
             });
         column()

@@ -380,6 +380,23 @@ impl Session {
 }
 
 impl Reading {
+    pub(super) fn question_body(
+        &self,
+        index: usize,
+        text: String,
+        style: TranscriptContext,
+        view: WeakEntity<crate::Desktop>,
+    ) -> Div {
+        let row = Block::new(BlockKind::Question(Vec::new()), text);
+        column().gap_2().w_full().children(self.answer_blocks(
+            index,
+            RenderSlice::whole(&row),
+            markdown(&row.body, style.theme),
+            style,
+            view,
+        ))
+    }
+
     fn code_block(
         &self,
         id: BlockId,

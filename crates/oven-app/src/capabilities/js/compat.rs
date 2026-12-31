@@ -90,6 +90,9 @@ macro_rules! unit {
 unit!(AnswerTool, "answer", "Asked");
 unit!(TodoWriteTool, "todo_write", "todo_write");
 impl AnswerTool {
+    /// The bundled answer tool truncates longer replies (counted in Unicode code points).
+    pub const MAX_ANSWER_CHARS: usize = 4_000;
+
     pub fn parse(input: &Value) -> Result<Question, String> {
         oven_js::bundled::inspect(Self::NAME, "parse", input, false, &Value::Null)
     }

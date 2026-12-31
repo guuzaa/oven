@@ -644,6 +644,9 @@ catalog! {
     EditHint:"重新发送将替换此消息并移除后续消息。已修改的文件不会回退","Resending replaces this message and removes later messages. File changes remain.","再送信するとメッセージが置き換わり、以降のメッセージが削除されます。ファイルの変更は残ります。","다시 보내면 이 메시지가 교체되고 이후 메시지가 삭제됩니다. 파일 변경 사항은 유지됩니다.";
     SessionActions:"会话操作","Session actions","セッション操作","세션 메뉴";
     Queued:"待发送","Queued","送信待ち","전송 대기";
+    QueueNextTurn:"排到下一轮","Queue for next turn","次のターンに送信","다음 턴에 보내기";
+    QueueButton:"排到下一轮","Next turn","次のターン","다음 턴";
+    EscapeStop:"Esc 停止","Esc to stop","Esc で停止","Esc로 중지";
     Unqueue:"撤回到输入框","Return to draft","入力欄に戻す","입력창으로 되돌리기";
     WaitingToSend:"等待发送","Waiting to send","送信待ち","전송 대기 중";
     SendNow:"立即发送，随下次工具结果回传","Send now with the next tool results","次のツール結果とともに今すぐ送信","다음 도구 결과와 함께 지금 보내기";
@@ -930,6 +933,11 @@ catalog! {
     SubagentQueue:"排队发送","Queue","順番に送信","대기열에 추가";
     SubagentRedirect:"打断并发送","Interrupt and send","中断して送信","중단하고 보내기";
     AnswerHint:"输入其他回答","Type a different answer…","別の回答を入力…","다른 답변 입력…";
+    AnswerText:"输入回答","Type your answer…","回答を入力…","답변 입력…";
+    ConfirmChoice:"确认","Confirm","確定","확인";
+    AnswerTooLong:"请缩短回答","Shorten your answer","回答を短くしてください","답변을 줄여 주세요";
+    AnswerSelected:"已选择","Selected","選択済み","선택함";
+    Answered:"已回答","Answered","回答済み","답변함";
     Latest:"回到最新消息","Jump to latest","最新のメッセージへ","최신 메시지로";
     More:"加载更多","More","さらに表示","더 보기";
     Running:"正在执行...","Working…","実行中…","실행 중…";
@@ -958,7 +966,7 @@ catalog! {
     Answer:"回答","Reply","回答","답변";
     Send:"发送","Send","送信","전송";
     Keys:"Enter 发送   ·   Shift + Enter 换行","Enter to send   ·   Shift + Enter for a new line","Enter で送信   ·   Shift + Enter で改行","Enter 전송   ·   Shift + Enter 줄바꿈";
-    Options:"↑ ↓ 选择   ·   Enter 确认","↑ ↓ to select   ·   Enter to confirm","↑ ↓ 選択   ·   Enter 確定","↑ ↓ 선택   ·   Enter 확인";
+    Options:"↑ ↓ 选择","↑ ↓ Select","↑ ↓ 選択","↑ ↓ 선택";
     FileLoading:"正在打开文件...","Opening file…","ファイルを開いています…","파일 여는 중…";
     OpenWith:"打开方式…","Open with…","プログラムから開く…","연결 프로그램…";
     SaveBeforeOpen:"请先保存更改，再用其他应用打开","Save changes before opening in another app.","別のアプリで開く前に変更を保存してください。","다른 앱에서 열기 전에 변경 사항을 저장하세요.";
@@ -1044,7 +1052,7 @@ catalog! {
     Retry:"重试","Retry","再試行","다시 시도";
     ProviderName:"服务商","Provider","プロバイダー","제공업체";
     ActiveModel:"当前模型","Current model","使用中のモデル","현재 모델";
-    FreeAnswer:"也可以在下方输入回答","Or type your own answer below","下に回答を入力することもできます","아래에 직접 답변을 입력해도 됩니다";
+    AwaitingReply:"正在等待回复…","Waiting for a reply…","返信を待っています…","응답을 기다리는 중…";
     Review:"确认请求","Review request","リクエストを確認","요청 검토";
     AskQuestion:"请回答","Question","回答が必要です","답변 필요";
     FilterProviders:"搜索全部服务商","Search all providers","すべてのプロバイダーを検索","모든 제공업체 검색";
@@ -1091,6 +1099,29 @@ impl Locale {
             Self::Ko => "한국어",
         }
     }
+    pub fn option_count(self, n: usize, range: Option<(usize, usize)>) -> String {
+        if let Some((first, last)) = range {
+            let label = match self {
+                Self::Zh => "选项",
+                Self::En => "Options",
+                Self::Ja => "選択肢",
+                Self::Ko => "선택지",
+            };
+            return if first == last {
+                format!("{label} {first} / {n}")
+            } else {
+                format!("{label} {first}–{last} / {n}")
+            };
+        }
+        match self {
+            Self::Zh => format!("{n} 个选项"),
+            Self::En if n == 1 => "1 option".into(),
+            Self::En => format!("{n} options"),
+            Self::Ja => format!("選択肢 {n} 件"),
+            Self::Ko => format!("선택지 {n}개"),
+        }
+    }
+
     pub fn model_count(self, n: usize) -> String {
         match self {
             Self::Zh => format!("{n} 个模型"),

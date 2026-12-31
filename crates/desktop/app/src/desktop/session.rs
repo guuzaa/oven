@@ -9,6 +9,7 @@ mod mentions;
 mod notices;
 pub(super) mod panels;
 mod patch;
+mod prompt;
 mod queue;
 pub(super) mod trace;
 
@@ -26,9 +27,9 @@ use crate::{
     model::{Block, BlockKind, Frame, History, Prompt},
 };
 use activity::Activity;
-use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
+use gpui::{App, Entity, FocusHandle, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use links::{Chat, Citation, Citations};
-use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, UserResponse};
+use oven_app::{AgentMode, AppPhase, Command, Delivery, Input, UserResponse};
 use oven_client::TurnEnd;
 use oven_llm::ReasoningEffort;
 use panels::{Panel, PanelNavigation};
@@ -84,6 +85,7 @@ pub(super) struct ModelDetail {
 
 pub(super) struct PromptState {
     pub(super) answer: Entity<Field>,
+    pub(super) skip: FocusHandle,
     pub(super) selected: Option<usize>,
     pub(super) question: ScrollHandle,
     pub(super) options: ScrollHandle,
@@ -220,6 +222,19 @@ impl Session {
                 cx.notify();
             });
         });
+        let answer = Field::new(Key::AnswerHint, false, cx);
+        cx.observe(&answer, move |s, field, cx| {
+            if let Some(c) = s.sessions.get_mut(&id)
+                && c.prompt.answer == field
+                && c.pending().is_some_and(|p| p.free)
+            {
+                if !field.read(cx).text.is_empty() {
+                    c.prompt.selected = None;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         let provider_filter = Field::new(Key::FilterProviders, false, cx);
         cx.observe(&provider_filter, |s, field, cx| {
             if let Some(session) = s.active_session_mut()
@@ -293,7 +308,8 @@ impl Session {
             notes: Notes::new(memory, cx),
             setup,
             prompt: PromptState {
-                answer: Field::new(Key::AnswerHint, false, cx),
+                answer,
+                skip: cx.focus_handle(),
                 selected: None,
                 question: ScrollHandle::new(),
                 options: ScrollHandle::new(),
@@ -1053,23 +1069,6 @@ impl Session {
         }
     }
 
-    fn submit_answer(&mut self, cx: &App) {
-        if let Some(p) = self.pending() {
-            let field = self.prompt.answer.read(cx);
-            if field.composing() {
-                return;
-            }
-            let text = field.text.trim();
-            if p.free && !text.is_empty() {
-                self.respond(UserResponse::Answer(AnswerResponse::Answered {
-                    answer: text.into(),
-                }))
-            } else if let Some(i) = self.prompt.selected {
-                self.respond(p.options[i].1.clone())
-            }
-        }
-    }
-
     pub(super) fn composer_field(&self) -> &Entity<Field> {
         if self.pending().is_some() {
             &self.prompt.answer
@@ -1083,6 +1082,9 @@ impl Session {
     }
 
     pub(super) fn draft_placeholder(&self) -> Option<Key> {
+        if let Some(p) = self.pending() {
+            return (p.free && p.options.is_empty()).then_some(Key::AnswerText);
+        }
         (self.showing_draft()
             && !self.read_only()
             && !self.access_changed
@@ -1151,6 +1153,50 @@ impl Session {
             && (!self.frame.levels.phase.is_active() || !self.draft_needs_setup(cx))
     }
 
+    fn queues_next_turn(&self) -> bool {
+        self.frame.levels.phase.is_active()
+            || self.frame.awaiting_turn
+            || self.composer.submission.is_some()
+            || !self.frame.queued_inputs.is_empty()
+    }
+
+    fn watch_args<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        let field = self.composer.draft.read(cx);
+        (field.items.is_empty()
+            && !self.has_initial_quote()
+            && field.text.split_whitespace().next() == Some("/watch"))
+        .then(|| field.text.trim_start()["/watch".len()..].trim())
+    }
+
+    pub(super) fn message_action(&self, side: bool, cx: &App) -> Option<(Key, bool)> {
+        let running = self.frame.levels.phase.is_active() && !self.read_only();
+        if self.pending().is_some() {
+            return running.then_some((Key::Stop, true));
+        }
+        // Composition and attachment imports disable sending without turning
+        // the same click into a cancellation.
+        let draft = self.composer.draft.read(cx);
+        if running
+            && draft.text.is_empty()
+            && draft.items.is_empty()
+            && !draft.composing()
+            && !draft.importing()
+        {
+            return Some((Key::Stop, true));
+        }
+        let enabled = self.can_submit_message(cx);
+        let queued = (enabled || running)
+            && self.queues_next_turn()
+            && self.watch_args(cx).is_none()
+            && (side || self.typed_command(cx).is_none());
+        let label = if queued {
+            Key::QueueNextTurn
+        } else {
+            Key::Send
+        };
+        Some((label, enabled))
+    }
+
     fn submit_message(&mut self, cx: &mut App) {
         if !self.can_submit_message(cx) {
             return;
@@ -1159,12 +1205,7 @@ impl Session {
             self.switch_panel(Panel::Providers);
             return;
         }
-        let field = self.composer.draft.read(cx);
-        if field.items.is_empty()
-            && !self.has_initial_quote()
-            && field.text.split_whitespace().next() == Some("/watch")
-        {
-            let args = field.text.trim_start()["/watch".len()..].trim();
+        if let Some(args) = self.watch_args(cx) {
             if !self.frame.levels.watch_available {
                 self.local_error(Key::WatchDisabled);
             } else if !oven_app::valid_watch_args(args) {
@@ -1176,6 +1217,7 @@ impl Session {
             }
             return;
         }
+        let field = self.composer.draft.read(cx);
         let attachments = field.fragment(0..field.text.len());
         self.close_pickers();
         let origin = self
@@ -1191,10 +1233,7 @@ impl Session {
             Input::Chat(text) | Input::Images { text, .. } => text.clone(),
             _ => unreachable!(),
         };
-        let followup = self.frame.levels.phase.is_active()
-            || self.frame.awaiting_turn
-            || self.composer.submission.is_some()
-            || !self.frame.queued_inputs.is_empty();
+        let followup = self.queues_next_turn();
         let command = if followup {
             Command::Schedule {
                 input,

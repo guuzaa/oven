@@ -90,8 +90,12 @@ Expand the folder to see individual sessions. Unread sessions are visible even b
 the first page. Select a background notification to open the session that
 needs input or has finished.
 
-During a reply, send another message as usual. It appears below the reply
-with a moving clock until its turn starts. Text and images wait in send order.
+During a reply, type a follow-up to switch **Stop** to **Next turn**.
+Press Enter or click the button to queue your message. When **Esc to stop**
+appears, press Esc to stop the reply and keep your draft. In a side chat,
+this stops the side reply and keeps the popup open. **Stop** returns when
+the composer is empty. Queued messages appear below the reply with
+a moving clock. Text and images wait in send order.
 Use **×** beside a waiting message to return it to the composer for editing.
 Read-only sessions can see waiting messages.
 
@@ -937,9 +941,10 @@ answer choices scroll independently.
 
 Completed steps show the elapsed time when available. Expand the summary
 to see individual tool results, including failed attempts and their reasons.
-The copy button
-copies the original message. Code blocks show the language when supplied
-and have their own copy button. Use Page Up and Page Down in the session
+Collapsed steps keep a short preview of each answer or skipped question.
+Click a preview to see the full exchange.
+The copy button copies the original message. Code blocks show the language
+when supplied and have their own copy button. Use Page Up and Page Down in the session
 or file list. During a pending request these keys scroll the question.
 Hold Shift to scroll the options independently.
 
@@ -996,9 +1001,19 @@ request takes its place until answered. If streaming events are lost,
 Oven discards the incomplete output, resumes at the next model step and
 refreshes from saved history when the turn settles.
 
-When Oven asks a question, click a response,
-use the arrow keys and Enter, or type a free answer. Approvals require
-an explicit choice. While a command awaits approval, its tool row shows
+When Oven asks a question, click a choice or use ↑ and ↓ to select it.
+Press Enter or choose **Reply** to confirm. Typing clears the selection.
+Choosing an option replaces typed text, which you can restore with Undo.
+Use Shift+Enter for a new line. To skip a question, click **Skip** or
+press Tab from the answer field, then Enter. Esc returns to the field.
+
+The counter appears at 3,600 characters. If your answer exceeds 4,000
+Unicode code points after trimming surrounding whitespace, Oven keeps
+the draft and waits for you to shorten it. This limit applies only to
+answers to questions. Use the copy and expand buttons in the question
+header to read longer prompts. In a side chat, expand the chat itself.
+
+Approvals require an explicit choice. While a command awaits approval, its tool row shows
 **Awaiting approval**. A declined command shows **Rejected**. Expand the
 row to read the original reason. Returning to a waiting session brings its request back
 into view. An unaccepted response keeps its draft until the request ID

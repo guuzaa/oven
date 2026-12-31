@@ -1,8 +1,50 @@
 use super::session_view::expand_activity;
 use super::*;
 
+#[cfg(debug_assertions)]
+mod answers;
+
 pub(super) fn ask_question(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
     let id = desktop.active.unwrap();
+    let question = oven_app::Question {
+        question: "选择 **项目** 中的文件。\n\n".repeat(40),
+        options: (0..20)
+            .map(|i| oven_app::QuestionOption {
+                label: format!("选项 {i}"),
+                description: Some("包含空格的路径 ".repeat(8)),
+            })
+            .collect(),
+    };
+    set_question(desktop, id, question, cx);
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn formats(count: usize) -> oven_app::Question {
+    let options = [
+        ("Markdown", "保留代码块与标题，方便二次编辑"),
+        ("HTML", "可离线阅读，保留原有样式"),
+        ("纯文本", "只导出可读文字"),
+        ("JSON", "保留消息结构，方便后续处理"),
+    ]
+    .into_iter()
+    .take(count)
+    .map(|(label, description)| oven_app::QuestionOption {
+        label: label.into(),
+        description: Some(description.into()),
+    })
+    .collect();
+    oven_app::Question {
+        question: "导出时，用户可以选择哪些格式？".into(),
+        options,
+    }
+}
+
+pub(super) fn set_question(
+    desktop: &mut Desktop,
+    id: LocalSessionId,
+    question: oven_app::Question,
+    cx: &mut Context<Desktop>,
+) {
     let mut frame = desktop.sessions[&id].frame.clone();
     frame.levels.phase = AppPhase::Awaiting {
         turn_id: TurnId::next(),
@@ -10,15 +52,7 @@ pub(super) fn ask_question(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
     frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
         oven_app::ToolEvent::QuestionAsked {
             request_id: oven_app::UserRequestId::next(),
-            question: oven_app::Question {
-                question: "选择 **项目** 中的文件。\n\n".repeat(40),
-                options: (0..20)
-                    .map(|i| oven_app::QuestionOption {
-                        label: format!("选项 {i}"),
-                        description: Some("包含空格的路径 ".repeat(8)),
-                    })
-                    .collect(),
-            },
+            question,
         },
     ));
     desktop.apply_frame(id, frame, cx);

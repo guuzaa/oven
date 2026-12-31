@@ -152,24 +152,13 @@ async fn first_turn() -> (PathBuf, String) {
             assert_eq!(other.frames.borrow().commands_processed, 1);
             let restored = conn.frames.borrow().pending.clone().unwrap();
             assert_eq!(restored.id, p.id);
-            assert_eq!(
-                restored
-                    .options
-                    .last()
-                    .unwrap()
-                    .0
-                    .render(crate::i18n::Locale::En),
-                "Skip"
-            );
-            assert_eq!(
-                restored
-                    .options
-                    .last()
-                    .unwrap()
-                    .0
-                    .render(crate::i18n::Locale::Zh),
-                "跳过"
-            );
+            // Skip is a separate control. Restoring a question must preserve
+            // the original choices and their text in either interface language.
+            assert!(restored.free);
+            assert_eq!(restored.options.len(), 1);
+            for locale in [crate::i18n::Locale::En, crate::i18n::Locale::Zh] {
+                assert_eq!(restored.options[0].0.render(locale), "中文");
+            }
             assert_eq!(restored.options[0].1, p.options[0].1);
             other_quit.send(true).unwrap();
             second.await.unwrap();

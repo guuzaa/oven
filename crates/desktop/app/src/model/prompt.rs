@@ -47,7 +47,7 @@ impl Prompt {
                 request_id,
                 question,
             }) => {
-                let mut options: Vec<_> = question
+                let options = question
                     .options
                     .into_iter()
                     .map(|o| {
@@ -61,7 +61,6 @@ impl Prompt {
                         )
                     })
                     .collect();
-                options.push((Key::Skip.into(), Answer(AnswerResponse::Declined)));
                 Some(Self {
                     id: request_id,
                     text: question.question.into(),

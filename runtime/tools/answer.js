@@ -1,6 +1,6 @@
 ({
   description:
-    "Ask the user a question and wait for their answer. Use it when the request\nis ambiguous, when a choice changes what you are about to build, or before\nsomething hard to undo. Offer the two to four concrete answers you are\nchoosing between. Put choices in the options array and keep them out of the\nquestion text. The user can always type a different answer. Keep the\nquestion short and specific. Do not use it to report progress or to ask\nfor permission to run a tool.",
+    "Ask one specific question and wait for the user's answer. Clarify ambiguity, resolve a choice that affects the work, or check before a hard-to-undo action. Aim for at most 60 characters in the question, 20 per option label and 40 per optional description. When offering choices, put 2–4 concrete answers in options and keep them out of the question. The user can always type their own answer (up to 4000 Unicode code points). Do not use this for progress reports or tool permissions.",
   parameters: {
     additionalProperties: false,
     properties: {
@@ -8,7 +8,17 @@
         description: "Concrete answers to choose from. Omit to ask for free text.",
         items: {
           additionalProperties: false,
-          properties: { description: { type: "string" }, label: { minLength: 1, type: "string" } },
+          properties: {
+            description: {
+              description: "Optional context or trade-off. Aim for 40 characters or fewer.",
+              type: "string",
+            },
+            label: {
+              description: "A distinct answer the user can choose. Aim for 20 characters or fewer.",
+              minLength: 1,
+              type: "string",
+            },
+          },
           required: ["label"],
           type: "object",
         },
@@ -16,7 +26,7 @@
         type: "array",
       },
       question: {
-        description: "The question, shown to the user verbatim.",
+        description: "Shown verbatim. Aim for one question of 60 characters or fewer.",
         minLength: 1,
         type: "string",
       },
@@ -49,8 +59,9 @@
     const input = this.parse(a);
     const r = request("ui.ask", input);
     if (r.kind === "declined") return ["the user skipped the question without answering"];
+    const limit = 4000;
     const chars = [...r.answer];
-    const answer = chars.length > 4000 ? chars.slice(0, 3999).join("") + "…" : r.answer;
+    const answer = chars.length > limit ? chars.slice(0, limit - 1).join("") + "…" : r.answer;
     return ["the user answered: " + answer, answer];
   },
 });

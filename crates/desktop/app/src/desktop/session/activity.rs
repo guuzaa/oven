@@ -13,6 +13,7 @@ use std::{collections::HashSet, sync::Arc};
 pub(in crate::desktop) enum Item {
     Block(usize),
     Slice(usize, RenderSlice),
+    Decision(usize),
     Compacting,
     Waiting,
     Summary {
@@ -250,6 +251,11 @@ impl Activity {
             open,
         ));
         if !open {
+            // Decisions stay visible even when the surrounding steps are folded.
+            self.items.extend(steps.filter_map(|i| {
+                matches!(turn[i].kind, BlockKind::Reply | BlockKind::Skipped)
+                    .then_some(Item::Decision(start + i))
+            }));
             return;
         }
         // Branches follow display order, even if the source blocks
@@ -425,7 +431,7 @@ impl Activity {
             .chain(slices.iter().filter_map(move |item| match item {
                 Item::Slice(_, slice) => Some(*slice),
                 Item::Block(_) => Some(whole),
-                Item::Summary { .. } | Item::Compacting | Item::Waiting => None,
+                Item::Summary { .. } | Item::Decision(_) | Item::Compacting | Item::Waiting => None,
             }))
     }
 
@@ -697,7 +703,10 @@ impl Activity {
 impl Item {
     fn raw(&self) -> usize {
         match *self {
-            Self::Block(i) | Self::Slice(i, _) | Self::Summary { first: i, .. } => i,
+            Self::Block(i)
+            | Self::Slice(i, _)
+            | Self::Decision(i)
+            | Self::Summary { first: i, .. } => i,
             // Transient status follows every real row and belongs to no message.
             Self::Compacting | Self::Waiting => usize::MAX,
         }
@@ -948,6 +957,7 @@ mod tests {
                     failed: 1,
                     open: false
                 },
+                Item::Decision(5),
                 Item::Block(7),
                 Item::Block(8),
                 Item::Summary {
@@ -967,12 +977,12 @@ mod tests {
             gpui::ListAlignment::Top,
             gpui::px(100.),
         );
-        assert_eq!(activity.turns[1].item, 3);
+        assert_eq!(activity.turns[1].item, 4);
         assert_eq!(activity.turns[1].user, 8);
         assert_eq!(activity.turns[1].reply, Some(10));
         activity.toggle(1, &rows, &list);
         assert_eq!(activity.turns[1].item, 9);
-        assert_eq!(list.item_count(), collapsed.len() + 2 + 6);
+        assert_eq!(list.item_count(), collapsed.len() + 2 + 5);
         assert_eq!(
             &activity.items[2..9],
             &[
@@ -985,7 +995,7 @@ mod tests {
                 Item::Block(7)
             ]
         );
-        assert_eq!(activity.items[10], collapsed[4]);
+        assert_eq!(activity.items[10], collapsed[5]);
         activity.toggle(1, &rows, &list);
         assert_eq!(activity.items, collapsed);
         assert_eq!(list.item_count(), collapsed.len() + 2);

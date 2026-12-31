@@ -25,7 +25,7 @@ impl Regions {
                     .into_any_element()
             }),
             workspace: Region::new(cx, |s, _, cx| s.workspace_picker(cx).into_any_element()),
-            usage: Region::new(cx, |s, _, _| s.usage_bar().into_any_element()),
+            usage: Region::new(cx, |s, _, cx| s.usage_bar(cx).into_any_element()),
             controls: Region::new(cx, |s, w, cx| {
                 s.composer_controls(w, s.active_session().unwrap(), cx)
                     .into_any_element()
@@ -71,17 +71,20 @@ impl Snapshot for WorkspaceKey {
 pub(super) struct UsageKey {
     theme: Theme,
     lang: Locale,
+    escape_stops_draft: bool,
     branch: Option<String>,
     metrics: crate::model::ResponseMetrics,
     window: Option<u32>,
 }
 
 impl Snapshot for UsageKey {
-    fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
-        let frame = &s.active_session().unwrap().frame;
+    fn capture(s: &Desktop, _: &Window, cx: &App) -> Self {
+        let id = s.active.unwrap();
+        let frame = &s.sessions[&id].frame;
         Self {
             theme: s.theme,
             lang: s.lang,
+            escape_stops_draft: s.escape_stops_draft(id, cx),
             branch: s.git_branch.clone(),
             metrics: frame.metrics(),
             window: frame.levels.context_window,
@@ -149,7 +152,7 @@ pub(super) struct ControlsKey {
     lang: Locale,
     phase: oven_app::AppPhase,
     read_only: bool,
-    enabled: bool,
+    action: Option<(Key, bool)>,
     mode: AgentMode,
     expanded: bool,
     permissions: oven_app::PermissionState,
@@ -173,7 +176,7 @@ impl Snapshot for ControlsKey {
             lang: s.lang,
             phase: levels.phase.clone(),
             read_only: c.read_only(),
-            enabled: c.can_submit_message(cx),
+            action: c.message_action(false, cx),
             mode: levels.mode,
             expanded: c.mode_cursor.is_some(),
             permissions: levels.permissions.clone(),

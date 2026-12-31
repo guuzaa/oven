@@ -2,9 +2,6 @@ const USER_ANSWER_PREFIX: &str = "the user answered: ";
 const USER_SKIPPED: &str = "the user skipped the question without answering";
 const TRUNCATION_MARK: &str = "…";
 const MAX_OPTIONS: usize = 4;
-/// The answer becomes a tool result in the conversation, and the user can paste
-/// into it, so its length is capped.
-const MAX_ANSWER_CHARS: usize = 4000;
 
 use super::*;
 
@@ -175,16 +172,22 @@ fn long_prompt_fields_retain_their_full_text() {
 }
 
 #[test]
-fn schema_allows_long_prompt_fields() {
+fn prompt_lengths_are_guidance_and_the_reply_limit_is_disclosed() {
+    assert!(
+        AnswerTool
+            .description()
+            .contains(&AnswerTool::MAX_ANSWER_CHARS.to_string())
+    );
     let schema = AnswerTool.schema();
     let fields = &schema["properties"];
     let option = &fields["options"]["items"]["properties"];
-    for field in [
-        &fields["question"],
-        &option["label"],
-        &option["description"],
+    for (field, target) in [
+        (&fields["question"], "60"),
+        (&option["label"], "20"),
+        (&option["description"], "40"),
     ] {
         assert_eq!(field["type"], "string");
+        assert!(field["description"].as_str().unwrap().contains(target));
         assert!(field.get("maxLength").is_none());
     }
 }
@@ -243,10 +246,23 @@ async fn a_verbose_question_still_reaches_the_user() {
 }
 
 #[tokio::test]
+async fn the_answer_limit_counts_unicode_code_points() {
+    let answer = "🦀".repeat(AnswerTool::MAX_ANSWER_CHARS);
+    let outcome = answered(&answer).await;
+    assert_eq!(outcome.detail.as_deref(), Some(answer.as_str()));
+    let longer = answered(&format!("{answer}末")).await;
+    let expected = format!(
+        "{}{TRUNCATION_MARK}",
+        "🦀".repeat(AnswerTool::MAX_ANSWER_CHARS - 1)
+    );
+    assert_eq!(longer.detail.as_deref(), Some(expected.as_str()));
+}
+
+#[tokio::test]
 async fn a_pasted_answer_is_capped_before_it_reaches_the_model() {
     const TAIL: &str = "hidden tail";
     let (tx, mut rx) = mpsc::unbounded_channel::<(TurnId, PendingRequest)>();
-    let answer = format!("{}{TAIL}", "x".repeat(MAX_ANSWER_CHARS * 2));
+    let answer = format!("{}{TAIL}", "x".repeat(AnswerTool::MAX_ANSWER_CHARS * 2));
     let asker = tokio::spawn(async move {
         asked(rx.recv().await.unwrap().1)
             .responder
@@ -258,7 +274,7 @@ async fn a_pasted_answer_is_capped_before_it_reaches_the_model() {
         .unwrap();
     assert_eq!(
         outcome.output.chars().count(),
-        USER_ANSWER_PREFIX.chars().count() + MAX_ANSWER_CHARS
+        USER_ANSWER_PREFIX.chars().count() + AnswerTool::MAX_ANSWER_CHARS
     );
     assert!(outcome.output.ends_with(TRUNCATION_MARK));
     assert!(

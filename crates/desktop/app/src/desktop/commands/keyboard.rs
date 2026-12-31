@@ -2,7 +2,7 @@ use super::bindings::pressed;
 use super::menu;
 use crate::desktop::preferences::GeneralControl;
 use crate::desktop::{
-    Desktop, Dropdown, Field, LocalSessionId, Locale, Panel, Section, Session, preferences,
+    Desktop, Dropdown, Field, Key, LocalSessionId, Locale, Panel, Section, Session, preferences,
     runtime, sidebar,
 };
 use gpui::{App, Context, Entity, KeyDownEvent, Keystroke, ScrollStrategy, Window, px};
@@ -45,7 +45,7 @@ impl Session {
             return false;
         };
         match k.key.as_str() {
-            "up" | "down" => {
+            "up" | "down" if !prompt.options.is_empty() => {
                 self.prompt.selected =
                     next_index(prompt.options.len(), self.prompt.selected, k.key == "up");
                 if let Some(i) = self.prompt.selected {
@@ -71,6 +71,55 @@ impl Session {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn escape_stops_draft(&self, id: LocalSessionId, cx: &App) -> bool {
+        use oven_app::AppPhase;
+        let Some(c) = self.sessions.get(&id) else {
+            return false;
+        };
+        matches!(
+            c.frame.levels.phase,
+            AppPhase::Running { .. } | AppPhase::Awaiting { .. } | AppPhase::Compacting { .. }
+        ) && self.reading_id() == Some(id)
+            && c.panel() == Panel::Session
+            && !c.composer.expanded
+            && !c.picker_open()
+            && !c.composer.mentions.open()
+            && !c.reading.has_selection()
+            && c.message_action(self.side_id().is_some(), cx) == Some((Key::QueueNextTurn, true))
+            && self.visible_commands(c, cx).is_empty()
+    }
+
+    fn skip_key(
+        &mut self,
+        id: LocalSessionId,
+        k: &Keystroke,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let c = &self.sessions[&id];
+        if k.modifiers.platform
+            || k.modifiers.control
+            || k.modifiers.alt
+            || !c.pending().is_some_and(|p| p.free)
+            || !c.can_respond(cx)
+        {
+            return false;
+        }
+        let skip = &c.prompt.skip;
+        let input = &c.prompt.answer.read(cx).focus;
+        match k.key.as_str() {
+            "tab" if input.is_focused(w) => skip.clone().focus(w, cx),
+            "tab" | "escape" if skip.is_focused(w) => input.clone().focus(w, cx),
+            "enter" | "space" if skip.is_focused(w) && !k.modifiers.shift => {
+                self.session_action(id, cx, Session::skip_question);
+            }
+            _ => return false,
+        }
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
     fn overlay_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.guide.is_some() {
             self.guide_key(k, w, cx);
@@ -99,10 +148,17 @@ impl Desktop {
         if field.as_ref().is_some_and(|f| f.read(cx).composing()) {
             return;
         }
+        if self.side_id().is_some_and(|id| self.skip_key(id, k, w, cx)) {
+            return;
+        }
         if k.key == "escape" {
             if self.side_id().is_some() && self.dismiss_selection(w) {
                 self.refocus = true;
                 cx.notify();
+            } else if let Some(id) = self.side_id()
+                && self.escape_stops_draft(id, cx)
+            {
+                self.submit_side(id, true, cx);
             } else {
                 self.close_side(cx);
             }
@@ -646,10 +702,13 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let Some(i) = self.active else { return };
+        if self.skip_key(i, k, w, cx) {
+            return;
+        }
         let c = self.sessions.get_mut(&i).unwrap();
         if c.panel() == Panel::Session
             && !c.picker_open()
-            && c.pending().is_some_and(|p| !p.free)
+            && c.pending().is_some()
             && !c.prompt.answer.read(cx).focus.is_focused(w)
             && matches!(k.key.as_str(), "up" | "down" | "enter")
         {

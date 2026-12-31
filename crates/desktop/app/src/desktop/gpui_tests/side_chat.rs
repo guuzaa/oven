@@ -233,7 +233,35 @@ fn long_question_fits_popup_and_supports_keyboard_selection(cx: &mut TestAppCont
     let send = ui.cx.debug_bounds("side-send").unwrap();
     assert!(answer.size.height > px(24.));
     assert!(answer.bottom() <= popup.bottom() && send.bottom() <= popup.bottom());
-    assert_eq!(selected, Some(0));
+    assert_eq!(selected, None);
+}
+
+#[gpui::test]
+fn popup_fits_the_whole_question_and_requires_confirmation(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    ui.step(|d, _, cx| questions::set_question(d, child, questions::formats(2), cx));
+    let (question, options) = ui.step(|d, _, _| {
+        let prompt = &d.sessions[&child].prompt;
+        (prompt.question.bounds(), prompt.options.bounds())
+    });
+    let line = ui.cx.debug_bounds("text-0-0-0").unwrap();
+    assert_eq!(line.intersect(&question), line);
+    for choice in ["option-0", "option-1"] {
+        let row = ui.cx.debug_bounds(choice).unwrap();
+        assert_eq!(row.intersect(&options), row);
+        ui.cx.simulate_click(row.center(), Default::default());
+        assert!(rx.try_recv().is_err());
+    }
+    let skip = ui.cx.debug_bounds("skip-question").unwrap();
+    let send = ui.cx.debug_bounds("side-send").unwrap();
+    let stop = ui.cx.debug_bounds("side-cancel").unwrap();
+    assert!(skip.right() <= send.left() && send.right() <= stop.left());
+    ui.cx.simulate_click(send.center(), Default::default());
+    assert!(matches!(rx.try_recv(), Ok(Command::Respond {
+        response: UserResponse::Answer(AnswerResponse::Answered { answer }), ..
+    }) if answer == "HTML"));
+    assert!(rx.try_recv().is_err());
 }
 
 #[gpui::test]
@@ -542,6 +570,37 @@ fn attachment_picker_in_popup_only_updates_the_child(cx: &mut TestAppContext) {
         let get = |id: LocalSessionId| d.sessions[&id].composer.draft.read(cx).items.len();
         assert_eq!((get(d.active.unwrap()), get(child)), (0, 1));
     });
+}
+
+#[gpui::test]
+fn escape_stops_only_the_side_reply_and_preserves_its_followup(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, mut rx) = show_popup(&mut ui, false);
+    let turn = TurnId::next();
+    ui.step(|d, _, cx| {
+        let c = d.sessions.get_mut(&child).unwrap();
+        c.frame.levels.provider.has_api_key = true;
+        c.frame.levels.phase = AppPhase::Running { turn_id: turn };
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set("保留追问".into(), cx));
+    });
+    assert!(ui.cx.debug_bounds("side-queue-stop-hint").is_some());
+    assert!(ui.cx.debug_bounds("side-send").is_some());
+    assert!(ui.cx.debug_bounds("side-cancel").is_none());
+    assert!(ui.cx.debug_bounds("queue-stop-hint").is_none());
+    ui.cx.simulate_keystrokes("escape");
+    assert!(matches!(rx.try_recv(), Ok(Command::Cancel { turn_id }) if turn_id == turn));
+    ui.step(|d, _, cx| {
+        assert_eq!(d.side_id(), Some(child));
+        let c = d.sessions.get_mut(&child).unwrap();
+        assert_eq!(c.composer.draft.read(cx).text, "保留追问");
+        c.frame.levels.phase = AppPhase::Idle;
+    });
+    assert!(ui.cx.debug_bounds("side-queue-stop-hint").is_none());
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, _| assert!(d.side_id().is_none()));
+    assert!(rx.try_recv().is_err());
 }
 
 #[gpui::test]

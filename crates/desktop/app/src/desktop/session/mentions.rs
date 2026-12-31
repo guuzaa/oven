@@ -141,6 +141,13 @@ fn accept_on_enter(prefix: &str, name: &str) -> bool {
 }
 
 impl Session {
+    pub(in crate::desktop) fn typed_command(&self, cx: &App) -> Option<&'static str> {
+        let text = self.composer.draft.read(cx).text.strip_prefix('/')?;
+        DESKTOP_COMMANDS
+            .iter()
+            .find_map(|&(name, _)| text.eq_ignore_ascii_case(name).then_some(name))
+    }
+
     pub(in crate::desktop) fn command_suggestions(
         &self,
         lang: Locale,
@@ -256,14 +263,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let c = &self.sessions[&id];
-        let Some(text) = c.composer.draft.read(cx).text.strip_prefix('/') else {
-            return false;
-        };
-        let Some(&(name, _)) = DESKTOP_COMMANDS
-            .iter()
-            .find(|(name, _)| text.eq_ignore_ascii_case(name))
-        else {
+        let Some(name) = self.sessions[&id].typed_command(cx) else {
             return false;
         };
         self.choose_command(id, name, true, w, cx)

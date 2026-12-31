@@ -304,6 +304,7 @@ impl Desktop {
     pub(super) fn send_button(&self, id: &'static str, label: Key, enabled: bool) -> Stateful<Div> {
         let t = self.theme;
         let stop = label == Key::Stop;
+        let foreground = rgb(if enabled { t.page } else { t.muted });
         let icon = if stop { Icon::Stop } else { Icon::Send };
         let (background, hover) = if stop {
             (t.primary, t.pressed)
@@ -314,47 +315,66 @@ impl Desktop {
         };
         t.base_control(id, hover)
             .debug_selector(move || id.into())
-            .size(px(ACTION_SIZE))
+            .h(px(ACTION_SIZE))
             .flex_shrink_0()
             .rounded_full()
             .aria_label(self.t(label))
             .bg(rgb(background))
-            .child(
-                icon.draw(18.)
-                    .text_color(rgb(if enabled { t.page } else { t.muted })),
+            .when_else(
+                label == Key::QueueNextTurn,
+                |b| {
+                    b.px_2()
+                        .gap_1()
+                        .text_color(foreground)
+                        .child(self.t(Key::QueueButton))
+                },
+                |b| b.w(px(ACTION_SIZE)),
             )
+            .child(icon.draw(18.).text_color(foreground))
     }
 
-    fn composer_action(&self, c: &Session, stop: bool, cx: &Context<Self>) -> Stateful<Div> {
+    fn composer_action(
+        &self,
+        c: &Session,
+        label: Key,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let t = self.theme;
-        let session = self.active;
-        let enabled = !c.read_only() && (stop || c.can_submit_message(cx));
-        let (id, label, hint) = if c.read_only() {
-            ("send", Key::Send, Key::ReadOnlySession)
-        } else if stop {
-            ("cancel", Key::Stop, Key::Stop)
-        } else {
-            ("send", Key::Send, Key::Keys)
+        let session = c.transcript.read(cx).session;
+        let side = self.side_id() == Some(session);
+        let stop = label == Key::Stop;
+        let id = match (side, stop) {
+            (true, true) => "side-cancel",
+            (true, false) => "side-send",
+            (false, true) => "cancel",
+            (false, false) => "send",
         };
         let button = self.send_button(id, label, enabled).tooltip(ui::hint(
             t,
-            if hint == Key::Keys && c.pending().is_none() {
+            if c.read_only() {
+                self.t(Key::ReadOnlySession).to_owned()
+            } else if label == Key::Send && !side {
                 self.editor_keys(c.composer.expanded, cx)
             } else {
-                self.t(hint).to_owned()
+                self.t(label).to_owned()
             },
         ));
         if !enabled {
             return button.cursor_default();
         }
         button.on_click(cx.listener(move |s, _, w, cx| {
-            let Some(i) = session.filter(|&id| s.active == Some(id)) else {
-                return;
-            };
-            if !stop && s.activate_typed_command(i, w, cx) {
+            if side {
+                s.submit_side(session, stop, cx);
                 return;
             }
-            s.session_action(i, cx, |session, cx| {
+            if s.active != Some(session) {
+                return;
+            }
+            if !stop && s.activate_typed_command(session, w, cx) {
+                return;
+            }
+            s.session_action(session, cx, |session, cx| {
                 if stop {
                     session.cancel();
                 } else {
@@ -364,6 +384,14 @@ impl Desktop {
             cx.notify();
         }))
     }
+
+    pub(super) fn message_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
+        let side = self.side_id() == Some(c.transcript.read(cx).session);
+        bar().when_some(c.message_action(side, cx), |b, (label, enabled)| {
+            b.child(self.composer_action(c, label, enabled, cx))
+        })
+    }
+
     fn editor_keys(&self, expanded: bool, cx: &App) -> String {
         let map = bindings::current(cx);
         let (send, newline) = if expanded {
@@ -462,23 +490,14 @@ impl Desktop {
                 .child(self.mode_and_permissions(c, compact, cx))
                 .child(div().flex_1().min_w_0())
                 .child(self.model_controls(c, compact, cx));
+        } else if let Some(p) = pending.filter(|p| p.free) {
+            controls = controls.child(self.answer_controls(c, p.id, cx));
         } else {
             controls = controls.child(div().flex_1());
         }
 
-        if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
-            controls = controls.child(
-                self.action("answer", self.t(Key::Answer), true, cx, move |c, cx| {
-                    if c.panel() == Panel::Session && c.pending().is_some_and(|p| p.id == request) {
-                        c.send(cx)
-                    }
-                })
-                .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
-            );
-        }
         if phase.is_idle() || phase.is_active() {
-            let stop = !c.read_only() && phase.is_active() && !c.can_submit_message(cx);
-            controls = controls.child(self.composer_action(c, stop, cx));
+            controls = controls.child(self.message_controls(c, cx));
         }
         controls
     }
@@ -762,7 +781,7 @@ impl Desktop {
                         )
                     })
                     .child(controls)
-                    .when(pending.is_none_or(|p| p.free), |card| {
+                    .when(pending.is_none(), |card| {
                         card.child(
                             self.expand_button(c, cx)
                                 .when(

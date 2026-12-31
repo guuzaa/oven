@@ -501,9 +501,12 @@ subagents holding the old router finish their requests on it.
 
 The execution adapter runs a JavaScript callback until it returns output or requests an operation. `oven-host::Workspace` asks the session to authorize the operation, then executes it or calls back into the session for live resources. Each process invocation with Ask enabled carries the actual command to the approval channel. Workspace file edits use versioned snapshots and atomic publication.
 
-`answer` is how the model asks the user something: it publishes a `Question`
-(optionally with the answers to choose from) on the turn's question channel and
-awaits the reply, which comes back as the tool's result. It needs a frontend, so
+`answer` publishes a `Question` on the turn's question channel and returns
+the user's reply as its result. The tool recommends up to 60 characters
+for the question, 20 for each option label and 40 for each description.
+Longer prompts are preserved. The tool accepts up to four options and
+returns up to 4,000 Unicode code points of the user's answer, including
+a trailing ellipsis if it truncates the text. It needs a frontend, so
 it fails with `no user is available to answer the question` on a bare
 `Agent`.
 

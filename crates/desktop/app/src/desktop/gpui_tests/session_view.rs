@@ -49,6 +49,57 @@ fn page_boundaries_survive_streaming_and_replay(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn folded_questions_keep_each_decision_and_expand_to_the_original(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_accessibility_activation();
+    ui.cx.simulate_resize(gpui::size(px(1080.), px(760.)));
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        let options = questions::formats(2).options;
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "Export")),
+            Arc::new(Block::new(BlockKind::Question(options), "Format?")),
+            Arc::new(Block::new(BlockKind::Reply, "HTML")),
+            Arc::new(Block::new(BlockKind::Question(vec![]), "Details?")),
+            Arc::new(Block::new(BlockKind::Reply, "Include code\nKeep all links")),
+            Arc::new(Block::new(BlockKind::Question(vec![]), "Other requests?")),
+            Arc::new(Block::new(BlockKind::Skipped, "")),
+            Arc::new(Block::new(BlockKind::Assistant, "Done")),
+        ];
+        session.update(frame, cx);
+    });
+    let tree: serde_json::Value = ui.cx.update(|w, cx| {
+        w.simulate_next_frame(cx);
+        serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
+    });
+    let labels = tree["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .filter_map(|n| n["aria"]["label"].as_str())
+        .collect::<Vec<_>>();
+    for label in [
+        "Selected HTML · Format?",
+        "Answered Include code… · Details?",
+        "Question skipped · Other requests?",
+    ] {
+        assert!(labels.contains(&label), "{label}: {labels:?}");
+    }
+    let preview = ui.cx.debug_bounds("decision-4").unwrap();
+    ui.cx.simulate_click(preview.center(), Default::default());
+    assert!(ui.cx.debug_bounds("decision-4").is_none());
+    ui.session(|session, _, _| {
+        assert_eq!(session.activity.item(5), Item::Block(4));
+        assert_eq!(
+            session.frame.history.blocks[4].body,
+            "Include code\nKeep all links"
+        );
+        assert_eq!(session.activity.turns.len(), 1);
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn activity_bridges_submission_and_first_delta(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|session, _, cx| {
@@ -704,7 +755,31 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAppContext) {
+fn stopping_a_reply_with_escape_keeps_the_unsent_draft(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let turn = ui.session(|session, _, cx| {
+        session.tx = tx;
+        session.frame.levels.provider.has_api_key = true;
+        start_streaming(session, cx);
+        session
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set("save for later".into(), cx));
+        assert_eq!(
+            session.message_action(false, cx),
+            Some((Key::QueueNextTurn, true))
+        );
+        session.frame.levels.phase.turn_id().unwrap()
+    });
+    ui.cx.simulate_keystrokes("escape escape");
+    assert!(matches!(rx.try_recv(), Ok(Command::Cancel { turn_id }) if turn_id == turn));
+    assert!(rx.try_recv().is_err());
+    ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).text, "save for later"));
+}
+
+#[gpui::test]
+fn streaming_followups_share_one_button_and_queue_for_next_turn(cx: &mut TestAppContext) {
     use oven_app::{Delivery, Input, InputId, QueuedInputView};
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -719,6 +794,7 @@ fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAp
             ui.step(|_, _, _| {});
             assert!(ui.cx.debug_bounds("cancel").is_some());
             assert!(ui.cx.debug_bounds("send").is_none());
+            assert!(ui.cx.debug_bounds("queue-stop-hint").is_none());
         }
         ui.session(|session, _, cx| {
             session
@@ -730,6 +806,7 @@ fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAp
         {
             ui.step(|_, _, _| {});
             assert!(ui.cx.debug_bounds("cancel").is_none());
+            assert!(ui.cx.debug_bounds("queue-stop-hint").is_some());
             let send = ui.cx.debug_bounds("send").unwrap();
             if text == "first" {
                 ui.cx.simulate_click(send.center(), Default::default());
