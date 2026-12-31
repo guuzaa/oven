@@ -201,6 +201,7 @@ enum SidebarContent {
     Workspaces {
         skills: bool,
         update: Option<semver::Version>,
+        download: Option<u8>,
         revision: u64,
         status: Vec<(LocalSessionId, bool, bool)>,
         offset: Point<Pixels>,
@@ -239,6 +240,7 @@ impl Snapshot for SidebarKey {
                 SidebarContent::Workspaces {
                     skills: s.skills.is_some(),
                     update: s.preferences.update.ready_version().cloned(),
+                    download: s.preferences.update.download_percent(),
                     revision: s.sidebar.revision,
                     status: s
                         .sessions

@@ -101,25 +101,12 @@ struct TranscriptContext {
     theme: Theme,
 }
 impl Desktop {
-    // GPUI updates only the sprite between presents. All visible indicators
-    // share the scene clock and respect the system's reduced-motion setting.
     fn answer_spinner(&self) -> Stateful<Div> {
         bar()
             .id("answer-spinner")
             .aria_label(self.t(Key::Running))
             .flex_shrink_0()
-            .child(
-                Icon::LoaderCircle
-                    .draw(14.)
-                    .text_color(rgb(self.theme.accent))
-                    .with_timed_transformation(
-                        TimedTransformation::rotation(
-                            Duration::from_millis(900),
-                            Default::default(),
-                        )
-                        .with_max_fps(30.),
-                    ),
-            )
+            .child(loading::spinner(self.theme, 14.))
     }
 }
 
@@ -202,6 +189,21 @@ impl Desktop {
                     settings.on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
                     usage.on_click(cx.listener(|s, _, _, cx| s.show_usage(cx))),
                 )
+            },
+        )
+        .when_some(
+            self.preferences.update.download_percent(),
+            |buttons, percent| {
+                let label = self.t(Key::DownloadingUpdate);
+                let indicator = bar()
+                    .id("download-update")
+                    .debug_selector(|| "download-update".into())
+                    .role(Role::ProgressIndicator)
+                    .aria_label(label)
+                    .size(px(ui::CONTROL))
+                    .justify_center()
+                    .tooltip(ui::hint(t, label));
+                buttons.child(loading::download_progress(indicator, t, percent))
             },
         )
         .when_some(self.preferences.update.ready_version(), |bar, version| {

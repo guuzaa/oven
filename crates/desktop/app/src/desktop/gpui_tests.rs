@@ -298,12 +298,35 @@ fn about_auto_download_shows_sidebar_install_only_when_ready(cx: &mut TestAppCon
     cx.simulate_keystrokes("escape escape");
     assert!(cx.debug_bounds("usage-nav").is_some());
     assert!(cx.debug_bounds("install-update").is_none());
+    let indicator = cx.debug_bounds("download-update").unwrap();
+    cx.simulate_click(indicator.center(), Default::default());
+    assert!(!cx.has_pending_prompt());
+    cx.simulate_accessibility_activation();
+    for percent in [42, 99, 100] {
+        desktop.update(&mut cx, |d, cx| {
+            d.preferences.update = Update::Downloading(percent);
+            cx.notify();
+        });
+        let tree: serde_json::Value = cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
+        });
+        assert!(tree["nodes"].as_object().unwrap().values().any(|node| {
+            let aria = &node["aria"];
+            aria["role"] == "ProgressIndicator"
+                && aria["label"] == Locale::En.get(Key::DownloadingUpdate)
+                && aria["numeric_value"] == f64::from(percent)
+        }));
+        assert_eq!(cx.debug_bounds("download-update"), Some(indicator));
+        assert!(cx.debug_bounds("install-update").is_none());
+    }
     desktop.update(&mut cx, |d, cx| {
         d.preferences.update = Update::Ready(downloaded_update(dir.path()));
         cx.notify();
     });
     cx.update(|w, cx| w.simulate_next_frame(cx));
-    assert!(cx.debug_bounds("install-update").is_some());
+    assert!(cx.debug_bounds("download-update").is_none());
+    assert_eq!(cx.debug_bounds("install-update"), Some(indicator));
     assert!(!cx.has_pending_prompt());
     for appearance in [Appearance::Light, Appearance::Dark] {
         desktop.update(&mut cx, |d, cx| {
@@ -377,6 +400,31 @@ fn about_links_fit_and_accept_clicks(cx: &mut TestAppContext) {
             assert!(repo.bottom() <= toggle.top() && toggle.bottom() <= update.top());
             assert!(update.bottom() <= size.height);
             assert!(site.bottom() <= repo.top() && repo.bottom() <= size.height);
+            for state in [
+                runtime::update::Update::Checking,
+                runtime::update::Update::Downloading(65),
+                runtime::update::Update::Installing,
+                runtime::update::Update::Idle,
+            ] {
+                let downloading = matches!(state, runtime::update::Update::Downloading(_));
+                desktop.update(&mut cx, |d, cx| {
+                    d.preferences.update = state;
+                    cx.notify();
+                });
+                cx.update(|w, cx| {
+                    w.simulate_next_frame(cx);
+                    let scale = w.scale_factor();
+                    let center = point(update.right() - px(24.), update.center().y);
+                    let ring = w.painted_quads().iter().any(|quad| {
+                        quad.bounds.center() == center.scale(scale)
+                            && quad.bounds.size == gpui::size(px(16.), px(16.)).scale(scale)
+                            && quad.border_widths.top == px(2.).scale(scale)
+                            && quad.corner_radii.top_left == px(8.).scale(scale)
+                    });
+                    assert_eq!(ring, downloading);
+                });
+                assert_eq!(cx.debug_bounds("about-update"), Some(update));
+            }
         }
     }
     let repo = cx.debug_bounds("about-link-1").unwrap();

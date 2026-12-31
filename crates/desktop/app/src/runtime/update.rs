@@ -48,6 +48,13 @@ pub struct Ready {
 }
 
 impl Update {
+    pub fn download_percent(&self) -> Option<u8> {
+        match self {
+            Self::Downloading(percent) => Some(*percent),
+            _ => None,
+        }
+    }
+
     pub fn ready_version(&self) -> Option<&Version> {
         match self {
             Self::Ready(ready) => Some(&ready.package.version),

@@ -495,10 +495,19 @@ impl Desktop {
                 .child(Icon::Forward.draw(16.))
                 .on_click(move |_, _, cx| cx.open_url(url))
         });
-        let update = t
-            .control("about-update")
+        let update = if self.preferences.update.busy() {
+            bar()
+                .id("about-update")
+                .cursor_default()
+                .role(Role::ProgressIndicator)
+                .aria_label(self.t(action))
+        } else {
+            t.control("about-update")
+                .aria_label(format!("{} {status}", self.t(action)))
+                .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx)))
+        };
+        let update = update
             .debug_selector(|| "about-update".into())
-            .aria_label(format!("{} {status}", self.t(action)))
             .h(px(56.))
             .px(px(ROW_INSET))
             .text_size(px(14.))
@@ -510,14 +519,13 @@ impl Desktop {
             )
             .child(div().flex_1().child(self.t(action)))
             .child(t.muted_marquee(status).truncate())
-            .when_else(
-                self.preferences.update.busy(),
-                |row| row.cursor_default(),
-                |row| {
-                    row.child(Icon::Forward.draw(16.))
-                        .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx)))
-                },
-            );
+            .map(|row| match self.preferences.update {
+                Update::Downloading(percent) => loading::download_progress(row, t, percent),
+                Update::Checking | Update::Installing => {
+                    row.child(loading::spinner(t, loading::UPDATE_SIZE))
+                }
+                _ => row.child(Icon::Forward.draw(loading::UPDATE_SIZE)),
+            });
         column()
             .gap_2()
             .child(
@@ -534,28 +542,6 @@ impl Desktop {
                     ),
             )
             .child(self.settings_card(links.chain([self.auto_download_switch(cx), update])))
-            .when_some(
-                match &self.preferences.update {
-                    Update::Downloading(percent) => Some(*percent),
-                    _ => None,
-                },
-                |page, percent| {
-                    page.child(
-                        div()
-                            .w_full()
-                            .h(px(4.))
-                            .rounded_full()
-                            .bg(rgb(t.line))
-                            .child(
-                                div()
-                                    .w(relative(f32::from(percent) / 100.))
-                                    .h_full()
-                                    .rounded_full()
-                                    .bg(rgb(t.accent)),
-                            ),
-                    )
-                },
-            )
     }
 
     fn general_focus(&self, control: GeneralControl) -> bool {

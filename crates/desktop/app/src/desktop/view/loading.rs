@@ -1,4 +1,71 @@
 use super::*;
+use std::f32::consts::TAU;
+
+const RING_STROKE: f32 = 2.;
+pub(super) const UPDATE_SIZE: f32 = 16.;
+
+// GPUI updates only the sprite between presents. All visible indicators
+// share the scene clock and respect the system's reduced-motion setting.
+pub(super) fn spinner(t: Theme, size: f32) -> Svg {
+    Icon::LoaderCircle
+        .draw(size)
+        .text_color(rgb(t.accent))
+        .with_timed_transformation(
+            TimedTransformation::rotation(Duration::from_millis(900), Default::default())
+                .with_max_fps(30.),
+        )
+}
+
+pub(super) fn progress_ring(size: f32, color: u32, progress: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, w, _| {
+            let color = rgb(color);
+            let track = if progress >= 1. {
+                color
+            } else {
+                color.opacity(0.25)
+            };
+            w.paint_quad(
+                outline(bounds, track, BorderStyle::Solid)
+                    .corner_radii(px(size / 2.))
+                    .border_widths(px(RING_STROKE)),
+            );
+            if progress <= 0. || progress >= 1. {
+                return;
+            }
+            let center = bounds.center();
+            let radius = px((size - RING_STROKE) / 2.);
+            let (sin, cos) = (progress * TAU).sin_cos();
+            let mut arc = PathBuilder::stroke(px(RING_STROKE));
+            arc.move_to(center - point(px(0.), radius));
+            arc.arc_to(
+                point(radius, radius),
+                px(0.),
+                progress > 0.5,
+                true,
+                center + point(radius * sin, -radius * cos),
+            );
+            if let Ok(path) = arc.build() {
+                w.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(size))
+    .flex_shrink_0()
+}
+
+pub(super) fn download_progress(row: Stateful<Div>, t: Theme, percent: u8) -> Stateful<Div> {
+    row.aria_min_numeric_value(0.)
+        .aria_max_numeric_value(100.)
+        .aria_numeric_value(f64::from(percent))
+        .aria_value(format!("{percent}%"))
+        .child(progress_ring(
+            UPDATE_SIZE,
+            t.accent,
+            f32::from(percent) / 100.,
+        ))
+}
 
 fn pulse(element: Div, cx: &App) -> AnyElement {
     if cx.reduce_motion() {
@@ -10,7 +77,7 @@ fn pulse(element: Div, cx: &App) -> AnyElement {
             Animation::new(Duration::from_millis(1400))
                 .repeat_synced()
                 .with_max_fps(24.),
-            |el, phase| el.opacity(0.78 - 0.22 * (std::f32::consts::TAU * phase).cos()),
+            |el, phase| el.opacity(0.78 - 0.22 * (TAU * phase).cos()),
         )
         .into_any_element()
 }

@@ -84,7 +84,8 @@ impl Desktop {
         Self::watch(rx, cx, |s, percent, cx| {
             if let Update::Downloading(value) = &mut s.preferences.update {
                 *value = percent;
-                if s.showing_about() {
+                let sidebar = !s.in_settings() && (s.sidebar.open || s.active.is_none());
+                if s.showing_about() || sidebar {
                     cx.notify();
                 }
             }

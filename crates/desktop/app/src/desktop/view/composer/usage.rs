@@ -2,11 +2,7 @@ use super::*;
 use crate::desktop::view::usage::exact;
 use crate::i18n::{UsageMeter, context_shares};
 use crate::model::ResponseMetrics;
-use std::f32::consts::TAU;
 use std::fmt::Write;
-
-const RING_SIZE: f32 = 14.;
-const RING_STROKE: f32 = 2.;
 
 #[derive(Clone)]
 struct ContextHint {
@@ -123,7 +119,7 @@ fn usage_meter(t: Theme, id: &'static str, meter: &UsageMeter) -> Stateful<Div> 
         .role(Role::Meter)
         .gap_1()
         .child(t.muted(format!("{} {}", meter.label, meter.percent)))
-        .child(usage_ring(t, meter.fraction))
+        .child(loading::progress_ring(14., t.muted, meter.fraction))
 }
 
 fn context_meter(
@@ -159,44 +155,6 @@ fn context_meter(
     element
         .aria_label(details)
         .tooltip(move |_, cx| cx.new(|_| hint.clone()).into())
-}
-
-fn usage_ring(t: Theme, progress: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, w, _| {
-            let color = rgb(t.muted);
-            let track = if progress >= 1. {
-                color
-            } else {
-                color.opacity(0.25)
-            };
-            w.paint_quad(
-                outline(bounds, track, BorderStyle::Solid)
-                    .corner_radii(px(RING_SIZE / 2.))
-                    .border_widths(px(RING_STROKE)),
-            );
-            if progress <= 0. || progress >= 1. {
-                return;
-            }
-            let center = bounds.center();
-            let radius = px((RING_SIZE - RING_STROKE) / 2.);
-            let (sin, cos) = (progress * TAU).sin_cos();
-            let mut arc = PathBuilder::stroke(px(RING_STROKE));
-            arc.move_to(center - point(px(0.), radius));
-            arc.arc_to(
-                point(radius, radius),
-                px(0.),
-                progress > 0.5,
-                true,
-                center + point(radius * sin, -radius * cos),
-            );
-            if let Ok(path) = arc.build() {
-                w.paint_path(path, color);
-            }
-        },
-    )
-    .size(px(RING_SIZE))
 }
 
 impl Desktop {
