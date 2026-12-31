@@ -52,8 +52,20 @@ fn open_with_preserves_unsaved_document(cx: &mut TestAppContext) {
     );
     ui.step(|s, w, cx| s.select_tool(Some(Tool::Files), w, cx));
     ui.cx.run_until_parked();
+    ui.cx.simulate_resize(gpui::size(px(1280.), px(820.)));
+    ui.step(|d, _, _| {
+        d.open_failed(Key::ProjectInvalid, Default::default());
+    });
+    if cfg!(debug_assertions) {
+        assert!(ui.cx.debug_bounds("retry-open").is_some());
+    }
     open(&mut ui, "open-with-entry-0");
-    ui.step(|s, _, _| assert_eq!(s.error, Some(Key::SaveBeforeOpen.into())));
+    ui.step(|d, _, _| {
+        let error = d.error.as_ref().unwrap();
+        assert_eq!(error.message, Key::SaveBeforeOpen.into());
+        assert!(error.retry.is_none());
+    });
+    assert!(ui.cx.debug_bounds("retry-open").is_none());
     ui.session(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Files)));
 }
 

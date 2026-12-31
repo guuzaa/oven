@@ -1,6 +1,26 @@
 #[path = "i18n/error.rs"]
 pub mod error;
+#[path = "i18n/notice.rs"]
+pub(crate) mod notice;
+use oven_llm::ReasoningEffort;
 pub use oven_ui::i18n::{Caption, Key, Locale};
+
+pub(crate) fn effort_label(level: ReasoningEffort, lang: Locale) -> String {
+    use ReasoningEffort::{Budget, Default, High, Low, Max, Medium, Minimal, Off, On, XHigh};
+    lang.get(match level {
+        Default => Key::EffortDefault,
+        On => Key::EffortOn,
+        Off => Key::EffortOff,
+        Minimal => Key::EffortMinimal,
+        Low => Key::EffortLow,
+        Medium => Key::EffortMedium,
+        High => Key::EffortHigh,
+        XHigh => Key::EffortExtra,
+        Max => Key::EffortMax,
+        Budget(tokens) => return tokens.to_string(),
+    })
+    .to_owned()
+}
 
 #[derive(Clone)]
 pub struct UsageMeter {

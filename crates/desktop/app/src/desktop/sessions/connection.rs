@@ -1,5 +1,5 @@
 use super::OpenRequest;
-use crate::desktop::{Desktop, Key, LocalSessionId, NOTICE_DURATION, Session, runtime};
+use crate::desktop::{Desktop, Key, LocalSessionId, Session, runtime};
 use crate::i18n::error::describe;
 use crate::model::Frame;
 use gpui::Context;
@@ -80,8 +80,7 @@ impl Desktop {
                     Ok(c) => c,
                     Err(e) => {
                         s.navigation.popup = None;
-                        s.error = Some(describe(Key::SessionOpenFailed, e));
-                        s.failed_open = Some(request);
+                        s.open_failed(describe(Key::SessionOpenFailed, e), request);
                         return;
                     }
                 };
@@ -221,8 +220,7 @@ impl Desktop {
             || session.pending().is_some()
             || !session.frame.queued_inputs.is_empty()
         {
-            self.error = Some(Key::ProjectBusy.into());
-            self.failed_open = Some(request);
+            self.open_failed(Key::ProjectBusy, request);
             cx.notify();
             return;
         }
@@ -286,8 +284,7 @@ impl Desktop {
                 Err(e) => {
                     let error = describe(Key::SessionOpenFailed, e);
                     if let Some(request) = request {
-                        s.error = Some(error);
-                        s.failed_open = Some(request);
+                        s.open_failed(error, request);
                     } else {
                         session.local_error(error);
                     }
@@ -296,22 +293,6 @@ impl Desktop {
             s.resume_waiting(i, cx);
         });
         cx.notify();
-    }
-
-    fn schedule_notice_expiry(
-        i: LocalSessionId,
-        duration: std::time::Duration,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(duration).await;
-            let _ = view.update(cx, |s, cx| {
-                if s.active == Some(i) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach()
     }
 
     pub(in crate::desktop) fn apply_frame(
@@ -339,17 +320,11 @@ impl Desktop {
         let configuring = session.setup.configuring;
         let settings_dialog = session.in_settings();
         let pending = session.pending().map(|p| p.id);
-        let notify = frame.notice != session.frame.notice;
         let watching_changed =
             frame.levels.watches.is_empty() != session.frame.levels.watches.is_empty();
         let watch_completed = frame.levels.last_manual_watch.is_some()
             && frame.levels.last_manual_watch != session.frame.levels.last_manual_watch
             && session.frame.levels.session.id == frame.levels.session.id;
-        let duration = frame
-            .notice
-            .as_ref()
-            .and_then(|(text, _)| oven_app::PermissionSettings::notice_duration(text))
-            .unwrap_or(NOTICE_DURATION);
         if !Arc::ptr_eq(&frame.history, &session.frame.history)
             || frame.levels.session != session.frame.levels.session
         {
@@ -431,9 +406,6 @@ impl Desktop {
             self.refresh_branch(i, cx);
         }
         self.trim_sessions(cx);
-        if notify {
-            Self::schedule_notice_expiry(i, duration, cx);
-        }
         // Background token deltas change no visible rows. Keep processing
         // their snapshots, but repaint only on a sidebar or active session change.
         if self.active == Some(i)

@@ -1,24 +1,8 @@
 use super::*;
+pub(in crate::desktop::view) use crate::i18n::effort_label as label;
 use oven_llm::{EffortSupport, ReasoningEffort};
 
 const MENU_WIDTH: f32 = 164.;
-
-pub(in crate::desktop::view) fn label(level: ReasoningEffort, lang: Locale) -> String {
-    use ReasoningEffort::{Budget, Default, High, Low, Max, Medium, Minimal, Off, On, XHigh};
-    lang.get(match level {
-        Default => Key::EffortDefault,
-        On => Key::EffortOn,
-        Off => Key::EffortOff,
-        Minimal => Key::EffortMinimal,
-        Low => Key::EffortLow,
-        Medium => Key::EffortMedium,
-        High => Key::EffortHigh,
-        XHigh => Key::EffortExtra,
-        Max => Key::EffortMax,
-        Budget(tokens) => return tokens.to_string(),
-    })
-    .to_owned()
-}
 
 pub(super) fn options(
     support: &EffortSupport,

@@ -1,4 +1,16 @@
-use super::*;
+use super::{Desktop, LocalSessionId, Panel, Session, TextPreview, bindings, permissions};
+use crate::i18n::{Caption, Key, Locale, notice::localized};
+use crate::model::notice;
+use crate::ui::{self, Icon, Scrollable, Theme, bar, column};
+use gpui::{
+    App, ClipboardItem, Context, Div, FontWeight, Role, Stateful, WeakEntity, div, prelude::*, px,
+    rgb,
+};
+use oven_app::{PermissionProfile, PermissionReceipt, PermissionSettings, trust::Environment};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub(in crate::desktop) fn inline_error(
     t: Theme,
@@ -10,12 +22,14 @@ pub(in crate::desktop) fn inline_error(
         .min_w_0()
         .child(
             t.muted(message.render(lang))
+                .id("error-label")
+                .role(Role::Alert)
                 .min_w_0()
                 .flex_1()
                 .text_color(rgb(t.bad)),
         )
-        .when_some(message.details(), |b, details| {
-            b.child(error_actions(t, lang, owner, "copy-details", details, true))
+        .when(matches!(message, Caption::Diagnostic(..)), |b| {
+            b.child(error_actions(t, lang, owner, "copy-details", message))
         })
 }
 
@@ -24,38 +38,55 @@ fn error_actions(
     lang: Locale,
     owner: WeakEntity<Desktop>,
     copy_id: &'static str,
-    details: Arc<str>,
-    preview: bool,
+    message: &Caption,
 ) -> Div {
+    let (key, details) = match message {
+        Caption::Diagnostic(key, details) => (Some(*key), details.clone()),
+        _ => (None, Arc::from(message.render(lang))),
+    };
     bar()
         .gap_0()
-        .when(preview, |actions| {
+        .when_some(key, |actions, key| {
             let owner = owner.clone();
             let details = details.clone();
             actions.child(
-                t.icon_button(
-                    "view-details",
-                    lang.get(Key::ErrorDetails),
-                    Icon::About.draw(15.),
-                )
-                .debug_selector(|| "view-details".into())
-                .size(px(28.))
-                .on_click(move |_, _, cx| {
-                    let _ = owner.update(cx, |app, cx| {
-                        app.text_preview = Some(TextPreview::new(details.clone(), None));
-                        cx.notify();
-                    });
-                }),
+                t.button("view-details", lang.get(Key::Details), false)
+                    .aria_label(lang.get(Key::ErrorDetails))
+                    .debug_selector(|| "view-details".into())
+                    .text_color(rgb(t.ink))
+                    .bg(rgb(t.faint))
+                    .h(px(28.))
+                    .px_2()
+                    .mr_1()
+                    .on_click(move |_, _, cx| {
+                        let _ = owner.update(cx, |app, cx| {
+                            app.text_preview = Some(TextPreview::error(key, details.clone()));
+                            cx.notify();
+                        });
+                    }),
             )
         })
         .child(
-            t.icon_button(copy_id, lang.get(Key::CopyError), Icon::Copy.draw(15.))
-                .debug_selector(move || copy_id.into())
-                .size(px(28.))
-                .on_click(move |_, _, cx| {
-                    let _ = owner.update(cx, |app, cx| app.copy_text(details.to_string(), cx));
-                }),
+            t.icon_button(
+                copy_id,
+                lang.get(Key::CopyError),
+                Icon::Copy.draw(15.).text_color(rgb(t.muted)),
+            )
+            .debug_selector(move || copy_id.into())
+            .size(px(30.))
+            .on_click(move |_, _, cx| {
+                let _ = owner.update(cx, |app, cx| app.copy_text(details.to_string(), cx));
+            }),
         )
+}
+
+impl Session {
+    fn offers_restore(&self, cx: &App) -> bool {
+        self.showing_draft()
+            && self.can_restore(cx)
+            && self.panel() == Panel::Session
+            && self.idle()
+    }
 }
 
 impl Desktop {
@@ -93,11 +124,20 @@ impl Desktop {
             .absolute()
             .left_0()
             .right_0()
-            .top(px(8.))
+            .map(|b| {
+                if self.settings_dialog_open() && self.text_preview.is_none() {
+                    b.bottom_2()
+                } else {
+                    b.top_2()
+                }
+            })
             .items_center()
             .child(
                 bar()
+                    .id("copied-toast")
                     .debug_selector(|| "copied-toast".into())
+                    .role(Role::Status)
+                    .aria_label(self.t(Key::Copied))
                     .px_3()
                     .py_2()
                     .bg(rgb(t.page))
@@ -106,18 +146,47 @@ impl Desktop {
                     .border_1()
                     .border_color(rgb(t.line))
                     .shadow_md()
-                    .child(Icon::Check.draw(15.).text_color(rgb(t.accent)))
+                    .child(Icon::Check.draw(15.).text_color(rgb(t.good)))
                     .child(self.t(Key::Copied)),
             )
     }
 
+    fn toast_available(&self) -> bool {
+        self.editor.is_none()
+            && !self.sidebar.filtering
+            && self.schedules.is_none()
+            && self.usage.is_none()
+            && self.preview.is_none()
+            && self.text_preview.is_none()
+            && self.project_review.is_none()
+    }
+
+    fn session_toast_available(&self) -> bool {
+        self.guide.is_none()
+            && !self.preferences.open
+            && self.skills.is_none()
+            && self.navigation.popup.is_none()
+    }
+
+    fn can_show_notice(&self, cx: &App) -> bool {
+        self.toast_available()
+            && self.session_toast_available()
+            && self.error.is_none()
+            && self
+                .active_session()
+                .is_some_and(|c| c.error().is_none() && !c.offers_restore(cx))
+    }
+
+    pub(super) fn sync_notice_timer(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let visible = self.can_show_notice(cx);
+        if let Some(c) = self.sessions.get_mut(&id) {
+            c.sync_notice_timer(id, visible, cx);
+        }
+    }
+
     pub(super) fn toast(&self, cx: &Context<Self>) -> Option<Div> {
-        if self.editor.is_some()
-            || self.sidebar.filtering
-            || self.schedules.is_some()
-            || self.usage.is_some()
-            || self.preview.is_some()
-        {
+        if !self.toast_available() {
             return None;
         }
         let t = self.theme;
@@ -125,21 +194,16 @@ impl Desktop {
             error
         } else {
             let c = self.active_session()?;
-            if self.guide.is_some() || self.preferences.open || self.skills.is_some() {
+            if !self.session_toast_available() {
                 return None;
             }
             if let Some(error) = self.alert(c, cx) {
                 error
-            } else if let Some(text) = c.notice() {
-                let receipt = c
-                    .frame
-                    .notice
-                    .as_ref()
-                    .and_then(|(raw, _)| oven_app::PermissionReceipt::from_notice(raw));
-                if let Some(receipt) = receipt {
+            } else if let Some((raw, at)) = c.current_notice() {
+                if let Some(receipt) = PermissionReceipt::from_notice(raw) {
                     self.permission_tip(c, Some(receipt), cx)?
                 } else {
-                    self.notice_toast(c, text, cx)
+                    self.notice_toast((self.active?, at), raw, cx)?
                 }
             } else if c.needs_sandbox_help() && !c.saved_sandbox() {
                 self.permission_tip(c, None, cx)?
@@ -149,10 +213,10 @@ impl Desktop {
         };
         Some(
             column()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(px(ui::HEADER + 6.))
+                .when(!self.settings_dialog_open(), |b| {
+                    b.absolute().left_0().right_0().top(px(ui::HEADER + 6.))
+                })
+                .flex_shrink_0()
                 .items_center()
                 .child(
                     content
@@ -171,7 +235,7 @@ impl Desktop {
     fn permission_tip(
         &self,
         c: &Session,
-        receipt: Option<oven_app::PermissionReceipt>,
+        receipt: Option<PermissionReceipt>,
         cx: &Context<Self>,
     ) -> Option<Div> {
         let t = self.theme;
@@ -189,15 +253,15 @@ impl Desktop {
                 "sandbox-details",
             ),
         };
-        let elevated = settings.profile == oven_app::PermissionProfile::FullAccess
-            || settings.allow_host_exception;
-        let at = c.frame.notice.as_ref().map(|(_, at)| *at);
+        let elevated =
+            settings.profile == PermissionProfile::FullAccess || settings.allow_host_exception;
+        let at = c.notice_at();
         let current = move |c: &Session| {
             let p = &c.frame.levels.permissions;
             p.controller_epoch == epoch
                 && p.settings == settings
                 && if receipt.is_some() {
-                    c.notice().is_some() && c.frame.notice.as_ref().map(|(_, at)| *at) == at
+                    c.current_notice().map(|(_, at)| at) == at
                 } else {
                     c.needs_sandbox_help()
                 }
@@ -263,9 +327,9 @@ impl Desktop {
                         t.icon_button(
                             "dismiss-permission-tip",
                             self.t(Key::Dismiss),
-                            Icon::Close.draw(14.),
+                            Icon::Close.draw(15.).text_color(rgb(t.muted)),
                         )
-                        .size(px(26.)),
+                        .size(px(ui::CONTROL)),
                         cx,
                         move |c, _| {
                             if !current(c) {
@@ -291,7 +355,6 @@ impl Desktop {
         }
         let t = self.theme;
         let message = self.permission_tip(c, None, cx)?;
-        use oven_app::trust::Environment;
         let select = |selector: &'static str, label, environment| {
             t.button(selector, self.t(label), false)
                 .debug_selector(move || selector.into())
@@ -339,7 +402,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn open_notice_details(
         &mut self,
-        expected: Option<(LocalSessionId, std::time::Instant)>,
+        expected: Option<(LocalSessionId, Instant)>,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(id) = self.active else { return false };
@@ -349,86 +412,94 @@ impl Desktop {
         let Some((text, at)) = c.notice_details() else {
             return false;
         };
-        if expected.is_some_and(|expected| expected != (id, at))
-            || self.error.is_some()
-            || (c.showing_draft() && c.can_restore(cx) && c.panel() == Panel::Session && c.idle())
-        {
+        if expected.is_some_and(|expected| expected != (id, at)) || !self.can_show_notice(cx) {
             return false;
         }
-        let text = crate::model::watch::notification(self.lang, text)
-            .map_or_else(|| text.into(), Into::into);
-        self.text_preview = Some(TextPreview::new(text, None));
+        self.text_preview = Some(TextPreview::notice(text, self.lang));
         self.sessions.get_mut(&id).unwrap().dismiss_notice();
         cx.notify();
         true
     }
 
-    fn notice_toast(&self, c: &Session, text: &str, cx: &Context<Self>) -> Div {
+    fn notice_toast(
+        &self,
+        expected: (LocalSessionId, Instant),
+        raw: &str,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let t = self.theme;
-        let text = match text.strip_prefix("model switched to ") {
-            Some(model) if self.lang != Locale::En => {
-                let model =
-                    model.replacen(" (effort: ", &format!(" ({} · ", self.t(Key::Effort)), 1);
-                format!("{} {model}", self.t(Key::ModelSwitched))
-            }
-            _ => crate::model::watch::notification(self.lang, text)
-                .unwrap_or_else(|| text.to_owned()),
-        };
+        let summary = notice::summary(raw)?;
+        let text = localized(self.lang, summary).unwrap_or_else(|| summary.to_owned());
         let dismiss = t
             .icon_button(
                 "dismiss-notice",
                 self.t(Key::Dismiss),
-                Icon::Close.draw(14.),
+                Icon::Close.draw(15.).text_color(rgb(t.muted)),
             )
-            .size(px(26.))
-            .on_click(cx.listener(|s, _, _, cx| {
-                if let Some(c) = s.active_session_mut() {
+            .size(px(ui::CONTROL))
+            .debug_selector(|| "dismiss-notice".into())
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.can_show_notice(cx)
+                    && s.active == Some(expected.0)
+                    && let Some(c) = s.active_session_mut()
+                    && c.notice_at() == Some(expected.1)
+                {
                     c.dismiss_notice();
+                    cx.notify();
                 }
-                cx.notify();
             }));
-        bar()
-            .px_3()
-            .py_1()
-            .gap_2()
-            .bg(rgb(t.page))
-            .child(Icon::About.draw(16.).text_color(rgb(t.muted)))
-            .child({
-                let body = div().min_w_0().flex_shrink(1.);
-                if oven_app::PermissionSettings::notice_duration(&text).is_some() {
-                    body.id("permission-report")
-                        .debug_selector(|| "permission-report".into())
-                        .scrollable()
-                        .max_h(px(168.))
-                        .child(text)
-                        .into_any_element()
-                } else {
-                    body.truncate().child(t.marquee(text)).into_any_element()
-                }
-            })
-            .when_some(c.notice_details(), |bar, (_, at)| {
-                let expected = (self.active.unwrap(), at);
-                let title = self.t(Key::NoticeDetails);
-                let label = if bindings::notice_key_available(cx) {
-                    format!("{title} · F6")
-                } else {
-                    title.into()
-                };
-                bar.child(
-                    t.button("notice-details", label, false)
-                        .debug_selector(|| "notice-details".into())
-                        .flex_shrink_0()
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.open_notice_details(Some(expected), cx);
-                        })),
-                )
-            })
-            .child(dismiss)
+        Some(
+            bar()
+                .px_3()
+                .py_1()
+                .gap_2()
+                .bg(rgb(t.page))
+                .child(Icon::About.draw(16.).text_color(rgb(t.muted)))
+                .child({
+                    let body = div().min_w_0().flex_shrink(1.);
+                    if PermissionSettings::notice_duration(raw).is_some() {
+                        body.id("permission-report")
+                            .role(Role::Status)
+                            .debug_selector(|| "permission-report".into())
+                            .scrollable()
+                            .max_h(px(168.))
+                            .child(text)
+                            .into_any_element()
+                    } else {
+                        body.id("notice-summary")
+                            .role(Role::Status)
+                            .truncate()
+                            .child(t.marquee(text))
+                            .into_any_element()
+                    }
+                })
+                .when(notice::has_details(raw), |bar| {
+                    let title = self.t(Key::NoticeDetails);
+                    let show_key = bindings::notice_key_available(cx);
+                    bar.child(
+                        t.control("notice-details")
+                            .aria_label(title)
+                            .gap_2()
+                            .bg(rgb(t.faint))
+                            .h(px(28.))
+                            .px_2()
+                            .child(title)
+                            .when(show_key, |b| b.child(t.muted("F6")))
+                            .debug_selector(|| "notice-details".into())
+                            .flex_shrink_0()
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.open_notice_details(Some(expected), cx);
+                            })),
+                    )
+                })
+                .child(dismiss),
+        )
     }
 
     fn retry_open(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = self.failed_open.take() {
-            self.start_open(request, cx)
+        if let Some(request) = self.error.as_mut().and_then(|error| error.retry.take()) {
+            self.start_open(*request, cx);
+            cx.notify();
         }
     }
 
@@ -441,52 +512,59 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
-        let message = error.render(self.lang);
-        let details = error.details();
-        let preview = details.is_some();
-        let details = details.unwrap_or_else(|| message.as_str().into());
         bar()
-            .bg(rgb(t.removed))
-            .text_color(rgb(t.bad))
+            .bg(rgb(t.page))
+            .text_color(rgb(t.ink))
+            .gap(px(6.))
+            .child(Icon::About.draw(16.).text_color(rgb(t.bad)))
             .child(
                 div()
                     .id(id)
+                    .role(Role::Alert)
+                    .text_color(rgb(t.bad))
                     .flex_shrink(1.)
                     .min_w_0()
                     .scrollable()
                     .max_h(px(max_height))
-                    .child(message),
+                    .child(error.render(self.lang)),
             )
             .child(error_actions(
                 t,
                 self.lang,
                 cx.weak_entity(),
                 copy_id,
-                details,
-                preview,
+                error,
             ))
     }
 
     fn open_error(&self, cx: &Context<Self>) -> Option<Div> {
         let t = self.theme;
-        let message = self.error.as_ref()?;
+        let error = self.error.as_ref()?;
         Some(
-            self.error_bar("open-error", "copy-open-error", message, 60., cx)
-                .p_2()
-                .when(self.failed_open.is_some(), |b| {
+            self.error_bar("open-error", "copy-open-error", &error.message, 60., cx)
+                .pl_3()
+                .pr_1()
+                .py_1()
+                .when(error.retry.is_some(), |b| {
                     b.child(
                         t.button("retry", self.t(Key::Retry), false)
+                            .font_weight(FontWeight::MEDIUM)
+                            .px_2()
+                            .debug_selector(|| "retry-open".into())
                             .on_click(cx.listener(|s, _, _, cx| s.retry_open(cx))),
                     )
                 })
                 .child(
-                    t.icon_button("dismiss", self.t(Key::Dismiss), Icon::Close.draw(16.))
-                        .w(px(30.))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.error = None;
-                            s.failed_open = None;
-                            cx.notify()
-                        })),
+                    t.icon_button(
+                        "dismiss",
+                        self.t(Key::Dismiss),
+                        Icon::Close.draw(15.).text_color(rgb(t.muted)),
+                    )
+                    .size(px(ui::CONTROL))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.error = None;
+                        cx.notify()
+                    })),
                 ),
         )
     }
@@ -510,8 +588,7 @@ impl Desktop {
     }
 
     fn alert(&self, c: &Session, cx: &Context<Self>) -> Option<Div> {
-        let restore =
-            c.showing_draft() && c.can_restore(cx) && c.panel() == Panel::Session && c.idle();
+        let restore = c.offers_restore(cx);
         let mut alert = if let Some(error) = c.error() {
             let height = if c.pending().is_some() { 34. } else { 64. };
             self.error_bar("issue", "copy-issue", error, height, cx)
@@ -534,9 +611,17 @@ impl Desktop {
             );
         }
         let close = if c.error().is_some() {
-            self.action("clear", self.t(Key::Dismiss), false, cx, |c, _| {
-                c.dismiss_error()
-            })
+            let t = self.theme;
+            self.bind_action(
+                t.icon_button(
+                    "clear",
+                    self.t(Key::Dismiss),
+                    Icon::Close.draw(15.).text_color(rgb(t.muted)),
+                )
+                .size(px(ui::CONTROL)),
+                cx,
+                |c, _| c.dismiss_error(),
+            )
             .debug_selector(|| "dismiss-error".into())
         } else {
             self.action(

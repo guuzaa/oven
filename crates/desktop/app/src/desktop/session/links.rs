@@ -332,7 +332,7 @@ impl Desktop {
             .background(async move { tokio::task::spawn_blocking(move || batch.save()).await? });
         Self::on_result(job, cx, |s, result, _| match result {
             Ok(mut recovered) => s.publish_links(&mut recovered),
-            Err(e) => s.error = Some(describe(Key::SaveLinkFailed, e)),
+            Err(e) => s.error = Some(describe(Key::SaveLinkFailed, e).into()),
         });
     }
 

@@ -140,7 +140,7 @@ impl Desktop {
                 Ok(page) => page,
                 Err(error) => {
                     if app.active == Some(id) {
-                        app.error = Some(diagnostic(Key::ArchiveFailed, error.to_string()));
+                        app.error = Some(diagnostic(Key::ArchiveFailed, error.to_string()).into());
                     }
                     return;
                 }

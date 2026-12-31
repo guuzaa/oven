@@ -102,6 +102,7 @@ impl Projection {
             awaiting_turn: false,
             end: None,
             error: startup.map(|s| Arc::new(diagnostic(Key::SessionElsewhere, s))),
+            earlier_notices: Default::default(),
             notice: initial
                 .plugin_notice
                 .as_ref()
@@ -167,9 +168,7 @@ impl Projection {
             AppEventKind::Error(report) => {
                 self.frame.error = Some(Arc::new(caption(report.clone(), Key::RequestFailed)))
             }
-            AppEventKind::Notification { text } => {
-                self.frame.notice = Some((text.clone(), Instant::now()))
-            }
+            AppEventKind::Notification { text } => self.frame.push_notice(text.clone()),
             AppEventKind::Agent(a) if a.agent_id == self.frame.levels.agent_id => match &a.event {
                 // Deltas after a gap are only a suffix. Resume at the next
                 // known step boundary or rebuild from the settled history.
@@ -361,7 +360,7 @@ impl Projection {
                 .as_ref()
                 .is_some_and(|old| Arc::ptr_eq(old, text))
         {
-            frame.notice = Some((text.as_ref().clone(), Instant::now()));
+            frame.push_notice(text.as_ref().clone());
         }
         self.plugin_notice = current.plugin_notice.clone();
         frame.plugin_status = current.plugin_status.clone();

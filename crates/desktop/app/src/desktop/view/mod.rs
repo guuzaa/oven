@@ -2,7 +2,9 @@ mod hover;
 mod hover_toggle;
 use hover_toggle::{HoverMenu, HoverToggle, ToggleIcon, branch_arrow, menu_arrow};
 mod composer;
-pub(super) use composer::{TextPreview, mode_info};
+pub(super) use composer::mode_info;
+mod preview;
+pub(super) use preview::TextPreview;
 mod glass;
 mod header;
 pub(super) mod layout;
@@ -469,6 +471,7 @@ impl Render for Desktop {
         }
         self.sync_trace(cx);
         self.restore_focus(w, cx);
+        self.sync_notice_timer(cx);
         let visible = self.visible_sidebar(w);
         let settings = self.in_settings();
         let root = self.window_surface(cx);
@@ -539,7 +542,9 @@ impl Render for Desktop {
         let root = root
             .children(probe)
             .children(scenarios::observation::probe(cx));
-        let root = root.children(self.toast(cx));
+        let root = root.when(!self.settings_dialog_open(), |root| {
+            root.children(self.toast(cx))
+        });
         let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
         let root = root.when_some(self.text_preview.clone(), |root, q| {
             root.child(self.text_overlay(q, cx))

@@ -135,8 +135,10 @@ impl Desktop {
         if g.form.configuring {
             return;
         }
-        if self.failed_open.take().is_some()
-            || matches!(self.error, Some(super::Caption::Local(Key::DropFolder)))
+        if self
+            .error
+            .as_ref()
+            .is_some_and(|error| error.retry.is_some() || error.message == Key::DropFolder.into())
         {
             self.error = None;
         }
@@ -228,7 +230,11 @@ impl Desktop {
             return;
         }
         self.guide = None;
-        if matches!(self.error, Some(super::Caption::Local(Key::DropFolder))) {
+        if self
+            .error
+            .as_ref()
+            .is_some_and(|error| error.message == Key::DropFolder.into())
+        {
             self.error = None;
         }
         self.remember_guide(Onboarding::Done, cx);
@@ -319,7 +325,6 @@ impl Desktop {
         {
             self.switch_workspace(path.clone(), cx);
         } else {
-            self.failed_open = None;
             self.error = Some(Key::DropFolder.into());
             cx.notify();
         }

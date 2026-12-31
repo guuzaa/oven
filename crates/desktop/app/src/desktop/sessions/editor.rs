@@ -175,7 +175,7 @@ impl Desktop {
                 }
                 s.sidebar.update_title(&id, title);
             }
-            Err(error) => s.error = Some(describe(Key::RenameFailed, error)),
+            Err(error) => s.error = Some(describe(Key::RenameFailed, error).into()),
         });
     }
 }

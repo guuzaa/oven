@@ -699,7 +699,7 @@ impl Desktop {
         let save = self.workers.save(change);
         Self::on_result(save, cx, move |s, result, _| {
             if let Err(cause) = result {
-                s.error = Some(crate::i18n::error::describe(error, cause));
+                s.error = Some(crate::i18n::error::describe(error, cause).into());
             }
         });
     }

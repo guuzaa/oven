@@ -527,10 +527,9 @@ fn copying_an_error_keeps_the_banner_and_actions_visible(cx: &mut TestAppContext
     let mut ui = Ui::new(cx);
     let details = "模拟错误详情\n".repeat(60);
     ui.step(|s, _, _| {
-        s.error = Some(crate::i18n::Caption::Diagnostic(
-            Key::HistoryFailed,
-            details.as_str().into(),
-        ))
+        s.error = Some(
+            crate::i18n::Caption::Diagnostic(Key::HistoryFailed, details.as_str().into()).into(),
+        )
     });
     let copy = ui.cx.debug_bounds("copy-open-error").unwrap();
     ui.cx.simulate_click(copy.center(), Default::default());

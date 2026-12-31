@@ -203,6 +203,15 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        if k.key == "f6"
+            && k.modifiers == Default::default()
+            && !e.is_held
+            && super::bindings::notice_key_available(cx)
+            && self.open_notice_details(None, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         if !self.in_settings() && self.dock_key(k, cmd, w, cx) {
             return;
         }
@@ -249,15 +258,6 @@ impl Desktop {
             return;
         }
         if self.in_settings() && (cmd || !matches!(k.key.as_str(), "escape" | "tab" | "enter")) {
-            return;
-        }
-        if k.key == "f6"
-            && k.modifiers == Default::default()
-            && !e.is_held
-            && super::bindings::notice_key_available(cx)
-            && self.open_notice_details(None, cx)
-        {
-            cx.stop_propagation();
             return;
         }
         self.session_key(k, cmd, e.is_held, w, cx);

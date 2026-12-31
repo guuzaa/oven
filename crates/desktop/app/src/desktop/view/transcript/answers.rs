@@ -90,7 +90,7 @@ impl Session {
             cx,
             |s, result, _| {
                 if let Err(e) = result {
-                    s.error = Some(describe(Key::ExportFailed, e));
+                    s.error = Some(describe(Key::ExportFailed, e).into());
                 }
             },
         );

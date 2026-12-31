@@ -50,59 +50,6 @@ fn system_document(path: &std::path::Path) -> bool {
     )
 }
 
-#[derive(Clone)]
-pub(in crate::desktop) struct TextPreview {
-    pub(in crate::desktop) text: Arc<str>,
-    slices: Arc<[std::ops::Range<usize>]>,
-    paste_at: Option<usize>,
-    file: Option<(Arc<std::path::PathBuf>, Option<Caption>)>,
-    scroll: ListState,
-}
-
-impl TextPreview {
-    pub(in crate::desktop::view) fn new(text: Arc<str>, paste_at: Option<usize>) -> Self {
-        // Bound shaping for pasted logs, including a single very long line.
-        let mut slices = Vec::new();
-        let mut start = 0;
-        while start < text.len() {
-            let mut end = text.floor_char_boundary((start + 4096).min(text.len()));
-            if end < text.len()
-                && let Some(i) = text[start..end].rfind('\n')
-            {
-                end = start + i + 1;
-            }
-            slices.push(start..end);
-            start = end;
-        }
-        let scroll = ListState::new(slices.len(), ListAlignment::Top, px(120.));
-        Self {
-            text,
-            slices: slices.into(),
-            paste_at,
-            file: None,
-            scroll,
-        }
-    }
-    fn content(self) -> AnyElement {
-        if self.slices.len() <= 1 {
-            return div()
-                .id("text-content")
-                .scrollable()
-                .child(self.text.to_string())
-                .into_any_element();
-        }
-        let list = list(self.scroll.clone(), move |i, _, _| {
-            let part = &self.text[self.slices[i].clone()];
-            div()
-                .child(part.strip_suffix('\n').unwrap_or(part).to_owned())
-                .into_any_element()
-        })
-        .w_full()
-        .h_full();
-        ui::list_with_scrollbar("text-preview", list, self.scroll).into_any_element()
-    }
-}
-
 impl Desktop {
     pub(in crate::desktop::view) fn show_text_preview(
         &mut self,
@@ -116,7 +63,12 @@ impl Desktop {
             cx.notify();
         }
     }
-    fn edit_paste(&mut self, at: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop::view) fn edit_paste(
+        &mut self,
+        at: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(preview) = self.text_preview.take() else {
             return;
         };
@@ -154,9 +106,11 @@ impl Desktop {
         }
         let root = self.sessions[&id].root.clone();
         let path = Arc::new(root.join(path));
-        let mut pending = TextPreview::new(Arc::from(""), None);
-        pending.file = Some((path.clone(), Some(Key::FileLoading.into())));
-        self.text_preview = Some(pending);
+        self.text_preview = Some(TextPreview::file(
+            path.clone(),
+            Some(Key::FileLoading.into()),
+            Arc::from(""),
+        ));
         cx.notify();
         let source = path.clone();
         let restricted = self.sessions[&id]
@@ -185,8 +139,8 @@ impl Desktop {
                     || !s
                         .text_preview
                         .as_ref()
-                        .and_then(|p| p.file.as_ref())
-                        .is_some_and(|(current, _)| Arc::ptr_eq(current, &path))
+                        .and_then(TextPreview::file_path)
+                        .is_some_and(|current| Arc::ptr_eq(current, &path))
                 {
                     return;
                 }
@@ -222,13 +176,11 @@ impl Desktop {
                 cx.open_with_system(&path);
             }
             Ok(FileTarget::Preview(content)) => {
-                let mut preview = TextPreview::new(content.into(), None);
-                preview.file = Some((path, None));
-                self.text_preview = Some(preview);
+                self.text_preview = Some(TextPreview::file(path, None, content.into()));
             }
             Err(error) => {
                 let message = crate::i18n::error::describe(Key::FileOpenFailed, error);
-                self.text_preview.as_mut().unwrap().file = Some((path, Some(message)));
+                self.text_preview = Some(TextPreview::file(path, Some(message), Arc::from("")));
             }
         }
     }
@@ -403,108 +355,5 @@ impl Desktop {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .into_any_element(),
         )
-    }
-
-    pub(in crate::desktop) fn text_overlay(
-        &self,
-        preview: TextPreview,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let t = self.theme;
-        let text = preview.text.clone();
-        let close = cx.listener(|s: &mut Desktop, _: &ClickEvent, _, cx| {
-            s.text_preview = None;
-            cx.notify();
-        });
-        let actions = bar()
-            .justify_end()
-            .when_some(preview.file.clone(), |bar, (path, status)| {
-                let name = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                let reveal = path.clone();
-                let retry = self
-                    .reading_id()
-                    .filter(|_| status.is_some() && status != Some(Key::FileLoading.into()));
-                bar.child(Icon::Files.draw(16.))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
-                    .when(status.is_none(), |bar| {
-                        bar.child(
-                            t.button("reveal-attachment", self.t(Key::Reveal), false)
-                                .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
-                        )
-                    })
-                    .when_some(retry, |bar, id| {
-                        bar.child(
-                            t.button("retry-attachment", self.t(Key::Retry), false)
-                                .debug_selector(|| "retry-attachment".into())
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.open_inline_file(id, &path, w, cx)
-                                })),
-                        )
-                    })
-            })
-            .when_some(preview.paste_at, |bar, at| {
-                bar.child(
-                    t.button("edit-paste", self.t(Key::EditPaste), false)
-                        .debug_selector(|| "edit-paste".into())
-                        .on_click(cx.listener(move |s, _, w, cx| s.edit_paste(at, w, cx))),
-                )
-            })
-            .when(preview.file.is_none() || !text.is_empty(), |bar| {
-                bar.child(
-                    t.icon_button("copy-preview", self.t(Key::Copy), Icon::Copy.draw(15.))
-                        .debug_selector(|| "copy-preview".into())
-                        .on_click(
-                            cx.listener(move |s, _, _, cx| s.copy_text(text.to_string(), cx)),
-                        ),
-                )
-            })
-            .child(
-                t.icon_button("close-preview", self.t(Key::Dismiss), Icon::Close.draw(15.))
-                    .on_click(close),
-            );
-        ui::modal_backdrop()
-            .id("text-preview")
-            .debug_selector(|| "text-preview".into())
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|s, _, _, cx| {
-                s.text_preview = None;
-                cx.notify();
-            }))
-            .child(
-                t.modal_surface()
-                    .id("preview-body")
-                    .debug_selector(|| "preview-body".into())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .max_w(px(640.))
-                    .w(relative(0.8))
-                    .max_h(relative(0.7))
-                    .when(preview.slices.len() > 1, |body| body.h(relative(0.7)))
-                    .p_4()
-                    .gap_2()
-                    .child(actions)
-                    .when_some(preview.file.clone(), |body, (path, status)| {
-                        let location = oven_host::display_path(&*path);
-                        body.child(t.muted(location).max_w_full())
-                            .when_some(status.clone(), |b, message| {
-                                b.child(
-                                    div()
-                                        .debug_selector(|| "attachment-status".into())
-                                        .child(message.render(self.lang)),
-                                )
-                            })
-                            .when(status.is_none() && preview.text.is_empty(), |b| {
-                                b.child(t.muted(self.t(Key::EmptyAttachment)))
-                            })
-                    })
-                    .when(!preview.text.is_empty() || preview.file.is_none(), |b| {
-                        b.child(preview.content())
-                    }),
-            )
     }
 }

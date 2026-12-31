@@ -111,7 +111,7 @@ fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestApp
         run.app
             .simulate_prompt_answer(lang.get(Key::DeleteWorkspace));
         run.wait("busy rejection", |d, _, cx| {
-            let error = d.error.as_ref()?;
+            let error = &d.error.as_ref()?.message;
             assert!(d.sidebar.contains(&root));
             assert!(
                 d.sessions
@@ -235,7 +235,7 @@ fn replacing_a_schedule_during_delete_confirmation_preserves_project_and_draft(
         run.app
             .simulate_prompt_answer(lang.get(Key::DeleteWorkspace));
         run.wait("restore session after stale confirmation", |d, _, cx| {
-            let error = d.error.as_ref()?;
+            let error = &d.error.as_ref()?.message;
             assert!(
                 error
                     .details()

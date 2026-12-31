@@ -6,6 +6,7 @@ mod changes;
 pub(super) mod images;
 pub(super) mod links;
 mod mentions;
+mod notices;
 pub(super) mod panels;
 mod patch;
 mod queue;
@@ -16,7 +17,7 @@ use super::preferences::{
     provider::{ProviderForm, SetupMode},
 };
 use super::{
-    Desktop, Dock, Field, FileList, LocalSessionId, NOTICE_DURATION, Reading, Tool, runtime,
+    Desktop, Dock, Field, FileList, LocalSessionId, Reading, Tool, runtime,
     view::session_view::{ReplyFollow, Transcript},
 };
 use crate::ui::input::inline::Fragment;
@@ -44,7 +45,7 @@ use tokio::sync::mpsc;
 struct Feedback {
     local: Option<Caption>,
     dismissed: Option<Arc<Caption>>,
-    dismissed_notice: Option<std::time::Instant>,
+    notices: notices::Notices,
     dismissed_sandbox_help: bool,
     replying: Option<oven_app::UserRequestId>,
     cancel_sent: Option<oven_app::TurnId>,
@@ -64,8 +65,9 @@ impl Feedback {
     }
 
     fn dismiss(&mut self, error: Option<Arc<Caption>>) {
-        self.local = None;
-        self.dismissed = error;
+        if self.local.take().is_none() {
+            self.dismissed = error;
+        }
     }
 }
 
@@ -358,16 +360,6 @@ impl Session {
                 }
             })
     }
-    pub(super) fn dismiss_notice(&mut self) {
-        self.feedback.dismissed_notice = self.frame.notice.as_ref().map(|(_, time)| *time);
-    }
-
-    fn manual_watch_notice(&self) -> bool {
-        self.frame.notice.as_ref().is_some_and(|(text, _)| {
-            crate::model::watch::manual_result(text, self.frame.levels.last_manual_watch)
-        })
-    }
-
     pub(super) fn saved_sandbox(&self) -> bool {
         matches!(&self.access, runtime::Access::Saved(grant)
             if grant.original() == Some(oven_app::trust::Environment::Sandbox))
@@ -389,33 +381,6 @@ impl Session {
 
     pub(super) fn dismiss_sandbox_help(&mut self) {
         self.feedback.dismissed_sandbox_help = self.sandbox_unavailable();
-    }
-
-    pub(super) fn notice(&self) -> Option<&str> {
-        let (text, time) = self.frame.notice.as_ref()?;
-        let duration = oven_app::PermissionSettings::notice_duration(text);
-        if self.feedback.dismissed_notice == Some(*time)
-            || self.error().is_some()
-            || (time.elapsed() >= duration.unwrap_or(NOTICE_DURATION)
-                && !self.manual_watch_notice())
-        {
-            return None;
-        }
-        if duration.is_some() {
-            return Some(text);
-        }
-        text.lines().map(str::trim).find(|line| !line.is_empty())
-    }
-
-    pub(super) fn notice_details(&self) -> Option<(&str, std::time::Instant)> {
-        let summary = self.notice()?;
-        let (text, at) = self.frame.notice.as_ref()?;
-        if oven_app::PermissionSettings::notice_duration(text).is_some()
-            || oven_app::PermissionReceipt::from_notice(text).is_some()
-        {
-            return None;
-        }
-        (text.trim() != summary || summary.chars().nth(60).is_some()).then_some((text, *at))
     }
 
     pub(super) fn error(&self) -> Option<&Caption> {
@@ -699,7 +664,11 @@ impl Session {
                 self.dock.active = None;
             }
         }
+        let new_notice = frame.notice != self.frame.notice;
         self.frame = frame;
+        if new_notice {
+            self.receive_notice();
+        }
     }
     fn refresh_transcript(&mut self, frame: &Frame, cx: &mut App) {
         let following = self.reply_follow.active(&self.list);
@@ -1284,5 +1253,12 @@ mod tests {
         );
         feedback.dismiss(Some(snapshot.clone()));
         assert!(feedback.visible(Some(&snapshot)).is_none());
+
+        feedback.local = Some(Key::DraftSaveFailed.into());
+        let incoming = Arc::new(Caption::from(Key::CredentialRejected));
+        feedback.dismiss(Some(incoming.clone()));
+        assert_eq!(feedback.visible(Some(&incoming)), Some(incoming.as_ref()));
+        feedback.dismiss(Some(incoming.clone()));
+        assert!(feedback.visible(Some(&incoming)).is_none());
     }
 }

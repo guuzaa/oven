@@ -1,5 +1,6 @@
 use super::{Desktop, Icon, Key, bar, column, ui};
 use crate::desktop::schedules::{Form, Frequency, Panel, local, timing};
+use crate::i18n::error::diagnostic;
 use crate::ui::Scrollable;
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, relative, rgb};
 use oven_client::schedule::{Operation, Outcome, Schedule, Timing};
@@ -96,7 +97,7 @@ impl Desktop {
                             .child(body),
                     )
                     .when_some(panel.error.as_ref(), |b, error| {
-                        b.child(t.muted(error.clone()).text_color(rgb(t.bad)).px_4().py_2())
+                        b.child(self.inline_error(error, cx).px_4().py_2())
                     })
                     .when(panel.form.is_some(), |b| {
                         b.child(
@@ -275,30 +276,32 @@ impl Desktop {
             .child(t.muted_marquee(display_path(&item.task.root)).truncate())
             .child(t.muted(format!("{cadence}{next}")))
             .when_some(item.last.as_ref(), |row, last| {
+                let started = local(last.started);
+                let label = |key| {
+                    t.muted_marquee(format!("{started} · {}", self.t(key)))
+                        .truncate()
+                };
                 let status = match &last.outcome {
-                    Outcome::Running => self
-                        .t(last
-                            .session
+                    Outcome::Running => label(
+                        last.session
                             .as_deref()
                             .and_then(|id| self.sidebar.remote_status(&item.task.root, id))
-                            .unwrap_or(Key::Running))
-                        .to_owned(),
-                    Outcome::Completed => self.t(Key::TodoDone).to_owned(),
-                    Outcome::Cancelled => self.t(Key::TodoCancelled).to_owned(),
-                    Outcome::Interrupted => self.t(Key::ScheduleInterrupted).to_owned(),
-                    Outcome::Failed(e) => format!("{} · {e}", self.t(Key::Failed)),
+                            .unwrap_or(Key::Running),
+                    ),
+                    Outcome::Completed => label(Key::TodoDone),
+                    Outcome::Cancelled => label(Key::TodoCancelled),
+                    Outcome::Interrupted => label(Key::ScheduleInterrupted),
+                    Outcome::Failed(e) => {
+                        let error = diagnostic(Key::ScheduleRunFailed, e.clone());
+                        bar()
+                            .child(t.muted(started))
+                            .child(self.inline_error(&error, cx).flex_1())
+                    }
                 };
                 row.child(
                     bar()
-                        .child(
-                            t.muted_marquee(format!("{} · {status}", local(last.started)))
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .when(matches!(last.outcome, Outcome::Failed(_)), |d| {
-                                    d.text_color(rgb(t.bad))
-                                }),
-                        )
+                        .id(("schedule-status", i))
+                        .child(status.flex_1().min_w_0())
                         .when_some(last.session.clone(), |b, session| {
                             let root = item.task.root.clone();
                             b.child(

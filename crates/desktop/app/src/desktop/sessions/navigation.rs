@@ -18,7 +18,6 @@ impl Desktop {
         }
         // Async opens already clear errors at start. A concurrent deletion can fail before attach.
         self.error = None;
-        self.failed_open = None;
         self.show_session(i, cx);
     }
 
@@ -64,6 +63,9 @@ impl Desktop {
         let previous = std::mem::replace(&mut self.active, next);
         self.mark_active_read(cx);
         if previous != next {
+            if let Some(session) = previous.and_then(|id| self.sessions.get_mut(&id)) {
+                session.pause_notice(cx);
+            }
             self.preview = None;
             self.text_preview = None;
             self.copy_feedback = None;
@@ -128,7 +130,7 @@ impl Desktop {
                     }
                 }
                 Ok(Err(e)) => {
-                    s.error = Some(describe(Key::PickFolderFailed, e));
+                    s.error = Some(describe(Key::PickFolderFailed, e).into());
                     cx.notify()
                 }
                 _ => {}

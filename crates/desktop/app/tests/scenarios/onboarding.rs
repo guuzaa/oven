@@ -67,7 +67,7 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
                 "failed open keeps the project picker available",
                 |s, _, cx| {
                     assert!(s.choosing_workspace() && s.active.is_none());
-                    assert!(s.error.is_some() && s.failed_open.is_some());
+                    assert!(s.error.as_ref().is_some_and(|error| error.retry.is_some()));
                     s.guide_drop(std::slice::from_ref(&project), cx);
                     Some(())
                 },

@@ -211,6 +211,16 @@ catalog! {
     Trace:"执行记录","Trace","実行履歴","실행 기록";
     Effort:"推理强度","Reasoning","推論の強度","추론 강도";
     ModelSwitched:"已切换模型","Model switched to","モデルを切り替えました","모델 변경 완료";
+    ModeSwitched:"已切换到 {} 模式","Switched to {} mode","{} モードに切り替えました","{} 모드로 전환했습니다";
+    PlanningEnabled:"已开启计划模式","Planning enabled","プランモードをオンにしました","계획 모드를 켰습니다";
+    PlanningDisabled:"已关闭计划模式","Planning disabled","プランモードをオフにしました","계획 모드를 껐습니다";
+    AskRestrictedOn:"已开启 Ask 模式限制","Ask restrictions enabled","Ask モードの制限をオンにしました","Ask 모드 제한을 켰습니다";
+    AskRestrictedOff:"已关闭 Ask 模式限制","Ask restrictions disabled","Ask モードの制限をオフにしました","Ask 모드 제한을 껐습니다";
+    PluginsRefreshed:"插件已刷新","Plugins refreshed","プラグインを更新しました","플러그인 목록을 새로 고쳤습니다";
+    PluginUpdates:"有 {} 个插件待更新","Pending plugin updates ({})","更新待ちのプラグインが {} 件あります","플러그인 업데이트 {}개 대기 중";
+    ProviderUnchanged:"服务商设置未更改","Provider settings unchanged","プロバイダー設定に変更はありません","제공업체 설정이 변경되지 않았습니다";
+    ProviderUpdated:"已更新服务商设置","Provider settings updated","プロバイダー設定を更新しました","제공업체 설정을 업데이트했습니다";
+    ProviderSavedAt:"已保存到 {}","Saved to {}","{} に保存しました","{}에 저장했습니다";
     ImageInput:"支持图片","Image input","画像対応","이미지 지원";
     TextOnly:"仅文本","Text only","テキストのみ","텍스트 전용";
     GenericEffort:"通用推理强度","Reasoning (generic)","推論の強度（汎用）","일반 추론 강도";
@@ -663,6 +673,10 @@ catalog! {
     ScheduleNow:"立即运行","Run now","今すぐ実行","지금 실행";
     ScheduleSession:"查看会话","Open chat","チャットを開く","대화 열기";
     ScheduleInterrupted:"运行中断","Interrupted","中断","중단됨";
+    ScheduleLoadFailed:"无法读取定时任务，请刷新列表重试","Can’t load scheduled tasks. Refresh the list and try again.","スケジュールを読み込めません。一覧を更新してもう一度お試しください。","예약 작업을 불러올 수 없습니다. 목록을 새로 고친 후 다시 시도하세요.";
+    ScheduleSaveFailed:"未能保存定时任务，请检查输入并确认任务未在运行","Couldn’t save the scheduled task. Check the fields and make sure the task isn’t running.","スケジュールを保存できません。入力内容とタスクが実行中でないことを確認してください。","예약 작업을 저장하지 못했습니다. 입력 내용과 작업이 실행 중인지 확인하세요.";
+    ScheduleRequestFailed:"无法确认操作结果，请刷新列表查看任务状态","Couldn’t confirm the change. Refresh the list to check the task status.","操作結果を確認できません。一覧を更新してタスクの状態を確認してください。","작업 결과를 확인할 수 없습니다. 목록을 새로 고쳐 작업 상태를 확인하세요.";
+    ScheduleRunFailed:"定时任务执行失败","Scheduled task failed","スケジュールの実行に失敗しました","예약 작업 실행에 실패했습니다";
     Workspaces:"工作区","Workspaces","ワークスペース","작업 공간";
 
     QuickActions:"快捷操作","Quick actions","クイック操作","빠른 작업";
@@ -967,6 +981,10 @@ catalog! {
     UsageFailed:"无法读取用量记录，请稍后重试","Can’t load usage. Try again later.","使用量を読み込めません。しばらくしてから再試行してください。","사용량을 읽을 수 없습니다. 잠시 후 다시 시도하세요.";
     ErrorDetails:"查看错误详情","View error details","エラーの詳細を表示","오류 세부 정보 보기";
     NoticeDetails:"查看详情","View details","詳細を表示","세부 정보 보기";
+    Details:"查看详情","Details","詳細","세부 정보";
+    ErrorDetailsTitle:"错误详情","Error details","エラーの詳細","오류 세부 정보";
+    NoticeDetailsTitle:"通知详情","Notification details","通知の詳細","알림 세부 정보";
+    CopyOriginal:"复制原文","Copy original","原文をコピー","원문 복사";
     RemoteImageFailed:"无法加载图片，请检查网络连接和图片地址","Can’t load the image. Check your connection and the image URL.","画像を読み込めません。ネットワークと画像の URL を確認してください。","이미지를 불러올 수 없습니다. 네트워크와 이미지 주소를 확인하세요.";
     ImageOversize:"图片超过 10 MiB，无法预览","Images over 10 MiB can’t be previewed.","10 MiB を超える画像はプレビューできません。","10 MiB를 초과하는 이미지는 미리 볼 수 없습니다.";
     WorkspaceImageOnly:"只能预览当前工作区内的图片","Only images in this workspace can be previewed.","このワークスペース内の画像のみプレビューできます。","현재 작업 공간의 이미지만 미리 볼 수 있습니다.";

@@ -502,11 +502,19 @@ impl Desktop {
                     }))
                 },
             );
+        self.selection_actions(root, session_actions && self.reading_focused(w), cx)
+    }
+
+    fn selection_actions(&mut self, root: Div, reading: bool, cx: &Context<Self>) -> Div {
+        if let Some(preview) = &self.text_preview {
+            return root.when(preview.is_details(), |r| {
+                r.on_action(cx.listener(|s, _: &CopyText, _, cx| s.copy_preview(cx)))
+            });
+        }
         let note = self.memory_session().is_some_and(|i| {
             let n = &self.sessions[&i].notes;
             n.selected.is_some() && !n.editing
         });
-        let reading = session_actions && self.reading_focused(w);
         let root = root.when(reading && self.reading_mut().has_anchor(), |r| {
             r.on_action(cx.listener(|s, _: &SelectAll, _, cx| s.select_reading(cx)))
         });
@@ -566,7 +574,7 @@ impl Desktop {
         cx.spawn(async move |view, cx| {
             if let Err(error) = task.await {
                 let _ = view.update(cx, |s, cx| {
-                    s.error = Some(describe(Key::TerminalFailed, error));
+                    s.error = Some(describe(Key::TerminalFailed, error).into());
                     cx.notify();
                 });
             }

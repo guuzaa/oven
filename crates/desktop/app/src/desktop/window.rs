@@ -6,13 +6,34 @@ mod quit;
 #[cfg(windows)]
 mod tray;
 
-use super::{Desktop, Key, Locale, Workers, runtime, sidebar, view};
+use super::{Caption, Desktop, Key, Locale, OpenRequest, Workers, runtime, sidebar, view};
 use crate::i18n::error::describe;
 use gpui::{App, Context, PromptButton, PromptLevel, Window};
 use runtime::preferences::{General, LastSession, WindowState};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc, time::Duration};
 
+pub(super) struct WindowError {
+    pub message: Caption,
+    pub retry: Option<Box<OpenRequest>>,
+}
+
+impl<T: Into<Caption>> From<T> for WindowError {
+    fn from(message: T) -> Self {
+        Self {
+            message: message.into(),
+            retry: None,
+        }
+    }
+}
+
 impl Desktop {
+    pub(super) fn open_failed(&mut self, message: impl Into<Caption>, request: OpenRequest) {
+        self.error = Some(WindowError {
+            message: message.into(),
+            retry: Some(Box::new(request)),
+        });
+    }
+
     pub(crate) fn workspace_ready(&self) -> Option<bool> {
         if self.navigation.loading() || self.refocus {
             return None;
@@ -247,7 +268,6 @@ impl Desktop {
             skills: None,
             guide: None,
             preferences: Default::default(),
-            failed_open: None,
             project_review: None,
             bar: None,
             app_menu: None,
@@ -366,7 +386,7 @@ impl Desktop {
         match self.sidebar.finish_startup_history(result) {
             Ok(missing) if !missing.is_empty() => self.load_history(missing, cx),
             Ok(_) => {}
-            Err(error) => self.error = Some(describe(Key::HistoryFailed, error)),
+            Err(error) => self.error = Some(describe(Key::HistoryFailed, error).into()),
         }
         if !cx.is_test() {
             let job = self.workers.read(runtime::preferences::missed_schedules());

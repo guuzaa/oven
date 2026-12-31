@@ -101,7 +101,6 @@ impl Desktop {
             cx.notify();
             return;
         }
-        self.failed_open = None;
         if live.is_some_and(|i| self.sessions[&i].read_only()) {
             self.error = Some(Key::WorkspaceInUse.into());
             cx.notify();
@@ -158,7 +157,7 @@ impl Desktop {
             }
             Err(e) => {
                 s.sidebar.restore(&id);
-                s.error = Some(describe(Key::SessionDeleteFailed, e));
+                s.error = Some(describe(Key::SessionDeleteFailed, e).into());
                 s.load_history(vec![root], cx);
             }
         });
@@ -196,7 +195,7 @@ impl Desktop {
                 match result {
                     Ok(enabled) => s.confirm_workspace_removal(root, enabled, w, cx),
                     Err(e) => {
-                        s.error = Some(describe(Key::WorkspaceDeleteFailed, e));
+                        s.error = Some(describe(Key::WorkspaceDeleteFailed, e).into());
                         cx.notify();
                     }
                 }
@@ -245,7 +244,9 @@ impl Desktop {
                 });
                 Self::on_result(check, cx, move |s, result, cx| match result {
                     Ok(()) => s.delete_workspace(root, enabled, cx),
-                    Err(error) => s.error = Some(describe(Key::WorkspaceDeleteFailed, error)),
+                    Err(error) => {
+                        s.error = Some(describe(Key::WorkspaceDeleteFailed, error).into())
+                    }
                 });
             },
         );
@@ -296,7 +297,6 @@ impl Desktop {
         }
         self.error = None;
         self.deleting = Some(root.clone());
-        self.failed_open = None;
         self.menu = None;
         let mut shutdown = Vec::new();
         let mut suspended = Vec::new();
@@ -355,7 +355,7 @@ impl Desktop {
                         s.navigation.touch(id);
                     }
                     s.sidebar.invalidate();
-                    s.error = Some(describe(Key::WorkspaceDeleteFailed, e));
+                    s.error = Some(describe(Key::WorkspaceDeleteFailed, e).into());
                     s.load_history(vec![root], cx);
                 }
             }

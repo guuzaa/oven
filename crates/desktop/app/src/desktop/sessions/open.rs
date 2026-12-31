@@ -280,7 +280,6 @@ impl Desktop {
         if !self.can_open(&request) {
             return;
         }
-        self.failed_open = None;
         self.error = None;
         // The picker can supply an alias. A blank draft can also become
         // a saved session while we are reading its access ticket.

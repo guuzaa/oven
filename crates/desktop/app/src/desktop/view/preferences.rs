@@ -182,13 +182,27 @@ impl Desktop {
                 .w(px(32.))
                 .on_click(cx.listener(|s, _, _, cx| s.dismiss_settings_dialog(cx))),
             );
+        // Keep controls still when a one-line toast expires. Let the lower
+        // margin shrink first on short screens so the form keeps its height.
+        let max_height = w.viewport_size().height * 0.85;
+        let toast_height = px(ui::CONTROL + 10.);
+        let available = panel_body_height(w) + px(ui::HEADER);
+        let gap = ((available - max_height - toast_height) / 4.).clamp(px(0.), px(8.));
+        let toast = column()
+            .min_h(toast_height)
+            .flex_shrink_0()
+            .children(self.toast(cx));
         Some(
             ui::overlay()
+                .flex_col()
+                .gap(gap)
+                .py(gap)
                 .child(
                     ui::modal_backdrop()
                         .id("settings-backdrop")
                         .on_click(cx.listener(|s, _, _, cx| s.dismiss_settings_dialog(cx))),
                 )
+                .child(div().flex_1().flex().flex_col().justify_end().child(toast))
                 .child(
                     t.modal_surface()
                         .id("settings-dialog")
@@ -196,11 +210,12 @@ impl Desktop {
                         .w(gpui::Length::Auto)
                         .min_w(px(400.).min((w.viewport_size().width - px(48.)).max(px(0.))))
                         .max_w(px(640.))
-                        .max_h(w.viewport_size().height * 0.85)
+                        .max_h(max_height)
                         .overflow_hidden()
                         .child(header)
                         .child(content.flex_auto()),
-                ),
+                )
+                .child(div().flex_1()),
         )
     }
 

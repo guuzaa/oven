@@ -525,15 +525,16 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let k = &e.keystroke;
-        if self.preview.is_some() || self.text_preview.is_some() {
+        if self.text_preview.is_some() {
+            self.text_preview_key(e, cx);
+            cx.stop_propagation();
+        } else if self.preview.is_some() {
             if k.key == "escape" {
                 self.preview = None;
-                self.text_preview = None;
-                cx.notify();
-            } else if self.preview.is_some() {
+            } else {
                 self.preview_action(&k.key, w.viewport_size());
-                cx.notify();
             }
+            cx.notify();
             cx.stop_propagation();
         }
     }

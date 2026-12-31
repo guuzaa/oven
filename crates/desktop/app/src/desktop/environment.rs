@@ -236,8 +236,7 @@ impl Desktop {
             Inspection::Saved(grant) => self.open_checked(request, Access::Saved(grant), false, cx),
             Inspection::Review(source) => self.show_review(Target::Open(request), source, None, cx),
             Inspection::Invalid => {
-                self.error = Some(Key::ProjectInvalid.into());
-                self.failed_open = Some(request);
+                self.open_failed(Key::ProjectInvalid, request);
             }
         }
     }
@@ -277,7 +276,6 @@ impl Desktop {
         self.preview = None;
         self.text_preview = None;
         self.error = None;
-        self.failed_open = None;
         self.refocus = true;
         let confirming = matches!(target, Target::Recovery(..));
         let sandbox = match target {

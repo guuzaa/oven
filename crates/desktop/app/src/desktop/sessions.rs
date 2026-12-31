@@ -269,7 +269,7 @@ impl Desktop {
                 s.sidebar.finish_scan(scan, entries);
                 s.sync_saved_sessions(cx);
             }
-            Err(e) => s.error = Some(describe(Key::HistoryFailed, e)),
+            Err(e) => s.error = Some(describe(Key::HistoryFailed, e).into()),
         });
     }
     // A new overlay replaces transient controls, but may itself be opened

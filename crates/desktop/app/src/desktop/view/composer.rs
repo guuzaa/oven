@@ -11,7 +11,6 @@ mod usage;
 
 use super::*;
 mod inline;
-pub(in crate::desktop) use inline::TextPreview;
 
 const USAGE_HEIGHT: f32 = 21.;
 const FOOTER_FADE_HEIGHT: f32 = 96.;

@@ -2,6 +2,7 @@
 pub mod diff;
 mod history;
 mod live;
+pub(crate) mod notice;
 mod outbox;
 pub(crate) use outbox::{Outbox, ReturnedDraft, WaitingMessage};
 pub mod outcome;
@@ -45,6 +46,7 @@ pub struct Frame {
     pub awaiting_turn: bool,
     pub end: Option<oven_client::TurnEnd>,
     pub notice: Option<(String, Instant)>,
+    pub(crate) earlier_notices: notice::Backlog,
 }
 impl Frame {
     pub fn settled(&self) -> bool {

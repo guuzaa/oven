@@ -1,4 +1,5 @@
-use super::{Desktop, Field, Key, keyboard};
+use super::{Caption, Desktop, Field, Key, keyboard};
+use crate::i18n::error::describe;
 use chrono::{DateTime, Local, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 use gpui::{App, Context, Entity, Keystroke, Task, Window};
 use oven_client::schedule::{self, Operation, Schedule, Timing};
@@ -7,7 +8,7 @@ use std::{path::PathBuf, time::Duration};
 pub(super) struct Panel {
     pub tasks: Vec<Schedule>,
     pub form: Option<Form>,
-    pub error: Option<String>,
+    pub error: Option<Caption>,
     pub saving: bool,
     request: Option<Task<()>>,
     _refresh: Task<()>,
@@ -184,6 +185,11 @@ impl Desktop {
         if panel.saving {
             return;
         }
+        let failure = match op {
+            Operation::List => Key::ScheduleLoadFailed,
+            Operation::Save { .. } => Key::ScheduleSaveFailed,
+            _ => Key::ScheduleRequestFailed,
+        };
         let save = matches!(op, Operation::Save { .. });
         panel.saving = !matches!(op, Operation::List);
         panel.error = None;
@@ -202,7 +208,7 @@ impl Desktop {
                 }
                 match result {
                     Ok(tasks) => panel.tasks = tasks,
-                    Err(error) => panel.error = Some(error.to_string()),
+                    Err(error) => panel.error = Some(describe(failure, error)),
                 }
                 cx.notify();
             });
@@ -263,7 +269,7 @@ impl Desktop {
                 self.schedule_request(op, cx);
             }
             Err((key, field)) => {
-                panel.error = Some(self.lang.get(key).to_owned());
+                panel.error = Some(key.into());
                 field.read(cx).focus.clone().focus(w, cx);
                 form.validation = Some(cx.observe(field, |s, field, cx| {
                     let Some(panel) = &mut s.schedules else {
@@ -327,5 +333,75 @@ impl Desktop {
             _ => return,
         }
         cx.stop_propagation();
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::{Key, Panel, Schedule, Task, Timing, schedule};
+    use crate::desktop::gpui_tests::fixture::Ui;
+    use crate::i18n::{Locale, error::describe};
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn scheduled_errors_expose_only_safe_diagnostics(cx: &mut TestAppContext) {
+        let mut ui = Ui::new(cx);
+        ui.cx.simulate_resize(crate::minimum_size());
+        let saved = "Task is running";
+        ui.step(|d, _, _| {
+            d.schedules = Some(Panel {
+                tasks: vec![],
+                form: None,
+                error: Some(describe(Key::ScheduleSaveFailed, anyhow::Error::msg(saved))),
+                saving: false,
+                request: None,
+                _refresh: Task::ready(()),
+            });
+        });
+        ui.step(|d, _, _| {
+            let error = d.schedules.as_ref().unwrap().error.as_ref().unwrap();
+            for language in Locale::ALL {
+                assert_eq!(
+                    error.render(language),
+                    language.get(Key::ScheduleSaveFailed)
+                );
+            }
+        });
+        let details = ui.cx.debug_bounds("view-details").unwrap();
+        ui.cx.simulate_click(details.center(), Default::default());
+        ui.step(|d, _, _| assert_eq!(&*d.text_preview.as_ref().unwrap().text, saved));
+        ui.cx.simulate_keystrokes("escape");
+        assert!(ui.cx.debug_bounds("schedules-dialog").is_some());
+        ui.step(|d, _, _| {
+            let panel = d.schedules.as_mut().unwrap();
+            panel.error = None;
+            panel.tasks.push(Schedule {
+                id: "example".into(),
+                task: schedule::Task {
+                    name: "demo".into(),
+                    root: "workspace".into(),
+                    prompt: "test".into(),
+                    timing: Timing::Minutes(10),
+                },
+                next: None,
+                last: Some(schedule::Run {
+                    started: 0,
+                    session: Some("demo".into()),
+                    outcome: schedule::Outcome::Failed("authorization: [redacted]".into()),
+                }),
+            });
+        });
+        assert!(ui.cx.debug_bounds("view-details").is_none());
+        assert!(ui.cx.debug_bounds("copy-details").is_none());
+        ui.step(|d, _, _| {
+            let task = &mut d.schedules.as_mut().unwrap().tasks[0];
+            task.last.as_mut().unwrap().outcome = schedule::Outcome::Failed("run failed".into());
+        });
+        let copy = ui.cx.debug_bounds("copy-details").unwrap();
+        ui.cx.simulate_click(copy.center(), Default::default());
+        assert_eq!(
+            ui.cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("run failed")
+        );
     }
 }

@@ -235,7 +235,7 @@ impl Scenario {
             assert!(
                 d.error.is_none() && d.active.is_some(),
                 "project unavailable at {name}: {:?}",
-                d.error
+                d.error.as_ref().map(|error| &error.message)
             );
             action(d, w, cx)
         })

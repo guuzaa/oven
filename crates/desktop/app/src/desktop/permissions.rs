@@ -624,11 +624,9 @@ impl Session {
         if (controller_changed
             || frame.levels.session.id != self.frame.levels.session.id
             || frame.levels.session.read_only != self.frame.levels.session.read_only)
-            && self
-                .frame
-                .notice
-                .as_ref()
-                .is_some_and(|(text, _)| PermissionReceipt::from_notice(text).is_some())
+            && self.frame.notice.as_ref().is_some_and(|(text, at)| {
+                self.notice_at() == Some(*at) && PermissionReceipt::from_notice(text).is_some()
+            })
         {
             self.dismiss_notice();
         }

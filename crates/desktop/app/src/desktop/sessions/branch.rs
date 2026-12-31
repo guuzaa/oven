@@ -123,7 +123,7 @@ impl Desktop {
             });
             Self::on_task(job, cx, |s, result, cx| match result {
                 Ok(entries) => s.copy_item(ClipboardItem { entries }, cx),
-                Err(e) => s.error = Some(diagnostic(Key::CopyImageFailed, e)),
+                Err(e) => s.error = Some(diagnostic(Key::CopyImageFailed, e).into()),
             });
         } else if let BlockKind::Tool(title) = &row.kind {
             self.copy_text(row.detail.as_ref().unwrap_or(title).clone(), cx);
@@ -324,7 +324,7 @@ impl Desktop {
                         s.open(root, key, cx);
                     }
                 }
-                Err(e) => s.error = Some(describe(Key::BranchFailed, e)),
+                Err(e) => s.error = Some(describe(Key::BranchFailed, e).into()),
             }
         });
     }

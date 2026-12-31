@@ -209,7 +209,7 @@ impl Desktop {
                 match picked {
                     Ok(Ok(Some(paths))) => s.attach_paths(paths, cx),
                     Ok(Err(e)) => {
-                        s.error = Some(describe(Key::AttachmentFailed, e));
+                        s.error = Some(describe(Key::AttachmentFailed, e).into());
                         cx.notify();
                     }
                     _ => {}
