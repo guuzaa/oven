@@ -127,25 +127,13 @@ impl Agent {
             }
             context.instruction.push_str(extra);
         }
-        let (
-            ProviderReply {
-                response,
-                thinking,
-                estimate,
-            },
-            provider_ms,
-        ) = self
-            .complete_response(
-                step.instructions.as_deref().unwrap_or_default(),
-                &context,
-                image,
-                if index == 1 {
-                    step.conversation_title.take()
-                } else {
-                    None
-                },
-                sink,
-            )
+        let title = if index == 1 {
+            step.conversation_title.take()
+        } else {
+            None
+        };
+        let (reply, provider_ms) = self
+            .complete_response(step, &context, image, title, sink)
             .await
             .inspect_err(|error| {
                 // Only the first request is safe to retry from the composer.
@@ -158,6 +146,27 @@ impl Agent {
                     self.reset_discovery();
                 }
             })?;
+        let (response, thinking, estimate) = match reply {
+            ProviderReply::Complete {
+                response,
+                thinking,
+                estimate,
+            } => (response, thinking, estimate),
+            ProviderReply::Steered { text, inputs } => {
+                if !text.trim().is_empty() {
+                    self.history
+                        .push_answer(Message::assistant_text(text.clone()), requested.as_str());
+                }
+                self.append_inputs(inputs, sink);
+                return Ok(Step {
+                    text,
+                    calls: Vec::new(),
+                    steered: true,
+                    usage: None,
+                    provider_ms,
+                });
+            }
+        };
         if let Some(error) = reply_problem(&response) {
             sink.emit(AgentEvent::Turn(TurnEvent::StepRejected {
                 index,
@@ -214,31 +223,24 @@ impl Agent {
             });
         }
 
-        // A reply with no tool call ends the turn, and the inbox is left
-        // unread: a notice that arrived during this step is what starts the
-        // next turn on its own, so the driver answers it rather than
-        // dropping it.
-        if planned.is_empty() {
-            return Ok(Step {
-                text,
-                calls: Vec::new(),
-                usage,
-                provider_ms,
-            });
-        }
-
-        // A control message may have arrived while the provider was streaming.
-        step.refresh()?;
-        self.selection = step.selection_snapshot();
-        let ctx = &*step;
-        let gates = gate_calls(&planned, ctx).await?;
-        let records = run_calls(&planned, gates, ctx, sink).await;
-        let (calls, wrote_todo) = self.commit_calls(&planned, records, sink);
-        self.append_pending(ctx, sink);
-        self.todo_misses = self.checklist_decision(Phase::Round, wrote_todo).misses;
+        let calls = if planned.is_empty() {
+            // Leave notices in the inbox so they can start a new turn.
+            Vec::new()
+        } else {
+            // A control message may have arrived while the provider was streaming.
+            step.refresh()?;
+            self.selection = step.selection_snapshot();
+            let gates = gate_calls(&planned, step).await?;
+            let records = run_calls(&planned, gates, step, sink).await;
+            let (calls, wrote_todo) = self.commit_calls(&planned, records, sink);
+            self.append_pending(step, sink);
+            self.todo_misses = self.checklist_decision(Phase::Round, wrote_todo).misses;
+            calls
+        };
         Ok(Step {
             text,
             calls,
+            steered: false,
             usage,
             provider_ms,
         })
@@ -249,7 +251,10 @@ impl Agent {
     /// the turn it belongs to is told to this one: it still describes
     /// something the model asked for. `false` when nothing was waiting.
     fn append_pending(&mut self, ctx: &TurnContext, sink: &mut impl EventSink) -> bool {
-        let pending = ctx.take_pending();
+        self.append_inputs(ctx.take_pending(), sink)
+    }
+
+    fn append_inputs(&mut self, pending: Vec<PendingInput>, sink: &mut impl EventSink) -> bool {
         let appended = !pending.is_empty();
         for input in pending {
             match input {

@@ -188,19 +188,29 @@ impl Render for Transcript {
                     state.scroll_to(top);
                 }
                 let following = waiting && first_waiting > 0 && reply.active(&state);
+                let mut measured = Vec::new();
                 if following {
                     let header = if side { px(0.) } else { px(ui::HEADER) };
                     let top = follow::anchor(&state, first_waiting, bounds.size, header, |i| {
                         let space =
                             gpui::size(bounds.size.width.into(), AvailableSpace::MinContent);
-                        render_item(i, w, cx).layout_as_root(space, w, cx).height
+                        let mut row = render_item(i, w, cx);
+                        let height = row.layout_as_root(space, w, cx).height;
+                        measured.push((i, row));
+                        height
                     });
                     state.scroll_to(top);
                 }
-                let mut messages = list(state.clone(), render_item)
-                    .pb(overlap)
-                    .size_full()
-                    .into_any_element();
+                // The anchor walks backward and the list lays out forward.
+                // Reuse the same elements for this paint, including the live Markdown tail.
+                let mut messages = list(state.clone(), move |i, w, cx| {
+                    measured
+                        .pop_if(|(index, _)| *index == i)
+                        .map_or_else(|| render_item(i, w, cx), |(_, row)| row)
+                })
+                .pb(overlap)
+                .size_full()
+                .into_any_element();
                 messages.prepaint_as_root(bounds.origin, size.into(), w, cx);
                 if following {
                     reply.remember(&state);

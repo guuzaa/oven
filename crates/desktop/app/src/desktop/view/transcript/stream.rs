@@ -70,13 +70,17 @@ impl RenderOnce for LiveText {
             let tail = w.use_keyed_state(("stream-tail", self.part), cx, |_, _| Tail::default());
             let now = cx.background_executor().now();
             let spans = tail.update(cx, |tail, _| tail.highlights(&self.body, now));
-            if !spans.is_empty() {
-                self.styles = combine_highlights(self.styles, spans).collect();
+            if let Some((first, _)) = spans.last() {
+                // Styles are ordered. Only tokens touching the fading tail need merging.
+                let split = self
+                    .styles
+                    .partition_point(|(range, _)| range.end <= first.start);
+                let tail = self.styles.split_off(split);
+                self.styles.extend(combine_highlights(tail, spans));
                 w.request_animation_frame();
             }
         }
-        self.text.0 = self.text.0.with_highlights(self.styles);
-        self.text
+        self.text.highlighted(self.styles, &self.body)
     }
 }
 

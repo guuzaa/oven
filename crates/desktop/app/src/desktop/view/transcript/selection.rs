@@ -1015,12 +1015,13 @@ impl Reading {
             super::stream::LiveText {
                 part: index.2,
                 body: body.clone(),
-                text: super::glass::Text(styled, self.glass.clone()),
+                text: super::glass::Text::new(styled, self.glass.clone()),
                 styles,
             }
             .into_any_element()
         } else {
-            super::glass::Text(styled.with_highlights(styles), self.glass.clone())
+            super::glass::Text::new(styled, self.glass.clone())
+                .highlighted(styles, &body)
                 .into_any_element()
         };
         let click_layout = layout.clone();

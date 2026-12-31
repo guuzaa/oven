@@ -106,6 +106,9 @@ where
         let event = event?;
         on_event(&event);
         collector.push(&event);
+        // Buffered streams can stay ready for an entire reply. Give the
+        // runtime a chance to process steering and cancellation between bursts.
+        tokio::task::consume_budget().await;
     }
     Ok(collector.finish()?)
 }

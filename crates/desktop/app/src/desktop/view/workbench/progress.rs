@@ -24,14 +24,17 @@ impl Desktop {
                         .text_size(px(12.))
                         .w(px(84.))
                         .text_color(rgb(color))
-                        .child(glass::Text(StyledText::new(self.t(label)), glass.clone())),
+                        .child(glass::Text::new(
+                            StyledText::new(self.t(label)),
+                            glass.clone(),
+                        )),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .text_size(px(13.))
-                        .child(glass::Text(
+                        .child(glass::Text::new(
                             StyledText::new(item.content.clone()),
                             glass.clone(),
                         )),

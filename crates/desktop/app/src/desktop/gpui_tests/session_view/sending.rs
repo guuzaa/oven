@@ -404,7 +404,7 @@ fn deferred_image_keeps_its_thumbnail_and_never_replays(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn deliver_now_targets_one_id_and_waits_for_the_tool_boundary(cx: &mut TestAppContext) {
+fn deliver_now_targets_one_id_and_keeps_the_clock_until_claimed(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (mut projection, mut state, queued) = submit(&mut ui, true);
     let turn_id = state.levels.phase.turn_id().unwrap();

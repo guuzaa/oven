@@ -1,6 +1,7 @@
 use super::*;
-fn serve(listener: TcpListener) {
-    let mut posts = 0;
+use std::net::TcpStream;
+
+fn serve_requests(listener: TcpListener, mut reply: impl FnMut(TcpStream, Vec<u8>)) {
     for stream in listener.incoming() {
         let mut stream = stream.unwrap();
         let mut reader = BufReader::new(&stream);
@@ -36,12 +37,23 @@ fn serve(listener: TcpListener) {
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{\"data\":[{{\"id\":\"local\"}}]}}").unwrap();
             continue;
         }
-        posts += 1;
         write!(
             stream,
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
+        reply(stream, body);
+    }
+}
+
+fn chunk(delta: serde_json::Value, reason: Option<&str>) -> serde_json::Value {
+    json!({"id":"reply","model":"local","choices":[{"index":0,"delta":delta,"finish_reason":reason}]})
+}
+
+fn serve(listener: TcpListener) {
+    let mut posts = 0;
+    serve_requests(listener, |mut stream, body| {
+        posts += 1;
         let delta = if posts == 1 {
             json!({"tool_calls":[{"index":0,"id":"q1","type":"function","function":{"name":"answer","arguments":json!({"question":"选择语言","options":[{"label":"中文"}]}).to_string()}}]})
         } else if posts == 6 {
@@ -56,7 +68,6 @@ fn serve(listener: TcpListener) {
             assert!(String::from_utf8_lossy(&body).contains("中文"));
             json!({"content":"已收到"})
         };
-        let chunk = |delta: serde_json::Value, reason: Option<&str>| json!({"id":"reply","model":"local","choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
         if posts == 2 {
             for part in ["检查", "输入"] {
                 write!(
@@ -71,7 +82,7 @@ fn serve(listener: TcpListener) {
         write!(stream, "data: {}\n\n", chunk(delta, None)).unwrap();
         std::thread::sleep(Duration::from_millis(150));
         if posts == 3 || posts == 5 {
-            continue;
+            return;
         }
         let reason = if posts == 1 { "tool_calls" } else { "stop" };
         write!(
@@ -84,7 +95,106 @@ fn serve(listener: TcpListener) {
             }
         )
         .unwrap();
-    }
+    });
+}
+
+#[test]
+fn send_now_interrupts_an_open_http_stream() {
+    isolated(
+        "runtime::tests::conversation::send_now_interrupts_an_open_http_stream",
+        async {
+            const PREFIX: &str = "先用 Python";
+            const CORRECTION: &str = "改用 Rust";
+            const ANSWER: &str = "使用 Rust 实现";
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                let mut stalled = None;
+                serve_requests(listener, |mut stream, body| {
+                    if stalled.is_none() {
+                        write!(
+                            stream,
+                            "data: {}\n\n",
+                            chunk(json!({"content":PREFIX}), None)
+                        )
+                        .unwrap();
+                        // Leave the first body open. Only steering can start the second request.
+                        stalled = Some(stream);
+                        return;
+                    }
+                    let request = String::from_utf8(body).unwrap();
+                    assert!(request.contains(PREFIX) && request.contains(CORRECTION));
+                    write!(
+                        stream,
+                        "data: {}\n\ndata: [DONE]\n\n",
+                        chunk(json!({"content":ANSWER}), Some("stop"))
+                    )
+                    .unwrap();
+                });
+            });
+            let (quit, rx) = watch::channel(false);
+            let (tx, ready) = tokio::sync::oneshot::channel();
+            let worker = tokio::spawn(connect(std::env::current_dir().unwrap(), None, rx, tx));
+            let mut conn = ready.await.unwrap().unwrap();
+            configure_provider(&mut conn, url).await;
+            conn.send
+                .send(Command::Submit {
+                    input: Input::Chat("写一个服务".into()),
+                })
+                .unwrap();
+            let turn_id = conn
+                .frames
+                .wait_for(|f| f.live.iter().any(|r| r.running && r.body == PREFIX))
+                .await
+                .unwrap()
+                .levels
+                .phase
+                .turn_id()
+                .unwrap();
+            conn.send
+                .send(Command::Schedule {
+                    input: Input::Chat(CORRECTION.into()),
+                    delivery: Delivery::NextTurn,
+                })
+                .unwrap();
+            let id = conn
+                .frames
+                .wait_for(|f| !f.queued_inputs.is_empty())
+                .await
+                .unwrap()
+                .queued_inputs[0]
+                .id;
+            conn.send.send(Command::DeliverNow { id, turn_id }).unwrap();
+            let frame = conn
+                .frames
+                .wait_for(|f| {
+                    f.levels.phase.is_idle() && f.history.blocks.iter().any(|r| r.body == ANSWER)
+                })
+                .await
+                .unwrap()
+                .clone();
+            assert!(frame.queued_inputs.is_empty());
+            assert!(frame.outbox.scheduled.is_empty());
+            assert!(frame.error.is_none());
+            let rows: Vec<_> = frame
+                .history
+                .blocks
+                .iter()
+                .map(|r| (&r.kind, r.body.as_str()))
+                .collect();
+            assert_eq!(
+                rows,
+                [
+                    (&BlockKind::User, "写一个服务"),
+                    (&BlockKind::Assistant, PREFIX),
+                    (&BlockKind::User, CORRECTION),
+                    (&BlockKind::Assistant, ANSWER),
+                ]
+            );
+            quit.send(true).unwrap();
+            worker.await.unwrap();
+        },
+    );
 }
 
 pub(super) async fn run() {

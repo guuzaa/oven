@@ -629,7 +629,14 @@ impl Reading {
             .items_start()
             .px_6()
             .when(first, |b| b.pt_2())
-            .when(!first && !slice.continuation(), |b| b.pt_3())
+            .when(!first && !slice.continuation(), |b| {
+                if slice.continues_list {
+                    // Match the 10 px gap and -5 px margin within a list.
+                    b.pt(px(5.))
+                } else {
+                    b.pt_3()
+                }
+            })
             .when(last, |b| {
                 b.pb(if actions.is_some() { px(16.) } else { px(8.) })
             })

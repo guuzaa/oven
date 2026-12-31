@@ -100,10 +100,12 @@ Use **×** beside a waiting message to return it to the composer for editing.
 Read-only sessions can see waiting messages.
 
 To add a waiting text message to the current reply, click the up arrow
-beside its clock. **Send now** includes the message with the next tool
-results. You can still withdraw it until then. If the reply ends first,
-the message keeps its place in line. Images and commands wait for their
-own turn.
+beside its clock. **Send now** stops the current model request, keeps the
+text already shown and continues the same task with your message. If a
+tool is running or awaiting approval, the message follows its result.
+You can withdraw the message until the task picks it up. If the reply
+ends first, the message keeps its place in line. Images and commands
+wait for their own turn.
 
 Hover for half a second over a clipped session title, tab or file name to
 scroll through it in place. The text pauses at the end and repeats while

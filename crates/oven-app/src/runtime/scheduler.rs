@@ -8,14 +8,22 @@ use super::snapshot::Publisher;
 use async_trait::async_trait;
 use oven_agent::{PendingInbox, PendingInput};
 use oven_proto::{Delivery, Input, InputId, QueuedInput, QueuedInputView};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 #[derive(Debug)]
 pub(crate) struct Scheduler {
     pub(crate) watches: Arc<Watches>,
     items: Mutex<Queue>,
     waiting: watch::Sender<bool>,
+    steering: Notify,
     state: OnceLock<Publisher>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Timing {
+    NextTurn,
+    AfterTools,
+    Now,
 }
 
 #[derive(Debug)]
@@ -23,7 +31,7 @@ enum Entry {
     Input {
         queued: QueuedInput,
         deferred: bool,
-        parked: bool,
+        timing: Timing,
         paused: bool,
     },
     Notice(String),
@@ -44,6 +52,7 @@ impl Default for Scheduler {
             watches: Arc::default(),
             items: Mutex::default(),
             waiting: watch::Sender::new(false),
+            steering: Notify::new(),
             state: OnceLock::new(),
         }
     }
@@ -65,7 +74,7 @@ impl Scheduler {
                     queued,
                     deferred,
                     paused,
-                    parked,
+                    timing,
                 } = entry
                 else {
                     return None;
@@ -81,10 +90,9 @@ impl Scheduler {
                     id: queued.id,
                     label,
                     delivery: (*deferred && !paused && matches!(queued.input, Input::Chat(_)))
-                        .then_some(if *parked {
-                            Delivery::CurrentTurn
-                        } else {
-                            Delivery::NextTurn
+                        .then_some(match timing {
+                            Timing::NextTurn => Delivery::NextTurn,
+                            Timing::AfterTools | Timing::Now => Delivery::CurrentTurn,
                         }),
                     // Both clients offer withdrawal on deferred rows. A direct
                     // submission can become one when Native control changes.
@@ -105,8 +113,8 @@ impl Scheduler {
         }
         if items.chats > 0 {
             for entry in &mut items.entries {
-                if let Entry::Input { parked, .. } = entry {
-                    *parked = false;
+                if let Entry::Input { timing, .. } = entry {
+                    *timing = Timing::NextTurn;
                 }
             }
             items.chats = 0;
@@ -121,7 +129,11 @@ impl Scheduler {
         items.entries.push_back(Entry::Input {
             queued,
             deferred,
-            parked,
+            timing: if parked {
+                Timing::AfterTools
+            } else {
+                Timing::NextTurn
+            },
             paused: false,
         });
         if parked {
@@ -143,7 +155,7 @@ impl Scheduler {
             let Entry::Input {
                 queued,
                 deferred: true,
-                parked,
+                timing,
                 paused: false,
             } = entry
             else {
@@ -152,9 +164,11 @@ impl Scheduler {
             if queued.id != id || !matches!(queued.input, Input::Chat(_)) {
                 continue;
             }
-            if !std::mem::replace(parked, true) {
+            if *timing == Timing::NextTurn {
+                *timing = Timing::Now;
                 self.park_chat(&mut items);
                 self.publish(&items);
+                self.steering.notify_one();
             }
             return true;
         }
@@ -167,9 +181,9 @@ impl Scheduler {
         let mut items = self.items();
         let mut changed = false;
         for entry in &mut items.entries {
-            if let Entry::Input { parked, paused, .. } = entry {
+            if let Entry::Input { timing, paused, .. } = entry {
                 changed |= !*paused;
-                *parked = false;
+                *timing = Timing::NextTurn;
                 *paused = true;
             }
         }
@@ -216,10 +230,10 @@ impl Scheduler {
         {
             return None;
         }
-        let Entry::Input { queued, parked, .. } = items.entries.remove(index)? else {
+        let Entry::Input { queued, timing, .. } = items.entries.remove(index)? else {
             unreachable!()
         };
-        if parked {
+        if timing != Timing::NextTurn {
             items.chats -= 1;
             if items.chats == 0 {
                 self.waiting.send_replace(false);
@@ -227,6 +241,55 @@ impl Scheduler {
         }
         self.publish(&items);
         Some(queued.input)
+    }
+
+    fn drain(&self, immediate_only: bool) -> Vec<PendingInput> {
+        let mut items = self.items();
+        let mut taken = Vec::new();
+        let mut chats = 0;
+        items.entries.retain_mut(|entry| {
+            let input = match entry {
+                Entry::Notice(text) if !immediate_only => PendingInput::Notice {
+                    text: std::mem::take(text),
+                },
+                Entry::Watch(text) if !immediate_only => PendingInput::Watch {
+                    text: std::mem::take(text),
+                },
+                Entry::Input {
+                    queued:
+                        QueuedInput {
+                            id,
+                            input: Input::Chat(text),
+                            ..
+                        },
+                    timing,
+                    ..
+                } if *timing == Timing::Now
+                    || (!immediate_only && *timing == Timing::AfterTools) =>
+                {
+                    chats += 1;
+                    PendingInput::User {
+                        id: *id,
+                        text: std::mem::take(text),
+                    }
+                }
+                _ => return true,
+            };
+            taken.push(input);
+            false
+        });
+        if !immediate_only {
+            items.wakes = false;
+            items.watch_wakes = false;
+        }
+        if chats > 0 {
+            items.chats -= chats;
+            if items.chats == 0 {
+                self.waiting.send_replace(false);
+            }
+            self.publish(&items);
+        }
+        taken
     }
 
     pub(crate) fn unsent(&self) -> usize {
@@ -292,33 +355,18 @@ impl PendingInbox for Scheduler {
     }
 
     fn take(&self) -> Vec<PendingInput> {
-        let mut items = self.items();
-        let mut taken = Vec::new();
-        for entry in std::mem::take(&mut items.entries) {
-            match entry {
-                Entry::Notice(text) => taken.push(PendingInput::Notice { text }),
-                Entry::Watch(text) => taken.push(PendingInput::Watch { text }),
-                Entry::Input {
-                    queued:
-                        QueuedInput {
-                            id,
-                            input: Input::Chat(text),
-                            ..
-                        },
-                    parked: true,
-                    ..
-                } => taken.push(PendingInput::User { id, text }),
-                other => items.entries.push_back(other),
+        self.drain(false)
+    }
+
+    async fn take_steering(&self) -> Vec<PendingInput> {
+        loop {
+            self.steering.notified().await;
+            // A withdrawal, handoff or tool boundary can beat the wakeup.
+            let inputs = self.drain(true);
+            if !inputs.is_empty() {
+                return inputs;
             }
         }
-        items.wakes = false;
-        items.watch_wakes = false;
-        if items.chats > 0 {
-            items.chats = 0;
-            self.waiting.send_replace(false);
-            self.publish(&items);
-        }
-        taken
     }
 
     async fn user_waiting(&self) {
@@ -496,6 +544,67 @@ mod tests {
             assert_eq!(inbox.withdraw(queued.id), Some(queued.input));
         }
         assert!(inbox.take().is_empty());
+    }
+
+    #[tokio::test]
+    async fn immediate_delivery_claims_only_promoted_chats_in_order() {
+        let inbox = Scheduler::default();
+        let queued = || {
+            let input = QueuedInput::new(Input::Chat(CHAT.into()));
+            let id = input.id;
+            inbox.schedule(input, false, true);
+            id
+        };
+        let first = queued();
+        let parked = inbox.push_chat(CHAT.into());
+        inbox.push_notice(NOTICE.into(), true);
+        inbox.push_watch("changed".into());
+        let untouched = queued();
+        let last = queued();
+        let mut steering = Box::pin(inbox.take_steering());
+        assert!(futures::poll!(steering.as_mut()).is_pending());
+        assert!(inbox.deliver_now(last));
+        assert!(inbox.deliver_now(first));
+        assert!(inbox.deliver_now(first));
+        let chat = |id| PendingInput::User {
+            id,
+            text: CHAT.into(),
+        };
+        assert_eq!(steering.await, [chat(first), chat(last)]);
+        assert!(inbox.wants_wake());
+        assert!(*inbox.waiting.borrow());
+        assert_eq!(
+            inbox.take(),
+            [
+                chat(parked),
+                PendingInput::Notice {
+                    text: NOTICE.into()
+                },
+                PendingInput::Watch {
+                    text: "changed".into()
+                },
+            ]
+        );
+        assert_eq!(inbox.pop().unwrap().0.id, untouched);
+        assert!(!*inbox.waiting.borrow());
+    }
+
+    #[tokio::test]
+    async fn a_stale_wakeup_never_interrupts_a_model_request() {
+        let inbox = Scheduler::default();
+        for operation in ["withdraw", "handoff", "finish", "tools"] {
+            let input = QueuedInput::new(Input::Chat(CHAT.into()));
+            let id = input.id;
+            inbox.schedule(input, false, true);
+            assert!(inbox.deliver_now(id));
+            match operation {
+                "withdraw" => assert!(inbox.withdraw(id).is_some()),
+                "handoff" => assert!(inbox.pause()),
+                "finish" => inbox.finish(false),
+                _ => assert_eq!(inbox.take().len(), 1),
+            }
+            assert!(futures::poll!(Box::pin(inbox.take_steering())).is_pending());
+        }
     }
 
     #[test]

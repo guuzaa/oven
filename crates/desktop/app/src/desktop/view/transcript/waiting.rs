@@ -85,7 +85,7 @@ impl Session {
         let TranscriptContext { theme: t, lang, .. } = style;
         let current = message.delivery == Some(Delivery::CurrentTurn);
         let label = lang.get(if current {
-            Key::SendingWithTools
+            Key::SendingToTurn
         } else {
             Key::WaitingToSend
         });

@@ -36,8 +36,8 @@ pub enum Command {
         input: Input,
         delivery: Delivery,
     },
-    /// Append a queued chat after this turn's next tool results, keeping
-    /// its original queue position if the turn finishes first.
+    /// Steer the active model request, or append after in-flight tools.
+    /// Keep the original queue position if the specified turn finishes first.
     DeliverNow {
         id: InputId,
         turn_id: TurnId,

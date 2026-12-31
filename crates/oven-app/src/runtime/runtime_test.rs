@@ -13,7 +13,9 @@ use crate::{App, AppBuilder, NOTICE_MARK, NodeStatus};
 use crate::{LocalShell, runtime::*};
 use oven_mem::NOT_FOUND;
 use oven_proto::{AppEvent, AppEventKind, AppId, CompactionEvent, ShellEvent};
-use oven_proto::{AppPhase, AppState, Command, CommandResult, Delivery, HistoryChangeReason};
+use oven_proto::{
+    AppPhase, AppState, Command, CommandResult, Delivery, HistoryChangeReason, InputId,
+};
 use std::borrow::Borrow;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -2901,15 +2903,17 @@ async fn check_tool_delivery(delivery: Delivery) {
             .unwrap()
             .success()
     );
-    std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let (release_tx, release_rx) = oneshot::channel();
     let provider = SteerCapture {
         seen: Arc::clone(&seen),
-        release: Mutex::new(Some(release_rx)),
+        release: Mutex::new(None),
         responses: Mutex::new(
             vec![
-                tool_response("c1", "file_read", serde_json::json!({"path": "note.txt"})),
+                tool_response(
+                    "c1",
+                    "bash",
+                    serde_json::json!({"command": write_approved_command()}),
+                ),
                 text_response("done"),
             ]
             .into(),
@@ -2919,23 +2923,16 @@ async fn check_tool_delivery(delivery: Delivery) {
     let app = AppBuilder::legacy_fixture(tmp.path());
     let handle = spawn_app(&app, Box::new(provider)).await;
     let mut sub = handle.subscribe();
-    handle
-        .submit(handle.classify("read note.txt"))
-        .await
-        .unwrap();
-
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            if !seen.lock().unwrap().is_empty() {
-                return;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the first request never started");
-
+    handle.set_mode(AgentMode::Ask).await.unwrap();
+    handle.submit(handle.classify("run it")).await.unwrap();
     let turn_id = wait_turn_id(&mut sub).await;
+    // Hold a real tool boundary, not a model that has yet to request a tool.
+    wait_state(&handle, |s| s.pending_request.is_some()).await;
+    let Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id, .. }))) =
+        handle.state().pending_request
+    else {
+        panic!("expected approval")
+    };
     let CommandResult::Accepted(id) = handle
         .apply(Command::Schedule {
             input: handle.classify(FOLLOW_UP),
@@ -2964,7 +2961,14 @@ async fn check_tool_delivery(delivery: Delivery) {
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].id, id);
     assert_eq!(queued[0].delivery, Some(Delivery::CurrentTurn));
-    drop(release_tx);
+    assert!(
+        handle
+            .respond(
+                request_id,
+                UserResponse::Approval(ApprovalDecision::Rejected)
+            )
+            .await
+    );
 
     let mut completed = 0usize;
     loop {
@@ -2997,10 +3001,8 @@ async fn check_tool_delivery(delivery: Delivery) {
     );
     // Completed precedes workspace capture and publication of saved history.
     handle.wait_until_idle().await;
-    assert_eq!(
-        user_texts(&history(&handle)),
-        vec!["read note.txt", FOLLOW_UP]
-    );
+    assert_eq!(user_texts(&history(&handle)), vec!["run it", FOLLOW_UP]);
+    assert!(!tmp.path().join(APPROVED_FILE).exists());
     let state = handle.state();
     assert_eq!(state.turn_changes.len(), 1);
     let (&last, summary) = state.turn_changes.last_key_value().unwrap();
@@ -6883,6 +6885,206 @@ fn finish_round(text: &str, usage: Usage) -> RoundStream {
         started: None,
         hang: false,
     }
+}
+
+async fn steer_chat(handle: &App, turn_id: TurnId, text: &str) -> InputId {
+    let CommandResult::Accepted(id) = handle
+        .apply(Command::Schedule {
+            input: handle.classify(text),
+            delivery: Delivery::NextTurn,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("expected queued chat")
+    };
+    assert_eq!(
+        handle
+            .apply(Command::DeliverNow { id, turn_id })
+            .await
+            .unwrap(),
+        CommandResult::Applied
+    );
+    id
+}
+
+#[tokio::test]
+async fn deliver_now_redirects_a_stalled_stream_and_persists_the_visible_prefix() {
+    const SESSION: &str = "send-now";
+    const PROMPT: &str = "design a server";
+    const PARTIAL: &str = "I would use Python…";
+    const CHANGE: &str = "改用 Rust";
+    const ANSWER: &str = "Using Rust instead";
+    let (tx, rx) = oneshot::channel();
+    let mut stalled = hang_round(PARTIAL, tx);
+    stalled.events.push_back(Ok(StreamEvent::ContentBlockDelta {
+        index: 0,
+        delta: Delta::TextDelta {
+            text: "<tool_call>hidden".into(),
+        },
+    }));
+    let provider = RoundProvider {
+        rounds: Mutex::new([stalled, finish_round(ANSWER, tokens(42))].into()),
+    };
+    let tmp = tempdir::TempDir::new("app-send-now").unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let session = Session::open(tmp.path(), SESSION).await.unwrap();
+    let handle = spawn_app_session(&app, Box::new(provider), session).await;
+    let mut sub = handle.subscribe();
+    handle.submit(handle.classify(PROMPT)).await.unwrap();
+    let turn_id = wait_turn_id(&mut sub).await;
+    tokio::time::timeout(settle_timeout(), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    let id = steer_chat(&handle, turn_id, CHANGE).await;
+    // No token, EOF or tool result can ever arrive from the old request.
+    let mut appended = Vec::new();
+    tokio::time::timeout(settle_timeout(), async {
+        while let Some(event) = sub.recv().await {
+            let AppEventKind::Agent(env) = &event.kind else {
+                continue;
+            };
+            assert_eq!(env.turn_id, turn_id);
+            match &env.event {
+                AgentEvent::Turn(TurnEvent::UserAppended { id, text }) => {
+                    appended.push((*id, text.clone()))
+                }
+                AgentEvent::Turn(TurnEvent::Completed { .. }) => return,
+                AgentEvent::Turn(TurnEvent::Failed { .. } | TurnEvent::Cancelled { .. }) => {
+                    panic!("steering ended the turn")
+                }
+                _ => {}
+            }
+        }
+        panic!("stream closed before completion");
+    })
+    .await
+    .expect("send now waited on a stalled stream");
+    assert_eq!(appended, [(Some(id), CHANGE.into())]);
+    handle.wait_until_idle().await;
+    assert!(handle.state().queued_inputs.is_empty());
+    assert_eq!(handle.last_turn_usage(), tokens(42));
+    let expected = [
+        (Role::User, PROMPT.to_owned()),
+        (Role::Assistant, PARTIAL.to_owned()),
+        (Role::User, CHANGE.to_owned()),
+        (Role::Assistant, ANSWER.to_owned()),
+    ];
+    assert_eq!(replay_shape(&history(&handle)), expected);
+    handle.shutdown().await;
+    let records = session_records(tmp.path(), SESSION).await;
+    assert_eq!(replay_shape(&saved_messages(&records)), expected);
+}
+
+#[tokio::test]
+async fn deliver_now_can_interrupt_a_buffered_burst() {
+    // A proxy can deliver many events in one read, with no socket wait in between.
+    const COUNT: usize = 4096;
+    let mut burst = finish_round("x", tokens(1));
+    let delta = burst.events[2].as_ref().unwrap().clone();
+    for _ in 1..COUNT {
+        burst.events.insert(2, Ok(delta.clone()));
+    }
+    let provider = RoundProvider {
+        rounds: Mutex::new([burst, finish_round("updated", tokens(2))].into()),
+    };
+    let tmp = tempdir::TempDir::new("app-send-now-burst").unwrap();
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    let mut sub = handle.subscribe();
+    handle.submit(handle.classify("original")).await.unwrap();
+    let turn_id = tokio::time::timeout(settle_timeout(), async {
+        loop {
+            let event = sub.recv().await.unwrap();
+            if let AppEventKind::Agent(env) = &event.kind
+                && matches!(env.event, AgentEvent::Stream(_))
+            {
+                return env.turn_id;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    steer_chat(&handle, turn_id, "change").await;
+    handle.wait_until_idle().await;
+    let messages = replay_shape(&history(&handle));
+    assert_eq!(messages.len(), 4);
+    assert!((1..COUNT).contains(&messages[1].1.len()));
+    assert_eq!(messages[2], (Role::User, "change".into()));
+    assert_eq!(messages[3], (Role::Assistant, "updated".into()));
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn deliver_now_keeps_the_follow_up_if_the_next_request_fails() {
+    const SESSION: &str = "steered-error";
+    let (tx, rx) = oneshot::channel();
+    let provider = RoundProvider {
+        rounds: Mutex::new([hang_round("partial", tx), finish_round("", tokens(2))].into()),
+    };
+    let tmp = tempdir::TempDir::new("app-send-now-error").unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let session = Session::open(tmp.path(), SESSION).await.unwrap();
+    let handle = spawn_app_session(&app, Box::new(provider), session).await;
+    let mut sub = handle.subscribe();
+    handle.submit(handle.classify("original")).await.unwrap();
+    let turn_id = wait_turn_id(&mut sub).await;
+    tokio::time::timeout(settle_timeout(), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    steer_chat(&handle, turn_id, "change").await;
+    wait_state(&handle, |s| s.levels.phase.is_idle()).await;
+    handle.shutdown().await;
+    let (resumed, _) = resume_view(&app, tmp.path(), SESSION).await;
+    assert_eq!(
+        resumed,
+        [
+            (Role::User, "original".into()),
+            (Role::Assistant, "partial".into()),
+            (Role::User, "change".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn deliver_now_can_replace_a_request_before_its_first_token() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (mut release, blocked) = oneshot::channel();
+    let provider = SteerCapture {
+        seen: seen.clone(),
+        release: Mutex::new(Some(blocked)),
+        responses: Mutex::new([text_response("done")].into()),
+    };
+    let tmp = tempdir::TempDir::new("app-send-now-first-token").unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let handle = spawn_app(&app, Box::new(provider)).await;
+    let mut sub = handle.subscribe();
+    handle.submit(handle.classify("original")).await.unwrap();
+    let turn_id = wait_turn_id(&mut sub).await;
+    tokio::time::timeout(settle_timeout(), async {
+        while seen.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    steer_chat(&handle, turn_id, "change").await;
+    tokio::time::timeout(settle_timeout(), release.closed())
+        .await
+        .expect("old request still alive");
+    wait_state(&handle, |s| s.levels.phase.is_idle()).await;
+    let requests = seen.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let messages = replay_shape(&requests[1].messages);
+    assert!(
+        messages.ends_with(&[
+            (Role::User, "original".into()),
+            (Role::User, "change".into())
+        ]),
+        "{messages:?}"
+    );
+    handle.shutdown().await;
 }
 
 struct HoldTool {

@@ -63,7 +63,7 @@ pub const DEFAULT_MAX_ITERS: usize = 200;
 /// typed, or something that happened on its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingInput {
-    /// A chat typed while tools were running.
+    /// A chat sent to the running turn.
     User { id: InputId, text: String },
     /// Something the turn should know about, e.g. a subagent finishing. A
     /// subagent that outlives the turn it was spawned by still reports: a
@@ -73,11 +73,16 @@ pub enum PendingInput {
     Watch { text: String },
 }
 
-/// What reached the turn while it ran. The driver takes it once, after tool
-/// results are written, and appends each item behind those results.
+/// A turn can take explicit steering during model generation. Other pending
+/// inputs are collected after tool results have been committed.
 #[async_trait]
 pub trait PendingInbox: Debug + Send + Sync {
     fn take(&self) -> Vec<PendingInput>;
+
+    /// Wait for and atomically claim only chats marked for immediate delivery.
+    async fn take_steering(&self) -> Vec<PendingInput> {
+        std::future::pending().await
+    }
 
     /// Watch events may wait for the next interactive request in a session
     /// where unattended turns are disabled. Leave mid-turn chats untouched.
@@ -319,6 +324,13 @@ impl TurnContext {
             .as_ref()
             .map(|inbox| inbox.take())
             .unwrap_or_default()
+    }
+
+    pub(crate) async fn take_steering(&self) -> Vec<PendingInput> {
+        match &self.inbox {
+            Some(inbox) => inbox.take_steering().await,
+            None => std::future::pending().await,
+        }
     }
 
     pub(crate) fn take_watch_notices(&self) -> Vec<String> {
@@ -634,19 +646,23 @@ pub struct TurnOutput {
 pub struct Step {
     pub text: String,
     pub calls: Vec<StepCall>,
+    /// A user intervened before a complete answer or tool call was available.
+    pub steered: bool,
     pub usage: Option<Usage>,
     /// How long the provider took to answer this step.
     pub provider_ms: u64,
 }
 
 impl Step {
-    /// A step that asked for no tool calls ends the loop.
+    /// A complete answer without tool calls ends the loop.
     pub fn is_final(&self) -> bool {
-        self.calls.is_empty()
+        self.calls.is_empty() && !self.steered
     }
 
     pub fn stop(&self) -> StepStop {
-        if self.is_final() {
+        if self.steered {
+            StepStop::ContinuationRequested
+        } else if self.is_final() {
             StepStop::FinalAnswer
         } else {
             StepStop::ToolUse

@@ -3,8 +3,8 @@ use crate::{
     runtime::preferences::{Appearance, General},
     ui,
 };
-use gpui::{ListState, ScrollDelta, ScrollEvent, point, size};
-use oven_app::{InputId, QueuedInputView};
+use gpui::{EntityInputHandler, ListState, ScrollDelta, ScrollEvent, point, size};
+use oven_app::{Command, InputId, QueuedInputView};
 use tokio::sync::mpsc;
 
 fn stream(ui: &mut Ui) -> ListState {
@@ -255,4 +255,132 @@ fn rapid_output_leaves_time_to_see_each_send_and_manual_scroll_cancels_the_retur
         list.logical_scroll_top().offset_in_item
     );
     assert!(list.logical_scroll_top().item_ix >= first);
+}
+
+#[gpui::test]
+fn typing_at_the_end_of_a_long_chat_keeps_the_whole_reply_selectable(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let mut answer = "连续长段落 👩‍💻 混合文字。".repeat(400);
+    ui.step(|d, _, cx| {
+        cx.set_reduce_motion(false);
+        d.observe_composer(d.active.unwrap(), cx);
+    });
+    ui.session(|s, _, cx| {
+        crate::desktop::sample_history::populate(s, cx);
+        let mut f = s.frame.clone();
+        let b = Arc::make_mut(&mut f.live[0]);
+        b.running = true;
+        b.body = answer.clone();
+        s.update(f, cx);
+        s.list.set_follow_mode(gpui::FollowMode::Tail);
+    });
+    for (marked, n) in [("n", 1), ("ni", 25), ("你", 49)] {
+        let extra = (n..n + 24)
+            .map(|i| format!("\n{i}. **检查第 {i} 项**"))
+            .collect::<String>();
+        answer.push_str(&extra.replace("**", "").replace(". ", ".  "));
+        ui.session(|s, w, cx| {
+            let mut f = s.frame.clone();
+            Arc::make_mut(&mut f.live[0]).body.push_str(&extra);
+            s.update(f, cx);
+            s.composer.draft.update(cx, |field, cx| {
+                if marked == "你" {
+                    field.replace_text_in_range(None, marked, w, cx);
+                } else {
+                    field.replace_and_mark_text_in_range(None, marked, None, w, cx);
+                }
+            });
+        });
+        ui.advance_frame(16);
+        ui.session(|s, _, cx| {
+            assert_eq!(s.composer.draft.read(cx).text, marked);
+            assert!(s.list.is_following_tail());
+        });
+    }
+    ui.session(|s, _, _| {
+        assert!(s.activity.response_len() > 1008);
+        s.list.scroll_to(gpui::ListOffset {
+            item_ix: 1000,
+            offset_in_item: px(0.),
+        });
+    });
+    ui.advance_frame(16);
+    let point = ui.session(|s, _, _| s.list.viewport_bounds().center());
+    ui.cx.simulate_click(point, Default::default());
+    ui.cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(cx.read_from_clipboard().unwrap().text(), Some(answer));
+}
+
+#[gpui::test]
+fn streaming_long_code_preserves_composition_queue_actions_and_full_selection(
+    cx: &mut TestAppContext,
+) {
+    for (appearance, window) in [
+        (Appearance::Light, crate::minimum_size()),
+        (Appearance::Dark, size(px(1080.), px(760.))),
+    ] {
+        let mut ui = Ui::new(cx);
+        let (tx, mut commands) = mpsc::unbounded_channel();
+        ui.step(|d, _, cx| {
+            cx.set_reduce_motion(false);
+            cx.global_mut::<General>().appearance = appearance;
+            let id = d.active.unwrap();
+            d.sessions.get_mut(&id).unwrap().tx = tx;
+            d.observe_composer(id, cx);
+        });
+        ui.cx.simulate_resize(window);
+        let list = stream(&mut ui);
+        let mut code = format!("let msg = \"{}\";\n\n", "换行 🦀 ".repeat(28)).repeat(64);
+        let turn_id = ui.session(|s, _, cx| {
+            let mut frame = s.frame.clone();
+            let row = Arc::make_mut(&mut frame.live[0]);
+            row.running = true;
+            row.body = format!("```rust\n{code}");
+            s.update(frame, cx);
+            s.frame.levels.phase.turn_id().unwrap()
+        });
+        queue(&mut ui, 1, "换个方向");
+        let id = ui.session(|s, w, cx| {
+            s.composer.draft.update(cx, |f, cx| {
+                f.replace_and_mark_text_in_range(None, "ni", None, w, cx)
+            });
+            s.frame.queued_inputs[0].id
+        });
+        ui.advance_frame(16);
+        assert!(ui.cx.debug_bounds("cancel").is_none());
+        assert!(ui.cx.debug_bounds("send").is_some());
+        ui.session(|s, _, cx| assert!(!s.can_submit_message(cx)));
+        ui.cx.simulate_event(super::key("enter"));
+        assert!(commands.try_recv().is_err());
+        for delta in ["let next = ", "\"新", "内容\";"] {
+            code.push_str(delta);
+            ui.session(|s, _, cx| {
+                let mut frame = s.frame.clone();
+                Arc::make_mut(&mut frame.live[0]).body.push_str(delta);
+                s.update(frame, cx);
+            });
+            ui.advance_frame(16);
+        }
+        ui.session(|s, w, cx| {
+            s.composer
+                .draft
+                .update(cx, |f, cx| f.replace_text_in_range(None, "你", w, cx));
+        });
+        ui.cx.simulate_input("好");
+        let send = ui.cx.debug_bounds("deliver-now-0").unwrap();
+        ui.cx.simulate_click(send.center(), Default::default());
+        assert_eq!(
+            commands.try_recv().unwrap(),
+            Command::DeliverNow { id, turn_id }
+        );
+        ui.session(|s, _, cx| {
+            assert_eq!(s.composer.draft.read(cx).text, "你好");
+            s.scroll_transcript_by(px(410.));
+        });
+        ui.advance_frame(16);
+        ui.cx
+            .simulate_click(list.viewport_bounds().center(), Default::default());
+        ui.cx.simulate_keystrokes("secondary-a secondary-c");
+        assert_eq!(cx.read_from_clipboard().unwrap().text(), Some(code));
+    }
 }

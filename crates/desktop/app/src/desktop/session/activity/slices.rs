@@ -21,6 +21,7 @@ pub(in crate::desktop) struct RenderSlice {
     pub start: usize,
     pub end: usize,
     pub table: Option<TableSlice>,
+    pub continues_list: bool,
 }
 
 impl RenderSlice {
@@ -33,6 +34,7 @@ impl RenderSlice {
             start,
             end,
             table: None,
+            continues_list: false,
         }
     }
 
@@ -105,6 +107,52 @@ fn markdown_boundaries(source: &str, offset: usize) -> Vec<RenderSlice> {
             continue;
         }
         let range = &block.source;
+        if block.kind == MarkdownKind::List {
+            // A list is one Markdown block, but can fill hundreds of rows.
+            // Only restart at a top-level item with the same marker the
+            // parser would render. Repeated "1." markers must not renumber.
+            let number = |at: usize| {
+                source[at..]
+                    .trim_start()
+                    .split_once(|c: char| !c.is_ascii_digit())?
+                    .0
+                    .parse::<u64>()
+                    .ok()
+            };
+            let first = number(range.start);
+            let mut continued = false;
+            for (n, item) in document.blocks[i + 1..]
+                .iter()
+                .take_while(|b| b.depth > 0)
+                .filter(|b| b.depth == 1 && b.kind == MarkdownKind::Item)
+                .enumerate()
+                .skip(BLOCKS)
+                .step_by(BLOCKS)
+            {
+                if first.is_some_and(|base| number(item.source.start) != Some(base + n as u64)) {
+                    continue;
+                }
+                let end = offset + source[..item.source.start].rfind('\n').map_or(0, |i| i + 1);
+                if end > start {
+                    ends.push(RenderSlice {
+                        continues_list: continued,
+                        ..RenderSlice::plain(start, end)
+                    });
+                    start = end;
+                    continued = true;
+                }
+            }
+            if continued {
+                let end = offset + range.end;
+                ends.push(RenderSlice {
+                    continues_list: true,
+                    ..RenderSlice::plain(start, end)
+                });
+                start = end;
+                blocks = 0;
+                continue;
+            }
+        }
         if block.kind == MarkdownKind::Table {
             let mut rows = document.blocks[i + 1..]
                 .iter()
@@ -131,6 +179,7 @@ fn markdown_boundaries(source: &str, offset: usize) -> Vec<RenderSlice> {
                     ends.push(RenderSlice {
                         start,
                         end: cut,
+                        continues_list: false,
                         table: Some(TableSlice {
                             start: header,
                             body,
@@ -196,6 +245,9 @@ fn split_from(index: usize, source: &str, slice: RenderSlice) -> Option<Vec<Item
             header.body = table.body;
         }
     }
+    if slice.continues_list {
+        slices.first_mut()?.continues_list = true;
+    }
     let last = slices.last_mut()?;
     if source[last.end..].trim().is_empty() {
         last.end = source.len();
@@ -237,6 +289,7 @@ pub(super) fn update(
         let (prefix, parts) = if restart > prefix
             && let Item::Slice(_, slice) = items[restart]
             && (slice.continuation()
+                || slice.continues_list
                 || old[..slice.start].ends_with("\n\n")
                 || old[..slice.start].ends_with("\r\n\r\n"))
             && let Some(parts) = split_from(
@@ -359,6 +412,15 @@ mod tests {
             end = slice.end;
             let text = slice.source(source);
             let mut parsed = Parser::new_ext(&text, Options::ENABLE_TABLES);
+            if slice.continues_list {
+                let Some(Event::Start(pulldown_cmark::Tag::List(number))) = parsed.next() else {
+                    panic!("missing list marker")
+                };
+                assert_eq!(
+                    events.pop(),
+                    Some(Event::End(TagEnd::List(number.is_some())))
+                );
+            }
             if slice.continuation() {
                 assert!(parsed.any(|event| event == Event::End(TagEnd::TableHead)));
             }
@@ -372,6 +434,26 @@ mod tests {
             events,
             Parser::new_ext(source, Options::ENABLE_TABLES).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn long_lists_restart_at_whole_items_and_keep_numbering() {
+        let numbered: String = (7..48).map(|n| format!("{n}. **第 {n} 项**\n")).collect();
+        let bullets = "- 甲\n  - 嵌套\n- 乙\n".repeat(20);
+        for list in [numbered, bullets] {
+            let text = format!("之前\n\n{list}\n## 之后\n");
+            check_slices(&text);
+            check_slices(&text.replace('\n', "\r\n"));
+            let mut body = list;
+            let mut items = split(0, &body);
+            for ch in "\n# 标题\n\n[ref]: /url\n".chars() {
+                let old = body.clone();
+                body.push(ch);
+                update(&mut items, 0, 0, &body, Some(&old));
+                assert_eq!(items, split(0, &body));
+            }
+        }
+        assert_eq!(split(0, &"1. repeated\n".repeat(40)), [Item::Block(0)]);
     }
 
     #[test]

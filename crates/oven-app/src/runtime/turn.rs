@@ -245,6 +245,7 @@ impl Runtime {
         // cancelled turn keeps the steps that already completed.
         let keep_prefix = result.as_ref().is_err_and(|error| {
             error.is_cancelled()
+                || sink.appended_user
                 || self
                     .agent
                     .history()

@@ -78,6 +78,8 @@ pub(crate) struct BusSink {
     bus: EventBus,
     agent_id: AgentId,
     turn_id: TurnId,
+    /// A queued chat was claimed in this turn, even if the next request fails.
+    pub(crate) appended_user: bool,
 }
 
 impl BusSink {
@@ -86,16 +88,20 @@ impl BusSink {
             bus,
             agent_id,
             turn_id,
+            appended_user: false,
         }
     }
 }
 
 impl EventSink for BusSink {
     fn emit(&mut self, event: AgentEvent) {
-        self.bus.emit_agent(self.agent_id, self.turn_id, event);
+        self.emit_at(oven_host::monotonic_ms(), event);
     }
 
     fn emit_at(&mut self, elapsed_ms: u64, event: AgentEvent) {
+        if matches!(event, AgentEvent::Turn(TurnEvent::UserAppended { .. })) {
+            self.appended_user = true;
+        }
         self.bus
             .emit_agent_at(self.agent_id, self.turn_id, elapsed_ms, event);
     }

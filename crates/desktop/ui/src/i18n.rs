@@ -649,8 +649,8 @@ catalog! {
     EscapeStop:"Esc 停止","Esc to stop","Esc で停止","Esc로 중지";
     Unqueue:"撤回到输入框","Return to draft","入力欄に戻す","입력창으로 되돌리기";
     WaitingToSend:"等待发送","Waiting to send","送信待ち","전송 대기 중";
-    SendNow:"立即发送，随下次工具结果回传","Send now with the next tool results","次のツール結果とともに今すぐ送信","다음 도구 결과와 함께 지금 보내기";
-    SendingWithTools:"等待下一次工具结果回传","Waiting for the next tool results","次のツール結果を待っています","다음 도구 결과를 기다리는 중";
+    SendNow:"立即发送","Send now","今すぐ送信","지금 보내기";
+    SendingToTurn:"正在加入当前任务","Adding to the current task","現在のタスクに追加中","현재 작업에 추가하는 중";
     MoreMessages:"还有 {count} 条消息","{count} more messages","ほか {count} 件のメッセージ","메시지 {count}개 더 보기";
     OneMoreMessage:"还有 1 条消息","1 more message","ほか 1 件のメッセージ","메시지 1개 더 보기";
     RemoveAttachment:"移除附件","Remove attachment","添付ファイルを削除","첨부 파일 제거";

@@ -16,6 +16,7 @@ use oven_host::{as_ms, monotonic_ms};
 use super::Agent;
 use super::notify::{ThinkingSpan, thinking_span};
 use crate::core::prompt_template;
+use crate::core::turn::{PendingInput, TurnContext};
 use oven_plugin::checklist::Phase;
 use oven_proto::AgentError;
 use oven_proto::AgentMode;
@@ -29,10 +30,22 @@ use oven_proto::{AgentEvent, StreamEvent, TurnEvent};
 const TOOL_CALL_OPEN: &str = "<tool_call>";
 const TOOL_CALL_CLOSE: &str = "</tool_call>";
 
-pub(super) struct ProviderReply {
-    pub response: Response,
-    pub thinking: Option<(u64, u64)>,
-    pub estimate: InputEstimate,
+pub(super) enum ProviderReply {
+    Complete {
+        response: Response,
+        thinking: Option<(u64, u64)>,
+        estimate: InputEstimate,
+    },
+    Steered {
+        text: String,
+        inputs: Vec<PendingInput>,
+    },
+}
+
+#[derive(Default)]
+struct PartialReply {
+    text: String,
+    thinking: ThinkingSpan,
 }
 
 fn tool_message(assistant: Option<&Message>, message: &Arc<Message>) -> Arc<Message> {
@@ -245,7 +258,7 @@ impl Agent {
 
     pub(super) async fn complete_response(
         &mut self,
-        instructions: &str,
+        step: &TurnContext,
         context: &crate::StepOptions,
         image: Option<String>,
         conversation_title: Option<Arc<OnceLock<String>>>,
@@ -254,14 +267,26 @@ impl Agent {
         let started = Instant::now();
         let mut options = self.build_options();
         options.conversation_title = conversation_title;
-        let result = self
-            .complete_or_stream(sink, &options, instructions, context, image)
-            .await;
+        let instructions = step.instructions.as_deref().unwrap_or_default();
+        let mut partial = PartialReply::default();
+        // Drop only the model request. A tool that has started must finish
+        // before the inbox can be drained at the normal tool boundary.
+        let result = tokio::select! {
+            biased;
+            inputs = step.take_steering() => {
+                partial.thinking.close(sink);
+                Ok(ProviderReply::Steered { text: partial.text, inputs })
+            }
+            reply = self.complete_or_stream(sink, &options, instructions, context, image, &mut partial) => reply,
+        };
         let provider_ms = as_ms(started.elapsed());
+        let response = match &result {
+            Ok(ProviderReply::Complete { response, .. }) => Some(response),
+            _ => None,
+        };
         if let Some(mut trace) = self.discovery.trace.take() {
             if let TurnEvent::ToolDiscovery { cache_hit_bps, .. } = &mut trace
-                && let Ok(reply) = &result
-                && let Some(usage) = reply.response.usage
+                && let Some(usage) = response.and_then(|reply| reply.usage)
                 && usage.input_tokens > 0
                 && let Some(cached) = usage.cache_read_tokens
             {
@@ -270,10 +295,7 @@ impl Agent {
             }
             sink.emit(AgentEvent::Turn(trace));
         }
-        let stop_reason = result
-            .as_ref()
-            .ok()
-            .and_then(|reply| reply.response.stop_reason);
+        let stop_reason = response.and_then(|reply| reply.stop_reason);
         tracing::debug!(
             target: AGENT_TARGET,
             model = %options.model,
@@ -394,13 +416,14 @@ impl Agent {
         req
     }
 
-    pub(super) async fn complete_or_stream(
+    async fn complete_or_stream(
         &mut self,
         sink: &mut impl EventSink,
         options: &CallOptions,
         instructions: &str,
         context: &crate::StepOptions,
         image: Option<String>,
+        partial: &mut PartialReply,
     ) -> Result<ProviderReply, AgentError> {
         // A fast first prompt may arrive while the owner's check is running.
         // Resolve it before constructing the first set of tool declarations.
@@ -442,14 +465,14 @@ impl Agent {
         if model.is_some_and(|info| !info.capabilities.supports_streaming) {
             let (response, thinking) =
                 complete_unstreamed(&req, options, router.as_ref(), sink).await?;
-            return Ok(ProviderReply {
+            return Ok(ProviderReply::Complete {
                 response,
                 thinking,
                 estimate,
             });
         }
 
-        let mut thinking = ThinkingSpan::default();
+        let thinking = &mut partial.thinking;
         let mut calls = ToolCallGate::default();
         let call_started_ms = monotonic_ms();
         let (outcome, report) = router.open_stream_with_report(&req, options).await;
@@ -471,6 +494,8 @@ impl Agent {
                 }
                 thinking.close(sink);
                 if let Some(text) = calls.push(text) {
+                    // Preserve exactly what passed the gate, never tool JSON or reasoning.
+                    partial.text.push_str(&text);
                     sink.emit(AgentEvent::Stream(StreamEvent::TextDelta { text }));
                 }
             } else if event.tool_input_delta().is_some() {
@@ -484,7 +509,7 @@ impl Agent {
             sink.emit(AgentEvent::Stream(StreamEvent::TextDelta { text }));
         }
         strip_tool_call_text(&mut response);
-        Ok(ProviderReply {
+        Ok(ProviderReply::Complete {
             response,
             thinking: span,
             estimate,

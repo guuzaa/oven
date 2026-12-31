@@ -295,7 +295,7 @@ A running turn holds `&mut Agent` exclusively. `App` splits what it is given on 
 | `SetMode` | publish the new mode and acknowledge it |
 | `Respond { request_id, response }` | answers the turn's pending request; phase returns to `Running` |
 | `Schedule { input, delivery }` | accept a deferred input and return its ID |
-| `DeliverNow { id, turn_id }` | mark a waiting chat for the matching turn's next tool results |
+| `DeliverNow { id, turn_id }` | steer the matching turn during model generation or after in-flight tools finish |
 | `Slash /model …` | validate and publish the next model and effort |
 | `Slash /agents …`, `Slash /exit` | apply immediately: neither asks for the agent, which is what `CommandContext::agent()` reports |
 | `Rewind` | queue; emit `Notification` |

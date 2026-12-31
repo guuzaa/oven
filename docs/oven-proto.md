@@ -86,7 +86,10 @@ may join the current turn at the next tool result. The scheduler retains
 unconsumed inputs in arrival order for subsequent turns. Deferred prompts
 appear through `UserAppended` or `InputStarted`. Each ID can be claimed once.
 `DeliverNow { id, turn_id }` changes an eligible queued chat to
-`CurrentTurn` in place. Clients offer it only when the server advertises
+`CurrentTurn` in place and wakes the active model request. The next step
+uses the visible reply prefix and the selected chat in the same turn.
+In-flight tools still finish before delivery. Clients offer this action
+only when the server advertises
 `delivery: "next_turn"` on that row. An expired turn or a claimed input
 returns `Refused`. The original ID remains valid for withdrawal until delivery.
 `Withdraw { id }` returns `Withdrawn(Input)` while that input is still waiting
