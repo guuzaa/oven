@@ -9,6 +9,13 @@ mod native;
 #[allow(unused_imports)] // libtest unit tests are disabled in this target.
 #[path = "../src/desktop/workbench/browser/navigation.rs"]
 mod navigation;
+#[cfg(any(target_os = "macos", windows))]
+#[allow(unused_imports)] // This target owns the main thread.
+#[path = "../src/desktop/workbench/report/page.rs"]
+mod report;
+#[cfg(target_os = "macos")]
+#[path = "../src/desktop/workbench/report/escape.rs"]
+mod report_escape;
 
 #[cfg(not(any(target_os = "macos", windows)))]
 fn main() {}
@@ -33,7 +40,7 @@ fn main() {
 
 #[cfg(any(target_os = "macos", windows))]
 mod fixture {
-    use super::{native, navigation};
+    use super::{native, navigation, report};
     use gpui::{AppContext, Empty, WindowOptions};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
@@ -72,6 +79,86 @@ mod fixture {
             }
         })?;
         Ok(rx.await?)
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn check_report_escape(view: &wry::WebView) -> anyhow::Result<()> {
+        use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+        use objc2_foundation::{NSPoint, NSString};
+        use wry::WebViewExtMacOS;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let _listener = super::report_escape::Escape::listen(view, tx).unwrap();
+        view.set_visible(true)?;
+        view.focus()?;
+        let web = view.webview();
+        let window = web.window().unwrap();
+        anyhow::ensure!(window.makeFirstResponder(Some(&web)));
+        let key = NSString::from_str("\u{1b}");
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown, NSPoint::new(0.,0.), NSEventModifierFlags::empty(),
+            0.,window.windowNumber(), None, &key, &key, false, 53).unwrap();
+        window.postEvent_atStart(&event, true);
+        anyhow::ensure!(rx.recv().await.is_some(), "focused report lost Escape");
+        view.focus_parent()?;
+        view.set_visible(false)?;
+        Ok(())
+    }
+
+    async fn wait_for_report(
+        view: &wry::WebView,
+        cx: &gpui::AsyncApp,
+        selector: &str,
+    ) -> anyhow::Result<()> {
+        let probe =
+            format!("document.readyState === 'complete' && !!document.querySelector('{selector}')");
+        for _ in 0..100 {
+            match eval(view, &probe).await {
+                Ok(result) if result == "true" => return Ok(()),
+                Ok(_) => {}
+                // Wry queues scripts without their callbacks until WebKit's
+                // first load finishes. Only repeat a read-only readiness check.
+                Err(e) if e.is::<oneshot::error::RecvError>() => {}
+                Err(e) => return Err(e),
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(40))
+                .await;
+        }
+        anyhow::bail!("report did not finish loading {selector}")
+    }
+
+    async fn check_report(view: &wry::WebView, cx: &gpui::AsyncApp) -> anyhow::Result<()> {
+        wait_for_report(view, cx, "summary").await?;
+        let result = eval(view, r#"(() => {
+            const visible = id => getComputedStyle(document.getElementById(id)).display !== 'none'
+            if (!visible('settled') || visible('initial')) return 'initial state'
+            document.querySelector('label[for=first]').click()
+            document.querySelector('summary').click()
+            if (visible('settled') || !visible('initial') || !document.querySelector('details').open) return 'controls'
+            if (window.__ovenBrowser || location.href !== 'about:blank' || !document.querySelector('meta[http-equiv]')) return 'isolation'
+            return 'ok'
+        })()"#).await?;
+        anyhow::ensure!(result.contains("ok"), "offline report failed: {result}");
+        #[cfg(target_os = "macos")]
+        check_report_escape(view).await?;
+        view.load_url("http://127.0.0.1:1/blocked")?;
+        cx.background_executor()
+            .timer(Duration::from_millis(120))
+            .await;
+        anyhow::ensure!(
+            native::current_url(view)? == "about:blank",
+            "report navigated"
+        );
+        // Exercise the native script switch independently of the template's CSP.
+        view.load_html(
+            "<title>off</title><script>document.title='on'</script><p id='loaded'>report</p>",
+        )?;
+        wait_for_report(view, cx, "#loaded").await?;
+        anyhow::ensure!(
+            eval(view, "document.title === 'off'").await? == "true",
+            "report script ran or failed to load"
+        );
+        Ok(())
     }
 
     async fn check(view: &wry::WebView, cx: &gpui::AsyncApp) -> anyhow::Result<()> {
@@ -237,6 +324,9 @@ mod fixture {
 
     pub(super) fn run(cx: &mut gpui::App) {
         let window = cx.open_window(WindowOptions::default(), |window, cx| {
+            let html = report::render(include_str!("../../../../docs/visual-results/report.html"))
+                .unwrap();
+            let page = report::open(window, &html).unwrap();
             let (loaded, ready) = oneshot::channel();
             let (escape, mut keys) = tokio::sync::mpsc::channel(1);
             let tx = Mutex::new(Some(loaded));
@@ -274,6 +364,8 @@ mod fixture {
                 let deadline = cx.background_executor().timer(Duration::from_secs(20));
                 let test = async {
                     ready.await?;
+                    check_report(&page, cx).await?;
+                    drop(page);
                     check(&view, cx).await?;
                     native::press(&view, "Escape").await?;
                     anyhow::ensure!(keys.recv().await.is_some(), "missing WebView Escape");
@@ -287,7 +379,7 @@ mod fixture {
                     eprintln!("{error}");
                     std::process::exit(1)
                 }
-                println!("DOM, viewport, screenshot, input and navigation passed");
+                println!("Offline report, DOM, viewport, screenshot, input and navigation passed");
                 cx.update(|cx| cx.quit());
             })
             .detach();

@@ -60,7 +60,11 @@ pub(in crate::desktop) struct Activity {
 }
 
 fn is_step(row: &Block) -> bool {
-    matches!(row.kind, BlockKind::Thinking(_) | BlockKind::Tool(_)) && row.task().is_none()
+    matches!(row.kind, BlockKind::Thinking(_) | BlockKind::Tool(_)) && !standalone(row)
+}
+
+fn standalone(row: &Block) -> bool {
+    row.task().is_some() || (!row.images.is_empty() && matches!(row.kind, BlockKind::Tool(_)))
 }
 
 fn task_links_changed(frame: &Frame, previous: &Frame) -> bool {
@@ -209,14 +213,14 @@ impl Activity {
         let inline = |i| visible(i) && !(trailing_thoughts && in_answer(i));
         let mut begin = 0;
         while begin < turn.len() {
-            if turn[begin].task().is_some() {
+            if standalone(&turn[begin]) {
                 self.push_block(start + begin, &turn[begin]);
                 begin += 1;
                 continue;
             }
             let shown = inline(begin);
             let end = (begin + 1..turn.len())
-                .find(|&i| turn[i].task().is_some() || all_replies && inline(i) != shown)
+                .find(|&i| standalone(&turn[i]) || all_replies && inline(i) != shown)
                 .unwrap_or(turn.len());
             self.push_steps(start, turn, (begin..end).filter(|&i| !visible(i)), duration);
             for i in (begin..end).filter(|&i| visible(i)) {

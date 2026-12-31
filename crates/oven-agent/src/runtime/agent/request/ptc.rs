@@ -9,6 +9,7 @@ pub(super) fn compact(assistant: &Message, message: &Message) -> Option<Message>
             tool_use_id,
             content,
             is_error: false,
+            ..
         },
     ] = message.content.as_slice()
     else {

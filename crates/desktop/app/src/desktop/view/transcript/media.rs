@@ -10,15 +10,194 @@ use crate::{
 };
 use oven_errors::{Code, Report};
 use oven_llm::ImageRef;
-use std::{path::Path, time::Duration};
+use std::{ops::Range, path::Path, time::Duration};
+use tokio_util::task::AbortOnDropHandle;
 
-fn remote_url(src: &str) -> Option<url::Url> {
-    let url = url::Url::parse(src).ok()?;
-    (matches!(url.scheme(), "http" | "https")
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none())
-    .then_some(url)
+pub(super) fn report_links(
+    index: usize,
+    slice: RenderSlice,
+    blocks: &[RenderBlock],
+    style: TranscriptContext,
+    view: &WeakEntity<Desktop>,
+) -> Vec<Div> {
+    let mut paths = indexmap::IndexSet::new();
+    let mut include = |text: &markdown::RichText| {
+        for (_, path) in &text.files {
+            if crate::desktop::workbench::is_report(path) {
+                paths.insert(path.clone());
+            }
+        }
+    };
+    for block in blocks {
+        match block {
+            RenderBlock::Text(text) | RenderBlock::Heading(_, text) => include(text),
+            RenderBlock::Table(table) => table
+                .rows
+                .iter()
+                .skip(usize::from(slice.continuation()))
+                .flatten()
+                .for_each(&mut include),
+            _ => {}
+        }
+    }
+    let t = style.theme;
+    paths
+        .into_iter()
+        .enumerate()
+        .map(|(n, path)| {
+            let button = |preview: bool| {
+                let view = view.clone();
+                let path = path.clone();
+                let (id, key) = if preview {
+                    ("preview", Key::ReportPreview)
+                } else {
+                    ("source", Key::ReportSource)
+                };
+                t.button((id, n), style.lang.get(key), false)
+                    .flex_shrink_0()
+                    .debug_selector(move || format!("report-{id}-{index}-{}-{n}", slice.start))
+                    .on_click(move |_, w, cx| {
+                        let _ =
+                            view.update(cx, |app, cx| style.open_file(&path, preview, app, w, cx));
+                    })
+            };
+            bar()
+                .min_w_0()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded(px(ui::RADIUS))
+                .bg(rgb(t.faint))
+                .child(Icon::Files.draw(15.).text_color(rgb(t.muted)))
+                .child(
+                    t.muted_marquee(oven_host::display_path(&path))
+                        .min_w_0()
+                        .truncate()
+                        .flex_1(),
+                )
+                .child(button(true))
+                .child(button(false))
+        })
+        .collect()
+}
+
+pub(super) struct RowPictures {
+    sources: Arc<[String]>,
+    cells: Vec<(usize, Range<usize>)>,
+    next: usize,
+}
+
+impl RowPictures {
+    pub(super) fn new(images: Vec<markdown::CellImage>) -> Self {
+        let (sources, cells): (Vec<_>, _) = images
+            .into_iter()
+            .map(|image| (image.source, (image.column, image.alt)))
+            .unzip();
+        Self {
+            sources: sources.into(),
+            cells,
+            next: 0,
+        }
+    }
+
+    pub(super) fn button(
+        &mut self,
+        col: usize,
+        text: &str,
+        (index, offset, part): BlockId,
+        style: TranscriptContext,
+        view: WeakEntity<Desktop>,
+    ) -> Option<(Stateful<Div>, bool)> {
+        let start = self.next;
+        let mut last = 0;
+        let mut only_images = true;
+        while let Some((column, alt)) = self.cells.get(self.next)
+            && *column == col
+        {
+            only_images &= text[last..alt.start].trim().is_empty();
+            last = alt.end;
+            self.next += 1;
+        }
+        if start == self.next {
+            return None;
+        }
+        only_images &= text[last..].trim().is_empty();
+        let sources = self.sources.clone();
+        let alt = &text[self.cells[start].1.clone()];
+        let title = if alt.is_empty() {
+            sources[start].clone()
+        } else {
+            format!("{alt} · {}", sources[start])
+        };
+        let button = image_button(part, self.next - start, title, style)
+            .debug_selector(move || format!("row-image-{index}-{offset}-{part}"))
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |app, cx| {
+                    if let Some(session) = style.current(app) {
+                        session.reading.clear_selection();
+                        app.preview_row(style.session, sources.clone(), start, cx);
+                    }
+                });
+                cx.stop_propagation();
+            });
+        Some((button, only_images))
+    }
+}
+
+pub(super) fn tool_images(
+    index: usize,
+    images: &[ImageRef],
+    style: TranscriptContext,
+    view: &WeakEntity<Desktop>,
+) -> Option<Stateful<Div>> {
+    if images.is_empty() {
+        return None;
+    }
+    let images: Arc<[ImageRef]> = Arc::from(images);
+    let owner = view.clone();
+    Some(
+        image_button(
+            index,
+            images.len(),
+            style.lang.get(Key::Image).to_owned(),
+            style,
+        )
+        .debug_selector(move || format!("tool-images-{index}"))
+        .on_click(move |_, _, cx| {
+            let _ = owner.update(cx, |s, cx| {
+                if style.current(s).is_some() {
+                    s.preview = Some(images::Preview::new(Arc::clone(&images), 0));
+                    cx.notify();
+                }
+            });
+            cx.stop_propagation();
+        }),
+    )
+}
+
+fn image_button(
+    part: usize,
+    count: usize,
+    title: String,
+    style: TranscriptContext,
+) -> Stateful<Div> {
+    let t = style.theme;
+    let label = style.lang.view_images(count);
+    t.control(("view-image", part))
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |s| s.border_1().border_color(rgb(t.focus)))
+        .aria_label(format!("{label} · {title}"))
+        .tooltip(ui::hint(t, title))
+        .h(px(t.session_size + 10.))
+        .max_w_full()
+        .min_w_0()
+        .px_1()
+        .gap_1()
+        .text_color(rgb(t.ink))
+        .text_size(px(t.session_size))
+        .child(Icon::Image.draw(t.session_size + 1.).text_color(rgb(t.ink)))
+        .child(div().truncate().min_w_0().child(label))
 }
 
 struct Entry {
@@ -99,6 +278,31 @@ async fn download(url: url::Url) -> anyhow::Result<Vec<u8>> {
 }
 
 impl Session {
+    fn attachment(&self, key: &str) -> Option<&ImageRef> {
+        self.frame
+            .history
+            .blocks
+            .iter()
+            .rev()
+            .flat_map(|r| &r.images)
+            .find(|im| im.id == key)
+    }
+
+    // Tool events publish text first. Only committed history carries readers.
+    pub(in crate::desktop) fn pending_tool_image(&self, source: &str) -> bool {
+        let Some(key) = source.strip_prefix("asset:") else {
+            return false;
+        };
+        self.frame.levels.phase.is_active()
+            && self
+                .frame
+                .live
+                .iter()
+                .rev()
+                .any(|r| matches!(r.kind, BlockKind::Tool(_)) && r.body.contains(source))
+            && self.attachment(key).is_none()
+    }
+
     fn refresh_media(&mut self, id: BlockId) {
         self.reading.revision += 1;
         if let Some(index) = (0..self.activity.len()).find(|&ix| match self.activity.item(ix) {
@@ -112,6 +316,36 @@ impl Session {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn fetch_media(
+        &self,
+        id: crate::desktop::LocalSessionId,
+        source: String,
+        remote: Option<url::Url>,
+        cx: &Context<Self>,
+    ) -> Task<Result<ImageRef, Caption>> {
+        let session = &self.sessions[&id];
+        let root = session.root.clone();
+        let asset = source
+            .strip_prefix("asset:")
+            .map(|key| session.attachment(key).cloned());
+        let task = remote.map(|url| AbortOnDropHandle::new(self.workers.rt.spawn(download(url))));
+        cx.background_executor().spawn(async move {
+            if let Some(job) = task {
+                let bytes = job
+                    .await
+                    .map_err(|e| describe(Key::RemoteImageFailed, e))?
+                    .map_err(|e| describe(Key::RemoteImageFailed, e))?;
+                return oven_app::images::from_bytes(&bytes).map_err(image_error);
+            }
+            if let Some(asset) = asset {
+                let image = asset.ok_or(Key::ImageMissing)?;
+                return oven_app::images::detach(&image)
+                    .map_err(|e| diagnostic(Key::ImageMissing, e));
+            }
+            local(&root, &source)
+        })
+    }
+
     fn request_media(
         &mut self,
         id: BlockId,
@@ -123,15 +357,19 @@ impl Desktop {
         let Some(session) = style.current(self) else {
             return;
         };
-        let remote = remote_url(&source);
+        let remote = images::remote_url(&source);
         if remote.is_some() && session.frame.levels.permissions.settings.guard_context() {
             if manual {
-                session.local_error(Key::WorkspaceImageOnly);
+                session.local_error(Key::RemoteImageBlocked);
                 cx.notify();
             }
             return;
         }
-        if (remote.is_some() || session.reading.media.evicted.contains(&id)) && !manual {
+        if !manual
+            && (remote.is_some()
+                || session.reading.media.evicted.contains(&id)
+                || session.pending_tool_image(&source))
+        {
             return;
         }
         let cache = &mut session.reading.media;
@@ -153,36 +391,11 @@ impl Desktop {
             result: None,
         });
         cache.trim();
-        let root = session.root.clone();
-        let asset = source.strip_prefix("asset:").map(|key| {
-            session
-                .frame
-                .history
-                .blocks
-                .iter()
-                .flat_map(|r| &r.images)
-                .find(|im| im.id == key)
-                .cloned()
-        });
         if manual {
             session.refresh_media(id);
             cx.notify();
         }
-        let task = remote.map(|url| self.workers.rt.spawn(download(url)));
-        let input = source.clone();
-        let job = cx.background_executor().spawn(async move {
-            if let Some(job) = task {
-                let bytes = job
-                    .await
-                    .map_err(|e| describe(Key::RemoteImageFailed, e))?
-                    .map_err(|e| describe(Key::RemoteImageFailed, e))?;
-                return oven_app::images::from_bytes(&bytes).map_err(image_error);
-            }
-            if let Some(asset) = asset {
-                return asset.ok_or_else(|| Key::ImageMissing.into());
-            }
-            local(&root, &input)
-        });
+        let job = self.fetch_media(style.session, source.clone(), remote, cx);
         Self::on_task(job, cx, move |s, result, _| {
             let Some(session) = s.sessions.get_mut(&style.session) else {
                 return;
@@ -230,7 +443,7 @@ impl Reading {
             panel = panel.child(self.selectable(id, text, (style, false), caption, view.clone()));
         }
         let mut header = bar().gap_1();
-        let remote = remote_url(&source);
+        let remote = images::remote_url(&source);
         let result = entry.and_then(|e| e.result.as_ref());
         let manual = remote.is_some() || self.media.evicted.contains(&id);
         if result.is_some_and(Result::is_err) || (manual && entry.is_none()) {

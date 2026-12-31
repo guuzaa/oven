@@ -465,3 +465,55 @@ async fn discovery_mcp_list_changes_invalidate_old_handles() {
     .await
     .unwrap();
 }
+
+#[test]
+fn image_result_keeps_text_and_skips_bad_or_excess_images() {
+    let picture = images::from_rgba(2, 3, vec![100; 24]).unwrap();
+    let data = STANDARD.encode(picture.read().unwrap());
+    let mixed = CallToolResult::success(vec![
+        ContentBlock::text("results"),
+        ContentBlock::image("not base64", "image/png"),
+        ContentBlock::image(&data, "image/jpeg"),
+        ContentBlock::image(&data, "image/png"),
+        ContentBlock::image(&data, "image/png"),
+        ContentBlock::image(&data, "image/png"),
+        ContentBlock::text("end"),
+    ]);
+    let result = image_result(mixed, None);
+    assert_eq!(result.images, [picture.clone(), picture.clone()]);
+    assert_eq!(result.output.matches("image unavailable").count(), 2);
+    assert!(result.output.contains("image count limit"));
+    assert!(
+        result
+            .output
+            .contains(&format!("![Image 2](asset:{})", picture.id))
+    );
+    assert!(result.output.starts_with("results"));
+    assert!(result.output.ends_with("end"));
+    assert!(!result.output.contains(&data));
+    assert!(import_image("AAAA", "image/svg+xml").is_none());
+}
+
+#[test]
+fn mcp_image_reference_survives_truncation_and_storage_failure_keeps_text() {
+    let image = images::from_rgba(1, 1, vec![42; 4]).unwrap();
+    let data = STANDARD.encode(image.read().unwrap());
+    let text = "x".repeat(ToolOutcome::MAX_OUTPUT_BYTES);
+    let result = CallToolResult::success(vec![
+        ContentBlock::text(&text),
+        ContentBlock::image(&data, "image/png"),
+        ContentBlock::text(&text),
+    ]);
+    let valid = image_result(result.clone(), None);
+    assert!(
+        valid
+            .output
+            .starts_with(&format!("![Image 1](asset:{})", image.id))
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let failed = image_result(result, Some(&dir.path().join("missing/session.jsonl")));
+    assert!(failed.images.is_empty());
+    assert!(failed.output.contains("attachment storage failed"));
+    assert!(!failed.output.contains("asset:"));
+    assert!(failed.output.starts_with(&text) && failed.output.ends_with(&text));
+}

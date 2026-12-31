@@ -491,7 +491,7 @@ impl Desktop {
         );
         cx.notify();
         let relative = path.clone();
-        let restricted = c.frame.levels.permissions.settings.guard_context();
+        let restricted = is_report(&path) || c.frame.levels.permissions.settings.guard_context();
         let job = cx.background_spawn(async move {
             if restricted {
                 return crate::runtime::files::read_handle(
@@ -516,13 +516,28 @@ impl Desktop {
                     }
                     Err(e) => doc.error = Some(describe(Key::FileOpenFailed, e)),
                 }
-                if !doc.apply_pending(w, cx) {
-                    s.error = Some(Key::UndoConflict.into());
-                }
-                if doc.original.is_some()
-                    && s.active == Some(id)
+                let selected = s.active == Some(id)
                     && c.dock.open
-                    && c.dock.active == Some(Tool::Document(path))
+                    && c.dock.active == Some(Tool::Document(path));
+                let preview = selected && matches!(c.dock.report, Some(Report::Pending));
+                let applied = doc.apply_pending(w, cx);
+                // A queued undo can turn the first read into an unsaved draft.
+                let blocked = preview && doc.original.is_some() && !doc.can_reload(cx);
+                if !applied {
+                    s.error = Some(Key::UndoConflict.into());
+                } else if blocked {
+                    s.error = Some(Key::SaveBeforeOpen.into());
+                }
+                if preview {
+                    c.dock.report = doc
+                        .original
+                        .as_deref()
+                        .filter(|_| applied && !blocked)
+                        .map(|source| Report::open(source, w, cx));
+                }
+                if selected
+                    && doc.original.is_some()
+                    && c.dock.report.is_none()
                     && c.dock.focus.is_focused(w)
                 {
                     field.read(cx).focus.clone().focus(w, cx);

@@ -4,7 +4,7 @@ mod progress;
 mod trace;
 
 use super::*;
-use crate::desktop::workbench::Entry;
+use crate::desktop::workbench::{Entry, Report, is_report};
 use crate::launch::minimum_size;
 
 use oven_host::display_path;
@@ -678,9 +678,42 @@ impl Desktop {
                 }),
         )
     }
+    fn report_switch(
+        &self,
+        path: &std::path::Path,
+        source: bool,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        is_report(path).then(|| {
+            let path = path.to_path_buf();
+            let key = if source {
+                Key::ReportSource
+            } else {
+                Key::ReportPreview
+            };
+            self.theme
+                .button("switch-report", self.t(key), false)
+                .debug_selector(move || {
+                    if source {
+                        "report-source".into()
+                    } else {
+                        "report-preview".into()
+                    }
+                })
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if source {
+                        s.select_tool(Some(Tool::Document(path.clone())), w, cx);
+                    } else {
+                        s.preview_report(path.clone(), w, cx);
+                    }
+                }))
+        })
+    }
+
     fn document(&self, c: &Session, path: &PathBuf, cx: &Context<Self>) -> Div {
         let doc = &c.dock.docs[path];
         let t = self.theme;
+        let report = c.dock.report.as_ref();
         let save = path.clone();
         let close = Tool::Document(path.clone());
         let location = display_path(path);
@@ -709,49 +742,63 @@ impl Desktop {
         });
         #[cfg(not(any(windows, target_os = "macos")))]
         let open_with: Option<Stateful<Div>> = None;
-        column()
-            .flex_1()
-            .p_3()
-            .gap_2()
-            .child(
-                bar()
-                    .h(px(ui::CONTROL))
-                    .child(
-                        div()
-                            .id("document-path")
-                            .text_size(px(12.))
-                            .text_color(rgb(t.muted))
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(t.marquee(location)),
+        let panel = column().flex_1().p_3().gap_2().child(
+            bar()
+                .h(px(ui::CONTROL))
+                .child(
+                    div()
+                        .id("document-path")
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t.marquee(location)),
+                )
+                .when(doc.saving, |b| b.child(t.muted(self.t(Key::SavingFile))))
+                .children(self.report_switch(path, report.is_some(), cx))
+                .when(report.is_none(), |b| b.children(open_with))
+                .when(report.is_none() && doc.can_reload(cx), |b| {
+                    let reload = path.clone();
+                    b.child(
+                        t.icon_button(
+                            "reload-document",
+                            self.t(Key::Reload),
+                            Icon::Refresh.draw(15.),
+                        )
+                        .debug_selector(|| "reload-document".into())
+                        .size(px(28.))
+                        .on_click(
+                            cx.listener(move |s, _, w, cx| s.read_document(reload.clone(), w, cx)),
+                        ),
                     )
-                    .when(doc.saving, |b| b.child(t.muted(self.t(Key::SavingFile))))
-                    .children(open_with)
-                    .when(doc.can_reload(cx), |b| {
-                        let reload = path.clone();
-                        b.child(
-                            t.icon_button(
-                                "reload-document",
-                                self.t(Key::Reload),
-                                Icon::Refresh.draw(15.),
-                            )
-                            .debug_selector(|| "reload-document".into())
-                            .size(px(28.))
-                            .on_click(cx.listener(
-                                move |s, _, w, cx| s.read_document(reload.clone(), w, cx),
-                            )),
-                        )
-                    })
-                    .when(doc.dirty(cx) && !doc.saving, |b| {
-                        b.child(
-                            t.button("save-document", self.t(Key::NoteSave), false)
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.save_document(save.clone(), cx)
-                                })),
-                        )
-                    }),
-            )
+                })
+                .when(doc.dirty(cx) && !doc.saving, |b| {
+                    b.child(
+                        t.button("save-document", self.t(Key::NoteSave), false)
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.save_document(save.clone(), cx)),
+                            ),
+                    )
+                }),
+        );
+        if let Some(report) = report {
+            let panel = panel.debug_selector(|| "report-panel".into());
+            if let Report::Failed(key) = report {
+                return panel.child(
+                    t.muted(self.t(*key))
+                        .debug_selector(|| "report-error".into()),
+                );
+            }
+            if matches!(report, Report::Pending) {
+                return panel.child(self.dock_empty(Key::FileLoading));
+            }
+            return panel.when(
+                self.can_show_browser() && c.panel() == Panel::Session,
+                |b| b.children(report.surface()),
+            );
+        }
+        panel
             .when(doc.confirm, |b| {
                 b.child(t.muted(self.t(Key::UnsavedEdits))).child(
                     bar()

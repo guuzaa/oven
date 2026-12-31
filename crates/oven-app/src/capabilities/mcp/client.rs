@@ -13,8 +13,10 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use http::{HeaderName, HeaderValue};
 use oven_agent::{Tool, ToolCaps, ToolOutcome, TurnContext};
+use oven_llm::ImageRef;
 use oven_proto::{AgentError, ToolPermission};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ResourceContents};
 use rmcp::service::{RoleClient, RunningService, serve_client};
@@ -27,6 +29,7 @@ use tokio::process::Command;
 
 use super::registry::McpRegistry;
 use crate::core::config::McpServerConfig;
+use crate::images;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const CALL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -391,11 +394,84 @@ impl Tool for McpTool {
                 self.server_id, self.remote_name, e
             ))
         })?;
-        let text = format_result(&result);
         if result.is_error == Some(true) {
-            return Err(AgentError::from(text));
+            return Err(AgentError::from(format_result(&result)));
         }
-        Ok(text.into())
+        if !result
+            .content
+            .iter()
+            .any(|b| matches!(b, ContentBlock::Image(_)))
+            || (cx.session_id.is_some() && cx.session_file.is_none())
+        {
+            return Ok(format_result(&result).into());
+        }
+        let path = cx.session_file.clone();
+        tokio::task::spawn_blocking(move || image_result(result, path.as_deref()))
+            .await
+            .map_err(|_| AgentError::from("MCP image processing failed"))
+    }
+}
+
+fn import_image(data: &str, mime: &str) -> Option<ImageRef> {
+    const ENCODED_LIMIT: usize = images::MAX_BYTES.div_ceil(3) * 4;
+    if !matches!(mime, "image/png" | "image/jpeg") || data.len() > ENCODED_LIMIT {
+        return None;
+    }
+    let image = images::from_bytes(&STANDARD.decode(data).ok()?).ok()?;
+    (image.media_type == mime).then_some(image)
+}
+
+// Preserve text and structured data even when an individual image is unusable.
+fn image_result(mut result: CallToolResult, path: Option<&Path>) -> ToolOutcome {
+    let mut images = Vec::new();
+    let mut seen = 0;
+    for block in &mut result.content {
+        let ContentBlock::Image(img) = block else {
+            continue;
+        };
+        seen += 1;
+        if seen > images::MAX_IMAGES {
+            *block = ContentBlock::text("[image omitted: image count limit]");
+            continue;
+        }
+        let Some(image) = import_image(&img.data, &img.mime_type) else {
+            *block = ContentBlock::text("[image unavailable: invalid, unsupported or oversized]");
+            continue;
+        };
+        images.push(image);
+        if images::validate(&images).is_err() {
+            images.pop();
+            *block = ContentBlock::text("[image omitted: total size limit]");
+            continue;
+        }
+        let index = images.len() - 1;
+        if let Some(path) = path
+            && images::save(path, &mut images[index..]).is_err()
+        {
+            images.pop();
+            *block = ContentBlock::text("[image unavailable: attachment storage failed]");
+            continue;
+        }
+        *block = ContentBlock::text(format!(
+            "![Image {}](asset:{})",
+            index + 1,
+            images[index].id
+        ));
+    }
+    let mut output = format_result(&result);
+    // The tool driver drops the middle of long results. Keep every reference
+    // available even when the surrounding text is too long.
+    if !images.is_empty() && output.len() > ToolOutcome::MAX_OUTPUT_BYTES {
+        let mut prefix = String::new();
+        for (index, image) in images.iter().enumerate() {
+            let _ = writeln!(prefix, "![Image {}](asset:{})", index + 1, image.id);
+        }
+        output.insert_str(0, &prefix);
+    }
+    ToolOutcome {
+        output,
+        images,
+        ..Default::default()
     }
 }
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **Breaking for Rust callers** — `ContentBlock::ToolResult` has an `images` field
+  for display attachments. Use `images: Vec::new()` in text-only literals or
+  call `Message::tool_result`. Existing JSON without the field still loads.
+  Empty lists are omitted when serializing. `Message::image_refs()` also
+  returns these attachments.
+
+### Added
+- `Message::tool_result_with_images` stores image references alongside a
+  tool's text. The provider encoders send only the tool content.
+
 ## [0.9.0] - 2026-12-13
 
 ### Changed

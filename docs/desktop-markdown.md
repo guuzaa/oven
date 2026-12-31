@@ -12,6 +12,17 @@ text already loaded in the session and leaves your reading position and
 selection in place. It shows image descriptions and up to three rows and
 four columns of a table. Click the marker to read the full turn.
 
+### Images in tables
+
+In an answer, each cell with an image gets a **View** button. The
+[Markdown parser](../crates/desktop/app/src/desktop/view/markdown.rs) keeps
+the descriptions in the cell text and records the image sources and text
+ranges for rows containing images. This preserves selection offsets for
+surrounding text and links. The [preview](../crates/desktop/app/src/desktop/session/images/row.rs)
+loads the selected image on demand. Its arrows follow the images in that row
+from left to right, including multiple images in one cell. A repeated header
+is a separate row. See [visual results](visual-results/README.md) for examples.
+
 ## Quoting answers and asking on the side
 
 Select text in a saved answer. The yellow selection offers **Quote**, **Ask on

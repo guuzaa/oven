@@ -155,7 +155,11 @@ impl JsTool {
                 AgentError::new(error)
             }
         })?;
-        Ok(ToolOutcome { output, detail })
+        Ok(ToolOutcome {
+            output,
+            detail,
+            ..Default::default()
+        })
     }
 
     pub(super) fn scripted(&self) -> bool {

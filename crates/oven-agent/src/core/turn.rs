@@ -1,4 +1,5 @@
 use std::fmt::Debug;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -159,6 +160,8 @@ pub struct TurnContext {
     /// the same text as a refusal cannot manufacture a rejected event.
     pub(crate) rejection: Option<Arc<OnceLock<String>>>,
     pub session_id: Option<String>,
+    /// Present only when this session can store display-only tool images.
+    pub session_file: Option<Arc<Path>>,
     /// Only the first model request of the turn may fill this slot.
     pub conversation_title: Option<Arc<OnceLock<String>>>,
     pub turn_id: TurnId,
@@ -194,6 +197,7 @@ impl TurnContext {
             call_id: None,
             rejection: None,
             session_id: None,
+            session_file: None,
             conversation_title: None,
             cancellation,
             images: TurnImages::default(),

@@ -564,6 +564,7 @@ mod tests {
             ContentBlock::text("here is the result:"),
             ContentBlock::ToolResult {
                 tool_use_id: "call_1".to_string(),
+                images: Vec::new(),
                 content: vec![ContentBlock::text("42")],
                 is_error: false,
             },
@@ -598,6 +599,7 @@ mod tests {
     fn tool_result_non_text_block_is_json_serialized() {
         let message = Message::tool(vec![ContentBlock::ToolResult {
             tool_use_id: "call_1".to_string(),
+            images: Vec::new(),
             content: vec![ContentBlock::tool_use(
                 "inner".to_string(),
                 "nested".to_string(),

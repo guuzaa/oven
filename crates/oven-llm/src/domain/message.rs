@@ -40,6 +40,9 @@ pub enum ContentBlock {
     ToolResult {
         tool_use_id: String,
         content: Vec<ContentBlock>,
+        /// Session attachments for the UI. Provider encoders only consume `content`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImageRef>,
         #[serde(default)]
         is_error: bool,
     },
@@ -326,11 +329,12 @@ impl Message {
 
     /// Ordered local image references without reading their content.
     pub fn image_refs(&self) -> impl Iterator<Item = &ImageRef> {
-        self.content.iter().filter_map(|block| match block {
+        self.content.iter().flat_map(|block| match block {
             ContentBlock::Image {
                 source: ImageSource::Asset(image),
-            } => Some(image),
-            _ => None,
+            } => std::slice::from_ref(image),
+            ContentBlock::ToolResult { images, .. } => images.as_slice(),
+            _ => &[],
         })
     }
 
@@ -378,8 +382,18 @@ impl Message {
 
     /// 便捷构造一条仅含单个文本工具结果的 `Role::Tool` 消息。
     pub fn tool_result(id: impl Into<String>, text: impl Into<String>, is_error: bool) -> Message {
+        Self::tool_result_with_images(id, text, is_error, Vec::new())
+    }
+
+    pub fn tool_result_with_images(
+        id: impl Into<String>,
+        text: impl Into<String>,
+        is_error: bool,
+        images: Vec<ImageRef>,
+    ) -> Message {
         Message::tool(vec![ContentBlock::ToolResult {
             tool_use_id: id.into(),
+            images,
             content: vec![ContentBlock::text(text)],
             is_error,
         }])
@@ -684,6 +698,7 @@ mod tests {
     fn content_block_tool_result_serializes_correctly() {
         let block = ContentBlock::ToolResult {
             tool_use_id: "tool_1".to_string(),
+            images: Vec::new(),
             content: vec![ContentBlock::text("42 度")],
             is_error: true,
         };
@@ -784,6 +799,7 @@ mod tests {
     fn message_tool_constructor() {
         let msg = Message::tool(vec![ContentBlock::ToolResult {
             tool_use_id: "t1".into(),
+            images: Vec::new(),
             content: vec![ContentBlock::text("ok")],
             is_error: false,
         }]);
@@ -802,6 +818,7 @@ mod tests {
                     tool_use_id,
                     content,
                     is_error,
+                    ..
                 },
             ] => {
                 assert_eq!(tool_use_id, "t1");

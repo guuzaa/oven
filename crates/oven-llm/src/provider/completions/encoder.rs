@@ -479,6 +479,7 @@ mod tests {
             ContentBlock::text("here is the result:"),
             ContentBlock::ToolResult {
                 tool_use_id: "call_1".to_string(),
+                images: Vec::new(),
                 content: vec![ContentBlock::text("42")],
                 is_error: false,
             },
@@ -498,12 +499,14 @@ mod tests {
         let message = Message::user(vec![
             ContentBlock::ToolResult {
                 tool_use_id: "call_1".to_string(),
+                images: Vec::new(),
                 content: vec![ContentBlock::text("first")],
                 is_error: false,
             },
             ContentBlock::text("middle"),
             ContentBlock::ToolResult {
                 tool_use_id: "call_2".to_string(),
+                images: Vec::new(),
                 content: vec![ContentBlock::text("second")],
                 is_error: false,
             },
@@ -524,6 +527,7 @@ mod tests {
     fn tool_result_is_error_prefixes_error_text() {
         let message = Message::user(vec![ContentBlock::ToolResult {
             tool_use_id: "call_1".to_string(),
+            images: Vec::new(),
             content: vec![ContentBlock::text("boom")],
             is_error: true,
         }]);
@@ -536,6 +540,7 @@ mod tests {
     fn tool_result_with_non_text_content_errors() {
         let message = Message::user(vec![ContentBlock::ToolResult {
             tool_use_id: "call_1".to_string(),
+            images: Vec::new(),
             content: vec![ContentBlock::tool_use(
                 "id1".to_string(),
                 "f".to_string(),
@@ -567,6 +572,7 @@ mod tests {
     fn user_message_with_only_tool_result_has_no_extra_empty_user_message() {
         let message = Message::user(vec![ContentBlock::ToolResult {
             tool_use_id: "call_1".to_string(),
+            images: Vec::new(),
             content: vec![ContentBlock::text("ok")],
             is_error: false,
         }]);
@@ -690,6 +696,7 @@ mod tests {
     fn assistant_message_with_tool_result_errors() {
         let message = Message::assistant(vec![ContentBlock::ToolResult {
             tool_use_id: "call_1".to_string(),
+            images: Vec::new(),
             content: vec![ContentBlock::text("x")],
             is_error: false,
         }]);
@@ -704,11 +711,13 @@ mod tests {
         let message = Message::tool(vec![
             ContentBlock::ToolResult {
                 tool_use_id: "call_1".into(),
+                images: Vec::new(),
                 content: vec![ContentBlock::text("result 1")],
                 is_error: false,
             },
             ContentBlock::ToolResult {
                 tool_use_id: "call_2".into(),
+                images: Vec::new(),
                 content: vec![ContentBlock::text("result 2")],
                 is_error: true,
             },

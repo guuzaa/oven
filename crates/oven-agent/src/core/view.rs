@@ -1,5 +1,6 @@
 //! What a tool hands back, and what it asks of the turn it runs in.
 
+use oven_llm::ImageRef;
 use oven_proto::TodoList;
 use oven_proto::ToolPermission;
 
@@ -9,10 +10,11 @@ use oven_proto::ToolPermission;
 /// A tool learns things while it runs — where an edit matched, which option
 /// the user picked — so it reports the landed body itself rather than leaving
 /// the frontend to re-derive it from the arguments it was given.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ToolOutcome {
     pub output: String,
     pub detail: Option<String>,
+    pub images: Vec<ImageRef>,
 }
 
 impl ToolOutcome {
@@ -23,10 +25,7 @@ impl ToolOutcome {
 
 impl From<&str> for ToolOutcome {
     fn from(output: &str) -> Self {
-        Self {
-            output: output.to_string(),
-            detail: None,
-        }
+        output.to_owned().into()
     }
 }
 
@@ -34,7 +33,7 @@ impl From<String> for ToolOutcome {
     fn from(output: String) -> Self {
         Self {
             output,
-            detail: None,
+            ..Default::default()
         }
     }
 }

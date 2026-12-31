@@ -573,7 +573,14 @@ impl Reading {
         {
             text.streaming = true;
         }
-        message = message.children(self.answer_blocks(index, slice, blocks, style, view));
+        let reports = if !row.running && style.panel == crate::desktop::Panel::Session {
+            media::report_links(index, slice, &blocks, style, &view)
+        } else {
+            vec![]
+        };
+        message = message
+            .children(self.answer_blocks(index, slice, blocks, style, view))
+            .children(reports);
         if last && row.kind == BlockKind::Stopped {
             message = message.child(
                 bar()
@@ -765,6 +772,7 @@ impl Session {
                 theme: t,
             })
             .children(self.task_button(index, row, style, &view))
+            .children(media::tool_images(index, &row.images, style, &view))
             .child(hover.controls(tools));
         let block = column()
             .w_full()
@@ -839,7 +847,7 @@ impl Reading {
         &self,
         (index, offset, first): BlockId,
         slice: RenderSlice,
-        table: Table,
+        mut table: Table,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
     ) -> Stateful<Div> {
@@ -861,6 +869,7 @@ impl Reading {
             .enumerate()
             .skip(usize::from(!header))
         {
+            let mut pictures = table.images.remove(&r).map(media::RowPictures::new);
             let mut row = markdown::table_row(r)
                 .w_full()
                 .id(("row", r))
@@ -879,13 +888,25 @@ impl Reading {
                         Alignment::Right => TextAlign::Right,
                         Alignment::None | Alignment::Left => TextAlign::Left,
                     });
-                let cell = self.selectable(
-                    (index, offset, first + r * columns + c),
-                    cell,
-                    (style, false),
-                    slot,
-                    view.clone(),
-                );
+                let id = (index, offset, first + r * columns + c);
+                let button = pictures
+                    .as_mut()
+                    .and_then(|row| row.button(c, &cell.text, id, style, view.clone()));
+                let mut cell = match &button {
+                    Some((_, true)) => slot,
+                    Some((_, false)) => {
+                        slot.child(self.selectable(id, cell, (style, false), div(), view.clone()))
+                    }
+                    None => self.selectable(id, cell, (style, false), slot, view.clone()),
+                };
+                if let Some((button, _)) = button {
+                    let line = bar().child(button);
+                    cell = cell.child(match align {
+                        Alignment::Center => line.justify_center(),
+                        Alignment::Right => line.justify_end(),
+                        Alignment::None | Alignment::Left => line,
+                    });
+                }
                 row = row.child(cell.id(("cell", c)).role(if r == 0 {
                     Role::ColumnHeader
                 } else {

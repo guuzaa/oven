@@ -5,6 +5,8 @@ use oven_app::keybindings::Shortcut as S;
 mod browser;
 mod files;
 pub(super) use files::{DocumentAction, resolve};
+mod report;
+pub(super) use report::{Report, is_report};
 mod terminal;
 
 use super::*;
@@ -61,6 +63,7 @@ pub(super) struct Dock {
     pub selection: Panel,
     pub explorer: files::Explorer,
     pub docs: BTreeMap<PathBuf, files::Document>,
+    pub report: Option<Report>,
     pub browser: browser::Browser,
     pub terminal: Option<Entity<terminal::Terminal>>,
     pub output: Option<(String, SharedString)>,
@@ -85,6 +88,7 @@ impl Dock {
             selection: Panel::Session,
             explorer: Default::default(),
             docs: Default::default(),
+            report: None,
             browser: browser::Browser::new(cx),
             terminal: None,
             output: None,
@@ -106,6 +110,7 @@ impl Dock {
 
     pub(super) fn set_open(&mut self, open: bool) {
         if !open {
+            self.report = None;
             self.cancel_discard();
             self.opened_for = None;
         }
@@ -115,6 +120,7 @@ impl Dock {
     }
 
     pub fn select(&mut self, tool: Option<Tool>) {
+        self.report = None;
         if !self.open {
             self.opened_for = tool.clone();
         }
@@ -141,6 +147,7 @@ impl Dock {
         match &self.active {
             Some(Tool::Document(path))
                 if let Some(doc) = self.docs.get(path)
+                    && self.report.is_none()
                     && doc.original.is_some() =>
             {
                 doc.field.read(cx).focus.clone()

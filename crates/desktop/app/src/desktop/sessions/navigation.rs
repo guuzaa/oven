@@ -64,6 +64,7 @@ impl Desktop {
         self.mark_active_read(cx);
         if previous != next {
             if let Some(session) = previous.and_then(|id| self.sessions.get_mut(&id)) {
+                session.dock.report = None;
                 session.pause_notice(cx);
             }
             self.preview = None;

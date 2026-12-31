@@ -13,6 +13,18 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod row;
+use row::Row;
+
+pub(in crate::desktop) fn remote_url(src: &str) -> Option<url::Url> {
+    let url = url::Url::parse(src).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
 pub(in crate::desktop) fn original(image: &ImageRef) -> Result<Image, String> {
     let format = if image.media_type == "image/png" {
         ImageFormat::Png
@@ -107,11 +119,24 @@ impl Pictures {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn sync_pictures(&mut self, cx: &mut App) {
+    pub(in crate::desktop) fn sync_pictures(&mut self, cx: &mut Context<Self>) {
         let visible = [self.active, self.side_id()];
+        if let Some(Preview {
+            images: Items::Table(row),
+            ..
+        }) = &self.preview
+        {
+            if !visible.contains(&Some(row.session)) {
+                self.preview = None;
+            } else if row.waiting_for_history()
+                && !self.sessions[&row.session].frame.levels.phase.is_active()
+            {
+                self.load_row_image(false, cx);
+            }
+        }
         let entries = self.pictures.entries.get_mut();
         let expired = entries.extract_if(.., |entry| match entry.key.thumbnail {
-            None => self.preview.as_ref().map(Preview::current) != Some(&entry.key.image),
+            None => self.preview.as_ref().and_then(Preview::current) != Some(&entry.key.image),
             Some(kind) => !visible.iter().flatten().any(|id| {
                 let session = &self.sessions[id];
                 match kind {
@@ -232,9 +257,13 @@ pub(in crate::desktop) fn image_label(
         .child(div().min_w_0().truncate().child(t.marquee(label)))
 }
 
-#[derive(Clone)]
+enum Items {
+    Attached(Arc<[ImageRef]>),
+    Table(Row),
+}
+
 pub(in crate::desktop) struct Preview {
-    images: Arc<[ImageRef]>,
+    images: Items,
     index: usize,
     zoom: f32,
     pan: Point<Pixels>,
@@ -243,6 +272,10 @@ pub(in crate::desktop) struct Preview {
 
 impl Preview {
     pub(in crate::desktop) fn new(images: Arc<[ImageRef]>, index: usize) -> Self {
+        Self::at(Items::Attached(images), index)
+    }
+
+    fn at(images: Items, index: usize) -> Self {
         Self {
             images,
             index,
@@ -252,12 +285,24 @@ impl Preview {
         }
     }
 
-    pub(in crate::desktop) fn current(&self) -> &ImageRef {
-        &self.images[self.index]
+    pub(in crate::desktop) fn current(&self) -> Option<&ImageRef> {
+        match &self.images {
+            Items::Attached(images) => images.get(self.index),
+            Items::Table(row) => row.current(),
+        }
+    }
+
+    fn count(&self) -> usize {
+        match &self.images {
+            Items::Attached(images) => images.len(),
+            Items::Table(row) => row.sources.len(),
+        }
     }
 
     fn fit(&self, viewport: Size<Pixels>) -> Size<Pixels> {
-        let image = self.current();
+        let Some(image) = self.current() else {
+            return Size::default();
+        };
         let w = image.width.max(1) as f32;
         let h = image.height.max(1) as f32;
         let scale = (f32::from(viewport.width * 0.75).min(960.) / w)
@@ -284,8 +329,10 @@ impl Preview {
     }
 
     fn switch(&mut self, step: isize) {
-        let index = (self.index as isize + step).rem_euclid(self.images.len() as isize) as usize;
-        *self = Self::new(self.images.clone(), index);
+        self.index = (self.index as isize + step).rem_euclid(self.count() as isize) as usize;
+        self.zoom = 1.;
+        self.pan = Point::default();
+        self.drag = None;
     }
 }
 
@@ -329,7 +376,7 @@ pub(in crate::desktop) fn image_thumbnail(
 impl Desktop {
     pub(in crate::desktop) fn image_preview(
         &self,
-        preview: Preview,
+        preview: &Preview,
         viewport: Size<Pixels>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
@@ -362,7 +409,9 @@ impl Desktop {
             .overflow_hidden()
             .on_scroll(cx.listener(move |s, e: &ScrollEvent, w, cx| {
                 let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
-                if let Some(p) = &mut s.preview {
+                if let Some(p) = &mut s.preview
+                    && p.current().is_some()
+                {
                     let center = point(
                         viewport.width * 0.5,
                         w.viewport_size().height - viewport.height * 0.5,
@@ -405,32 +454,37 @@ impl Desktop {
                     .id("image-backdrop")
                     .on_click(cx.listener(Self::dismiss_image)),
             )
-            .child(
-                div()
-                    .absolute()
-                    .id("preview-pan")
-                    .debug_selector(|| "image-preview-content".into())
-                    .left((viewport.width - width) * 0.5 + pan.x)
-                    .top((viewport.height - height) * 0.5 + pan.y)
-                    .w(width)
-                    .h(height)
-                    .cursor_grab()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                            if let Some(p) = &mut s.preview {
-                                p.drag = Some(e.position - pan);
-                            }
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(
-                        picture(preview.current().clone(), None, self.lang, cx.weak_entity())
-                            .aspect_ratio(width / height)
-                            .size_full(),
-                    ),
-            )
-            .child(self.image_controls(&preview, viewport, cx))
+            .when_some(preview.current(), |root, image| {
+                root.child(
+                    div()
+                        .absolute()
+                        .id("preview-pan")
+                        .debug_selector(|| "image-preview-content".into())
+                        .left((viewport.width - width) * 0.5 + pan.x)
+                        .top((viewport.height - height) * 0.5 + pan.y)
+                        .w(width)
+                        .h(height)
+                        .cursor_grab()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                if let Some(p) = &mut s.preview {
+                                    p.drag = Some(e.position - pan);
+                                }
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(
+                            picture(image.clone(), None, self.lang, cx.weak_entity())
+                                .aspect_ratio(width / height)
+                                .size_full(),
+                        ),
+                )
+            })
+            .when_some(preview.placeholder(self, cx), |root, panel| {
+                root.child(panel)
+            })
+            .child(self.image_controls(preview, viewport, cx))
             .child(close)
     }
 
@@ -447,12 +501,12 @@ impl Desktop {
             .min_w(px(32.))
             .px_1()
             .on_click(cx.listener(move |s, _, _, cx| {
-                s.preview_action(action, viewport);
+                s.preview_action(action, viewport, cx);
                 cx.stop_propagation();
                 cx.notify();
             }))
         };
-        let count = preview.images.len();
+        let count = preview.count();
         div()
             .absolute()
             .bottom(px(20.))
@@ -487,24 +541,30 @@ impl Desktop {
                             "right",
                         ))
                     })
-                    .child(button("zoom-out", Key::ShrinkImage, "−".into(), "-"))
-                    .child(
-                        button(
-                            "reset-image",
-                            Key::ResetImage,
-                            format!("{:.0}%", preview.zoom * 100.),
-                            "0",
-                        )
-                        .w(px(68.)),
-                    )
-                    .child(button("zoom-in", Key::EnlargeImage, "+".into(), "+")),
+                    .when(preview.current().is_some(), |b| {
+                        b.child(button("zoom-out", Key::ShrinkImage, "−".into(), "-"))
+                            .child(
+                                button(
+                                    "reset-image",
+                                    Key::ResetImage,
+                                    format!("{:.0}%", preview.zoom * 100.),
+                                    "0",
+                                )
+                                .w(px(68.)),
+                            )
+                            .child(button("zoom-in", Key::EnlargeImage, "+".into(), "+"))
+                    }),
             )
     }
 
-    fn preview_action(&mut self, key: &str, viewport: Size<Pixels>) {
+    fn preview_action(&mut self, key: &str, viewport: Size<Pixels>, cx: &mut Context<Self>) {
         let Some(p) = &mut self.preview else { return };
         match key {
-            "left" | "right" if p.images.len() > 1 => p.switch(if key == "left" { -1 } else { 1 }),
+            "left" | "right" if p.count() > 1 => {
+                p.switch(if key == "left" { -1 } else { 1 });
+                self.load_row_image(false, cx);
+            }
+            _ if p.current().is_none() => {}
             "+" | "=" => p.scale(1.25, Point::default(), viewport),
             "-" => p.scale(0.8, Point::default(), viewport),
             "0" => p.switch(0),
@@ -532,7 +592,7 @@ impl Desktop {
             if k.key == "escape" {
                 self.preview = None;
             } else {
-                self.preview_action(&k.key, w.viewport_size());
+                self.preview_action(&k.key, w.viewport_size(), cx);
             }
             cx.notify();
             cx.stop_propagation();

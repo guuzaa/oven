@@ -396,6 +396,7 @@ mod tests {
         let req = Request {
             messages: vec![Arc::new(Message::user(vec![ContentBlock::ToolResult {
                 tool_use_id: "tool_1".to_string(),
+                images: Vec::new(),
                 content: vec![ContentBlock::Image {
                     source: ImageSource::Url {
                         url: "https://example.com/a.png".to_string(),

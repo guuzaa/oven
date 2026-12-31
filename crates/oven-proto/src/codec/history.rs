@@ -45,11 +45,16 @@ impl<'a> Block<'a> {
                 tool_use_id,
                 content,
                 is_error,
-            } if let [ContentBlock::Text { text }] = content.as_slice() => Self::Output {
-                id: tool_use_id,
-                text,
-                error: *is_error,
-            },
+                images,
+            } if images.is_empty()
+                && let [ContentBlock::Text { text }] = content.as_slice() =>
+            {
+                Self::Output {
+                    id: tool_use_id,
+                    text,
+                    error: *is_error,
+                }
+            }
             _ => Self::Json(serde_json::to_vec(block)?),
         })
     }
@@ -62,6 +67,7 @@ impl ArchivedBlock<'_> {
             Self::Thinking(text) => ContentBlock::thinking(text.as_str()),
             Self::Output { id, text, error } => ContentBlock::ToolResult {
                 tool_use_id: id.as_str().to_owned(),
+                images: Vec::new(),
                 content: vec![ContentBlock::text(text.as_str())],
                 is_error: *error,
             },

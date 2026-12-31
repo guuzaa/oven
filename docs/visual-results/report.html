@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>长回答里的引用恢复 · Oven Desktop</title>
+<style>
+:root { color-scheme:light dark; --bg:#fff; --text:#1d201e; --muted:#5d625f; --wash:#f2f3f1;
+  --line:#e1e3df; --old:#959b99; --new:#067965; --hot:#eb733e }
+@media(prefers-color-scheme:dark) {
+  :root { --bg:#1d1e1d; --text:#f1f2ef; --muted:#babcba; --wash:#333534;
+    --line:#414341; --old:#969d99; --new:#58d5b3; --hot:#ff8550 }
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+main { margin:auto; padding:clamp(14px,4vw,32px); max-width:800px }
+header,nav,aside { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+header,aside,footer { color:var(--muted); font-size:13px }
+header { letter-spacing:.06em; font-weight:600 }
+header:before { content:""; width:17px; height:12px; border:3px solid var(--hot); border-radius:5px }
+h1 { font-size:clamp(20px,4.5vw,29px); letter-spacing:-.025em; margin:10px 0 14px }
+nav { display:inline-flex; background:var(--wash); padding:4px; border-radius:9px; gap:0; margin-bottom:8px }
+input { position:absolute; opacity:0; width:1px; height:1px }
+label { padding:5px 12px; cursor:pointer; border-radius:6px }
+#done:checked ~ nav [for=done], #first:checked ~ nav [for=first] {
+  background:var(--bg); font-weight:600; box-shadow:0 1px 4px #0002 }
+#done:focus-visible ~ nav [for=done], #first:focus-visible ~ nav [for=first], summary:focus-visible { outline:2px solid var(--new) }
+#done:checked ~ #initial, #first:checked ~ #settled, .still nav, .still details { display:none }
+aside { margin:4px 0 8px }
+aside span { margin-right:auto }
+b { font-weight:500; white-space:nowrap }
+b:before { display:inline-block; content:""; width:12px; height:8px; border-radius:2px; margin-right:5px; background:var(--old) }
+b:last-child:before { background:var(--new) }
+table { width:100%; border-collapse:collapse; font-size:14px }
+th,td { border-top:1px solid var(--line); padding:8px 0 }
+th { width:4em; text-align:left; font-weight:600 }
+td div { display:flex; align-items:center; gap:8px; line-height:1.4 }
+td div+div { font-weight:650; color:var(--new) }
+i { width:calc((100% - 64px)*var(--v)/120); height:10px; background:var(--old); border-radius:0 3px 3px 0 }
+div+div i { background:var(--new) }
+footer { border-top:1px solid var(--line); padding-top:12px }
+summary { cursor:pointer; font-weight:600; padding-top:16px }
+p { color:var(--muted); margin:8px 0 0 }
+</style>
+<main>
+<header>OVEN DESKTOP &nbsp; / &nbsp; 长回答性能复测</header>
+<h1>256 条引用，从全部跳过到 5 轮均恢复</h1>
+<input id="done" type="radio" name="metric" checked>
+<input id="first" type="radio" name="metric">
+<nav aria-label="切换指标"><label for="done">恢复或跳过</label><label for="first">正文首帧</label></nav>
+<section id="settled">
+<aside><span>恢复或跳过耗时 · 毫秒</span><b>修复前</b><b>修复后</b></aside>
+<table aria-label="不同引用数下的恢复或跳过耗时，单位为毫秒">
+<tr><th scope="row">1 条</th><td>
+<div><i aria-hidden="true" style="--v:17.66"></i><span aria-label="修复前 17.66 毫秒">17.66</span></div>
+<div><i aria-hidden="true" style="--v:18.44"></i><span aria-label="修复后 18.44 毫秒">18.44</span></div>
+</td></tr>
+<tr><th scope="row">32 条</th><td>
+<div><i aria-hidden="true" style="--v:27.67"></i><span aria-label="修复前 27.67 毫秒">27.67</span></div>
+<div><i aria-hidden="true" style="--v:17.54"></i><span aria-label="修复后 17.54 毫秒">17.54</span></div>
+</td></tr>
+<tr><th scope="row">128 条</th><td>
+<div><i aria-hidden="true" style="--v:71.88"></i><span aria-label="修复前 71.88 毫秒">71.88</span></div>
+<div><i aria-hidden="true" style="--v:18.11"></i><span aria-label="修复后 18.11 毫秒">18.11</span></div>
+</td></tr>
+<tr><th scope="row">192 条</th><td>
+<div><i aria-hidden="true" style="--v:96.88"></i><span aria-label="修复前 96.88 毫秒">96.88</span></div>
+<div><i aria-hidden="true" style="--v:19.60"></i><span aria-label="修复后 19.60 毫秒">19.60</span></div>
+</td></tr>
+<tr><th scope="row">256 条</th><td>
+<div><i aria-hidden="true" style="--v:113.15"></i><span aria-label="修复前 113.15 毫秒">113.15</span></div>
+<div><i aria-hidden="true" style="--v:19.74"></i><span aria-label="修复后 19.74 毫秒">19.74</span></div>
+</td></tr>
+</table></section>
+<section id="initial">
+<aside><span>正文首帧耗时 · 毫秒</span><b>修复前</b><b>修复后</b></aside>
+<table aria-label="不同引用数下的正文首帧耗时，单位为毫秒">
+<tr><th scope="row">1 条</th><td>
+<div><i aria-hidden="true" style="--v:15.87"></i><span aria-label="修复前 15.87 毫秒">15.87</span></div>
+<div><i aria-hidden="true" style="--v:17.89"></i><span aria-label="修复后 17.89 毫秒">17.89</span></div>
+</td></tr>
+<tr><th scope="row">32 条</th><td>
+<div><i aria-hidden="true" style="--v:16.17"></i><span aria-label="修复前 16.17 毫秒">16.17</span></div>
+<div><i aria-hidden="true" style="--v:16.54"></i><span aria-label="修复后 16.54 毫秒">16.54</span></div>
+</td></tr>
+<tr><th scope="row">128 条</th><td>
+<div><i aria-hidden="true" style="--v:15.40"></i><span aria-label="修复前 15.40 毫秒">15.40</span></div>
+<div><i aria-hidden="true" style="--v:16.98"></i><span aria-label="修复后 16.98 毫秒">16.98</span></div>
+</td></tr>
+<tr><th scope="row">192 条</th><td>
+<div><i aria-hidden="true" style="--v:21.08"></i><span aria-label="修复前 21.08 毫秒">21.08</span></div>
+<div><i aria-hidden="true" style="--v:19.60"></i><span aria-label="修复后 19.60 毫秒">19.60</span></div>
+</td></tr>
+<tr><th scope="row">256 条</th><td>
+<div><i aria-hidden="true" style="--v:18.56"></i><span aria-label="修复前 18.56 毫秒">18.56</span></div>
+<div><i aria-hidden="true" style="--v:17.89"></i><span aria-label="修复后 17.89 毫秒">17.89</span></div>
+</td></tr>
+</table></section>
+<footer>单条 1 MiB 回答 · 每组 5 轮中位数 · macOS 合成负载</footer>
+<details>
+<summary>两个指标分别说明什么？</summary>
+<p>从打开会话开始计时。正文首帧记录第一次看到文字的时刻。恢复或跳过耗时记录引用高亮恢复完成或决定跳过后的第一个画面。</p>
+<p>在 256 条引用这一组，修复前 5 轮都跳过，修复后 5 轮都恢复。113.15 毫秒是等到跳过的时间，不能据此计算成功恢复的加速倍数。</p>
+</details>
+</main>
+</html>

@@ -92,6 +92,7 @@ icons! {
     Fork => "icons/ui/fork.svg",
     Forward => "icons/ui/forward.svg",
     Gear => "icons/ui/gear.svg",
+    Image => "icons/ui/image.svg",
     Keyboard => "icons/ui/keyboard.svg",
     Language => "icons/ui/language.svg",
     Layers => "icons/ui/layers.svg",

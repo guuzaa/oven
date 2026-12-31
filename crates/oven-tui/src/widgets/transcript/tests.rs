@@ -435,6 +435,7 @@ fn seed_renders_persisted_messages() {
             },
             ContentBlock::ToolResult {
                 tool_use_id: "c1".into(),
+                images: Vec::new(),
                 content: vec![ContentBlock::text("boom")],
                 is_error: true,
             },

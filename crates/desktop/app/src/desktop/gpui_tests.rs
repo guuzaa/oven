@@ -35,6 +35,8 @@ mod settings;
 mod side_chat;
 #[cfg(debug_assertions)]
 mod task_routes;
+#[cfg(debug_assertions)]
+mod visual_results;
 mod workbench;
 
 use crate::model::{Block, BlockKind};

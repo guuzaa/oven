@@ -11339,3 +11339,121 @@ async fn full_access_allows_only_explicit_controller_turns() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), "approved");
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn mcp_image_reaches_the_session_and_branch_without_a_vision_model() {
+    use crate::capabilities::mcp::{McpCaller, McpConnector, McpRegistry, McpTool};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as Remote};
+    use serde_json::json;
+
+    #[derive(Clone)]
+    struct Gallery(String);
+    #[async_trait]
+    impl McpCaller for Gallery {
+        async fn call_tool(&self, _: CallToolRequestParams) -> Result<CallToolResult, String> {
+            Ok(CallToolResult::success(vec![
+                Remote::text("stored locally"),
+                Remote::image(&self.0, "image/png"),
+            ]))
+        }
+    }
+    #[async_trait]
+    impl McpConnector for Gallery {
+        async fn connect(&self, _: &McpRegistry, _: &Path) -> Result<Vec<McpTool>, String> {
+            Ok(vec![McpTool::new(
+                "local",
+                "chart",
+                "Render",
+                Arc::new(json!({"type":"object"})),
+                Arc::new(self.clone()),
+            )])
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let session = Session::open(root, "photos").await.unwrap();
+    let expected = crate::images::from_rgba(2, 2, vec![192; 16]).unwrap();
+    let bytes = expected.read().unwrap();
+    let data = STANDARD.encode(&bytes);
+    let app = AppBuilder::legacy_fixture(root)
+        .with_config(AppConfig::default())
+        .await
+        .with_mcp_connector(Arc::new(Gallery(data.clone())));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("picture", "local_chart", json!({})),
+            text_response("done"),
+        ],
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    provider.image_requests = Some(requests.clone());
+    provider.info.capabilities.supports_vision = false;
+    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    assert_eq!(handle.prompt("show a chart").await.unwrap(), "done");
+    let state = handle.state();
+    handle.shutdown().await;
+    let asset = format!("asset:{}", expected.id);
+    let tool = state
+        .history
+        .iter()
+        .find(|row| row.message.role == Role::Tool)
+        .unwrap();
+    assert_eq!(
+        tool.message.image_refs().next().unwrap().read().unwrap(),
+        bytes
+    );
+    {
+        let requests = requests.lock().unwrap();
+        let last = requests.last().unwrap();
+        let result = last.messages.iter().find(|m| m.role == Role::Tool).unwrap();
+        assert!(result.image_refs().next().is_none());
+        let [ContentBlock::ToolResult { content, .. }] = result.content.as_slice() else {
+            panic!()
+        };
+        assert!(
+            matches!(content.as_slice(), [ContentBlock::Text {text}] if text.contains(&asset) && text.contains("stored locally") && !text.contains(&data))
+        );
+        assert!(
+            !last
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .any(|b| matches!(b, ContentBlock::Image { .. }))
+        );
+    }
+    let saved = std::fs::read_to_string(session.path()).unwrap();
+    assert!(!saved.contains(&data));
+    assert!(saved.contains(&asset));
+    let records = session.load_records().await.unwrap();
+    let messages: Vec<_> = records
+        .iter()
+        .filter_map(|r| match r {
+            Record::Message { message, .. } => Some(message),
+            _ => None,
+        })
+        .collect();
+    let image = messages.iter().flat_map(|m| m.image_refs()).next().unwrap();
+    assert_eq!(image.read().unwrap(), bytes);
+    let branch = session
+        .branch(root, messages.len() - 1, Some("done".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let other = Session::open(root, &branch)
+        .await
+        .unwrap()
+        .load_records()
+        .await
+        .unwrap();
+    let copy = other
+        .iter()
+        .find_map(|r| match r {
+            Record::Message { message, .. } => message.image_refs().next(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(copy.read().unwrap(), bytes);
+}

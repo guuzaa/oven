@@ -40,6 +40,7 @@ indexmap = "2.15"
 limn.workspace = true
 percent-encoding.workspace = true
 pulldown-cmark = { workspace = true }
+quick-xml.workspace = true
 toml = { workspace = true }
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 tempfile = "3"
@@ -50,6 +51,7 @@ similar.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["sync", "fs", "io-util", "process"] }
+tokio-util = { workspace = true, features = ["rt"] }
 unicode-segmentation = { workspace = true }
 url = "2"
 uuid = { workspace = true }
@@ -67,7 +69,7 @@ block2.workspace = true
 objc2-web-kit = { workspace = true, features = ["WKWebView", "WKSnapshotConfiguration", "block2"] }
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = [
-    "std", "NSAccessibility", "NSGlassEffectView", "NSResponder", "NSView",
+    "std", "block2", "NSAccessibility", "NSGlassEffectView", "NSResponder", "NSView",
     "NSWorkspace", "NSBitmapImageRep", "NSImageRep", "NSImage", "NSEvent", "NSWindow", "NSGraphicsContext", "objc2-core-foundation",
 ] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }

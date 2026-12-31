@@ -6,7 +6,7 @@ use crate::i18n::Key;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use oven_app::session::changes::{FileInfo, Source};
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
-use oven_llm::{ContentBlock, ImageSource, Role, ToolUse};
+use oven_llm::{ContentBlock, ImageRef, ImageSource, Role, ToolUse};
 use std::{num::NonZeroU64, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -581,6 +581,7 @@ impl History {
         &mut self,
         matched: Option<(&oven_llm::ToolUse, usize)>,
         content: &[ContentBlock],
+        images: &[ImageRef],
         is_error: bool,
         timestamp: u64,
         allow_undo: bool,
@@ -610,6 +611,7 @@ impl History {
             let row = Arc::make_mut(&mut self.blocks[index]);
             row.timestamp_ms = Some(timestamp);
             row.body = output;
+            row.images = images.to_vec();
             row.failed = is_error;
             if call.name() == "bash"
                 && let Some(command) = call.input()["command"].as_str()
@@ -642,6 +644,7 @@ impl History {
             }
         } else {
             let mut row = Block::new(BlockKind::Tool(String::new()), output);
+            row.images = images.to_vec();
             row.failed = is_error;
             self.blocks.push(Arc::new(row));
         }
@@ -744,6 +747,7 @@ impl History {
                     ContentBlock::ToolResult {
                         tool_use_id,
                         content,
+                        images,
                         is_error,
                     } => {
                         // A rewind or branch can keep a tool edit but remove the
@@ -756,6 +760,7 @@ impl History {
                         self.apply_tool_result(
                             calls.remove(tool_use_id.as_str()),
                             content,
+                            images,
                             *is_error,
                             entry.timestamp,
                             !truncated,

@@ -695,6 +695,36 @@ fn file_styles(styles: Styles, files: &[(Range<usize>, std::path::PathBuf)]) -> 
     combine_highlights(styles, files.iter().map(|(r, _)| (r.clone(), style))).collect()
 }
 
+impl TranscriptContext {
+    pub(super) fn open_file(
+        self,
+        path: &std::path::Path,
+        preview: bool,
+        app: &mut Desktop,
+        w: &mut Window,
+        cx: &mut Context<Desktop>,
+    ) {
+        let Some(session) = self.current(app) else {
+            return;
+        };
+        let path = oven_host::project_relative(path, &session.root).unwrap_or(path);
+        if path.is_absolute() || path.as_os_str().is_empty() {
+            return;
+        }
+        let path = path.to_owned();
+        session.reading.clear_selection();
+        if app.side_id() == Some(self.session) {
+            app.activate(self.session, cx);
+        }
+        if preview {
+            app.preview_report(path, w, cx);
+        } else {
+            app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
+        }
+        cx.stop_propagation();
+    }
+}
+
 fn file_links(
     block: Div,
     files: Vec<(Range<usize>, std::path::PathBuf)>,
@@ -736,17 +766,7 @@ fn file_links(
                 {
                     return;
                 }
-                let path = oven_host::project_relative(path, &session.root).unwrap_or(path);
-                if path.is_absolute() || path.as_os_str().is_empty() {
-                    return;
-                }
-                let path = path.to_owned();
-                session.reading.clear_selection();
-                if app.side_id() == Some(style.session) {
-                    app.activate(style.session, cx);
-                }
-                app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
-                cx.stop_propagation();
+                style.open_file(path, false, app, w, cx);
             });
         })
 }

@@ -453,6 +453,7 @@ impl Render for Desktop {
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
+        self.sync_report();
         if self.navigation.popup.is_some()
             && (!self.showing_workspace()
                 || self
@@ -550,7 +551,7 @@ impl Render for Desktop {
         let root = root.when_some(self.text_preview.clone(), |root, q| {
             root.child(self.text_overlay(q, cx))
         });
-        let root = root.when_some(self.preview.clone(), |root, image| {
+        let root = root.when_some(self.preview.as_ref(), |root, image| {
             let viewport = w.viewport_size();
             #[cfg(windows)]
             let viewport = size(viewport.width, viewport.height - px(app_menu::TITLE_HEIGHT));

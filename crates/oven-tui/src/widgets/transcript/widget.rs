@@ -284,6 +284,7 @@ impl Transcript {
                 tool_use_id,
                 content,
                 is_error,
+                ..
             } = block
             {
                 self.note_seed_result(tool_use_id, *is_error, content);
@@ -338,6 +339,7 @@ impl Transcript {
                     tool_use_id,
                     content,
                     is_error,
+                    ..
                 } => self.note_seed_result(tool_use_id, *is_error, content),
                 _ => {}
             }

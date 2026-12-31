@@ -5,6 +5,7 @@ use gpui::{
 };
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::{
+    collections::BTreeMap,
     fmt::Write,
     ops::Range,
     path::{Component, Path, PathBuf},
@@ -36,6 +37,59 @@ pub(super) struct Table {
     pub columns: Vec<Alignment>,
     // The first row is the header. Every cell has its own selection offsets.
     pub rows: Vec<Vec<RichText>>,
+    // Keep ordinary cells as small as prose. Row keys include the header.
+    pub images: BTreeMap<usize, Vec<CellImage>>,
+}
+
+#[derive(Clone)]
+pub(super) struct CellImage {
+    pub column: usize,
+    pub source: String,
+    pub alt: Range<usize>,
+}
+
+impl Table {
+    fn push_image(&mut self, column: usize, source: String, alt: Range<usize>) {
+        self.images
+            .entry(self.rows.len())
+            .or_default()
+            .push(CellImage {
+                column,
+                source,
+                alt,
+            });
+    }
+}
+
+// Nested images contribute their descriptions to the outer image.
+fn image_alt<'a>(events: &mut impl Iterator<Item = Event<'a>>) -> RichText {
+    let mut depth = 0;
+    let mut alt = RichText::default();
+    for event in events {
+        match event {
+            Event::Start(Tag::Image { .. }) => depth += 1,
+            Event::End(TagEnd::Image) if depth > 0 => depth -= 1,
+            Event::End(TagEnd::Image) => break,
+            Event::Text(value) | Event::Code(value) => alt.text.push_str(&value),
+            Event::HardBreak | Event::SoftBreak => alt.text.push(' '),
+            _ => {}
+        }
+    }
+    alt
+}
+
+fn image_link(target: &str) -> bool {
+    target.starts_with("asset:")
+        || target.split(['?', '#']).next().is_some_and(|path| {
+            Path::new(path)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    ["png", "jpg", "jpeg"]
+                        .iter()
+                        .any(|format| ext.eq_ignore_ascii_case(format))
+                })
+        })
 }
 
 pub(super) fn local_path(dest: &str) -> Option<PathBuf> {
@@ -235,32 +289,24 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<RenderBlock> {
     let mut attributes = Attributes::default();
     let mut link = None;
     let mut lists = Vec::new();
-    let mut image: Option<(String, RichText)> = None;
     let options = Options::ENABLE_MATH
         | Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH;
-    for event in Parser::new_ext(source, options) {
-        if let Some((url, mut alt)) = image.take() {
-            match event {
-                Event::End(TagEnd::Image) => {
-                    blocks.push(RenderBlock::Image(url, alt));
-                    continue;
-                }
-                Event::Text(value) | Event::Code(value) => {
-                    alt.text.push_str(&value);
-                }
-                Event::HardBreak | Event::SoftBreak => alt.text.push(' '),
-                _ => {}
-            }
-            image = Some((url, alt));
-            continue;
-        }
+    let mut events = Parser::new_ext(source, options);
+    while let Some(event) = events.next() {
         match event {
-            Event::Start(Tag::Image { dest_url, .. }) if table.columns.is_empty() => {
-                flush_text(&mut block, &mut blocks);
+            Event::Start(Tag::Image { dest_url, .. }) => {
                 link = None;
-                image = Some((dest_url.into_string(), RichText::default()));
+                let alt = image_alt(&mut events);
+                if table.columns.is_empty() {
+                    flush_text(&mut block, &mut blocks);
+                    blocks.push(RenderBlock::Image(dest_url.into_string(), alt));
+                } else {
+                    let start = block.text.len();
+                    block.append(&alt.text, t, &attributes, false, false);
+                    table.push_image(row.len(), dest_url.into_string(), start..block.text.len());
+                }
             }
             Event::Start(Tag::Strong) => attributes.bold += 1,
             Event::End(TagEnd::Strong) => attributes.bold -= 1,
@@ -334,7 +380,11 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<RenderBlock> {
             }
             Event::End(TagEnd::Link) => {
                 if let Some((start, url)) = link.take() {
-                    block.finish_link(start, &url);
+                    if !table.columns.is_empty() && image_link(&url) {
+                        table.push_image(row.len(), url.into_string(), start..block.text.len());
+                    } else {
+                        block.finish_link(start, &url);
+                    }
                 }
             }
             Event::InlineMath(value) | Event::DisplayMath(value) => {
@@ -584,6 +634,33 @@ mod tests {
         assert_eq!(&cells[2].text[cells[2].inline[0].clone()], "12");
         assert!(table.rows[2][1].text.is_empty());
         assert_eq!(&after.text[after.styles[0].0.clone()], "后文");
+    }
+
+    #[test]
+    fn table_images_keep_cell_text_file_ranges_and_source_order() {
+        let blocks = markdown(
+            "|![示例](head.png)|图片|\n|---|---|\n|[源码](app.rs)|前 `字` ![浅](a.png)![](asset:abc) 后 [代码](src.rs)|\n|[查看](pic.JPG)|\t`![说明](skip.png)`|\n\n![外](outside.png)",
+            Theme::new(gpui::WindowAppearance::Light),
+        );
+        let [RenderBlock::Table(table), RenderBlock::Image(url, alt)] = blocks.as_slice() else {
+            panic!("expected a table followed by one image");
+        };
+        assert_eq!(url, "outside.png");
+        assert_eq!(alt.text, "外");
+        let cell = &table.rows[1][1];
+        assert_eq!(cell.text, "前 字 浅 后 代码");
+        assert_eq!(&cell.text[cell.files[0].0.clone()], "代码");
+        assert_eq!(table.images[&0][0].source, "head.png");
+        let images = &table.images[&1];
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].column, 1);
+        assert_eq!(images[0].source, "a.png");
+        assert_eq!(&cell.text[images[0].alt.clone()], "浅");
+        assert_eq!(images[1].source, "asset:abc");
+        assert!(images[1].alt.is_empty());
+        assert_eq!(table.images[&2].len(), 1);
+        assert_eq!(table.images[&2][0].source, "pic.JPG");
+        assert_eq!(table.rows[2][1].text, "![说明](skip.png)");
     }
 
     #[test]

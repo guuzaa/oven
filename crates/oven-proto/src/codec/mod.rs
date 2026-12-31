@@ -210,8 +210,22 @@ mod tests {
                 )),
             ]),
             Message::tool_result("t", "failed", true),
+            Message::tool_result_with_images(
+                "photo",
+                "one local image",
+                false,
+                vec![oven_llm::ImageRef {
+                    id: "ab".repeat(32),
+                    media_type: "image/png".into(),
+                    width: 24,
+                    height: 18,
+                    bytes: 78,
+                    reader: None,
+                }],
+            ),
             Message::user(vec![ContentBlock::ToolResult {
                 tool_use_id: "multi".into(),
+                images: Vec::new(),
                 is_error: false,
                 content: vec![
                     ContentBlock::text("caption"),

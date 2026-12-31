@@ -431,7 +431,7 @@ fn history_image_preview_blocks_draft_edits_and_restores_focus(cx: &mut TestAppC
         .write_to_clipboard(gpui::ClipboardItem::new_string("隐藏输入".into()));
     ui.cx.simulate_keystrokes("secondary-v");
     ui.step(|d, w, cx| {
-        assert_eq!(d.preview.as_ref().map(|p| p.current()), Some(&square));
+        assert_eq!(d.preview.as_ref().and_then(|p| p.current()), Some(&square));
         let field = d.active_session().unwrap().composer.draft.read(cx);
         assert!(!field.focus.is_focused(w));
         assert_eq!(field.text, "草稿");

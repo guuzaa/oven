@@ -35,6 +35,24 @@ pub(super) struct ProviderReply {
     pub estimate: InputEstimate,
 }
 
+fn tool_message(assistant: Option<&Message>, message: &Arc<Message>) -> Arc<Message> {
+    if let Some(compact) = assistant.and_then(|a| ptc::compact(a, message)) {
+        return Arc::new(compact);
+    }
+    // Session attachments are for the reader. Even custom providers get
+    // only the text, including any opaque asset references.
+    if message.image_refs().next().is_none() {
+        return Arc::clone(message);
+    }
+    let mut result = message.as_ref().clone();
+    for block in &mut result.content {
+        if let ContentBlock::ToolResult { images, .. } = block {
+            images.clear();
+        }
+    }
+    Arc::new(result)
+}
+
 impl Agent {
     /// The system prompt of the next request: the configured one, or the
     /// first system message in the history when there is none, with the mode
@@ -106,11 +124,7 @@ impl Agent {
                 match message.role {
                     Role::Assistant => assistant = Some(message.as_ref()),
                     Role::User => assistant = None,
-                    Role::Tool => {
-                        if let Some(compact) = assistant.and_then(|a| ptc::compact(a, message)) {
-                            return Arc::new(compact);
-                        }
-                    }
+                    Role::Tool => return tool_message(assistant, message),
                     _ => {}
                 }
                 Arc::clone(message)

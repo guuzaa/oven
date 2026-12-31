@@ -987,7 +987,12 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
     });
     let thumbnail = ui.cx.debug_bounds("preview-image-1").unwrap();
     ui.cx.simulate_click(thumbnail.center(), Default::default());
-    ui.step(|d, _, _| assert_eq!(d.preview.as_ref().map(|p| p.current()), Some(&expected)));
+    ui.step(|d, _, _| {
+        assert_eq!(
+            d.preview.as_ref().and_then(|p| p.current()),
+            Some(&expected)
+        )
+    });
     let content = ui.cx.debug_bounds("image-preview-content").unwrap();
     assert_eq!(
         content.size,

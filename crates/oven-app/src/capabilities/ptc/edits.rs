@@ -325,6 +325,7 @@ impl Apply {
         Ok(ToolOutcome {
             output: output.to_string(),
             detail: Some(detail),
+            ..Default::default()
         })
     }
 }

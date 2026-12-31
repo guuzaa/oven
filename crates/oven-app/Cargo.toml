@@ -13,6 +13,7 @@ skill-market = ["dep:zip"]
 clipboard-bitmaps = ["image/bmp", "image/tiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 
 [dependencies]
+base64.workspace = true
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 oven-store.workspace = true
 oven-errors.workspace = true

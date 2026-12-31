@@ -10,7 +10,9 @@ use std::time::Instant;
 
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
-use oven_llm::{ContentBlock, ContextBreakdown, Message, Response, StopReason, ToolUse, Usage};
+use oven_llm::{
+    ContentBlock, ContextBreakdown, ImageRef, Message, Response, StopReason, ToolUse, Usage,
+};
 
 use super::Agent;
 use super::notify::{MAX_TOOL_OUTPUT_BYTES, call_duration, truncate};
@@ -367,10 +369,11 @@ impl Agent {
             if !record.is_error {
                 wrote_todo |= self.commit_todo(call, sink);
             }
-            self.history.push(Message::tool_result(
+            self.history.push(Message::tool_result_with_images(
                 call.id.clone(),
                 record.summary,
                 record.is_error,
+                record.images,
             ));
         }
         (calls, wrote_todo)
@@ -650,25 +653,43 @@ fn failed(error: String) -> ToolResult {
     }
 }
 
-/// Runs a tool and says when it started, so the time it is credited with is
-/// the time it worked, not the time it waited for its turn.
+struct Execution {
+    result: ToolResult,
+    detail: Option<String>,
+    images: Vec<ImageRef>,
+    duration_ms: u64,
+}
+
+impl Execution {
+    fn rejected(reason: &str) -> Self {
+        Self {
+            result: ToolResult::Rejected {
+                reason: reason.into(),
+            },
+            detail: None,
+            images: Vec::new(),
+            duration_ms: 0,
+        }
+    }
+}
+
+/// Measure time in the tool, excluding the wait for an execution slot.
 async fn run_tool(
     name: &str,
     tool: &Arc<dyn Tool>,
     input: &serde_json::Value,
     cx: &mut TurnContext,
     approved: bool,
-) -> (ToolResult, Option<String>, u64) {
+) -> Execution {
     let started = Instant::now();
     AssertUnwindSafe(execute_tool(tool, input, cx, approved, started))
         .catch_unwind()
         .await
-        .unwrap_or_else(|_| {
-            (
-                failed(tool_panic(name, "execution")),
-                None,
-                call_duration(started),
-            )
+        .unwrap_or_else(|_| Execution {
+            result: failed(tool_panic(name, "execution")),
+            detail: None,
+            images: Vec::new(),
+            duration_ms: call_duration(started),
         })
 }
 
@@ -678,17 +699,11 @@ async fn execute_tool(
     cx: &mut TurnContext,
     approved: bool,
     started: Instant,
-) -> (ToolResult, Option<String>, u64) {
+) -> Execution {
     // An earlier approval or an exclusive tool can delay this call. Recheck
     // after acquiring its execution slot, before any side effects.
     if cx.refresh().is_err() {
-        return (
-            ToolResult::Rejected {
-                reason: "turn cancelled before execution".into(),
-            },
-            None,
-            0,
-        );
+        return Execution::rejected("turn cancelled before execution");
     }
     let access = cx.tool_access(tool.caps().permission);
     if !tool.available_in(cx.permissions(), cx.ask_restricted())
@@ -697,13 +712,7 @@ async fn execute_tool(
         || access == ToolAccess::Hidden
         || (access == ToolAccess::RequiresApproval && !approved && !tool.approval_at_host())
     {
-        return (
-            ToolResult::Rejected {
-                reason: "tool permission changed before execution".into(),
-            },
-            None,
-            0,
-        );
+        return Execution::rejected("tool permission changed before execution");
     }
     cx.rejection = tool.approval_at_host().then(Default::default);
     let outcome = cx
@@ -711,20 +720,27 @@ async fn execute_tool(
         .run_until_cancelled(tool.run(input, cx))
         .await
         .unwrap_or_else(|| Err(AgentError::cancelled()));
-    let (result, detail) = match outcome {
-        Ok(ToolOutcome { output, detail }) => (
-            ToolResult::Success {
-                output: truncate(output, MAX_TOOL_OUTPUT_BYTES),
-            },
+    let result = match outcome {
+        Ok(ToolOutcome {
+            output,
             detail,
-        ),
-        Err(error) if error.is_cancelled() => (ToolResult::Cancelled, None),
-        Err(_) if let Some(reason) = cx.rejection.as_ref().and_then(|r| r.get()) => (
+            images,
+        }) => {
+            return Execution {
+                result: ToolResult::Success {
+                    output: truncate(output, MAX_TOOL_OUTPUT_BYTES),
+                },
+                detail,
+                images,
+                duration_ms: call_duration(started),
+            };
+        }
+        Err(error) if error.is_cancelled() => ToolResult::Cancelled,
+        Err(_) if let Some(reason) = cx.rejection.as_ref().and_then(|r| r.get()) => {
             ToolResult::Rejected {
                 reason: reason.clone(),
-            },
-            None,
-        ),
+            }
+        }
         Err(error) => {
             let name = tool.name();
             let reason = error
@@ -734,16 +750,18 @@ async fn execute_tool(
                 format!("Tool {name} failed: {reason}"),
                 MAX_TOOL_OUTPUT_BYTES,
             );
-            (
-                ToolResult::Failed {
-                    error: error.message,
-                    output: Some(output),
-                },
-                None,
-            )
+            ToolResult::Failed {
+                error: error.message,
+                output: Some(output),
+            }
         }
     };
-    (result, detail, call_duration(started))
+    Execution {
+        result,
+        detail: None,
+        images: Vec::new(),
+        duration_ms: call_duration(started),
+    }
 }
 
 /// What a finished call leaves for the commit phase. The output is kept as
@@ -751,6 +769,7 @@ async fn execute_tool(
 /// transcript has already been handed.
 struct CallRecord {
     summary: String,
+    images: Vec<ImageRef>,
     is_error: bool,
     outcome: CallOutcome,
 }
@@ -759,6 +778,7 @@ impl CallRecord {
     fn of(result: &ToolResult) -> Self {
         Self {
             summary: result.output().to_string(),
+            images: Vec::new(),
             is_error: !result.is_success(),
             outcome: result.outcome(),
         }
@@ -910,9 +930,18 @@ async fn run_calls(
         }
     }
 
-    while let Some((index, (result, detail, duration_ms))) = running.next().await {
+    while let Some((index, execution)) = running.next().await {
+        let Execution {
+            result,
+            detail,
+            duration_ms,
+            images,
+        } = execution;
         let call = &planned[index];
-        pending[index] = Some(CallRecord::of(&result));
+        pending[index] = Some(CallRecord {
+            images,
+            ..CallRecord::of(&result)
+        });
         sink.emit(AgentEvent::Tool(ToolEvent::Finished {
             call_id: call.call_id,
             name: call.name.clone(),
@@ -966,7 +995,12 @@ impl TurnContext {
         {
             return Err(format!("PTC operation unavailable: {name}"));
         }
-        let (result, detail, ms) = match gate_tool(tool, id, input, &ctx).await {
+        let Execution {
+            result,
+            detail,
+            duration_ms,
+            ..
+        } = match gate_tool(tool, id, input, &ctx).await {
             Gate::Refused(result) => return Err(result.output().to_owned()),
             Gate::Run { tool, approved } => {
                 ctx.refresh().map_err(|e| e.message)?;
@@ -977,7 +1011,7 @@ impl TurnContext {
             }
         };
         match result {
-            ToolResult::Success { output } => Ok((output, detail, ms)),
+            ToolResult::Success { output } => Ok((output, detail, duration_ms)),
             other => Err(other.output().to_owned()),
         }
     }
@@ -989,8 +1023,7 @@ impl TurnContext {
         input: &serde_json::Value,
     ) -> Result<String, String> {
         let (tool, mut ctx) = self.gate_read(name, input).await?;
-        let (result, _, _) = run_tool(name, tool, input, &mut ctx, false).await;
-        match result {
+        match run_tool(name, tool, input, &mut ctx, false).await.result {
             ToolResult::Success { output } => Ok(output),
             other => Err(other.output().to_owned()),
         }

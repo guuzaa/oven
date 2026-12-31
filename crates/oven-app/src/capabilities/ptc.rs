@@ -501,6 +501,7 @@ impl Tool for Program {
         Ok(ToolOutcome {
             output: r.output(value, truncated, program_error),
             detail: Some(detail),
+            ..Default::default()
         })
     }
 }

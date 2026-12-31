@@ -18,6 +18,15 @@ use super::{Runtime, edit::Edit};
 const EMPTY_SHELL: &str = "empty shell command";
 
 impl Runtime {
+    fn bind_turn_session(&self, ctx: &mut TurnContext) {
+        if let Some(store) = &self.session {
+            ctx.session_id = Some(store.current_id());
+            if store.format_version() >= oven_proto::SESSION_FORMAT_VERSION {
+                ctx.session_file = Some(store.current().path().into());
+            }
+        }
+    }
+
     pub(super) async fn prepare_images(
         &mut self,
         text: &str,
@@ -160,7 +169,7 @@ impl Runtime {
         }
         ctx.prefer_tools = prefer_tools.into();
         ctx.instructions = (!instructions.is_empty()).then(|| instructions.into());
-        ctx.session_id = self.session.as_ref().map(|store| store.current_id());
+        self.bind_turn_session(&mut ctx);
         let title = prompt
             .as_ref()
             .filter(|_| edit.is_none() && !has_command && ctx.instructions.is_none())

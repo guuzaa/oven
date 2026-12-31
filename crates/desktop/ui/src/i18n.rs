@@ -241,6 +241,12 @@ catalog! {
     UnverifiedEffort:"推理强度（未验证）","Reasoning (unverified)","推論の強度（未確認）","추론 강도(미확인)";
     NoteStart:"还没有工作区记忆。可导入工作区指令或参考资料","No notes yet. Import instructions or reference material for this workspace.","ワークスペースメモはまだありません。指示や参考資料を取り込めます。","작업 공간 메모가 없습니다. 작업 공간 지침이나 참고 자료를 가져올 수 있습니다.";
     Image:"图片","Image","画像","이미지";
+    ViewImage:"查看","View","表示","보기";
+    RemoteImageBlocked:"当前权限不允许加载远程图片","Current permissions block remote images.","現在の権限では外部画像を読み込めません。","현재 권한으로는 원격 이미지를 불러올 수 없습니다.";
+    ReportPreview:"预览","Preview","プレビュー","미리보기";
+    ReportSource:"源码","Source","ソース","소스";
+    ReportUnsupported:"此文件不符合离线报告格式。请查看源码或随附的图片。","This file isn't an offline report. View the source or the accompanying image.","オフラインレポートの形式ではありません。ソースまたは添付画像を確認してください。","오프라인 보고서 형식이 아닙니다. 소스나 첨부 이미지를 확인하세요.";
+    ReportUnavailable:"此设备无法预览报告。请查看源码或随附的图片。","Report preview is unavailable on this device. View the source or the accompanying image.","この環境ではプレビューできません。ソースまたは添付画像を確認してください。","이 기기에서 보고서를 미리 볼 수 없습니다. 소스나 첨부 이미지를 확인하세요.";
     PreviousImage:"上一张","Previous image","前の画像","이전 이미지";
     NextImage:"下一张","Next image","次の画像","다음 이미지";
     EnlargeImage:"放大","Zoom in","拡大","확대";
@@ -1048,6 +1054,18 @@ catalog! {
 
 impl Locale {
     pub const ALL: [Self; 4] = [Self::Zh, Self::En, Self::Ja, Self::Ko];
+
+    pub fn view_images(self, count: usize) -> String {
+        if count == 1 {
+            return self.get(Key::ViewImage).into();
+        }
+        match self {
+            Self::Zh => format!("查看 {count} 张"),
+            Self::En => format!("View {count}"),
+            Self::Ja => format!("{count} 枚表示"),
+            Self::Ko => format!("{count}장 보기"),
+        }
+    }
 
     pub fn parse(tag: &str) -> Option<Self> {
         Some(match Language::parse(tag)? {

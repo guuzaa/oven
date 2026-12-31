@@ -17,7 +17,7 @@ use std::{
 mod clipboard;
 pub use clipboard::ClipboardImages;
 
-const MAX_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_PIXELS: u64 = 24_000_000;
 pub const MAX_IMAGES: usize = 4;
 pub const COUNT_LIMIT: &str = "Choose up to four images";
@@ -325,10 +325,14 @@ pub fn bind_draft(image: &mut ImageRef, bytes: Vec<u8>) -> Result<(), Report> {
 
 pub(crate) fn bind(path: &Path, blocks: &mut [ContentBlock]) {
     for block in blocks {
-        if let ContentBlock::Image {
-            source: ImageSource::Asset(image),
-        } = block
-        {
+        let images = match block {
+            ContentBlock::Image {
+                source: ImageSource::Asset(image),
+            } => std::slice::from_mut(image),
+            ContentBlock::ToolResult { images, .. } => images.as_mut_slice(),
+            _ => continue,
+        };
+        for image in images {
             image.reader = Some(Arc::new(Assets(path.with_extension("assets"))));
         }
     }
@@ -365,8 +369,13 @@ pub(crate) fn save(path: &Path, images: &mut [ImageRef]) -> Result<(), Report> {
             tmp.write_all(&bytes)
                 .and_then(|_| tmp.as_file().sync_all())
                 .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
-            tmp.persist_noclobber(dest)
-                .map_err(|e| crate::errors::report(&e.error, Code::AttachmentFailed))?;
+            // Parallel tool calls can publish the same normalized image.
+            if let Err(e) = tmp.persist_noclobber(dest) {
+                if e.error.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(crate::errors::report(&e.error, Code::AttachmentFailed));
+                }
+                store.load(image)?;
+            }
         }
         image.reader = Some(store.clone());
     }
@@ -568,6 +577,7 @@ mod tests {
             model: None,
             message: Message::user(vec![ContentBlock::ToolResult {
                 tool_use_id: "call".into(),
+                images: Vec::new(),
                 is_error: false,
                 content: vec![ContentBlock::Image {
                     source: ImageSource::Base64 {

@@ -86,6 +86,7 @@ async-trait = "0.1"
 eventsource-stream = "=0.2.3"
 percent-encoding = "2"
 pulldown-cmark = "0.13"
+quick-xml = "0.41"
 secrecy = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 arboard = { version = "3", default-features = false }

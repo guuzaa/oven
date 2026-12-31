@@ -34,6 +34,7 @@ pub(super) fn encode_user_or_tool<T, E>(
                 tool_use_id,
                 content,
                 is_error,
+                ..
             } => {
                 if start < i {
                     out.push(user(&message.content[start..i])?);

@@ -227,41 +227,40 @@ impl Tab {
     pub fn preview(&self) -> Option<AnyElement> {
         #[cfg(any(target_os = "macos", windows))]
         {
-            let view = self.view.clone()?;
-            let visible = self.visible.clone();
-            Some(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, _, _| {
-                        let pos = bounds.origin;
-                        let size = bounds.size;
-                        let _ = view.set_bounds(wry::Rect {
-                            position: wry::dpi::LogicalPosition::new(
-                                f32::from(pos.x),
-                                f32::from(pos.y),
-                            )
-                            .into(),
-                            size: wry::dpi::LogicalSize::new(
-                                f32::from(size.width),
-                                f32::from(size.height),
-                            )
-                            .into(),
-                        });
-                        if !visible.replace(true) {
-                            let _ = view.set_visible(true);
-                        }
-                    },
-                )
-                .w_full()
-                .flex_1()
-                .into_any_element(),
-            )
+            Some(surface(self.view.as_ref()?, self.visible.clone()))
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {
             None
         }
     }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn surface(
+    view: &std::rc::Rc<wry::WebView>,
+    visible: std::rc::Rc<std::cell::Cell<bool>>,
+) -> AnyElement {
+    let view = std::rc::Rc::downgrade(view);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, _, _| {
+            let Some(view) = view.upgrade() else { return };
+            let pos = bounds.origin;
+            let size = bounds.size;
+            let _ = view.set_bounds(wry::Rect {
+                position: wry::dpi::LogicalPosition::new(f32::from(pos.x), f32::from(pos.y)).into(),
+                size: wry::dpi::LogicalSize::new(f32::from(size.width), f32::from(size.height))
+                    .into(),
+            });
+            if !visible.replace(true) {
+                let _ = view.set_visible(true);
+            }
+        },
+    )
+    .w_full()
+    .flex_1()
+    .into_any_element()
 }
 
 impl Desktop {

@@ -966,9 +966,25 @@ Plain text and inline code such as `std.mem` stay unlinked even when the
 path exists. Workspace boundaries, size limits and text file checks apply.
 
 Markdown images can refer to a PNG or JPEG inside the workspace or to
-`asset:<digest>` for an image attached to the current session. For HTTP and
-HTTPS images, review the host and choose **Load image** to contact it.
-Oven skips redirects. Click a rendered image to enlarge it.
+`asset:<digest>` for an image attached to the current session. Click an image
+to enlarge it. In a table, select the image icon and **View** to open the
+picture in that cell. Use ← and → or the preview arrows to cycle through the
+same row, including multiple pictures in one cell. Press 0 to reset zoom or
+Esc to close. Table images load on demand. HTTP and HTTPS images require
+explicit confirmation for each download, skip redirects and are blocked by
+guarded permission profiles.
+
+Successful MCP tools can return PNG and JPEG images. **View** on a tool
+result opens the attachments even when the answer does not embed them.
+The model receives text with references to those attachments.
+
+Completed replies with local HTML links also offer **Preview** and **Source**.
+Preview opens a restricted [offline report](visual-results/README.md) in the
+workbench on macOS and Windows. Supported reports use plain HTML, embedded
+CSS and native controls. They cannot run scripts, load remote resources or
+use the agent's Browser controls. Linux and unsupported reports retain access
+to source and any accompanying images. An ordinary link still opens the
+editor. Save edits before previewing the current file from disk.
 
 While a turn is running, the line above the composer shows its activity.
 When the agent writes a checklist, expand **Checklist** to see item status.

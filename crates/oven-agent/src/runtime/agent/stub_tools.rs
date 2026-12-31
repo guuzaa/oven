@@ -106,6 +106,7 @@ impl Tool for StubTool {
         Ok(ToolOutcome {
             output: self.output.clone(),
             detail: self.detail.clone(),
+            ..Default::default()
         })
     }
 }
@@ -158,6 +159,7 @@ impl Tool for AskTool {
             AnswerResponse::Answered { answer } => Ok(ToolOutcome {
                 output: format!("the user answered: {answer}"),
                 detail: Some(answer),
+                ..Default::default()
             }),
             AnswerResponse::Declined => Ok("the user skipped the question".into()),
         }
