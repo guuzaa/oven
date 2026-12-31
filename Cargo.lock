@@ -5182,7 +5182,7 @@ dependencies = [
 
 [[package]]
 name = "oven-agent"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -5204,7 +5204,7 @@ dependencies = [
 
 [[package]]
 name = "oven-app"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "async-trait",
  "axum",
@@ -5255,7 +5255,7 @@ dependencies = [
 
 [[package]]
 name = "oven-cli"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -5279,7 +5279,7 @@ dependencies = [
 
 [[package]]
 name = "oven-client"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "anyhow",
  "libc",
@@ -5295,7 +5295,7 @@ dependencies = [
 
 [[package]]
 name = "oven-desktop"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5356,14 +5356,14 @@ dependencies = [
 
 [[package]]
 name = "oven-editor"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "pulldown-cmark",
 ]
 
 [[package]]
 name = "oven-errors"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -5371,7 +5371,7 @@ dependencies = [
 
 [[package]]
 name = "oven-host"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "aho-corasick",
  "async-trait",
@@ -5397,14 +5397,14 @@ dependencies = [
 
 [[package]]
 name = "oven-icons"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "oven-js"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "async-trait",
  "futures",
@@ -5442,7 +5442,7 @@ dependencies = [
 
 [[package]]
 name = "oven-mem"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "chrono",
  "oven-host",
@@ -5458,7 +5458,7 @@ dependencies = [
 
 [[package]]
 name = "oven-models"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "anyhow",
  "oven-llm",
@@ -5471,7 +5471,7 @@ dependencies = [
 
 [[package]]
 name = "oven-plugin"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "async-trait",
  "serde",
@@ -5480,7 +5480,7 @@ dependencies = [
 
 [[package]]
 name = "oven-proto"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "oven-errors",
  "oven-llm",
@@ -5491,7 +5491,7 @@ dependencies = [
 
 [[package]]
 name = "oven-sandbox"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "base64 0.23.1",
  "dunce",
@@ -5508,7 +5508,7 @@ dependencies = [
 
 [[package]]
 name = "oven-server"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5528,7 +5528,7 @@ dependencies = [
 
 [[package]]
 name = "oven-store"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "rusqlite",
  "serde",
@@ -5540,7 +5540,7 @@ dependencies = [
 
 [[package]]
 name = "oven-tui"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "ansi-to-tui",
  "arboard",
@@ -5564,7 +5564,7 @@ dependencies = [
 
 [[package]]
 name = "oven-ui"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "gpui",
  "limn-hl",
@@ -10423,7 +10423,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "clap",
 ]

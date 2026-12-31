@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.4.6] - 2027-01-01
+
+### Desktop
+- Type a follow-up while Oven replies. Press Enter to queue it, then choose **Send now** beside its clock to redirect the current task. Oven keeps the text already shown and waits for any pending tool call or approval to finish. Press Esc to stop a reply and keep your draft.
+- Open **Skills** in the sidebar to create a local skill or review a [ModelScope package](https://github.com/guuzaa/oven/blob/v0.4.6/docs/skill-market.md) before installing it.
+- Manage connections in **Settings → Models & providers** and switch models in chat. Choose how Oven [names new sessions](https://github.com/guuzaa/oven/blob/v0.4.6/docs/session-titles.md), or keep the first message as the title.
+- Compare images in the same Markdown table row, view MCP image attachments and preview supported offline HTML reports in the workbench.
+- Select an answer, then press Enter or click **Reply** to confirm. **Skip** is a separate action. During `/loop`, the composer shows the current round and whether Oven is implementing or reviewing.
+
+### Runtime and TUI
+- Use [`/watch`](https://github.com/guuzaa/oven/blob/v0.4.6/docs/watch.md) to get a one-time notification when a file changes or a timer expires. Keep chatting while you wait.
+- Assign implementation and testing to `developer` and `tester` subagents. Set `long_running` to run a task in the background with a higher iteration limit.
+- On systems without a command sandbox, **Limited** lets you edit project files and review each command. **Approved commands run outside the sandbox with your account’s permissions.**
+
+### Fixed
+- Typing stays more responsive while long replies, lists and code blocks stream. Switching to provider setup preserves unsent text and attachments.
+- Error details and retry actions stay with the right conversation. On Windows, the app menu, tray and Ctrl+Q use the same checks before stopping the background service.
+
+### Breaking changes
+- Rust code that constructs `ContentBlock::ToolResult` or `ToolOutcome` must supply `images`. Use `images: Vec::new()` for text-only results. Existing JSON records remain readable.
+
 ## [0.4.5] - 2026-12-30
 
 ### Breaking changes
