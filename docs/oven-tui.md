@@ -18,7 +18,7 @@ sending it again.
 
 ## Keyboard shortcuts
 
-In Oven Desktop, go to **Settings → Keyboard shortcuts → TUI** to change
+In Oven Desktop, go to **Settings → Shortcuts → TUI** to change
 send, newline, mode switching, image paste and preview, or the plugin review
 shortcut. The TUI loads the `[tui]` overrides from `~/.oven/keybindings.toml`
 at startup. Enter `/reload-keys` to apply edits without restarting.

@@ -410,10 +410,14 @@ fn rapid_session_switch(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn settings_replaces_the_sidebar_toggle_with_back(cx: &mut TestAppContext) {
+fn settings_keeps_navigation_aligned_and_restores_the_workspace(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     for appearance in [Appearance::Light, Appearance::Dark] {
-        for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
+        for window in [
+            crate::minimum_size(),
+            size(px(1080.), px(760.)),
+            size(px(1920.), px(1080.)),
+        ] {
             ui.cx.simulate_resize(window);
             ui.step(|_, _, cx| {
                 cx.set_global(General {
@@ -425,21 +429,24 @@ fn settings_replaces_the_sidebar_toggle_with_back(cx: &mut TestAppContext) {
             let sidebar = bounds(&mut ui.cx, "sidebar");
             let toggle = bounds(&mut ui.cx, "toggle-sidebar");
             ui.cx.simulate_keystrokes("secondary-,");
-            assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
+            let nav = bounds(&mut ui.cx, "sidebar");
+            assert_eq!(nav, sidebar);
+            let header = bounds(&mut ui.cx, "settings-header");
+            let back = bounds(&mut ui.cx, "settings-back");
+            assert_eq!(nav.intersect(&back), back, "{nav:?}");
+            assert!(back.bottom() < bounds(&mut ui.cx, "settings-search").top());
+            assert!(nav.right() < header.left());
+            assert!((header.center().x - (window.width + nav.right()) / 2.).abs() <= px(1.));
             assert!(ui.cx.debug_bounds("toggle-sidebar").is_none());
-            assert_eq!(bounds(&mut ui.cx, "settings-back"), toggle);
-            assert_eq!(
-                bounds(&mut ui.cx, "settings-header").left(),
-                sidebar.right()
-            );
             let about = bounds(&mut ui.cx, "settings-section-About");
-            assert!(about.is_contained_within(&sidebar));
+            assert_eq!(nav.intersect(&about), about);
             ui.cx.simulate_click(about.center(), Default::default());
             ui.cx.simulate_keystrokes("secondary-b");
             ui.advance_frame(300);
             assert_eq!(bounds(&mut ui.cx, "settings-section-About"), about);
             ui.step(|d, _, _| assert_eq!(d.preferences.section, Some(Section::About)));
-            let back = bounds(&mut ui.cx, "settings-back");
+            assert_eq!(bounds(&mut ui.cx, "settings-back"), back);
+            assert_eq!(bounds(&mut ui.cx, "settings-header"), header);
             ui.cx.simulate_click(back.center(), Default::default());
             assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
             assert_eq!(bounds(&mut ui.cx, "toggle-sidebar"), toggle);

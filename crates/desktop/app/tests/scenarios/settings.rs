@@ -341,6 +341,7 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
         desktop.key(&key("escape"), w, cx);
         desktop.key(&key("down"), w, cx);
         desktop.key(&key("down"), w, cx);
+        desktop.key(&key("down"), w, cx);
         desktop.key(&key("enter"), w, cx);
         Some(())
     })?;
@@ -376,7 +377,7 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
             assert_eq!(desktop.preferences.status, Some(Key::ConfigSaved));
             assert_eq!(crate::runtime::settings::load().unwrap().inputs()[3], "90");
             desktop.key(&key("escape"), w, cx);
-            for _ in 0..3 {
+            for _ in 0..2 {
                 desktop.key(&key("tab"), w, cx);
             }
             desktop.key(&key("enter"), w, cx);

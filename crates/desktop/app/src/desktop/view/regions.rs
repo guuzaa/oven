@@ -412,6 +412,11 @@ impl<K: Snapshot> Region<K> {
     }
 
     pub(super) fn element(&self, s: &Desktop, w: &Window, cx: &App, mut layout: Div) -> AnyElement {
+        // GPUI replays paint commands but not accessibility nodes. Keep the
+        // settings sidebar and form in the tree even when only one changes.
+        if w.is_a11y_active() && s.in_settings() {
+            return self.0.clone().into_any_element();
+        }
         // A fresh region has no stale paint commands. Populate its cache on
         // the first frame so that the next animation frame can reuse it.
         if self

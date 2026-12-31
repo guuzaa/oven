@@ -125,30 +125,14 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
-        let button = if self.in_settings() {
-            let label = if self.active.is_some() {
-                Key::Back
-            } else {
-                Key::BackToApp
-            };
-            t.icon_button(
-                "settings-back",
-                self.t(label),
-                Icon::Back.draw(18.).text_color(rgb(t.muted)),
-            )
-            .debug_selector(|| "settings-back".into())
-            .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx)))
+        let open = self.sidebar.open && !self.compact_agents(w);
+        let (icon, label) = if open {
+            (Icon::SidebarOpen, Key::HideSidebar)
         } else {
-            let open = self.sidebar.open && !self.compact_agents(w);
-            let (icon, label) = if open {
-                (Icon::SidebarOpen, Key::HideSidebar)
-            } else {
-                (Icon::Sidebar, Key::ShowSidebar)
-            };
-            t.panel_toggle("toggle-sidebar", self.t(label), icon, open)
-                .on_click(cx.listener(|s, _, w, cx| s.toggle_sidebar(w, cx)))
+            (Icon::Sidebar, Key::ShowSidebar)
         };
-        button
+        t.panel_toggle("toggle-sidebar", self.t(label), icon, open)
+            .on_click(cx.listener(|s, _, w, cx| s.toggle_sidebar(w, cx)))
             .when(!cfg!(windows), |b| {
                 b.absolute()
                     .left(toggle_left(w, visible))
@@ -186,6 +170,9 @@ impl Desktop {
     }
 
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
+        if self.in_settings() {
+            return self.settings_navigation(w, cx);
+        }
         let t = self.sidebar_theme();
         let mut side = ui::sidebar(self.sidebar_width(w))
             .when(cfg!(windows), |side| side.pt_2())
@@ -196,9 +183,6 @@ impl Desktop {
                         .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
                 )
             });
-        if self.in_settings() {
-            return side.child(self.settings_navigation(w, cx));
-        }
         let count: usize = self
             .sidebar
             .attention(&self.sessions, self.lang)

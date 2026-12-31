@@ -43,7 +43,7 @@ Changing the environment never retries a command. Finish running tasks and
 approvals first. Oven keeps Limited if the sandbox later becomes available.
 Choose Sandbox again in project settings to restore isolated commands.
 
-If you see **Files Only**, check **Settings → User configuration → Default
+If you see **Files Only**, check **Settings → Limits & permissions → Default
 permissions** and project restrictions. **Limited only** allows per-command
 review in Limited. **Off** prevents these requests and **Include Sandbox
 exceptions** also permits the manual two-step Sandbox review. These defaults
@@ -55,7 +55,7 @@ Press Esc to cancel before opening the session. When the record cannot be read
 or saved safely, you can open the project Read Only for this visit.
 
 Open **Project environment** in the mode and permissions menu or select
-**Settings → User configuration → Project environment → Review or change**.
+**Settings → Limits & permissions → Project environment → Review or change**.
 The settings page shows the current session's access, and the directory
 review marks the saved choice. Change it or select **Forget choice** to
 revoke that folder's authorization. Choosing a different environment reconnects
@@ -70,7 +70,7 @@ choice intact. In Native Ask, each command needs approval. An approved command
 can use your account's files, credentials and network. Ask blocks writes
 through file tools. Changing Agent, PTC, Ask or Plan cannot grant project access.
 
-Under **User configuration**, **Use project choice** permits Native only
+Under **Limits & permissions**, **Use project choice** permits Native only
 for a folder you explicitly trusted. An older `profile = "workspace"` in your
 user settings does not assign trust. **Require sandbox at startup** saves
 `sandbox = "on"` and keeps even trusted projects in Sandbox or Read Only
@@ -79,7 +79,7 @@ stricter settings or a missing directory authorization. Save these defaults
 before opening a new session. Windows PTC compatibility is a separate
 account-wide choice.
 
-In **User configuration**, use Tab and Shift+Tab to move between fields and
+In **Limits & permissions**, use Tab and Shift+Tab to move between fields and
 controls. Focused controls scroll into view. Press Space or Enter to activate
 a button. Enter in a numeric field saves the form.
 
@@ -447,7 +447,7 @@ You can change it later in **Settings → General → Language**.
 A configured CLI user starts at workspace selection. An existing desktop
 installation keeps its normal startup behavior. **Set up later** dismisses
 the guide. Before opening a workspace you can return through **Settings →
-Model settings → Open setup guide**. Oven remembers the setup step in
+Models & providers → Open setup guide**. Oven remembers the setup step in
 `~/.oven/desktop-layout.toml`. Unsubmitted credentials are discarded on exit.
 
 ### Opening a workspace
@@ -458,7 +458,7 @@ saved session that was selected when you quit. The terminal command
 or has been deleted, Desktop starts a new session. A different folder supplied
 on the command line opens a new session in that folder.
 
-Turn off **Settings → General → Reopen last session on startup**
+Turn off **Settings → General → Restore previous session**
 to start a new session in the specified folder
 or the most recent available desktop workspace. To switch workspaces in a new
 session, use the folder button above the draft. Oven loads `~/.oven/config.toml`,
@@ -479,9 +479,7 @@ permission to list models. Providers
 that time out or lack a model list can still use a manually entered model.
 Send a message to confirm the model can respond.
 
-Open **Settings → Environment** to see the shell, Git, ripgrep and Cargo
-paths visible to the desktop process. This checks executable files without
-running them. On macOS, Oven adds standard system, Homebrew and user Cargo
+On macOS, Oven adds standard system, Homebrew and user Cargo
 directories to Finder's PATH. Windows uses PowerShell. Restart the app after
 changing its launch environment. Missing optional tools do not prevent you from starting a session.
 
@@ -630,13 +628,13 @@ reasoning level beside its name to adjust it directly.
 
 Open the mode menu beside the model to pick **Agent** or [**PTC**](ptc-mode.md)
 where available. Use ↑/↓ and Enter to choose, or Esc to dismiss.
-To start new chats in PTC, choose **Settings → General → Default session mode → PTC**.
+To start new chats in PTC, choose **Settings → General → Default mode → PTC**.
 The mode menu shows the isolation used by the current session. On supported
 macOS and Linux systems, PTC runs JavaScript with operating-system isolation.
 If that isolation fails, Oven stops the worker. On Windows, PTC is off by
 default, even when the MXC command sandbox works.
 
-Under **Settings → User configuration → PTC isolation**, **Auto** keeps
+Under **Settings → Limits & permissions → PTC isolation**, **Auto** keeps
 the platform default. **Require OS isolation** disables Windows compatibility.
 On Windows, **Review compatibility…** opens a separate warning. Choose
 **Allow compatibility** only if you accept running model-generated JavaScript
@@ -665,7 +663,7 @@ Use `/plan off` and `/ask off` to clear them separately. Existing `plan` and
 
 ### Keyboard shortcuts
 
-Go to **Settings → Keyboard shortcuts** to search for an action or press a
+Go to **Settings → Shortcuts** to search for an action or press a
 key combination to find its current assignments. Select a key to replace it,
 use **+** to add an alternative, or remove a key with **×**. Check the
 preview and save. When two actions conflict, you can replace the other
@@ -689,7 +687,7 @@ The following table lists defaults.
 | Toggle full screen | ⌃⌘F | F11 |
 | Open help | ⇧⌘/ | F1 |
 | Open settings | ⌘, | Ctrl+, |
-| Save in Settings → User configuration | ⌘S | Ctrl+S |
+| Save in Settings → Limits & permissions | ⌘S | Ctrl+S |
 | New session in the current workspace | ⌘N | Ctrl+N |
 | Show or hide the workspace sidebar when no draft text is selected | ⌘B | Ctrl+B |
 | Bold, italicize or mark selected draft text as inline code | ⌘B, ⌘I, ⌘E | Ctrl+B, Ctrl+I, Ctrl+E |
@@ -1063,16 +1061,18 @@ Older sessions without working directory metadata remain available via CLI.
 - [Session titles](session-titles.md) covers native generation, choosing a model and disabling generation.
 
 Open **Settings** at the bottom of the sidebar or press **⌘,** (**Ctrl+,**
-on Windows and Linux). Settings always shows its category list. The sidebar
-button becomes a back arrow, and **⌘B** (**Ctrl+B** on Windows and Linux)
-is disabled while Settings is open. Click the arrow to return to the app
-with the workspace sidebar as you left it.
+on Windows and Linux). The left sidebar stays open while you browse settings.
+**Disk usage** and **About Oven** appear below **Integrations**.
+Choose **Back to session** or **Back to app** above the search box to return
+with your workspace sidebar as you left it. **⌘B** (**Ctrl+B** on Windows and
+Linux) is disabled while Settings is open.
 
 Use **⌘F** (**Ctrl+F** on Windows and Linux) in Settings to find a page
-or setting. Select a result with ↑/↓ and Enter. Esc cancels the search.
-In **General → Interface font**, type part of a font name to filter the menu.
+or setting by name or category. You can also search in English. Select a
+result with ↑/↓ and Enter. Esc cancels the search.
+In **General → App font**, type part of a font name to filter the menu.
 General and Browser changes save automatically. The circular arrow next to a
-modified setting restores its default. In **User configuration**, resetting an
+modified setting restores its default. In **Limits & permissions**, resetting an
 item updates the form draft. Choose **Save** to apply it.
 
 To change the language, choose **General → Language**. On the settings home and General pages,
@@ -1082,7 +1082,7 @@ steps are collapsed.
 Esc goes back one level.
 
 You can change the language before opening a workspace. With a workspace
-open, **Model settings** shows the current provider first and expands its
+open, **Models & providers** shows the current provider first and expands its
 model list. Select a model to switch immediately. **Select a model** searches
 across providers and accepts a full model ID.
 
@@ -1109,7 +1109,7 @@ Each provider shares its connection and any API key across its models.
   Leave the key blank to keep it. Verify the address before saving because
   the selected endpoint receives the shared key.
 
-Set **Default reasoning capability** in **Provider settings** for any connected
+Set **Default reasoning** in **Provider settings** for any connected
 provider. Choose **Use built-in defaults** to restore the built-in model
 settings or **Automatic** for discovery and catalog defaults on custom providers.
 To override one model, click the gear beside its name or choose **Add model**.
@@ -1129,7 +1129,7 @@ address and key before saving. Only the current URL receives requests.
 Switching is manual. The provider table stores the current address in
 `base_url` and additional addresses in `alternate_urls`.
 
-Under **User configuration**, edit the request timeout in seconds, retry
+Under **Limits & permissions**, edit the request timeout in seconds, retry
 count, step limit per turn and context auto-compaction threshold. Enter a
 whole percentage from 0 to 100. The default of 80% triggers compaction after
 a turn when context usage reaches that share of the model's window. The file

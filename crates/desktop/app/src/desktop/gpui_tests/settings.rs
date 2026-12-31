@@ -1,6 +1,6 @@
-#[cfg(debug_assertions)]
-use super::Locale;
 use super::{Dropdown, Section, TestAppContext, desktop};
+#[cfg(debug_assertions)]
+use super::{Key, Locale};
 use crate::desktop::preferences::{GeneralControl, Setting};
 use crate::runtime::preferences::General;
 #[cfg(debug_assertions)]
@@ -31,6 +31,105 @@ fn search_settings_selects_a_row_and_escape_cancels_search(cx: &mut TestAppConte
         assert_eq!(d.preferences.section, Some(Section::General));
         assert!(d.preferences.query(cx).is_empty());
     });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn settings_navigation_and_form_stay_accessible_across_redraws(cx: &mut TestAppContext) {
+    use serde_json::Value;
+    let (view, mut window) = desktop(cx);
+    window.simulate_accessibility_activation();
+    window.simulate_keystrokes("secondary-,");
+    for _ in 0..3 {
+        view.update(&mut window, |_, cx| cx.notify());
+        let tree: Value = window.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap()
+        });
+        let labels = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|node| node["aria"]["label"].as_str())
+            .collect::<Vec<_>>();
+        for key in [
+            Key::BackToApp,
+            Key::Shortcuts,
+            Key::About,
+            Key::RestoreWindow,
+        ] {
+            assert!(labels.contains(&Locale::En.get(key)), "{key:?} {labels:?}");
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn settings_search_finds_current_pages_and_groups_in_all_languages(cx: &mut TestAppContext) {
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-,");
+    for lang in Locale::ALL {
+        view.update(&mut window, |d, cx| {
+            d.lang = lang;
+            cx.set_global(lang);
+            cx.notify();
+        });
+        window.update(|w, cx| w.simulate_next_frame(cx));
+        for (key, expected) in [
+            (Key::ModelsAndProviders, &[Section::Models][..]),
+            (Key::ExecutionPermissions, &[Section::Config]),
+            (Key::DiskUsage, &[Section::Storage]),
+            (Key::About, &[Section::About]),
+            (
+                Key::Integrations,
+                &[
+                    Section::Plugins,
+                    #[cfg(any(target_os = "macos", windows))]
+                    Section::Browser,
+                    Section::Mcp,
+                ],
+            ),
+        ] {
+            let search = window.debug_bounds("settings-search").unwrap();
+            window.simulate_click(
+                search.origin + gpui::point(px(15.), px(16.)),
+                Default::default(),
+            );
+            window.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                assert!(
+                    view.read(cx)
+                        .preferences
+                        .search
+                        .as_ref()
+                        .unwrap()
+                        .read(cx)
+                        .focus
+                        .is_focused(w)
+                );
+            });
+            window.simulate_input(lang.get(key));
+            view.read_with(&window, |d, cx| {
+                assert_eq!(d.preferences.query(cx), lang.get(key));
+                assert!(
+                    d.settings_results(cx)
+                        .iter()
+                        .map(|r| r.section)
+                        .eq(expected.iter().copied()),
+                    "{lang:?} {key:?}"
+                );
+            });
+            let clear = window.debug_bounds("clear-settings-search").unwrap();
+            assert!(clear.is_contained_within(&search));
+            window.simulate_click(clear.center(), Default::default());
+            assert_eq!(window.debug_bounds("settings-search"), Some(search));
+            assert!(
+                window
+                    .debug_bounds("settings-group-SettingsAgent")
+                    .is_some()
+            );
+        }
+    }
 }
 
 #[gpui::test]
@@ -102,6 +201,7 @@ fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) 
     let (view, mut window) = desktop(cx);
     window.simulate_keystrokes("secondary-,");
     let minimum = crate::minimum_size();
+    window.simulate_resize(minimum);
     let header_bottom = window.debug_bounds("settings-header").unwrap().bottom();
     for viewport in [
         minimum,
@@ -111,7 +211,11 @@ fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) 
         size(minimum.width, px(680.)),
         size(minimum.width, header_bottom + px(648.)),
         size(px(1080.), px(760.)),
+        size(px(1200.), px(760.)),
         size(px(1600.), px(960.)),
+        size(px(1920.), px(1080.)),
+        size(px(2560.), px(580.)),
+        minimum,
     ] {
         window.simulate_resize(viewport);
         for lang in Locale::ALL {
@@ -123,8 +227,34 @@ fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) 
             window.update(|w, cx| w.simulate_next_frame(cx));
             let body = window.debug_bounds("settings-body").unwrap();
             let header = window.debug_bounds("settings-header").unwrap();
-            assert!(body.size.width <= px(crate::ui::CONTENT));
-            assert!((body.center().x - header.center().x).abs() <= px(1.));
+            let nav = window.debug_bounds("sidebar").unwrap();
+            let back = window.debug_bounds("settings-back").unwrap();
+            let search = window.debug_bounds("settings-search").unwrap();
+            assert_eq!(nav.left(), px(0.));
+            assert_eq!(nav.intersect(&back), back, "{lang:?} {nav:?}");
+            assert!(back.bottom() < search.top());
+            assert_eq!(back.left(), search.left());
+            let mcp = window.debug_bounds("settings-section-Mcp").unwrap();
+            let storage = window.debug_bounds("settings-section-Storage").unwrap();
+            let about = window.debug_bounds("settings-section-About").unwrap();
+            let extra_gap = (storage.top() - mcp.bottom()) - (about.top() - storage.bottom());
+            assert_eq!(
+                extra_gap,
+                if viewport.height < px(680.) {
+                    px(8.)
+                } else {
+                    px(12.)
+                }
+            );
+            assert!((px(208.)..=px(260.)).contains(&nav.size.width));
+            let available = viewport.width - nav.size.width - px(48.);
+            assert!((body.size.width - available.min(px(840.))).abs() <= px(1.));
+            if cfg!(target_os = "macos") {
+                assert!(back.top() >= px(36.));
+            }
+            assert!((body.center().x - (viewport.width + nav.right()) / 2.).abs() <= px(1.));
+            assert_eq!(header.left(), body.left());
+            assert_eq!(header.right(), body.right());
             let mut bottom = body.top();
             for (group, controls) in [
                 (
@@ -151,7 +281,7 @@ fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) 
             ] {
                 let card = window.debug_bounds(group).unwrap();
                 assert!(
-                    card.is_contained_within(&body) && card.top() > bottom,
+                    card.intersect(&body) == card && card.top() > bottom,
                     "{lang:?} {group} {card:?} {body:?}"
                 );
                 assert!((card.center().x - body.center().x).abs() <= px(1.));
@@ -384,7 +514,11 @@ fn storage_chart_and_cleanup_fit_in_all_languages(cx: &mut TestAppContext) {
         }));
         cx.notify();
     });
-    for viewport in [crate::minimum_size(), size(px(1080.), px(760.))] {
+    for viewport in [
+        crate::minimum_size(),
+        size(px(1080.), px(760.)),
+        size(px(1920.), px(1080.)),
+    ] {
         window.simulate_resize(viewport);
         for appearance in [Appearance::Light, Appearance::Dark] {
             for lang in Locale::ALL {

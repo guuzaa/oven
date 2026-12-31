@@ -14,10 +14,17 @@ use crate::desktop::preferences::{
 };
 use runtime::preferences::{Appearance, General};
 
-const SETTINGS_WIDTH: f32 = 720.;
-const CARD_RADIUS: f32 = 16.;
+const FORM_WIDTH: f32 = 840.;
+const CARD_RADIUS: f32 = ui::PANEL_RADIUS;
 const ROW_INSET: f32 = 16.;
 const FIELD_HEIGHT: f32 = 32.;
+
+// Leave the general controls their full height before adding space above the title.
+fn settings_top(w: &Window) -> Pixels {
+    ((panel_body_height(w) - px(648.)) / 3.)
+        .clamp(px(0.), px(72.))
+        .floor()
+}
 
 impl Desktop {
     pub(super) fn settings_panel(&self, w: &Window, cx: &Context<Self>) -> Div {
@@ -52,31 +59,43 @@ impl Desktop {
             Section::Config => Some(Key::SaveRequired),
             _ => None,
         };
-        let header = self
-            .panel_header(w)
-            .px_6()
-            .justify_center()
+        let header = bar()
+            .h(px(ui::HEADER))
             .debug_selector(|| "settings-header".into())
-            .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
             .child(
-                bar()
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(22.))
+                    .truncate()
+                    .child(self.theme.marquee(self.t(section.title()))),
+            )
+            .when_some(save_hint, |header, key| {
+                header.child(self.settings_hint(key))
+            });
+        let top = settings_top(w);
+        self.panel_surface()
+            .items_center()
+            .px_6()
+            .pt(top)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
                     .w_full()
-                    .max_w(px(SETTINGS_WIDTH))
-                    .px_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(22.))
-                            .truncate()
-                            .child(self.theme.marquee(self.t(section.title()))),
-                    )
-                    .when_some(save_hint, |header, key| {
-                        header.child(self.settings_hint(key))
-                    }),
-            );
-        self.panel_surface().child(header).child(content)
+                    .h(top + px(ui::HEADER))
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
+            )
+            .child(
+                column()
+                    .flex_1()
+                    .w_full()
+                    .max_w(px(FORM_WIDTH))
+                    .child(header)
+                    .child(content),
+            )
     }
 
     pub(super) fn settings_dialog(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
@@ -195,20 +214,48 @@ impl Desktop {
             .flex_1()
             .scrollable_with(&p.navigation_scroll)
             .gap(if compact { px(0.) } else { px(2.) });
-        let mut side = column().flex_1().gap_2();
+        let label = if self.active.is_some() {
+            Key::Back
+        } else {
+            Key::BackToApp
+        };
+        let lights = cfg!(target_os = "macos") && !w.is_fullscreen();
+        let mut side = ui::sidebar(self.sidebar_width(w))
+            .when(lights, |s| {
+                s.child(
+                    bar()
+                        .h(px(36.))
+                        .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
+                )
+            })
+            .when(!lights, |s| s.pt_2())
+            .child(
+                t.nav("settings-back", Icon::Back, self.t(label))
+                    .debug_selector(|| "settings-back".into())
+                    .gap_2()
+                    .font_weight(FontWeight::MEDIUM)
+                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+            );
         let filtering = !p.query(cx).is_empty();
         if let Some(search) = &p.search {
+            let focus = search.read(cx).focus.clone();
             side = side.child(
                 bar()
-                    .gap_1()
-                    .child(
-                        t.field(search, w, cx)
-                            .debug_selector(|| "settings-search".into())
-                            .py_1()
-                            .px_2()
-                            .min_w_0()
-                            .flex_1(),
-                    )
+                    .debug_selector(|| "settings-search".into())
+                    .h(px(ui::CONTROL))
+                    .px_2()
+                    .rounded_full()
+                    .bg(rgb(t.faint))
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .when(focus.is_focused(w), |row| row.border_color(rgb(t.focus)))
+                    .cursor_text()
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                        w.prevent_default();
+                        focus.focus(w, cx);
+                    })
+                    .child(Icon::Search.draw(16.).text_color(rgb(t.muted)))
+                    .child(div().min_w_0().flex_1().child(search.clone()))
                     .when(filtering, |row| {
                         row.child(
                             t.icon_button(
@@ -216,7 +263,9 @@ impl Desktop {
                                 self.t(Key::ClearSettingsSearch),
                                 Icon::Close.draw(15.),
                             )
+                            .debug_selector(|| "clear-settings-search".into())
                             .w(px(26.))
+                            .h(px(26.))
                             .on_click(cx.listener(|s, _, _, cx| s.clear_settings_search(cx))),
                         )
                     }),
@@ -227,31 +276,35 @@ impl Desktop {
             menu = menu.child(t.muted(self.t(Key::NoSettings)).px_2().py_3());
         }
         let group_gap = if compact { px(6.) } else { px(18.) };
-        let divider_gap = if compact { px(6.) } else { px(12.) };
+        let footer_gap = if compact { px(8.) } else { px(12.) };
         let mut previous = None;
         for (i, result) in results.into_iter().enumerate() {
             let section = result.section;
             let mut entry = column().flex_shrink_0();
-            if !filtering && section.group() != previous {
-                previous = section.group();
-                entry = entry.child(if let Some(group) = previous {
-                    t.muted(self.t(group))
-                        .text_size(px(ui::LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .px_2()
-                        .when(i > 0, |h| h.mt(group_gap))
-                        .mb_1()
+            let group = section.group();
+            if !filtering && group != previous {
+                previous = group;
+                entry = if let Some(group) = group {
+                    entry.child(
+                        t.muted(self.t(group))
+                            .debug_selector(move || format!("settings-group-{group:?}"))
+                            .text_size(px(ui::LABEL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .px_2()
+                            .when(i > 0, |h| h.mt(group_gap))
+                            .mb_1(),
+                    )
                 } else {
-                    div().h(px(1.)).bg(rgb(t.line)).mx_2().my(divider_gap)
-                });
+                    entry.mt(footer_gap)
+                };
             }
             let icon = match section {
                 Section::Storage => Icon::HardDrive,
                 Section::About => Icon::About,
                 Section::General => Icon::Gear,
-                Section::Keybindings => Icon::Input,
+                Section::Keybindings => Icon::Keyboard,
                 Section::Models => Icon::Agent,
-                Section::Config => Icon::Settings,
+                Section::Config => Icon::SlidersHorizontal,
                 Section::Mcp => Icon::Server,
                 Section::Memory => Icon::Book,
                 Section::Plugins => Icon::Plug,
@@ -288,19 +341,17 @@ impl Desktop {
         let t = self.theme;
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
-        let page = column().size_full().flex_1().items_center().px_6();
+        let page = column().size_full().flex_1();
         let body = column()
             .debug_selector(|| "settings-body".into())
             .w_full()
-            .max_w(px(SETTINGS_WIDTH))
-            .px_1()
             .flex_1();
         let content = match p.section {
             None | Some(Section::General) => {
                 // Reserve the controls, headings and wrapped hints before distributing
                 // the remaining height across row padding and group gaps.
-                let spacing = ((panel_body_height(w) - px(415.)) / 27.)
-                    .clamp(px(3.), px(14.))
+                let spacing = ((panel_body_height(w) - settings_top(w) - px(415.)) / 27.)
+                    .clamp(px(3.), px(10.))
                     .floor();
                 return page.child(
                     body.id("general-scroll")
@@ -313,7 +364,7 @@ impl Desktop {
                                 .map(|&item| self.general_row(item, spacing, w, cx));
                             column()
                                 .flex_shrink_0()
-                                .gap(spacing.min(px(10.)))
+                                .gap(spacing)
                                 .child(self.group_title(title))
                                 .child(
                                     self.settings_card(rows)
@@ -701,8 +752,7 @@ impl Desktop {
             .rounded(px(CARD_RADIUS))
             .bg(rgb(t.page))
             .border_1()
-            .border_color(rgb(t.line))
-            .shadow_xs();
+            .border_color(rgb(t.line));
         for (i, row) in rows.into_iter().enumerate() {
             if i > 0 {
                 card = card.child(div().h(px(1.)).flex_shrink_0().bg(rgb(t.line)));

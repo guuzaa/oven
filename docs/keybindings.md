@@ -138,7 +138,7 @@ version = 1
 | 用量 | ←/→、Tab / Shift+Tab 切换时段，有数据时 R 刷新，Esc 关闭 |
 | 初次引导 | 欢迎页 Tab / Shift+Tab 移动，Enter 或空格激活，Esc 跳过。语言列表也支持 ↑/↓，Esc 收起。服务商和工作区列表 ↑/↓ 或 Tab 系列移动，Enter 选择。表单 Tab 系列切字段、Enter 验证，Esc 返回 |
 | 设置导航 | 有可选项时 ↑/↓、Tab / Shift+Tab 移动，Enter 激活，Esc 收起下拉或返回。服务商配置表单 Tab 系列切字段、Enter 提交 |
-| 用户配置、扩展编辑 | Tab / Shift+Tab 切字段，Mod+S 保存。用户配置字段聚焦时 Enter 也保存。多行 MCP 参数和 TOML 框 Enter 换行。Esc 退出编辑或返回 |
+| 运行与权限、扩展编辑 | Tab / Shift+Tab 切字段，Mod+S 保存。「运行与权限」的字段聚焦时 Enter 也保存。多行 MCP 参数和 TOML 框 Enter 换行。Esc 退出编辑或返回 |
 | 记忆 | 列表 ↑/↓ 移动、Enter 查看。详情 Mod+C 复制、Enter 编辑。编辑时 Tab / Shift+Tab 切换摘要和正文，正文 Enter 换行，Mod+S 保存，Esc 返回 |
 
 参见[工作台](../crates/desktop/app/src/desktop/workbench.rs)、[启动器](../crates/desktop/ui/src/workbench.rs)、[文件浏览](../crates/desktop/app/src/desktop/workbench/files.rs)、[终端](../crates/desktop/app/src/desktop/workbench/terminal.rs)、[浏览器](../crates/desktop/app/src/desktop/workbench/browser/escape.js)、[引导](../crates/desktop/app/src/desktop/onboarding.rs)、[用量](../crates/desktop/app/src/desktop/usage.rs)和[菜单](../crates/desktop/app/src/desktop/commands/app_menu.rs)。

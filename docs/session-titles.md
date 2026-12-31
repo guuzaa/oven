@@ -1,7 +1,7 @@
 # Session titles
 
-Open **Settings → User configuration** in the desktop app, or search settings
-for **Session title model**. Pick **Native titles only** or **First message**, choose a suggested model,
+Open **Settings → Limits & permissions** in the desktop app, or search settings
+for **Session title model**. Pick **Built-in titles only** or **First message**, choose a suggested model,
 or enter the full `provider/model` ID from a configured connection. Save and
 start a new session. The CLI and TUI read the same user configuration.
 

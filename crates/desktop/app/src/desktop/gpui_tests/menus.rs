@@ -505,23 +505,22 @@ fn windows_search_and_usage_block_title_actions_until_dismissed(cx: &mut TestApp
 
 #[cfg(all(windows, debug_assertions))]
 #[gpui::test]
-fn windows_settings_dialog_blocks_back_and_menu_buttons(cx: &mut TestAppContext) {
+fn windows_settings_dialog_blocks_menus_and_intercepts_back(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| {
         d.show_settings(cx);
         d.show_section(Section::Models, cx);
         d.open_panel(Panel::Providers, cx);
     });
-    for id in ["settings-back", "window-menu-1"] {
-        let button = ui.cx.debug_bounds(id).unwrap();
-        ui.cx.simulate_click(button.center(), Default::default());
-        assert!(ui.cx.debug_bounds("settings-dialog").is_some());
-        ui.step(|d, _, _| assert!(d.app_menu.is_none()));
-    }
+    let button = ui.cx.debug_bounds("window-menu-1").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+    assert!(ui.cx.debug_bounds("settings-dialog").is_some());
+    ui.step(|d, _, _| assert!(d.app_menu.is_none()));
     ui.cx.simulate_keystrokes("f10");
     ui.step(|d, _, _| assert!(d.app_menu.is_none()));
-    let close = ui.cx.debug_bounds("settings-close").unwrap();
-    ui.cx.simulate_click(close.center(), Default::default());
+    let back = ui.cx.debug_bounds("settings-back").unwrap();
+    ui.cx.simulate_click(back.center(), Default::default());
+    assert!(ui.cx.debug_bounds("settings-dialog").is_none());
     ui.step(|d, _, _| assert!(d.in_settings() && d.title_controls_available()));
 }
 
@@ -980,11 +979,11 @@ fn windows_shortcuts_only_show_bound_keys(cx: &mut TestAppContext) {
 
 #[cfg(all(windows, debug_assertions))]
 #[gpui::test]
-fn windows_settings_keeps_menus_beside_back_button(cx: &mut TestAppContext) {
+fn windows_settings_keeps_menus_above_back_button(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| d.show_settings(cx));
     let back = ui.cx.debug_bounds("settings-back").unwrap();
-    assert!(back.right() <= ui.cx.debug_bounds("window-menu-0").unwrap().left());
+    assert!(back.top() >= ui.cx.debug_bounds("window-menu-0").unwrap().bottom());
     for menu in [
         "window-menu-0",
         "window-menu-1",

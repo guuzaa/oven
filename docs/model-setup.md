@@ -1,6 +1,6 @@
 # Model connections
 
-In desktop **Settings → Models → Add provider**, or the first-run guide, filter by
+In desktop **Settings → Models & providers → Add provider**, or the first-run guide, filter by
 **Coding plan** or **Pay-as-you-go API**. Check the selected URL and model, enter
 the credential for this specific endpoint, and save. Repeat for the other account
 to make both available in the model picker. The TUI offers the same choices in

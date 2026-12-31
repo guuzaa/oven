@@ -138,8 +138,8 @@ pub(in crate::desktop) struct SearchResult {
 impl Section {
     pub fn group(self) -> Option<Key> {
         match self {
-            Self::General | Self::Config | Self::Keybindings => Some(Key::SettingsApp),
-            Self::Models | Self::Memory => Some(Key::SettingsAgent),
+            Self::General | Self::Keybindings => Some(Key::SettingsApp),
+            Self::Models | Self::Config | Self::Memory => Some(Key::SettingsAgent),
             Self::Plugins | Self::Browser | Self::Mcp => Some(Key::Integrations),
             Self::Storage | Self::About => None,
         }

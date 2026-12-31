@@ -396,6 +396,24 @@ impl Desktop {
 }
 
 impl Desktop {
+    #[cfg(windows)]
+    fn title_controls(&self, w: &Window, visible: Pixels, cx: &Context<Self>) -> Div {
+        let row = bar().relative().gap_0();
+        let (row, menu_left) = if self.in_settings() {
+            (row.pl_2(), px(8.))
+        } else {
+            (row.child(self.sidebar_button(w, visible, cx)), px(40.))
+        };
+        row.children(self.menu_buttons(menu_left, cx)).when(
+            !self.title_controls_available(),
+            |controls| {
+                controls
+                    .opacity(0.55)
+                    .child(div().absolute().inset_0().occlude())
+            },
+        )
+    }
+
     fn window_surface(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         div()
@@ -481,7 +499,7 @@ impl Render for Desktop {
                 self.workspace_panels(root, w, cx)
             };
             let root = root.when(
-                !cfg!(windows) && (settings || self.active.is_some()),
+                !cfg!(windows) && !settings && self.active.is_some(),
                 |root| root.child(self.sidebar_button(w, visible, cx)),
             );
             if settings {
@@ -537,16 +555,6 @@ impl Render for Desktop {
         });
         #[cfg(windows)]
         let root = {
-            let controls = bar()
-                .relative()
-                .gap_0()
-                .child(self.sidebar_button(w, visible, cx))
-                .children(self.menu_buttons(px(40.), cx))
-                .when(!self.title_controls_available(), |controls| {
-                    controls
-                        .opacity(0.55)
-                        .child(div().absolute().inset_0().occlude())
-                });
             let title = bar()
                 .h(px(super::app_menu::TITLE_HEIGHT))
                 .gap_0()
@@ -554,7 +562,7 @@ impl Render for Desktop {
                 .text_color(rgb(t.muted))
                 .text_size(px(ui::LABEL))
                 .line_height(px(18.))
-                .child(controls)
+                .child(self.title_controls(w, visible, cx))
                 .child(
                     div()
                         .flex_1()
