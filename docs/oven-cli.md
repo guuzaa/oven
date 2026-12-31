@@ -217,4 +217,19 @@ reuses the DeepSeek key. Use `--api-key` to replace the user key or
 `--activate` is passed or when nothing usable is selected already. A shipped
 model is left undeclared unless a flag overrides something, because a declared
 entry replaces its catalog entry instead of merging with it — so an override is
-seeded from the whole catalog entry first. `README.md` has the flag list.
+seeded from the whole catalog entry first.
+
+### `oven model add` flags
+
+| Flag | Purpose |
+| --- | --- |
+| `--base-url` | Set the endpoint for a custom provider. |
+| `--protocol` | Select a custom provider's protocol (default `completions`). |
+| `--api-key` / `--api-key-env` | Save a key or read it from `OVEN_API_KEY` without saving it. |
+| `--model` | Set the model ID used by the provider. |
+| `--context-window`, `--max-output-tokens` | Set token limits. Values like `200k` and `1m` are accepted. |
+| `--no-tools`, `--no-vision` | Mark the model as lacking tool support or image input. |
+| `--reasoning-effort` | Override the model's reasoning effort. See `oven model add --help` for accepted values. |
+| `--activate` | Switch to the new provider and model. |
+| `--no-verify` | Skip the one-token connectivity check. |
+| `--yes` | Write the configuration without showing a preview. |
