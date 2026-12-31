@@ -1,29 +1,84 @@
 //! Native status rows shared by main and side conversations.
 use super::{
-    Context, Desktop, Div, Icon, Key, Locale, Session, Stateful, bar, column, div, local_timestamp,
-    px, relative, rgb, ui,
+    Context, Desktop, Div, Icon, Key, Session, Stateful, bar, column, div, local_timestamp, px,
+    relative, rgb, ui,
 };
-use crate::ui::Scrollable;
-use gpui::prelude::*;
+use crate::ui::{Scrollable, Theme};
+use gpui::{
+    Easing, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
+    TimedTransformation, Transformation, prelude::FluentBuilder,
+};
 use oven_app::{PluginProgress, WatchEvent, WatchInfo};
+use std::{num::NonZeroU32, time::Duration};
 
 const ROW: f32 = 26.;
 const VISIBLE_ROWS: f32 = 2.;
+const MARKER: f32 = 14.;
+const PULSE: Duration = Duration::from_millis(1600);
 
-fn status_text(lang: Locale, id: &str, status: &str) -> String {
-    if id == "loop"
-        && let Some((phase, round)) = status.split_once(' ')
-        && let Ok(round) = round.parse::<u32>()
-    {
-        let phase = match phase {
-            "Implement" => Key::LoopImplement,
-            "Review" => Key::LoopReview,
-            _ => return status.to_owned(),
-        };
-        let cycle = lang.get(Key::LoopRound).replace("{}", &round.to_string());
-        return format!("{cycle} · {}", lang.get(phase));
-    }
-    status.to_owned()
+enum Stage {
+    Done,
+    Active,
+    Pending,
+}
+
+fn loop_phase(status: &str) -> Option<(Key, NonZeroU32)> {
+    let (phase, round) = status.split_once(' ')?;
+    let phase = match phase {
+        "Implement" => Key::LoopImplement,
+        "Review" => Key::LoopReview,
+        _ => return None,
+    };
+    Some((phase, round.parse().ok()?))
+}
+
+fn stage(t: Theme, label: &'static str, state: Stage) -> Div {
+    let marker = div()
+        .size(px(MARKER))
+        .flex()
+        .items_center()
+        .justify_center();
+    let ring = div().size(px(12.)).rounded_full().border_1();
+    let (marker, color) = match state {
+        Stage::Done => (
+            marker
+                .debug_selector(|| "loop-done".into())
+                .child(Icon::Check.draw(MARKER).text_color(rgb(t.good))),
+            t.muted,
+        ),
+        Stage::Active => {
+            let dot = Icon::Dot
+                .draw(6.)
+                .text_color(rgb(t.ink))
+                .with_timed_transformation(
+                    TimedTransformation::new(PULSE)
+                        .to(Transformation::default().with_alpha(0.45))
+                        .with_easing(Easing::EaseInOut)
+                        .alternate()
+                        .with_max_fps(16.),
+                );
+            (
+                marker.debug_selector(|| "loop-active".into()).child(
+                    ring.border_color(rgb(t.ink))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(dot),
+                ),
+                t.ink,
+            )
+        }
+        Stage::Pending => (
+            marker
+                .debug_selector(|| "loop-pending".into())
+                .child(ring.border_color(rgb(t.muted))),
+            t.muted,
+        ),
+    };
+    bar()
+        .gap_1()
+        .child(marker)
+        .child(t.muted(label).text_color(rgb(color)))
 }
 
 impl Desktop {
@@ -35,30 +90,69 @@ impl Desktop {
         index: usize,
     ) -> Stateful<Div> {
         let t = self.theme;
-        let mut label = format!("{id} · {}", status_text(self.lang, id, status));
-        if let Some(detail) = progress
+        let detail = progress
             .and_then(|p| p.detail.as_deref())
-            .filter(|s| !s.is_empty())
-        {
-            label.push_str(" · ");
-            label.push_str(detail);
-        }
-        let tally = progress.map(|p| format!("{} / {}", p.current, p.total));
-        let summary = tally
-            .as_ref()
-            .map_or_else(|| label.clone(), |numbers| format!("{label} · {numbers}"));
+            .filter(|s| !s.is_empty());
+        let describe = |mut label: String| {
+            if let Some(detail) = detail {
+                label.push_str(" · ");
+                label.push_str(detail);
+            }
+            label
+        };
         let icon = if id == "loop" {
             Icon::Refresh
         } else {
             Icon::Plug
         };
-        bar()
+        let row = bar()
             .id(("workflow", index))
             .debug_selector(move || format!("workflow-{index}"))
-            .aria_label(summary.clone())
-            .tooltip(ui::hint(t, summary))
             .h(px(ROW))
-            .child(icon.draw(14.).text_color(rgb(t.muted)))
+            .child(icon.draw(14.).text_color(rgb(t.muted)));
+        if id == "loop"
+            && let Some((phase, round)) = loop_phase(status)
+        {
+            let cycle = self.t(Key::LoopRound).replace("{}", &round.to_string());
+            let summary = describe(format!("{id} · {cycle} · {}", self.t(phase)));
+            let (implement, review) = if phase == Key::LoopImplement {
+                (Stage::Active, Stage::Pending)
+            } else {
+                (Stage::Done, Stage::Active)
+            };
+            return row
+                .aria_label(summary.clone())
+                .tooltip(ui::hint(t, summary))
+                .child(
+                    t.muted(cycle)
+                        .flex_shrink_0()
+                        .debug_selector(move || format!("loop-round-{round}")),
+                )
+                .child(
+                    stage(t, self.t(Key::LoopImplement), implement)
+                        .debug_selector(|| "loop-implement".into()),
+                )
+                .child(div().w(px(18.)).h(px(1.)).flex_shrink_0().bg(rgb(t.line)))
+                .child(
+                    stage(t, self.t(Key::LoopReview), review)
+                        .debug_selector(|| "loop-review".into()),
+                )
+                .when_some(detail, |b, text| {
+                    b.child(
+                        t.muted_marquee(text.to_owned())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                });
+        }
+        let label = describe(format!("{id} · {status}"));
+        let tally = progress.map(|p| format!("{} / {}", p.current, p.total));
+        let summary = tally
+            .as_ref()
+            .map_or_else(|| label.clone(), |numbers| format!("{label} · {numbers}"));
+        row.aria_label(summary.clone())
+            .tooltip(ui::hint(t, summary))
             .child(t.muted_marquee(label).flex_1().min_w_0().truncate())
             .when_some(progress, |b, p| {
                 let fraction = (p.current.min(p.total) as f32) / p.total.max(1) as f32;

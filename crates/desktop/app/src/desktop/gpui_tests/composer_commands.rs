@@ -2,7 +2,7 @@ use super::{Arc, Command, Locale, Section, TestAppContext, Ui, key, px};
 use crate::desktop::Tool;
 use crate::runtime::preferences::{Appearance, General};
 use gpui::size;
-use oven_app::{Input, PluginProgress, WatchEvent, WatchInfo};
+use oven_app::{AppPhase, Input, PluginProgress, TurnId, WatchEvent, WatchInfo};
 use tokio::sync::mpsc;
 
 fn click(ui: &mut Ui, selector: &'static str) {
@@ -97,10 +97,10 @@ fn watches_and_workflow_progress_are_bounded_and_stop_preserves_the_draft(cx: &m
                     deadline_ms: 5000,
                     path: Some("输出目录/".repeat(50) + "test.log"),
                 }]);
-                frame.plugin_status = Arc::new([("loop".into(), "Review 3".into())].into());
+                frame.plugin_status = Arc::new([("review".into(), "Review 3".into())].into());
                 frame.plugin_progress = Arc::new(
                     [(
-                        "loop".into(),
+                        "review".into(),
                         PluginProgress {
                             current: 2,
                             total: 2,
@@ -122,6 +122,7 @@ fn watches_and_workflow_progress_are_bounded_and_stop_preserves_the_draft(cx: &m
                 ui.advance_frame(16);
                 let stop = ui.cx.debug_bounds("watch-stop-42").unwrap();
                 let meter = ui.cx.debug_bounds("workflow-meter-0").unwrap();
+                assert!(ui.cx.debug_bounds("loop-active").is_none());
                 let editor = ui.cx.debug_bounds("composer").unwrap();
                 assert!(stop.top() >= px(0.) && stop.right() <= window.width);
                 assert!(meter.size.width > px(0.) && meter.right() <= window.width);
@@ -145,4 +146,81 @@ fn watches_and_workflow_progress_are_bounded_and_stop_preserves_the_draft(cx: &m
             assert!(ui.cx.debug_bounds("workflow-meter-0").is_none());
         }
     }
+}
+
+#[gpui::test]
+fn loop_stages_follow_the_current_round_and_reset_on_retry(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    set_draft(&mut ui, "unfinished draft");
+    let turn_id = TurnId::next();
+    let mut layout = None;
+    for (status, cycle_id, current) in [
+        ("Implement 1", "loop-round-1", 1),
+        ("Review 1", "loop-round-1", 2),
+        ("Implement 2", "loop-round-2", 1),
+    ] {
+        ui.session(|s, _, cx| {
+            let mut frame = s.frame.clone();
+            frame.levels.phase = AppPhase::Running { turn_id };
+            frame.plugin_status = Arc::new([("loop".into(), status.into())].into());
+            frame.plugin_progress = Arc::new(
+                [(
+                    "loop".into(),
+                    PluginProgress {
+                        current,
+                        total: 2,
+                        detail: None,
+                    },
+                )]
+                .into(),
+            );
+            s.update(frame, cx);
+        });
+        for reduced in [false, true] {
+            ui.step(|_, _, cx| cx.set_reduce_motion(reduced));
+            ui.advance_frame(16);
+            let row = ui.cx.debug_bounds("workflow-0").unwrap();
+            let cycle = ui.cx.debug_bounds(cycle_id).unwrap();
+            let implement = ui.cx.debug_bounds("loop-implement").unwrap();
+            let review = ui.cx.debug_bounds("loop-review").unwrap();
+            let active = ui.cx.debug_bounds("loop-active").unwrap();
+            let editor = ui.cx.debug_bounds("composer").unwrap();
+            assert_eq!(*layout.get_or_insert((row, editor)), (row, editor));
+            assert!(ui.cx.debug_bounds("workflow-meter-0").is_none());
+            assert!(cycle.right() <= implement.left() && implement.right() < review.left());
+            assert!(review.is_contained_within(&row) && row.bottom() <= editor.top());
+            if current == 1 {
+                assert!(active.is_contained_within(&implement));
+                assert!(
+                    ui.cx
+                        .debug_bounds("loop-pending")
+                        .unwrap()
+                        .is_contained_within(&review)
+                );
+                assert!(ui.cx.debug_bounds("loop-done").is_none());
+            } else {
+                assert!(active.is_contained_within(&review));
+                assert!(
+                    ui.cx
+                        .debug_bounds("loop-done")
+                        .unwrap()
+                        .is_contained_within(&implement)
+                );
+                assert!(ui.cx.debug_bounds("loop-pending").is_none());
+            }
+            ui.advance_frame(800);
+            assert_eq!(ui.cx.debug_bounds("loop-active"), Some(active));
+            assert_eq!(ui.cx.debug_bounds("composer"), Some(editor));
+        }
+    }
+    ui.session(|s, _, cx| {
+        let mut frame = s.frame.clone();
+        frame.levels.phase = AppPhase::Idle;
+        frame.plugin_status = Default::default();
+        frame.plugin_progress = Default::default();
+        s.update(frame, cx);
+        assert_eq!(s.composer.draft.read(cx).text, "unfinished draft");
+    });
+    ui.advance_frame(16);
+    assert!(ui.cx.debug_bounds("workflow-0").is_none());
 }

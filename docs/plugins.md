@@ -39,7 +39,7 @@ The default profile includes [loop.js](../runtime/commands/loop.js). Run it dire
 /loop Fix duplicate submissions on Enter and add a regression test for repeated key events.
 ```
 
-The composer shows the current phase and cycle, for example `loop · Review 4`. Subscribers receive a `phase` event with `phase` and `round` on each transition. Each cycle starts with implementation and checks. The same model then reviews the evidence in the same conversation. If a phase callback fails, the command stops. The reviewer can inspect the workspace with `glob`, `grep` and `file_read`, subject to mode and plugin restrictions.
+Desktop shows the round number and highlights the current stage above the composer. Text clients receive a label such as `loop · Review 4`. Subscribers receive a `phase` event with `phase` and `round` on each transition. Each cycle starts with implementation and checks. The same model then reviews the evidence in the same conversation. If a phase callback fails, the command stops. The reviewer can inspect the workspace with `glob`, `grep` and `file_read`, subject to mode and plugin restrictions.
 
 To request another implementation cycle, the reviewer calls `loop_retry` with a concrete next action. This tool is available only during review and respects the same tool filters. A plain review answer ends the loop. Text in a reply never triggers a retry.
 
@@ -90,7 +90,9 @@ In an active workflow with the `status` capability, update the same row as
 work advances. Desktop renders the text, optional detail and current step
 using native controls in the main and side conversations. The bundled
 `/loop` command reports implementation as step 1 of 2 and review as step 2
-of 2 within each round. A retry starts a new round.
+of 2 within each round. Desktop displays these as two named stages alongside
+the round number. A retry starts a new round at **Implement**. Other plugins
+keep the numeric meter when they report a count.
 
 ```js
 await oven.status({ text: "Checking files", detail: "README.md", current: 1, total: 3 });

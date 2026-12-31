@@ -776,7 +776,10 @@ hint. Removing the command with **×** keeps what you typed after it.
 Use [`/watch change build.log` or `/watch after 10m`](watch.md) to get a
 one-time notification while continuing the conversation. The rows above the
 composer show active watches and [plugin progress](plugins.md#composer-progress).
-For `/loop`, the meter tracks the current round's implementation and review.
+For `/loop`, the row shows the round number and two stages, **Implement** and
+**Review**. A filled dot marks the current stage, a check marks a completed
+stage and an empty circle marks the next stage. A retry starts a new round
+at **Implement**. With reduced motion enabled, the current dot stays still.
 
 Select draft text to open the formatting toolbar near the selection.
 Open **H** to choose **Heading 1**, **Heading 2**, **Heading 3** or

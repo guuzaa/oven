@@ -2,7 +2,9 @@ use super::{
     questions::{ask_question, request_approval},
     *,
 };
-use oven_app::{InputId, QueuedInputView};
+use crate::runtime::preferences::{Appearance, General};
+use gpui::size;
+use oven_app::{InputId, PluginProgress, QueuedInputView};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 fn add_child(
@@ -41,6 +43,52 @@ fn show_popup(ui: &mut Ui, question: bool) -> (LocalSessionId, UnboundedReceiver
         d.show_side(child, point(px(400.), w.viewport_size().height * 0.5), cx);
         (child, rx)
     })
+}
+
+#[gpui::test]
+fn loop_stages_fit_above_the_side_composer(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (child, _rx) = show_popup(&mut ui, false);
+    ui.step(|d, _, cx| {
+        let c = d.sessions.get_mut(&child).unwrap();
+        let mut frame = c.frame.clone();
+        frame.plugin_status = Arc::new([("loop".into(), "Review 12".into())].into());
+        frame.plugin_progress = Arc::new(
+            [(
+                "loop".into(),
+                PluginProgress {
+                    current: 2,
+                    total: 2,
+                    detail: Some("checking ".repeat(14)),
+                },
+            )]
+            .into(),
+        );
+        c.update(frame, cx);
+    });
+    for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
+        ui.cx.simulate_resize(window);
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            for lang in Locale::ALL {
+                ui.step(|d, _, cx| {
+                    d.lang = lang;
+                    cx.set_global(lang);
+                    cx.global_mut::<General>().appearance = appearance;
+                });
+                ui.advance_frame(16);
+                let popup = ui.cx.debug_bounds("side-popup").unwrap();
+                let row = ui.cx.debug_bounds("workflow-0").unwrap();
+                let editor = ui.cx.debug_bounds("side-composer").unwrap();
+                let review = ui.cx.debug_bounds("loop-review").unwrap();
+                assert!(row.is_contained_within(&popup) && row.bottom() <= editor.top());
+                assert!(
+                    review.is_contained_within(&row),
+                    "{lang:?} {row:?} {review:?}"
+                );
+                assert!(ui.cx.debug_bounds("workflow-meter-0").is_none());
+            }
+        }
+    }
 }
 
 fn long_popup_reply(ui: &mut Ui, child: LocalSessionId) -> gpui::ListState {
