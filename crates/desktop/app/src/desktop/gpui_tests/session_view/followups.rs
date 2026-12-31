@@ -312,6 +312,7 @@ fn streaming_long_code_preserves_composition_queue_actions_and_full_selection(
             s.frame.levels.phase.turn_id().unwrap()
         });
         queue(&mut ui, 1, "换个方向");
+        let stop = ui.bounds("cancel");
         let id = ui.session(|s, w, cx| {
             s.composer.draft.update(cx, |f, cx| {
                 f.replace_and_mark_text_in_range(None, "ni", None, w, cx)
@@ -320,7 +321,7 @@ fn streaming_long_code_preserves_composition_queue_actions_and_full_selection(
         });
         ui.advance_frame(16);
         assert!(!ui.visible("cancel"));
-        assert!(ui.visible("send"));
+        assert_eq!(ui.bounds("send"), stop);
         ui.session(|s, _, cx| assert!(!s.can_submit_message(cx)));
         ui.cx.simulate_event(super::key("enter"));
         assert!(commands.try_recv().is_err());
@@ -337,6 +338,7 @@ fn streaming_long_code_preserves_composition_queue_actions_and_full_selection(
                 .update(cx, |f, cx| f.replace_text_in_range(None, "你", w, cx));
         });
         ui.cx.simulate_input("好");
+        assert_eq!(ui.bounds("send"), stop);
         ui.click("deliver-now-0");
         assert_eq!(
             commands.try_recv().unwrap(),

@@ -160,7 +160,7 @@ impl Snapshot for ControlsKey {
             session,
             phase: levels.phase.clone(),
             read_only: c.read_only(),
-            action: c.message_action(false, cx),
+            action: c.message_action(cx),
             mode: levels.mode,
             expanded: c.mode_cursor.is_some(),
             permissions: levels.permissions.clone(),

@@ -2,7 +2,7 @@ use super::bindings::pressed;
 use super::menu;
 use crate::desktop::preferences::GeneralControl;
 use crate::desktop::{
-    Desktop, Dropdown, Field, Key, LocalSessionId, Locale, Panel, Section, Session, preferences,
+    Desktop, Dropdown, Field, LocalSessionId, Locale, Panel, Section, Session, preferences,
     runtime, sidebar,
 };
 use gpui::{App, Context, Entity, KeyDownEvent, Keystroke, ScrollStrategy, Window, px};
@@ -85,7 +85,7 @@ impl Desktop {
             && !c.picker_open()
             && !c.composer.mentions.open()
             && !c.reading.has_selection()
-            && c.message_action(self.side_id().is_some(), cx) == Some((Key::QueueNextTurn, true))
+            && c.has_followup_draft(self.side_id().is_some(), cx)
             && self.visible_commands(c, cx).is_empty()
     }
 

@@ -641,8 +641,6 @@ catalog! {
     EditHint:"重新发送将替换此消息并移除后续消息。已修改的文件不会回退","Resending replaces this message and removes later messages. File changes remain.","再送信するとメッセージが置き換わり、以降のメッセージが削除されます。ファイルの変更は残ります。","다시 보내면 이 메시지가 교체되고 이후 메시지가 삭제됩니다. 파일 변경 사항은 유지됩니다.";
     SessionActions:"会话操作","Session actions","セッション操作","세션 메뉴";
     Queued:"待发送","Queued","送信待ち","전송 대기";
-    QueueNextTurn:"排到下一轮","Queue for next turn","次のターンに送信","다음 턴에 보내기";
-    QueueButton:"排到下一轮","Next turn","次のターン","다음 턴";
     EscapeStop:"Esc 停止","Esc to stop","Esc で停止","Esc로 중지";
     Unqueue:"撤回到输入框","Return to draft","入力欄に戻す","입력창으로 되돌리기";
     WaitingToSend:"等待发送","Waiting to send","送信待ち","전송 대기 중";

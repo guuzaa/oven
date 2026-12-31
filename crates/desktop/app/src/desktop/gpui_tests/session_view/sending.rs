@@ -135,6 +135,9 @@ fn a_running_watch_command_does_not_queue_or_capture_attachments(cx: &mut TestAp
         frame.levels.provider.has_api_key = true;
         session.update(frame, cx);
         session.set_draft(TEXT, cx);
+    });
+    assert!(!ui.visible("queue-stop-hint"));
+    ui.session(|session, _, cx| {
         session.send(cx);
         assert!(session.draft(cx).text.is_empty());
         assert!(session.frame.outbox.waiting.is_empty());

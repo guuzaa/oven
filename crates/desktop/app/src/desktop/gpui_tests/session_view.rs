@@ -686,10 +686,7 @@ fn stopping_a_reply_with_escape_keeps_the_unsent_draft(cx: &mut TestAppContext) 
         session.frame.levels.provider.has_api_key = true;
         start_streaming(session, cx);
         session.set_draft("save for later", cx);
-        assert_eq!(
-            session.message_action(false, cx),
-            Some((Key::QueueNextTurn, true))
-        );
+        assert_eq!(session.message_action(cx), Some((Key::Send, true)));
         session.frame.levels.phase.turn_id().unwrap()
     });
     ui.cx.simulate_keystrokes("escape escape");
@@ -702,6 +699,8 @@ fn stopping_a_reply_with_escape_keeps_the_unsent_draft(cx: &mut TestAppContext) 
 fn streaming_followups_share_one_button_and_queue_for_next_turn(cx: &mut TestAppContext) {
     use oven_app::{Delivery, Input, InputId};
     let mut ui = Ui::new(cx);
+    #[cfg(debug_assertions)]
+    let send_size = ui.bounds("send").size;
     let mut rx = ui.capture_commands(|session, _, cx| {
         session.frame.levels.provider.has_api_key = true;
         start_streaming(session, cx);
@@ -722,6 +721,7 @@ fn streaming_followups_share_one_button_and_queue_for_next_turn(cx: &mut TestApp
             assert!(!ui.visible("cancel"));
             assert!(ui.visible("queue-stop-hint"));
             let send = ui.bounds("send");
+            assert_eq!(send.size, send_size);
             if text == "first" {
                 ui.cx.simulate_click(send.center(), Default::default());
             } else {

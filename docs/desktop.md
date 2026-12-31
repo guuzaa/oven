@@ -90,8 +90,8 @@ Expand the folder to see individual sessions. Unread sessions are visible even b
 the first page. Select a background notification to open the session that
 needs input or has finished.
 
-During a reply, type a follow-up to switch **Stop** to **Next turn**.
-Press Enter or click the button to queue your message. When **Esc to stop**
+During a reply, type a follow-up to switch **Stop** to **Send**.
+Press Enter or click **Send** to queue your message. When **Esc to stop**
 appears, press Esc to stop the reply and keep your draft. In a side chat,
 this stops the side reply and keeps the popup open. **Stop** returns when
 the composer is empty. Queued messages appear below the reply with

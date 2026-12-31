@@ -310,20 +310,10 @@ impl Desktop {
             (t.selected, t.selected)
         };
         t.base_control(id, hover)
-            .h(px(ACTION_SIZE))
+            .size(px(ACTION_SIZE))
             .rounded_full()
             .aria_label(self.t(label))
             .bg(rgb(background))
-            .when_else(
-                label == Key::QueueNextTurn,
-                |b| {
-                    b.px_2()
-                        .gap_1()
-                        .text_color(foreground)
-                        .child(self.t(Key::QueueButton))
-                },
-                |b| b.w(px(ACTION_SIZE)),
-            )
             .child(icon.draw(18.).text_color(foreground))
     }
 
@@ -380,9 +370,8 @@ impl Desktop {
     }
 
     pub(super) fn message_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
-        let side = self.side_id() == Some(c.transcript.read(cx).session);
         bar().children(
-            c.message_action(side, cx)
+            c.message_action(cx)
                 .map(|(label, enabled)| self.composer_action(c, label, enabled, cx)),
         )
     }

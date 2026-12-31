@@ -1158,7 +1158,13 @@ impl Session {
         .then(|| field.text.trim_start()["/watch".len()..].trim())
     }
 
-    pub(super) fn message_action(&self, side: bool, cx: &App) -> Option<(Key, bool)> {
+    pub(super) fn has_followup_draft(&self, side: bool, cx: &App) -> bool {
+        self.can_submit_message(cx)
+            && self.watch_args(cx).is_none()
+            && (side || self.typed_command(cx).is_none())
+    }
+
+    pub(super) fn message_action(&self, cx: &App) -> Option<(Key, bool)> {
         let running = self.frame.levels.phase.is_active() && !self.read_only();
         if self.pending().is_some() {
             return running.then_some((Key::Stop, true));
@@ -1174,17 +1180,7 @@ impl Session {
         {
             return Some((Key::Stop, true));
         }
-        let enabled = self.can_submit_message(cx);
-        let queued = (enabled || running)
-            && self.queues_next_turn()
-            && self.watch_args(cx).is_none()
-            && (side || self.typed_command(cx).is_none());
-        let label = if queued {
-            Key::QueueNextTurn
-        } else {
-            Key::Send
-        };
-        Some((label, enabled))
+        Some((Key::Send, self.can_submit_message(cx)))
     }
 
     fn submit_message(&mut self, cx: &mut App) {
