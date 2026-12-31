@@ -3,7 +3,6 @@ pub(in crate::desktop) enum Panel {
     Session,
     Providers,
     Setup,
-    Models,
     Files,
     Patch,
     Trace,
@@ -31,7 +30,7 @@ impl PanelNavigation {
     pub fn background(&self) -> Panel {
         match self.settings_path.first() {
             // A form's input entities can only be mounted in one place.
-            Some(Panel::Models | Panel::Providers | Panel::Setup) => Panel::Session,
+            Some(Panel::Providers | Panel::Setup) => Panel::Session,
             Some(origin) => *origin,
             None => self.current,
         }
@@ -56,7 +55,7 @@ impl PanelNavigation {
     }
     // Return the displaced panel so the controller can release its resources.
     pub fn switch(&mut self, panel: Panel) -> Panel {
-        if !matches!(panel, Panel::Providers | Panel::Models | Panel::Setup) {
+        if !matches!(panel, Panel::Providers | Panel::Setup) {
             self.leave_settings();
         }
         std::mem::replace(&mut self.current, panel)
@@ -80,18 +79,18 @@ mod tests {
     }
     #[test]
     fn close_restores_form_without_mounting_it_twice() {
-        let mut nav = PanelNavigation::new(Panel::Models);
+        let mut nav = PanelNavigation::new(Panel::Providers);
         nav.push_settings(Panel::Providers);
         nav.push_settings(Panel::Setup);
         assert_eq!(nav.background(), Panel::Session);
         nav.leave_settings();
-        assert_eq!(nav.current(), Panel::Models);
+        assert_eq!(nav.current(), Panel::Providers);
         assert!(!nav.in_settings());
     }
     #[test]
     fn leaving_settings_for_session_releases_background_patch() {
         let mut nav = PanelNavigation::new(Panel::Patch);
-        nav.push_settings(Panel::Models);
+        nav.push_settings(Panel::Providers);
         assert_eq!(nav.switch(Panel::Session), Panel::Patch);
         assert_eq!(nav.current(), Panel::Session);
         assert!(!nav.in_settings());

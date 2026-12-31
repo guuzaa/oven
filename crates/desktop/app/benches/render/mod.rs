@@ -1,5 +1,5 @@
 //! Native frame sampling for render_check.py. No interaction tests run here.
-use super::{Desktop, Panel, Section, Session, sample_history};
+use super::{Desktop, Section, Session, sample_history};
 use gpui::{Context, KeyDownEvent, Keystroke, Window, px};
 use oven_app::AgentMode;
 use std::{
@@ -357,7 +357,6 @@ fn advance_scene(desktop: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop
                 frame.live.clear();
                 frame.levels.phase = oven_app::AppPhase::Idle;
                 session.update(frame, cx);
-                session.switch_panel(Panel::Models);
                 check.stage = Some("settings-enter");
                 desktop.show_settings(cx);
                 Scene::Settings

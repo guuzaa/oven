@@ -373,6 +373,17 @@ fn limit(value: &str) -> Result<Option<u32>, Key> {
         .ok_or(Key::InvalidLimits)
 }
 
+fn active_provider(levels: &oven_app::AppLevels) -> Option<&str> {
+    if levels.provider.needs_setup() {
+        return None;
+    }
+    levels
+        .provider
+        .name
+        .as_deref()
+        .or_else(|| levels.model.split_once('/').map(|(name, _)| name))
+}
+
 pub(in crate::desktop) fn configured(
     levels: &oven_app::AppLevels,
     provider: &ProviderName,
@@ -381,11 +392,14 @@ pub(in crate::desktop) fn configured(
         .configured_providers
         .iter()
         .any(|n| n == provider.slug())
-        || !levels.provider.needs_setup()
-            && levels.provider.name.as_deref() == Some(provider.slug())
+        || active_provider(levels) == Some(provider.slug())
 }
 
 impl Session {
+    pub(in crate::desktop) fn current_provider(&self) -> Option<&str> {
+        active_provider(&self.frame.levels)
+    }
+
     pub(in crate::desktop) fn configure(&mut self, provider: ProviderName, cx: &mut App) {
         if self.setup.configuring {
             return;
@@ -419,8 +433,8 @@ impl ProviderForm {
         let catalog = oven_models::snapshot();
         let connection = catalog.connection(&provider);
         let active = levels
-            .map(|l| &l.provider)
-            .filter(|p| p.name.as_deref() == Some(name));
+            .filter(|l| l.provider.name.as_deref().or_else(|| active_provider(l)) == Some(name))
+            .map(|l| &l.provider);
         let saved = levels.is_some_and(|l| configured(l, &provider));
         self.mode = if saved {
             SetupMode::AddModel
@@ -428,14 +442,15 @@ impl ProviderForm {
             SetupMode::Connect
         };
         // Don't overwrite another saved provider's endpoint or model with catalog defaults.
+        let settings = levels.and_then(|l| l.provider_settings.get(name));
         let endpoint = active
             .and_then(|p| p.base_url.as_deref())
+            .or_else(|| settings.and_then(|s| s.base_url.as_deref()))
             .or_else(|| connection.endpoint.filter(|_| !saved));
         let model = selected
             .or_else(|| active.filter(|_| !saved).and_then(|p| p.model.as_deref()))
             .or_else(|| connection.model.filter(|_| !saved));
         self.editing_model = saved && selected.is_some();
-        let settings = levels.and_then(|l| l.provider_settings.get(name));
         self.provider_reasoning = settings.and_then(|s| s.reasoning.clone());
         let declared = settings.and_then(|settings| {
             let id = selected?;
@@ -458,8 +473,11 @@ impl ProviderForm {
         let window = self.saved_limits.0.map(|n| n.to_string());
         let output = self.saved_limits.1.map(|n| n.to_string());
         self.alternates.clear();
-        if let Some(provider) = active {
-            for url in &provider.alternate_urls {
+        if let Some(urls) = active
+            .map(|p| &p.alternate_urls)
+            .or_else(|| settings.map(|s| &s.alternate_urls))
+        {
+            for url in urls {
                 let field = Field::new(Key::Endpoint, false, cx);
                 field.update(cx, |f, cx| f.set(url.clone(), cx));
                 self.alternates.push(field);

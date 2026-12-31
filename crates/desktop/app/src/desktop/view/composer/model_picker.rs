@@ -18,6 +18,14 @@ pub(super) fn group_name(choice: &ModelChoice) -> &str {
         .unwrap_or(&choice.provider)
 }
 
+pub(in crate::desktop::view) fn choice_provider(choice: &ModelChoice) -> ProviderName {
+    let name = choice
+        .id
+        .split_once('/')
+        .map_or_else(|| group_name(choice), |(slug, _)| slug);
+    ProviderName::from(name)
+}
+
 fn matches_filter(model: &ModelChoice, filter: &str) -> bool {
     filter.is_empty()
         || model.id.to_lowercase().contains(filter)
@@ -27,23 +35,8 @@ fn matches_filter(model: &ModelChoice, filter: &str) -> bool {
 impl Session {
     pub(super) fn missing_provider(&self, choice: &ModelChoice) -> Option<ProviderName> {
         let levels = &self.frame.levels;
-        let model = ModelId::from(choice.id.as_str());
-        let provider = ProviderName::from(model.vendor().unwrap_or_else(|| group_name(choice)));
-        let active = ModelId::from(levels.model.as_str());
-        let current = levels.provider.name.is_none()
-            && !levels.provider.needs_setup()
-            && active.vendor() == Some(provider.slug());
-        (!current && !configured(levels, &provider)).then_some(provider)
-    }
-
-    pub(in crate::desktop) fn current_model_group(&self) -> Option<String> {
-        let levels = &self.frame.levels;
-        let active = ModelId::without_variant(self.active_model()?);
-        levels
-            .models
-            .iter()
-            .find(|m| m.id == active)
-            .map(|m| group_name(m).to_owned())
+        let provider = choice_provider(choice);
+        (!configured(levels, &provider)).then_some(provider)
     }
 
     pub(in crate::desktop::view) fn model_choices(&self) -> impl Iterator<Item = &ModelChoice> {
@@ -156,7 +149,7 @@ impl Desktop {
             }
             return true;
         }
-        if c.panel() != Panel::Models && !c.model_menu {
+        if !c.model_menu {
             return false;
         }
         let picker = c.model_picker(&c.model.read(cx).text);
@@ -186,12 +179,11 @@ impl Desktop {
                 .or_else(|| (results.len() == 1).then_some(0))
             else {
                 // Ambiguous searches require an explicit choice. Unlisted IDs still work.
-                if c.model_menu && results.is_empty() {
+                if results.is_empty() {
                     c.select_model(query.to_owned());
                     self.refocus = true;
-                    return true;
                 }
-                return !results.is_empty();
+                return true;
             };
             let choice = results[i].1.clone();
             self.activate_model(&choice, cx);
@@ -207,9 +199,7 @@ impl Desktop {
         let t = self.theme;
         let id = self.active.unwrap();
         let model = m.clone();
-        let menu = self.sessions[&id].model_menu;
-        let focused =
-            !self.preferences.open && self.sessions[&id].model_cursor.as_ref() == Some(&m.id);
+        let focused = self.sessions[&id].model_cursor.as_ref() == Some(&m.id);
         let selected = m.id == active;
         let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
         let qualified = m.id.as_str() != label;
@@ -222,7 +212,7 @@ impl Desktop {
         });
         t.menu_item(m.id.clone(), selected, focused)
             .debug_selector(|| format!("model-choice-{}", m.id))
-            .when(menu && self.split_model_menu(), |row| {
+            .when(self.split_model_menu(), |row| {
                 let target = m.id.clone();
                 row.on_hover(cx.listener(move |s, inside: &bool, _, cx| {
                     if !*inside || s.active != Some(id) {
@@ -245,7 +235,7 @@ impl Desktop {
             .when_some(image_hint, |b, hint| b.child(t.muted(hint).flex_shrink_0()))
             .child(t.menu_check(selected))
             .on_click(cx.listener(move |s, _, _, cx| {
-                if s.active != Some(id) || menu && !s.sessions[&id].model_menu {
+                if s.active != Some(id) {
                     return;
                 }
                 s.activate_model(&model, cx);
@@ -277,96 +267,25 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let Some(id) = self.active else { return };
-        let settings = self.in_settings();
         let session = self.sessions.get_mut(&id).unwrap();
-        if session.read_only() || session.setup.configuring {
-            return;
-        }
-        if session.model_menu
-            && !session
+        if !session.model_menu
+            || session.read_only()
+            || session.setup.configuring
+            || !session
                 .model_choices()
                 .any(|m| m.id == choice.id && m.provider == choice.provider)
         {
             return;
         }
-        if (settings || session.model_menu)
-            && let Some(provider) = session.missing_provider(choice)
-        {
+        if let Some(provider) = session.missing_provider(choice) {
             let model = ModelId::from(choice.id.as_str());
             session.prepare_setup(provider, Some(model.wire_id()), cx);
             self.open_panel(Panel::Setup, cx);
             return;
         }
-        if settings {
-            if session.slash("model", choice.id.clone()) {
-                self.preferences.expanded_provider = Some(group_name(choice).to_owned());
-                if session.in_settings() {
-                    self.dismiss_settings_dialog(cx);
-                }
-            }
-        } else {
-            session.select_model(choice.id.clone());
-        }
+        session.select_model(choice.id.clone());
         self.refocus = true;
         cx.notify();
-    }
-
-    fn edit_model_button(&self, choice: &ModelChoice, cx: &Context<Self>) -> Stateful<Div> {
-        let id = self.active.unwrap();
-        let model = ModelId::from(choice.id.as_str());
-        let provider = ProviderName::from(model.vendor().unwrap_or_else(|| group_name(choice)));
-        let selector = format!("edit-model-{}", choice.id);
-        self.theme
-            .icon_button(
-                selector.clone(),
-                self.t(Key::EditModel),
-                Icon::Gear.draw(15.),
-            )
-            .w(px(ui::CONTROL))
-            .debug_selector(move || selector.clone())
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if s.active != Some(id) {
-                    return;
-                }
-                let session = s.sessions.get_mut(&id).unwrap();
-                if !session.setup.configuring {
-                    session.prepare_setup(provider.clone(), Some(model.wire_id()), cx);
-                    s.open_panel(Panel::Setup, cx);
-                }
-            }))
-    }
-
-    fn provider_actions(&self, provider: ProviderName, cx: &Context<Self>) -> Div {
-        let active = self.active;
-        let mut actions = bar().gap_2();
-        for (id, label, icon) in [
-            ("add-model", Key::Configure, Icon::Plus),
-            ("edit-provider", Key::ProviderSettings, Icon::Gear),
-        ] {
-            let provider = provider.clone();
-            actions = actions.child(
-                self.theme
-                    .nav(id, icon, self.t(label))
-                    .debug_selector(move || id.into())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.active != active {
-                            return;
-                        }
-                        let Some(session) = s.active_session_mut() else {
-                            return;
-                        };
-                        if session.setup.configuring {
-                            return;
-                        }
-                        session.prepare_setup(provider.clone(), None, cx);
-                        if label == Key::ProviderSettings {
-                            session.setup.manage_connection(cx);
-                        }
-                        s.open_panel(Panel::Setup, cx);
-                    })),
-            );
-        }
-        actions
     }
 
     pub(super) fn model_list(
@@ -376,27 +295,15 @@ impl Desktop {
         picker: ModelPicker<'_>,
         cx: &Context<Self>,
     ) -> ui::ScrollArea {
-        self.model_groups(picker, false, cx)
-            .id(id)
-            .scrollable_with(&c.model_scroll)
-            .flex_1()
-    }
-
-    pub(in crate::desktop::view) fn model_groups(
-        &self,
-        picker: ModelPicker<'_>,
-        settings_page: bool,
-        cx: &Context<Self>,
-    ) -> Div {
         let ModelPicker {
             groups,
             active,
             query,
         } = picker;
         let t = self.theme;
-        let mut rows = column().when(settings_page, |rows| rows.gap_1());
+        let mut rows = column();
         if groups.is_empty() {
-            return rows.child(
+            rows = rows.child(
                 t.muted(self.t(if query.is_empty() {
                     Key::NoModels
                 } else {
@@ -406,135 +313,27 @@ impl Desktop {
                 .text_center(),
             );
         }
-        let id = self.active.unwrap();
-        let menu = self.sessions[&id].model_menu;
-        let searching = !settings_page
-            && (menu
-                || !query.is_empty()
-                || (!self.preferences.open && self.sessions[&id].model_cursor.is_some()));
-        let expanded_provider = if settings_page {
-            self.preferences.expanded_provider.as_deref()
-        } else {
-            self.sessions[&id].expanded_provider.as_deref()
-        };
+        let narrow = !self.split_model_menu();
         for (index, (name, choices)) in groups.into_iter().enumerate() {
             let provider = name.to_owned();
-            if searching {
-                rows = rows.child(
-                    bar()
-                        .id(("model-provider", index))
-                        .px_2()
-                        .h(px(30.))
-                        .text_size(px(12.))
-                        .text_color(rgb(t.muted))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(div().min_w_0().truncate().child(t.marquee(provider)))
-                        .child(t.muted(choices.len().to_string())),
-                );
-                let narrow = menu && !self.split_model_menu();
-                rows = rows.children(
-                    choices
-                        .into_iter()
-                        .map(|m| self.model_result(m, active, narrow, cx)),
-                );
-                continue;
-            }
-            let logo = Icon::provider(name);
-            let current = choices.iter().find(|m| m.id == active);
-            let expanded = expanded_provider == Some(name);
             rows = rows.child(
-                t.nav(("model-group", index), logo, provider.clone())
-                    .gap_2()
-                    .px_3()
-                    .aria_expanded(expanded)
-                    .justify_start()
-                    .h(px(38.))
-                    .bg(rgb(t.faint))
-                    .font_weight(FontWeight::MEDIUM)
-                    .when_some(current, |b, m| {
-                        b.child(
-                            t.muted_marquee(ModelId::from(m.id.as_str()).wire_id().to_owned())
-                                .truncate(),
-                        )
-                        .child(t.menu_check(true))
-                    })
-                    .child(t.muted(choices.len().to_string()))
-                    .child(menu_arrow(t.muted, 14., expanded))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.active != Some(id) {
-                            return;
-                        }
-                        let next = (!expanded).then(|| provider.clone());
-                        if s.preferences.open {
-                            s.preferences.expanded_provider = next;
-                        } else {
-                            s.sessions.get_mut(&id).unwrap().expanded_provider = next;
-                        }
-                        cx.notify();
-                    })),
-            );
-            if !expanded {
-                continue;
-            }
-            let mut group = column().pl_3().flex_shrink_0();
-            let mut editable = false;
-            if settings_page && let Some(first) = choices.first() {
-                let model = ModelId::from(first.id.as_str());
-                let provider = ProviderName::from(model.vendor().unwrap_or(name));
-                if configured(&self.sessions[&id].frame.levels, &provider) {
-                    editable = true;
-                    group = group.child(self.provider_actions(provider, cx));
-                }
-            }
-            for choice in choices {
-                let row = self.model_row(choice, active, cx);
-                if !editable {
-                    group = group.child(row);
-                    continue;
-                }
-                let edit = self.edit_model_button(choice, cx);
-                group = group.child(bar().child(row.flex_1().min_w_0()).child(edit));
-            }
-            rows = rows.child(group);
-        }
-        rows
-    }
-
-    pub(in crate::desktop::view) fn models(
-        &self,
-        w: &Window,
-        c: &Session,
-        cx: &Context<Self>,
-    ) -> Div {
-        let t = self.theme;
-        let picker = c.model_picker(&c.model.read(cx).text);
-        let has_matches = !picker.groups.is_empty();
-        let can_switch = c.model_cursor.is_none() && picker.valid_id();
-        let rows = self
-            .model_list("choices", c, picker, cx)
-            .when(c.in_settings(), |rows| rows.flex_auto());
-        column()
-            .flex_1()
-            .gap_3()
-            .p_6()
-            .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
-            .child(
-                t.muted_marquee(format!(
-                    "{}   {}",
-                    self.t(Key::ActiveModel),
-                    c.active_model().unwrap_or_else(|| self.t(Key::NotSelected))
-                ))
-                .truncate(),
-            )
-            .child(
                 bar()
-                    .child(div().flex_1().min_w_0().child(t.field(&c.model, w, cx)))
-                    .when(can_switch, |b| {
-                        b.child(self.action("switch", self.t(Key::Switch), true, cx, Session::send))
-                    }),
-            )
-            .when(has_matches, |b| b.child(t.muted(self.t(Key::ModelKeys))))
-            .child(rows)
+                    .id(("model-provider", index))
+                    .px_2()
+                    .h(px(30.))
+                    .text_size(px(12.))
+                    .text_color(rgb(t.muted))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(div().min_w_0().truncate().child(t.marquee(provider)))
+                    .child(t.muted(choices.len().to_string())),
+            );
+            rows = rows.children(
+                choices
+                    .into_iter()
+                    .map(|m| self.model_result(m, active, narrow, cx)),
+            );
+        }
+        rows.id(id).scrollable_with(&c.model_scroll).flex_1()
     }
 }
 
@@ -567,6 +366,16 @@ mod tests {
             model("OpenAI", "openai/shared"),
             model("Custom(proxy)", "proxy/second"),
         ];
+        for (provider, id, expected) in [
+            ("Custom(proxy)", "local", "proxy"),
+            ("OpenAI", "bare", "openai"),
+            ("Custom(ark)", "volcengine/doubao", "volcengine"),
+        ] {
+            assert_eq!(
+                super::choice_provider(&model(provider, id)).slug(),
+                expected
+            );
+        }
         let all = ModelPicker::new(&models, "openai/shared", "").groups;
         assert_eq!(all[0].0, "OpenAI");
         assert_eq!(all[1].0, "proxy");

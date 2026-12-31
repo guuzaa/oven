@@ -349,7 +349,6 @@ impl Desktop {
         let content = match session.background_panel() {
             Panel::Providers => self.providers(w, session, cx),
             Panel::Setup => self.setup(w, session, cx),
-            Panel::Models => self.models(w, session, cx),
             Panel::Trace => column().flex_1().child(self.trace_panel(
                 session,
                 w.viewport_size().width - self.visible_sidebar(w),

@@ -15,7 +15,11 @@ pub(in crate::desktop::view) fn provider_choices(
         &c.frame.levels.configured_providers,
         &c.provider_filter.read(cx).text,
     );
-    choices.sort_by_key(|provider| !configured(&c.frame.levels, provider));
+    if c.in_settings() {
+        choices.retain(|provider| !configured(&c.frame.levels, provider));
+    } else {
+        choices.sort_by_key(|provider| !configured(&c.frame.levels, provider));
+    }
     choices.push(ProviderName::Custom(String::new()));
     choices
 }
@@ -59,6 +63,11 @@ impl Desktop {
         let name = catalog.provider_title(provider);
         match billing_key(provider, endpoint) {
             Some(key) => format!("{name} · {}", self.t(key)),
+            // A proxy can serve either plan. Disambiguate the two saved connections
+            // without guessing which billing plan the proxy uses.
+            None if oven_models::connection_preset(provider.slug()).is_some() => {
+                format!("{name} ({})", provider.slug())
+            }
             None => name,
         }
     }
@@ -136,10 +145,6 @@ impl Desktop {
             .child(self.billing_filters(&c.provider_filter, cx))
             .child(t.field(&c.provider_filter, w, cx))
             .child(list)
-            .child(
-                self.panel_button("model-list", self.t(Key::Models), Panel::Models, cx)
-                    .bg(rgb(t.surface)),
-            )
     }
 
     pub(in crate::desktop::view) fn setup(
@@ -173,6 +178,8 @@ impl Desktop {
                 .when(!setup.configuring && c.frame.levels.phase.is_idle(), |b| {
                     let label = if c.error().is_some() {
                         Key::Retry
+                    } else if c.save_without_switching() {
+                        Key::Save
                     } else {
                         Key::SaveModel
                     };

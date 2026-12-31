@@ -78,6 +78,7 @@ pub enum CommandOutcome {
     },
     ProviderChanged {
         provider: Box<ProviderConfig>,
+        activate: bool,
     },
     Planning(bool),
     AskRestricted(bool),

@@ -13,7 +13,12 @@ pub fn parse_provider_setup(args: &str) -> Result<ProviderConfig, AppError> {
 
 impl Setup {
     fn parse(args: &str) -> Result<ProviderConfig, AppError> {
+        Self::request(args).map(|(config, _)| config)
+    }
+
+    fn request(args: &str) -> Result<(ProviderConfig, bool), AppError> {
         let mut cfg = ProviderConfig::default();
+        let mut activate = true;
         let mut metadata = ModelMetadata::default();
         for token in args.split_whitespace() {
             let Some((key, value)) = token.split_once('=') else {
@@ -25,6 +30,11 @@ impl Setup {
                 return Err(AppError::Runtime(format!("empty value for '{key}'")));
             }
             match key {
+                "activate" => {
+                    activate = value
+                        .parse()
+                        .map_err(|_| AppError::Runtime("activate must be true or false".into()))?;
+                }
                 "name" => cfg.name = Some(canonical_vendor(value)),
                 "model" => cfg.model = Some(value.to_owned()),
                 "reasoning" | "model_reasoning" => {
@@ -76,7 +86,7 @@ impl Setup {
                 }
                 _ => {
                     return Err(AppError::Runtime(format!(
-                        "unknown field '{key}'; expected name, api_key, base_url, alternate_url, protocol, model, context_window, max_output_tokens, reasoning or model_reasoning"
+                        "unknown field '{key}'; expected name, api_key, base_url, alternate_url, protocol, model, context_window, max_output_tokens, reasoning, model_reasoning or activate"
                     )));
                 }
             }
@@ -95,12 +105,17 @@ impl Setup {
             cfg.models.insert(model.to_owned(), metadata);
         }
         cfg.normalize();
+        if !activate && cfg.name.is_none() {
+            return Err(AppError::Runtime(
+                "name is required when activate=false".into(),
+            ));
+        }
         if cfg.name.is_some()
             && let Some(id) = cfg.model.clone()
         {
             cfg.remember_model(&id);
         }
-        Ok(cfg)
+        Ok((cfg, activate))
     }
 }
 
@@ -120,8 +135,10 @@ impl SlashCommand for Setup {
                 cx.agent()?.model().as_str()
             )));
         }
+        let (provider, activate) = Self::request(args)?;
         Ok(CommandOutcome::ProviderChanged {
-            provider: Box::new(Self::parse(args)?),
+            provider: Box::new(provider),
+            activate,
         })
     }
 }
@@ -154,7 +171,8 @@ mod tests {
     fn parses_all_fields() {
         let out = run("name=deepseek api_key=sk-test").unwrap();
         match out {
-            CommandOutcome::ProviderChanged { provider } => {
+            CommandOutcome::ProviderChanged { provider, activate } => {
+                assert!(activate);
                 assert_eq!(provider.name.as_deref(), Some("deepseek"));
                 assert!(provider.protocol.is_none());
                 assert_eq!(provider.api_key.as_deref(), Some("sk-test"));
@@ -166,10 +184,23 @@ mod tests {
     }
 
     #[test]
+    fn saving_without_switching_requires_a_named_provider() {
+        assert!(matches!(
+            run("name=ollama model=local activate=false"),
+            Ok(CommandOutcome::ProviderChanged {
+                activate: false,
+                ..
+            })
+        ));
+        assert!(run("model=other activate=false").is_err());
+        assert!(run("name=ollama activate=maybe").is_err());
+    }
+
+    #[test]
     fn grok_name_canonicalizes_to_xai() {
         let out = run("name=grok api_key=xai-key").unwrap();
         match out {
-            CommandOutcome::ProviderChanged { provider } => {
+            CommandOutcome::ProviderChanged { provider, .. } => {
                 assert_eq!(provider.name.as_deref(), Some("xai"));
             }
             other => panic!("expected ProviderChanged, got {other:?}"),
@@ -180,7 +211,7 @@ mod tests {
     fn custom_protocol_is_kept() {
         let out = run("name=my-proxy protocol=responses api_key=sk").unwrap();
         match out {
-            CommandOutcome::ProviderChanged { provider } => {
+            CommandOutcome::ProviderChanged { provider, .. } => {
                 assert_eq!(provider.name.as_deref(), Some("my-proxy"));
                 assert_eq!(provider.protocol, Some(ProviderKind::Responses));
             }

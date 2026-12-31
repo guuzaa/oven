@@ -448,8 +448,10 @@ impl Desktop {
         self.preferences.section = Some(section);
         match section {
             Section::Models => {
-                self.preferences.expanded_provider =
-                    self.active_session().and_then(|s| s.current_model_group());
+                self.preferences.expanded_provider = self
+                    .active_session()
+                    .and_then(|s| s.current_provider())
+                    .map(str::to_owned);
             }
             Section::Keybindings => self.open_shortcuts(oven_app::keybindings::Client::Desktop, cx),
             Section::Mcp => self.load_mcp(cx),

@@ -39,6 +39,7 @@ icons! {
     // https://github.com/anomalyco/models.dev (labs and providers)
     Alibaba => "icons/brands/alibaba.svg",
     Anthropic => "icons/brands/anthropic.svg",
+    ByteDanceSeed => "icons/brands/bytedance-seed.svg",
     DeepSeek => "icons/brands/deepseek.svg",
     Google => "icons/brands/google.svg",
     // https://github.com/ggml-org/llama.cpp/blob/master/ui/lib/ui/static/favicon.svg
@@ -67,6 +68,7 @@ icons! {
     Book => "icons/ui/book.svg",
     Bot => "icons/ui/bot.svg",
     Brain => "icons/ui/brain.svg",
+    BrainCog => "icons/ui/brain-cog.svg",
     BriefcaseBusiness => "icons/ui/briefcase-business.svg",
     Chat => "icons/ui/chat.svg",
     Check => "icons/ui/check.svg",
@@ -144,24 +146,24 @@ impl Icon {
         let mut parts = id.rsplit('/');
         let name = parts.next().unwrap_or_default();
         let family = name.split(['-', ':']).next().unwrap_or_default();
-        let icon = match family.to_ascii_lowercase().as_str() {
+        match family.to_ascii_lowercase().as_str() {
             "gpt" | "o1" | "o3" | "o4" | "codex" => Self::OpenAI,
-            _ => Self::provider(family),
-        };
-        if !matches!(icon, Self::Agent) {
-            return icon;
+            _ => Self::brand(family)
+                .or_else(|| parts.find_map(Self::brand))
+                .unwrap_or(Self::BrainCog),
         }
-        parts
-            .map(Self::provider)
-            .find(|icon| !matches!(icon, Self::Agent))
-            .unwrap_or(Self::Agent)
     }
 
     pub fn provider(name: &str) -> Self {
-        match name.trim().to_ascii_lowercase().as_str() {
+        Self::brand(name).unwrap_or(Self::BrainCog)
+    }
+
+    fn brand(name: &str) -> Option<Self> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
             "alibaba" | "qwen" | "dashscope" | "alibaba-cn" | "bailian" | "bailian-coding"
             | "bailian-token" => Self::Alibaba,
             "anthropic" | "claude" => Self::Anthropic,
+            "bytedance-seed" | "doubao" | "volcengine" | "volcengine-coding" => Self::ByteDanceSeed,
             "deepseek" | "deep-seek" => Self::DeepSeek,
             "google" | "gemini" => Self::Google,
             "llamacpp" | "llama.cpp" | "llama-cpp" => Self::LlamaCpp,
@@ -176,8 +178,8 @@ impl Icon {
             "zhipuai" | "zhipu" | "zai" | "z.ai" | "glm" | "zhipu-coding" | "zai-coding" => {
                 Self::Zhipu
             }
-            _ => Self::Agent,
-        }
+            _ => return None,
+        })
     }
 
     pub fn draw(self, size: f32) -> Svg {
@@ -197,10 +199,16 @@ mod tests {
     fn model_icons_recognize_families_and_providers() {
         for (id, icon) in [
             ("mimo/mimo-v2.6-pro", Icon::Xiaomi),
+            (
+                "volcengine/doubao-seed-2-2-turbo-261215",
+                Icon::ByteDanceSeed,
+            ),
+            ("volcengine-coding/ark-code-latest", Icon::ByteDanceSeed),
             ("openrouter/anthropic/claude-sonnet-4", Icon::Anthropic),
             ("gpt-5", Icon::OpenAI),
             ("google/custom", Icon::Google),
-            ("unknown", Icon::Agent),
+            ("unknown", Icon::BrainCog),
+            ("gateway/team/custom", Icon::BrainCog),
         ] {
             assert_eq!(Icon::model(id).path(), icon.path());
         }
@@ -215,13 +223,35 @@ mod tests {
             ("GLM", Icon::Zhipu),
             ("grok", Icon::Xai),
             ("Qwen", Icon::Alibaba),
+            ("bytedance-seed", Icon::ByteDanceSeed),
+            ("Volcengine", Icon::ByteDanceSeed),
+            ("volcengine-coding", Icon::ByteDanceSeed),
             ("openrouter", Icon::OpenRouter),
             ("ollama", Icon::Ollama),
             ("llama.cpp", Icon::LlamaCpp),
             ("llamacpp", Icon::LlamaCpp),
-            ("my-openai-proxy", Icon::Agent),
+            ("my-openai-proxy", Icon::BrainCog),
+            ("", Icon::BrainCog),
         ] {
             assert_eq!(Icon::provider(name).path(), icon.path());
+        }
+    }
+
+    #[test]
+    fn model_and_provider_icons_render_at_composer_size() {
+        let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(Icons));
+        let size = gpui::size(gpui::DevicePixels(15), gpui::DevicePixels(15));
+        for icon in [Icon::BrainCog, Icon::ByteDanceSeed] {
+            let svg = Icons.load(icon.path()).unwrap().unwrap();
+            let parsed = renderer.parse_svg(&svg).unwrap();
+            let image = renderer
+                .render_parsed(&parsed, gpui::SvgSize::Size(size))
+                .unwrap();
+            let pixels = image.as_bytes(0).unwrap();
+            let (rgba, _) = pixels.as_chunks::<4>();
+            let visible = rgba.iter().filter(|pixel| pixel[3] > 127).count();
+            assert_eq!(image.size(0), size);
+            assert!((1..rgba.len()).contains(&visible), "{}", icon.path());
         }
     }
 

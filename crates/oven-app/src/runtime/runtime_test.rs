@@ -1578,6 +1578,146 @@ async fn setup_persists_multiple_vendors_and_reuses_saved_key() {
 }
 
 #[tokio::test]
+async fn settings_save_keeps_the_session_and_saved_selection() {
+    let tmp = tempdir::TempDir::new("app-settings-save").unwrap();
+    let path = tmp.path().join("config.toml");
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_owned(),
+        AppConfig::empty(),
+        Some(path.clone()),
+    );
+    wait_setup(
+        &handle,
+        "/setup name=deepseek api_key=example base_url=http://127.0.0.1:1/v1 model=deepseek-v4-flash",
+    ).await;
+    handle
+        .prompt("/model deepseek/deepseek-v4-flash high")
+        .await
+        .unwrap();
+    let original = handle.state().levels;
+    assert_eq!(original.reasoning_effort, Some(ReasoningEffort::High));
+    for input in [
+        "/setup name=ollama protocol=ollama base_url=http://127.0.0.1:1 model=qwen3.5:9b activate=false",
+        "/setup name=ollama model=ollama/team/code:7b context_window=64000 activate=false",
+        "/setup name=ollama alternate_url=http://127.0.0.1:2 activate=false",
+        "/setup name=deepseek model=deepseek-v4-pro model_reasoning=toggle activate=false",
+        "/setup name=deepseek model=manual activate=false",
+    ] {
+        let notice = wait_setup(&handle, input).await;
+        if input.contains("model=manual") {
+            assert!(notice.contains("model=manual"), "{notice}");
+        }
+        let levels = handle.state().levels;
+        assert_eq!(levels.model, original.model, "{input}");
+        assert_eq!(levels.reasoning_effort, original.reasoning_effort);
+        assert_eq!(levels.provider, original.provider);
+        let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+        assert_eq!(saved.active_provider.name, "deepseek");
+        assert_eq!(
+            saved.providers["deepseek"].model.as_deref(),
+            Some("deepseek-v4-flash")
+        );
+        assert_eq!(
+            saved.providers["ollama"].model.as_deref(),
+            Some("qwen3.5:9b")
+        );
+    }
+    let levels = handle.state().levels;
+    let local = &levels.provider_settings["ollama"];
+    assert_eq!(local.base_url.as_deref(), Some("http://127.0.0.1:1"));
+    assert_eq!(local.alternate_urls, ["http://127.0.0.1:2"]);
+    assert_eq!(
+        local.models["ollama/team/code:7b"].context_window,
+        Some(64000)
+    );
+    assert_eq!(
+        levels.provider_settings["deepseek"].models["deepseek-v4-pro"].reasoning,
+        Some(oven_llm::EffortSupport::Toggle)
+    );
+    for id in [
+        "ollama/qwen3.5:9b",
+        "ollama/team/code:7b",
+        "deepseek/manual",
+    ] {
+        assert_eq!(
+            levels.models.iter().filter(|m| m.id == id).count(),
+            1,
+            "{id}"
+        );
+    }
+    // A different window can change the saved selection while settings are open.
+    AppConfig::save_provider_at(
+        &path,
+        &ProviderConfig {
+            name: Some("ollama".into()),
+            model: Some("other".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    wait_setup(&handle, "/setup name=deepseek model=extra activate=false").await;
+    wait_setup(&handle, "/setup name=ollama model=extra activate=false").await;
+    let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+    assert_eq!(saved.active_provider.name, "ollama");
+    assert_eq!(saved.providers["ollama"].model.as_deref(), Some("other"));
+    assert_eq!(handle.state().levels.model, original.model);
+    handle.prompt("/model ollama/qwen3.5:9b").await.unwrap();
+    assert_eq!(handle.state().levels.model, "ollama/qwen3.5:9b");
+    handle.shutdown().await;
+    let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+    assert_eq!(saved.active_provider.name, "ollama");
+    assert_eq!(
+        saved.providers["ollama"].models["ollama/team/code:7b"].context_window,
+        Some(64000)
+    );
+    assert!(saved.providers["deepseek"].models.contains_key("manual"));
+}
+
+#[tokio::test]
+async fn offline_provider_default_survives_discovery_without_a_declaration() {
+    let tmp = tempdir::TempDir::new("app-offline-model").unwrap();
+    let config: AppConfig = toml::from_str(
+        r#"
+active = "deepseek"
+[providers.deepseek]
+api_key = "example"
+model = "deepseek-v4-flash"
+base_url = "http://127.0.0.1:1/v1"
+[providers.ollama]
+model = "team/qwen:9b"
+base_url = "http://127.0.0.1:1"
+"#,
+    )
+    .unwrap();
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_owned(),
+        config,
+        None,
+    );
+    wait_state(&handle, |s| !s.levels.models.is_empty()).await;
+    let levels = handle.state().levels;
+    assert!(
+        levels
+            .configured_providers
+            .iter()
+            .any(|slug| slug == "ollama")
+    );
+    assert!(
+        levels.models.iter().any(|m| m.id == "ollama/team/qwen:9b"),
+        "{:?}",
+        levels.models
+    );
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn setup_keeps_manual_models_and_reuses_only_the_target_providers_key() {
     let tmp = tempdir::TempDir::new("app-setup-shared").unwrap();
     let path = tmp.path().join("config.toml");

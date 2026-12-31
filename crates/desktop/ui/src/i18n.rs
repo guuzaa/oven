@@ -239,7 +239,6 @@ catalog! {
     BackToModels:"返回模型列表","Back to models","モデル一覧に戻る","모델 목록으로 돌아가기";
     ConnectProvider:"配置服务商","Set up provider","プロバイダーを設定","제공업체 설정";
     UnverifiedEffort:"推理强度（未验证）","Reasoning (unverified)","推論の強度（未確認）","추론 강도(미확인)";
-    ModelKeys:"↑ ↓ 选择模型，Enter 切换","↑ ↓ to select a model, Enter to switch","↑ ↓ でモデルを選択、Enter で切り替え","↑ ↓ 모델 선택, Enter 전환";
     NoteStart:"还没有工作区记忆。可导入工作区指令或参考资料","No notes yet. Import instructions or reference material for this workspace.","ワークスペースメモはまだありません。指示や参考資料を取り込めます。","작업 공간 메모가 없습니다. 작업 공간 지침이나 참고 자료를 가져올 수 있습니다.";
     Image:"图片","Image","画像","이미지";
     PreviousImage:"上一张","Previous image","前の画像","이전 이미지";
@@ -724,7 +723,11 @@ catalog! {
     InvalidModel:"请输入此服务商的模型 ID，不要包含空格","Enter a model ID for this provider without spaces.","スペースを含まないモデル ID を入力してください。","공백 없이 모델 ID를 입력하세요.";
     InvalidLimits:"Token 限制必须为正整数，最大输出不能超过上下文窗口","Token limits must be positive integers. Output cannot exceed the context window.","トークン上限は正の整数で、最大出力はコンテキスト長以下にしてください。","토큰 한도는 양의 정수여야 하며 최대 출력은 컨텍스트 크기를 초과할 수 없습니다.";
     SaveModel:"保存并使用","Save and use","保存して使用","저장 후 사용";
+    ModelSwitchHint:"在聊天输入框中点击模型名称，即可切换模型。","Click the model name in the composer to switch models.","チャット入力欄のモデル名をクリックすると、モデルを切り替えられます。","채팅 입력창에서 모델 이름을 클릭해 모델을 전환하세요.";
+    NoProviders:"添加服务商以连接云端模型或本地模型。","Add a provider to connect to a cloud or local model.","プロバイダーを追加して、クラウドまたはローカルのモデルに接続します。","제공업체를 추가하여 클라우드 또는 로컬 모델에 연결하세요.";
+    NoProviderModels:"暂无模型。可以手动添加模型 ID，或检查服务商设置。","No models listed. Add a model ID manually or check provider settings.","モデルがありません。モデル ID を手動で追加するか、プロバイダー設定を確認してください。","표시할 모델이 없습니다. 모델 ID를 직접 추가하거나 제공업체 설정을 확인하세요.";
     AddProvider:"添加服务商","Add provider","プロバイダーを追加","제공업체 추가";
+    ManageProviders:"管理服务商","Manage providers","プロバイダーを管理","제공업체 관리";
     ProviderSettings:"服务商设置","Provider settings","プロバイダー設定","제공업체 설정";
     ProviderKeyHint:"套餐和按量付费连接分别保存密钥和地址。本地服务通常无需密钥。","Plans and metered APIs keep separate keys and URLs. Local servers usually need no key.","プランと従量課金 API のキーと URL は別々に保存されます。通常、ローカルサーバーにキーは不要です。","요금제와 종량제 API의 키와 URL은 별도로 저장됩니다. 로컬 서버는 대개 키가 필요 없습니다.";
     CodingPlan:"编码套餐","Coding plan","コーディングプラン","코딩 요금제";
@@ -1034,7 +1037,6 @@ catalog! {
 
     Retry:"重试","Retry","再試行","다시 시도";
     ProviderName:"服务商","Provider","プロバイダー","제공업체";
-    NotSelected:"未选择","None selected","未選択","선택 안 함";
     ActiveModel:"当前模型","Current model","使用中のモデル","현재 모델";
     FreeAnswer:"也可以在下方输入回答","Or type your own answer below","下に回答を入力することもできます","아래에 직접 답변을 입력해도 됩니다";
     Review:"确认请求","Review request","リクエストを確認","요청 검토";
@@ -1069,6 +1071,15 @@ impl Locale {
             Self::En => "English",
             Self::Ja => "日本語",
             Self::Ko => "한국어",
+        }
+    }
+    pub fn model_count(self, n: usize) -> String {
+        match self {
+            Self::Zh => format!("{n} 个模型"),
+            Self::En if n == 1 => "1 model".into(),
+            Self::En => format!("{n} models"),
+            Self::Ja => format!("{n} 件のモデル"),
+            Self::Ko => format!("모델 {n}개"),
         }
     }
     pub fn age(self, seconds: u64) -> String {

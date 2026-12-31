@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 
 struct OverlayWrite {
     overlay: ProviderConfig,
+    activate: bool,
     done: Option<oneshot::Sender<Option<PathBuf>>>,
 }
 
@@ -30,7 +31,9 @@ impl OverlayWriter {
         let (tx, mut rx) = mpsc::unbounded_channel::<OverlayWrite>();
         let task = tokio::spawn(async move {
             while let Some(write) = rx.recv().await {
-                let saved = shared.save_provider_overlay(&write.overlay).await;
+                let saved = shared
+                    .save_provider_overlay(&write.overlay, write.activate)
+                    .await;
                 if let Some(done) = write.done {
                     let _ = done.send(saved);
                 }
@@ -62,10 +65,15 @@ impl Control {
     }
 
     /// Idle slash replies include the path only once the write succeeds.
-    pub(super) async fn save_overlay(&mut self, overlay: ProviderConfig) -> Option<PathBuf> {
+    pub(super) async fn save_overlay(
+        &mut self,
+        overlay: ProviderConfig,
+        activate: bool,
+    ) -> Option<PathBuf> {
         let (done, receipt) = oneshot::channel();
         self.enqueue_overlay(OverlayWrite {
             overlay,
+            activate,
             done: Some(done),
         });
         self.drive(receipt).await.ok().flatten()
@@ -95,6 +103,7 @@ impl Control {
                 self.shared.notify(text);
                 self.enqueue_overlay(OverlayWrite {
                     overlay,
+                    activate: true,
                     done: None,
                 });
             }

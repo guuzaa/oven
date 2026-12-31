@@ -268,7 +268,7 @@ impl Desktop {
             Recent => Folder, NewSession => Plus, OpenFolder => FolderAdd, Reveal => FolderOpen,
             Settings => Gear, ToggleWorkbench => RightPanel, Sidebar => Sidebar, Usage => PieChart,
             OpenSkills => Skill,
-            Pin => Pin, Attach => Paperclip, Model => Cpu, Terminal => Terminal, Rename => NotebookPen,
+            Pin => Pin, Attach => Paperclip, Model => BrainCog, Terminal => Terminal, Rename => NotebookPen,
             Stop => Stop, Close => Close, Find => Search, About => About, CheckUpdates => Refresh,
             Quit => Close, FullScreen => Maximize, Zoom => Maximize, Minimize => Down, Front => Up,
             Undo => Undo, Redo => Redo, CopyText => Copy, Cut => Scissors,
@@ -478,7 +478,7 @@ mod tests {
                 let children: &[Icon] = match icon {
                     Clock => continue, // Recent workspaces all use the same folder.
                     Folder => &[Plus, FolderAdd, Clock, FolderOpen, Terminal, Close],
-                    Chat => &[Plus, NotebookPen, Pin, Cpu, Layers, Paperclip, Stop],
+                    Chat => &[Plus, NotebookPen, Pin, BrainCog, Layers, Paperclip, Stop],
                     Book => &[Book, External, Code, Refresh, Chat],
                     Layers if !menu.items.is_empty() => &[Agent, Layers],
                     _ => &[],

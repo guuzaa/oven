@@ -158,7 +158,6 @@ pub(super) struct Session {
     pub(super) model_cursor: Option<String>,
     pub(super) model_detail: Option<ModelDetail>,
     pub(super) model_scroll: ScrollHandle,
-    pub(super) expanded_provider: Option<String>,
     feedback: Feedback,
     commands_sent: u64,
     pub(super) list: ListState,
@@ -284,7 +283,6 @@ impl Session {
             model_cursor: None,
             model_detail: None,
             model_scroll: ScrollHandle::new(),
-            expanded_provider: None,
             permission_menu: None,
             mode_cursor: None,
             mode_scroll: ScrollHandle::new(),
@@ -828,6 +826,11 @@ impl Session {
     }
 
     fn finish_setup(&mut self, frame: &Frame, cx: &mut App) {
+        // A rejection can precede the idle state by one frame. Keep the form
+        // pending until submit_setup can actually accept the corrected key.
+        if frame.error.is_some() && frame.levels.phase == AppPhase::Preparing {
+            return;
+        }
         self.setup.configuring = false;
         if let Some(error) = frame.error.as_deref() {
             if matches!(
@@ -1013,12 +1016,15 @@ impl Session {
         }
         match self.panel() {
             Panel::Setup => self.submit_setup(cx),
-            Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
             Panel::Session if self.feedback.replying.is_some() => {}
             Panel::Session if self.pending().is_some() => self.submit_answer(cx),
             Panel::Session => self.submit_message(cx),
             Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
         }
+    }
+
+    pub(super) fn save_without_switching(&self) -> bool {
+        self.in_settings() && self.active_model().is_some()
     }
 
     fn submit_setup(&mut self, cx: &App) {
@@ -1033,7 +1039,10 @@ impl Session {
             return;
         }
         match self.setup.arguments(cx) {
-            Ok(args) => {
+            Ok(mut args) => {
+                if self.save_without_switching() {
+                    args.push_str(" activate=false");
+                }
                 self.setup.invalid = None;
                 self.setup.configuring = self.slash("setup", args);
             }

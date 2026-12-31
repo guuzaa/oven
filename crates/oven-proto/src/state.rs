@@ -204,6 +204,10 @@ impl AppLevels {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_urls: Vec<String>,
     pub protocol: Option<ProviderKind>,
     pub reasoning: Option<EffortSupport>,
     pub models: BTreeMap<String, ModelSettings>,

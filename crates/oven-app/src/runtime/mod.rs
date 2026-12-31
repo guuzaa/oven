@@ -404,7 +404,13 @@ impl Runtime {
         let vendor = ModelId::from(model.as_str())
             .vendor()
             .map_or_else(|| router.provider_name(), ProviderName::from);
-        let models = merge_model_choices(router.as_ref(), dynamic, &model, &vendor);
+        let models = merge_model_choices(
+            router.as_ref(),
+            dynamic,
+            &model,
+            &vendor,
+            &self.control.config,
+        );
         self.shared
             .state
             .send_modify(|state| state.levels.models = models);
@@ -700,12 +706,14 @@ impl Runtime {
                 reasoning_effort,
             } => {
                 let (mut text, overlay) = self.control.switch_model(model, reasoning_effort);
-                if let Some(path) = self.control.save_overlay(overlay).await {
+                if let Some(path) = self.control.save_overlay(overlay, true).await {
                     let _ = write!(text, "\nsaved to {}", oven_host::display_path(path));
                 }
                 self.shared.notify(text);
             }
-            CommandOutcome::ProviderChanged { provider } => self.set_provider(*provider).await,
+            CommandOutcome::ProviderChanged { provider, activate } => {
+                self.set_provider(*provider, activate).await
+            }
             CommandOutcome::Planning(_) | CommandOutcome::AskRestricted(_) => {
                 if let Err(error) = self.control.apply_policy(outcome) {
                     self.emit_error(crate::errors::report(&error, Code::RequestFailed));
@@ -758,22 +766,87 @@ impl Runtime {
         });
     }
 
-    async fn set_provider(&mut self, mut overlay: ProviderConfig) {
+    async fn validate_provider(
+        &mut self,
+        overlay: &ProviderConfig,
+        metadata_only: bool,
+    ) -> Option<Vec<ModelInfo>> {
+        if overlay.needs_setup() {
+            if overlay.local_protocol().is_some() {
+                self.shared.events.emit_report(Report::new(
+                    Code::ModelUnavailable,
+                    "enter the local model ID with model=...",
+                ));
+                return None;
+            }
+            self.shared.events.emit_report(Report::new(
+                Code::CredentialMissing,
+                "api_key required; run /setup to configure the provider",
+            ));
+            return None;
+        }
+        let candidate = match crate::core::provider::build_client(overlay) {
+            Ok(client) => client,
+            Err(e) => {
+                self.emit_error(crate::errors::report(&e, Code::RequestFailed));
+                return None;
+            }
+        };
+        // Editing capabilities or adding a model needs no network round trip.
+        if metadata_only {
+            Some(Vec::new())
+        } else {
+            let timeout = self.control.config.request_timeout();
+            match self
+                .control
+                .drive(discover_models(candidate.as_ref(), timeout))
+                .await
+            {
+                Ok(models) => Some(models),
+                Err(()) => {
+                    self.shared.events.emit_report(Report::new(
+                        Code::CredentialRejected,
+                        AgentError::API_KEY_REJECTED,
+                    ));
+                    None
+                }
+            }
+        }
+    }
+
+    async fn set_provider(&mut self, mut overlay: ProviderConfig, activate: bool) {
         overlay.normalize();
+        let activate = activate
+            || self
+                .control
+                .config
+                .active_provider_config()
+                .is_none_or(ProviderConfig::needs_setup);
+        // A settings edit should describe the submitted model, not the saved default.
+        let edit_summary = (!activate).then(|| summarize_setup(&overlay));
         let replacing_key = overlay.api_key.is_some();
-        let mut model_edit = None;
+        let mut patch = None;
+        let mut metadata_only = false;
         if let Some(name) = overlay.name.clone() {
             if let Some(saved) = self.control.config.providers.get(&name) {
-                if overlay.model.is_some()
+                if activate
+                    && overlay.model.is_some()
                     && overlay.model != saved.model
                     && let Some(previous) = saved.model.as_deref()
                 {
                     overlay.remember_model(previous);
                 }
-                model_edit = metadata_edit(&overlay, saved);
+                patch = metadata_edit(&overlay, saved);
+                metadata_only = patch.is_some();
+                if !activate && !saved.needs_setup() {
+                    // The model declaration lives in `models`. Keep the selected ID and
+                    // per-model effort untouched, including on a concurrent disk edit.
+                    overlay.model = None;
+                    patch.get_or_insert_with(|| overlay.clone()).model = None;
+                }
                 overlay.fill_missing(saved);
             }
-            if model_edit.is_none() {
+            if !metadata_only {
                 let mut presets = ProviderConfig {
                     name: Some(name),
                     ..Default::default()
@@ -791,46 +864,8 @@ impl Runtime {
             ));
             return;
         }
-        if overlay.needs_setup() {
-            if overlay.local_protocol().is_some() {
-                self.shared.events.emit_report(Report::new(
-                    Code::ModelUnavailable,
-                    "enter the local model ID with model=...",
-                ));
-                return;
-            }
-            self.shared.events.emit_report(Report::new(
-                Code::CredentialMissing,
-                "api_key required; run /setup to configure the provider",
-            ));
+        let Some(mut dynamic) = self.validate_provider(&overlay, metadata_only).await else {
             return;
-        }
-        let candidate = match crate::core::provider::build_client(&overlay) {
-            Ok(client) => client,
-            Err(e) => {
-                self.emit_error(crate::errors::report(&e, Code::RequestFailed));
-                return;
-            }
-        };
-        // Editing capabilities or adding a model needs no network round trip.
-        let mut dynamic = if model_edit.is_some() {
-            Vec::new()
-        } else {
-            let timeout = self.control.config.request_timeout();
-            match self
-                .control
-                .drive(discover_models(candidate.as_ref(), timeout))
-                .await
-            {
-                Ok(models) => models,
-                Err(()) => {
-                    self.shared.events.emit_report(Report::new(
-                        Code::CredentialRejected,
-                        AgentError::API_KEY_REJECTED,
-                    ));
-                    return;
-                }
-            }
         };
         // A live switch during discovery may have edited another vendor.
         let name = overlay
@@ -838,15 +873,18 @@ impl Runtime {
             .clone()
             .expect("provider name assigned before update");
         let mut next = self.control.config.clone();
-        let updated = next.merge_provider(&name, &overlay);
-        if model_edit.is_none() {
+        let updated = next.merge_provider(&name, patch.as_ref().unwrap_or(&overlay));
+        let edited_vendor = updated.effective_provider_name();
+        if !metadata_only {
             updated.discovered.clear();
             remember_discovery(&mut next, &dynamic);
         }
-        next.active_provider.name = name;
+        if activate {
+            next.active_provider.name = name;
+        }
         let active = next
             .active_provider_config()
-            .expect("provider just inserted");
+            .expect("setup keeps or establishes an active provider");
         // Rebuild the whole router rather than upserting one entry: the swap
         // is a single snapshot replacement, so a subagent holding the old
         // router finishes its request on it instead of racing the mutation.
@@ -860,23 +898,28 @@ impl Runtime {
         for info in &mut dynamic {
             info.id = info.slug();
         }
-        let model = active.effective_model();
+        let mut selection = self.control.selection();
+        if activate {
+            selection.switch_model(
+                ModelId::from(active.effective_model()),
+                active.reasoning_effort,
+            );
+        }
+        let (model, _) = selection.model();
         let vendor = active.effective_provider_name();
-        let mut models = merge_model_choices(&router, dynamic, &model, &vendor);
+        let mut models = merge_model_choices(&router, dynamic, model.as_str(), &vendor, &next);
         let mut seen: HashSet<_> = models.iter().map(|m| m.id.clone()).collect();
         for choice in &self.shared.state.borrow().levels.models {
-            if (model_edit.is_some()
+            if (metadata_only
                 || ModelId::from(choice.id.as_str())
                     .vendor()
-                    .is_some_and(|v| !vendor.matches_vendor(v)))
+                    .is_some_and(|v| !edited_vendor.matches_vendor(v)))
                 && seen.insert(choice.id.clone())
             {
                 models.push(choice.clone());
             }
         }
         self.agent.replace_router(router);
-        let mut selection = self.control.selection();
-        selection.switch_model(ModelId::from(model.as_str()), active.reasoning_effort);
         let provider = active.view();
         let configured_providers = next.configured_providers();
         let provider_settings = Arc::new(next.provider_settings());
@@ -892,13 +935,15 @@ impl Runtime {
         if !replacing_key {
             overlay.api_key = None;
         }
-        let saved = self
+        let mut text = edit_summary.unwrap_or_else(|| summarize_setup(&overlay));
+        if let Some(path) = self
             .control
-            .save_overlay(model_edit.unwrap_or_else(|| overlay.clone()))
-            .await;
-        self.emit(AppEventKind::Notification {
-            text: summarize_setup(&overlay, saved.as_deref()),
-        });
+            .save_overlay(patch.unwrap_or(overlay), activate)
+            .await
+        {
+            let _ = write!(text, "\nsaved to {}", oven_host::display_path(path));
+        }
+        self.emit(AppEventKind::Notification { text });
     }
 
     async fn rewind(&mut self) {
@@ -1115,7 +1160,7 @@ fn metadata_edit(overlay: &ProviderConfig, saved: &ProviderConfig) -> Option<Pro
         .then_some(edit)
 }
 
-fn summarize_setup(overlay: &ProviderConfig, saved: Option<&Path>) -> String {
+fn summarize_setup(overlay: &ProviderConfig) -> String {
     let mut parts = Vec::new();
     if let Some(n) = &overlay.name {
         parts.push(format!("name={n}"));
@@ -1126,7 +1171,7 @@ fn summarize_setup(overlay: &ProviderConfig, saved: Option<&Path>) -> String {
     if let Some(m) = &overlay.model {
         parts.push(format!("model={m}"));
     }
-    if let Some(u) = &overlay.base_url {
+    if let Some(u) = overlay.display_base_url() {
         parts.push(format!("base_url={u}"));
     }
     if overlay.api_key.is_some() {
@@ -1135,15 +1180,11 @@ fn summarize_setup(overlay: &ProviderConfig, saved: Option<&Path>) -> String {
     if let Some(e) = overlay.reasoning_effort {
         parts.push(format!("reasoning_effort={e}"));
     }
-    let mut text = if parts.is_empty() {
+    if parts.is_empty() {
         "provider unchanged".into()
     } else {
         format!("provider updated ({})", parts.join(" "))
-    };
-    if let Some(path) = saved {
-        let _ = write!(text, "\nsaved to {}", oven_host::display_path(path));
     }
-    text
 }
 
 // Model discovery is optional. An explicit authentication failure is the
@@ -1181,6 +1222,7 @@ fn merge_model_choices(
     dynamic: Vec<ModelInfo>,
     current_model: &str,
     current_provider: &ProviderName,
+    config: &AppConfig,
 ) -> Vec<ModelChoice> {
     let known = router.known_models();
     let vision = |id: &str| {
@@ -1221,6 +1263,30 @@ fn merge_model_choices(
                 id,
                 provider: model.provider.to_string(),
                 effort_support: model.effort_support,
+            });
+        }
+    }
+    // A saved default may be the only model known for an offline local server.
+    // Prefer catalog and discovery metadata when either already supplied it.
+    for provider in config.registerable_providers() {
+        if provider
+            .model
+            .as_deref()
+            .is_none_or(|id| id.trim().is_empty())
+        {
+            continue;
+        }
+        let id = slug_without_variant(&provider.effective_model());
+        if seen.insert(id.clone()) {
+            let vendor = provider.effective_provider_name();
+            out.push(ModelChoice {
+                supports_vision: vision(&id),
+                effort_support: oven_llm::model_support(
+                    &vendor,
+                    ModelId::from(id.as_str()).wire_id(),
+                ),
+                provider: vendor.to_string(),
+                id,
             });
         }
     }

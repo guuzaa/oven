@@ -59,9 +59,13 @@ impl Shared {
         self.events.emit(AppEventKind::Notification { text });
     }
 
-    pub(crate) async fn save_provider_overlay(&self, overlay: &ProviderConfig) -> Option<PathBuf> {
+    pub(crate) async fn save_provider_overlay(
+        &self,
+        overlay: &ProviderConfig,
+        activate: bool,
+    ) -> Option<PathBuf> {
         let path = self.user_config_path.as_deref()?;
-        match AppConfig::save_provider_at(path, overlay).await {
+        match AppConfig::update_provider_at(path, overlay, activate).await {
             Ok(()) => Some(path.to_path_buf()),
             Err(e) => {
                 self.events

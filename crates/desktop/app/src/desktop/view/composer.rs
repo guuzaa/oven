@@ -4,6 +4,7 @@ mod workflow;
 pub(super) use effort::label as effort_label;
 mod model_menu;
 mod model_picker;
+pub(super) use model_picker::choice_provider;
 mod model_preview;
 mod request;
 mod suggestions;

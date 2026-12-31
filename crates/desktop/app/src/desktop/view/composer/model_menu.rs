@@ -23,14 +23,14 @@ impl Desktop {
 
     pub(super) fn model_controls(&self, c: &Session, compact: bool, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let (full, provider, effort) = if let Some(model) = c.active_model() {
+        let (full, icon, effort) = if let Some(model) = c.active_model() {
             (
                 SharedString::from(model.to_owned()),
-                c.frame.levels.provider.name.as_deref(),
+                c.current_provider().map_or(Icon::BrainCog, Icon::provider),
                 self.effort_trigger(c, compact, cx),
             )
         } else {
-            (self.t(Key::Models).into(), None, None)
+            (self.t(Key::Models).into(), Icon::BrainCog, None)
         };
         let open = c.model_menu;
         let session = self.active.unwrap();
@@ -45,14 +45,7 @@ impl Desktop {
             .when(!open && label != full.as_str(), |b| {
                 b.tooltip(ui::hint(t, full))
             })
-            .when_some(provider, |b, provider| {
-                b.child(
-                    Icon::provider(provider)
-                        .draw(15.)
-                        .mr(px(2.))
-                        .text_color(rgb(t.muted)),
-                )
-            })
+            .child(icon.draw(15.).mr(px(2.)).text_color(rgb(t.muted)))
             .child(
                 div()
                     .debug_selector(|| "model-label".into())
@@ -155,6 +148,33 @@ impl Desktop {
             })
     }
 
+    fn provider_shortcut(&self, c: &Session, cx: &Context<Self>) -> Stateful<Div> {
+        let active = self.active;
+        let manage =
+            c.current_provider().is_some() || !c.frame.levels.configured_providers.is_empty();
+        let (id, icon, key) = if manage {
+            ("model-manage", Icon::BrainCog, Key::ManageProviders)
+        } else {
+            ("model-add", Icon::Plus, Key::AddProvider)
+        };
+        self.theme
+            .nav(id, icon, self.t(key))
+            .debug_selector(move || id.into())
+            .flex_1()
+            .gap_2()
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active != active {
+                    return;
+                }
+                if manage {
+                    s.show_settings(cx);
+                    s.show_section(Section::Models, cx);
+                } else {
+                    s.open_panel(Panel::Providers, cx);
+                }
+            }))
+    }
+
     pub(super) fn model_menu(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let split = self.split_model_menu();
@@ -179,12 +199,11 @@ impl Desktop {
             let list = list.child(self.model_search(c, false, custom, cx));
             let rows = self.model_list("model-menu-choices", c, picker, cx);
             let list = list.child(rows).child(
-                bar().border_t_1().border_color(rgb(t.line)).pt_1().child(
-                    self.panel_button("model-add", self.t(Key::Configure), Panel::Providers, cx)
-                        .flex_row_reverse()
-                        .px_2()
-                        .child(Icon::Plus.draw(16.)),
-                ),
+                bar()
+                    .border_t_1()
+                    .border_color(rgb(t.line))
+                    .pt_1()
+                    .child(self.provider_shortcut(c, cx)),
             );
             content.child(list).when_some(preview, |row, model| {
                 row.child(

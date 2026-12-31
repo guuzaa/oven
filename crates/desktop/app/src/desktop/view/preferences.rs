@@ -1,5 +1,6 @@
 mod mcp;
 mod memory;
+mod models;
 mod permissions;
 mod providers;
 mod ptc;
@@ -71,6 +72,10 @@ impl Desktop {
                     .truncate()
                     .child(self.theme.marquee(self.t(section.title()))),
             )
+            .when(
+                section == Section::Models && self.active.is_some(),
+                |header| header.child(self.add_provider_button(cx)),
+            )
             .when_some(save_hint, |header, key| {
                 header.child(self.settings_hint(key))
             });
@@ -104,7 +109,6 @@ impl Desktop {
             if let Some(c) = self.active_session().filter(|c| c.in_settings()) {
                 match c.panel() {
                     Panel::Providers => (Key::Providers, self.providers(w, c, cx), true),
-                    Panel::Models => (Key::Models, self.models(w, c, cx), true),
                     Panel::Setup => {
                         let title = match c.setup.mode {
                             SetupMode::Connect => Key::AddProvider,
@@ -318,7 +322,7 @@ impl Desktop {
                 Section::About => Icon::About,
                 Section::General => Icon::Gear,
                 Section::Keybindings => Icon::Keyboard,
-                Section::Models => Icon::Agent,
+                Section::Models => Icon::BrainCog,
                 Section::Config => Icon::SlidersHorizontal,
                 Section::Mcp => Icon::Server,
                 Section::Memory => Icon::Book,
@@ -923,56 +927,6 @@ impl Desktop {
             }
         }
         size
-    }
-
-    fn model_preferences(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme;
-        let mut model = column().gap_2();
-        if let Some(i) = self.active {
-            let session = &self.sessions[&i];
-            let levels = &session.frame.levels;
-            let connected =
-                !levels.configured_providers.is_empty() || !levels.provider.needs_setup();
-            let buttons = bar()
-                .gap_2()
-                .child(
-                    self.panel_button(
-                        "settings-provider",
-                        self.t(Key::AddProvider),
-                        Panel::Providers,
-                        cx,
-                    )
-                    .bg(rgb(t.faint)),
-                )
-                .when(connected, |b| {
-                    b.child(
-                        self.panel_button("settings-model", self.t(Key::Models), Panel::Models, cx)
-                            .bg(rgb(t.faint)),
-                    )
-                });
-            model = model
-                .child(self.settings_hint(Key::ProviderKeyHint))
-                .child(buttons);
-            if connected {
-                model = model.child(self.model_groups(session.model_picker(""), true, cx));
-            }
-        } else {
-            model = model
-                .child(self.settings_hint(Key::SetupHint))
-                .child(
-                    t.nav("settings-guide", Icon::Oven, self.t(Key::RestartGuide))
-                        .debug_selector(|| "settings-guide".into())
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.close_settings(cx);
-                            s.start_onboarding(runtime::preferences::Onboarding::Welcome, cx);
-                        })),
-                )
-                .child(
-                    t.nav("settings-open", Icon::Folder, self.t(Key::Open))
-                        .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-                )
-        }
-        model
     }
 
     fn preference_switch(&self, enabled: bool) -> Div {

@@ -243,7 +243,33 @@ impl Serialize for ProviderConfig {
     }
 }
 
+// Hand-written configuration can include credentials in an address.
+fn displayable_endpoint(raw: &str) -> bool {
+    reqwest::Url::parse(raw).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+}
+
 impl ProviderConfig {
+    pub(crate) fn display_base_url(&self) -> Option<&str> {
+        self.base_url
+            .as_deref()
+            .filter(|url| displayable_endpoint(url))
+    }
+
+    fn display_alternate_urls(&self) -> Vec<String> {
+        // Editing replaces the whole list. Never return a partial list.
+        self.alternate_urls
+            .as_ref()
+            .filter(|urls| urls.iter().all(|url| displayable_endpoint(url)))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The provider as a frontend may see it: the same fields, minus the
     /// credential. The key never leaves the app layer, so what crosses the
     /// protocol boundary is only whether one is configured.
@@ -251,8 +277,8 @@ impl ProviderConfig {
         ProviderView {
             name: self.name.clone(),
             model: self.model.clone(),
-            base_url: self.base_url.clone(),
-            alternate_urls: self.alternate_urls.clone().unwrap_or_default(),
+            base_url: self.display_base_url().map(str::to_owned),
+            alternate_urls: self.display_alternate_urls(),
             protocol: self.protocol.or_else(|| self.local_protocol()),
             has_api_key: self.has_api_key(),
             reasoning_effort: self.reasoning_effort,
@@ -1140,6 +1166,8 @@ impl AppConfig {
                 (
                     name.clone(),
                     oven_proto::ProviderSettings {
+                        base_url: p.display_base_url().map(str::to_owned),
+                        alternate_urls: p.display_alternate_urls(),
                         protocol: p.protocol.or_else(|| p.local_protocol()),
                         reasoning: p.metadata.reasoning.as_ref().map(|r| r.0.clone()),
                         models,
@@ -1313,6 +1341,14 @@ impl AppConfig {
         path: &Path,
         overlay: &ProviderConfig,
     ) -> Result<(), ConfigError> {
+        Self::update_provider_at(path, overlay, true).await
+    }
+
+    pub(crate) async fn update_provider_at(
+        path: &Path,
+        overlay: &ProviderConfig,
+        activate: bool,
+    ) -> Result<(), ConfigError> {
         config_dir(path).await?;
         let _lock = oven_host::update_guard(path)
             .await
@@ -1328,7 +1364,9 @@ impl AppConfig {
             })
             .ok_or_else(|| ConfigError::InvalidProvider("provider name is required".into()))?;
         config.merge_provider(&name, overlay).name = Some(name.clone());
-        config.active_provider.name = name;
+        if activate {
+            config.active_provider.name = name;
+        }
         Self::save_at(path, &config).await
     }
 
@@ -1823,6 +1861,37 @@ supports_vision = true
         assert_eq!(model.context_window, Some(200_000));
         assert_eq!(model.max_output_tokens, Some(8_192));
         assert_eq!(stored.models.len(), 1);
+    }
+
+    #[test]
+    fn provider_views_omit_credentials_in_connection_urls() {
+        let config: AppConfig = toml::from_str(
+            r#"
+            [providers.gateway]
+            api_key = "private-key"
+            base_url = "https://user:private-password@example.test/v1"
+            alternate_urls = ["https://safe.example/v1", "https://example.test?token=private-token"]
+
+            [providers.ollama]
+            model = "local"
+            base_url = "http://127.0.0.1:11434"
+            "#,
+        )
+        .unwrap();
+        let settings = config.provider_settings();
+        assert_eq!(
+            settings["ollama"].base_url.as_deref(),
+            Some("http://127.0.0.1:11434")
+        );
+        assert!(settings["gateway"].base_url.is_none());
+        assert!(settings["gateway"].alternate_urls.is_empty());
+        let active = config.providers["gateway"].view();
+        assert!(active.has_api_key);
+        assert!(
+            !serde_json::to_string(&(active, settings))
+                .unwrap()
+                .contains("private-")
+        );
     }
 
     #[test]

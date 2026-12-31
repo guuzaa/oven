@@ -600,6 +600,13 @@ impl Desktop {
                     _ => self.activate_general(GeneralControl::ALL[i], cx),
                 }
             }
+            "tab" if p.section == Some(Section::Models) => {
+                if backwards(k) {
+                    w.focus_prev(cx);
+                } else {
+                    w.focus_next(cx);
+                }
+            }
             _ if p.section != Some(Section::Config) => return,
             _ if pressed(cx, k, S::Save) => self.config_task(true, cx),
             "enter"

@@ -154,7 +154,7 @@ impl Desktop {
             column().children(commands.into_iter().enumerate().map(|(i, (name, hint))| {
                 let chosen = name.to_owned();
                 let icon = match name.split_whitespace().next().unwrap_or_default() {
-                    "model" => Icon::Cpu,
+                    "model" => Icon::BrainCog,
                     "mode" => Icon::Layers,
                     "permissions" => Icon::Shield,
                     "trace" => Icon::Trace,

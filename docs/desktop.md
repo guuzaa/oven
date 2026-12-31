@@ -1086,9 +1086,17 @@ steps are collapsed.
 Esc goes back one level.
 
 You can change the language before opening a workspace. With a workspace
-open, **Models & providers** shows the current provider first and expands its
-model list. Select a model to switch immediately. **Select a model** searches
-across providers and accepts a full model ID.
+open, **Models & providers** lists saved connections with the current one
+expanded first. Each provider shows its address when available and the
+number of listed models. The gear opens its connection settings even when
+the list is collapsed or the server is offline.
+
+To switch models, click the model name in the composer or press **⌘L**
+(**Ctrl+L** on Windows and Linux). Search across providers or enter a full
+model ID. The picker includes explicitly saved model IDs even if discovery
+fails. A listed model does not guarantee that the server is reachable.
+Choose **Manage providers** at the bottom of the picker to open the same
+settings page without losing your draft.
 
 Each provider shares its connection and any API key across its models.
 
@@ -1105,8 +1113,8 @@ Each provider shares its connection and any API key across its models.
   Local protocols ignore the global `OVEN_API_KEY` and `OVEN_BASE_URL`.
   The CLI accepts the same settings with `oven model add ollama --model qwen3.5:9b`
   or `oven model add llamacpp --model tiny` for a server using the alias `tiny`.
-- Under a connected provider, choose **Add model**. Select a suggestion or
-  enter its ID, then choose **Save and use**. Optional context and output
+- Expand a provider and choose **Add model**. Select a suggestion or
+  enter its ID, then choose **Save**. Optional context and output
   limits apply to this model only. Adding an ID uses the existing connection
   without fetching the model list. Send a message to confirm access.
 - Choose **Provider settings** to replace the shared key or edit the endpoint.
@@ -1116,9 +1124,10 @@ Each provider shares its connection and any API key across its models.
 Set **Default reasoning** in **Provider settings** for any connected
 provider. Choose **Use built-in defaults** to restore the built-in model
 settings or **Automatic** for discovery and catalog defaults on custom providers.
-To override one model, click the gear beside its name or choose **Add model**.
-**Use provider default** clears that model’s override. Select **Save and use**
-to apply the change to the current session.
+To override one model, click its row or choose **Add model**.
+**Use provider default** clears that model’s override. **Save** keeps the
+current session's model and the saved selection unchanged. When no model is
+configured yet, **Save and use** activates the first connection.
 
 - **Levels** lets you select multiple strengths. Include **Off** only when
   the model accepts an explicit request to disable reasoning.

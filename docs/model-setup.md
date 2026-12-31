@@ -3,7 +3,11 @@
 In desktop **Settings → Models & providers → Add provider**, or the first-run guide, filter by
 **Coding plan** or **Pay-as-you-go API**. Check the selected URL and model, enter
 the credential for this specific endpoint, and save. Repeat for the other account
-to make both available in the model picker. The TUI offers the same choices in
+to make both available in the composer’s model picker. Settings keeps both
+connections visible even when a server cannot list models. Expand a connection
+to edit its models, or use its gear to change the endpoint and credentials.
+After the first setup, saving in Settings preserves the current model.
+The TUI offers the same choices in
 `/setup`. The CLI accepts the connection names below with `oven model add`.
 
 Each new preset uses the OpenAI-compatible Chat Completions protocol. Oven appends
