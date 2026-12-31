@@ -27,6 +27,12 @@ Oven is a lightweight task console for coordinating coding agents. Before making
 - Add #[derive(Copy)] only on structs with 1 primitive field
 - NO TRIVIAL COMMENTS
 
+# Commit messages
+
+- Follow Conventional Commits for every commit. Use `<type>: <description>` or `<type>(<scope>): <description>`.
+- Choose a type that describes the change, such as `feat`, `fix`, `docs`, `refactor`, or `test`. Use a scope when it identifies the affected component, as in `fix(desktop): preserve drafts during provider setup`.
+- Mark breaking changes with `!` before the colon or a `BREAKING CHANGE:` footer.
+
 # Desktop UI
 
 - Use the [landing page preview](web/src/components/Preview.astro) as the visual reference for Oven Desktop. Match its proportions, hierarchy and interaction patterns. Populate branch names, context usage, file changes and timelines from live data. Hide unavailable branch names.
