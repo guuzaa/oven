@@ -59,7 +59,7 @@ impl Desktop {
                     body = body.child(self.skill_form(form, w, cx));
                 }
             } else if !skills.busy {
-                body = body.child(self.installed_skills(skills, cx));
+                body = body.child(self.installed_skills(skills, w, cx));
             }
         }
         self.panel_surface()
@@ -68,7 +68,7 @@ impl Desktop {
             .child(column().flex_1().items_center().px_5().child(body))
     }
 
-    fn installed_skills(&self, skills: &Skills, cx: &Context<Self>) -> Div {
+    fn installed_skills(&self, skills: &Skills, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let controls = SkillControl::ALL.into_iter().map(|control| {
             let id = match control {
@@ -77,7 +77,11 @@ impl Desktop {
                 SkillControl::Reload => "skill-reload",
             };
             let button = match control {
-                SkillControl::Market => t.button(id, self.t(Key::SkillMarket), true),
+                SkillControl::Market => t
+                    .button(id, self.t(Key::OpenSkillMarket), false)
+                    .bg(rgb(t.surface))
+                    .gap_1()
+                    .child(Icon::Forward.draw(14.).text_color(rgb(t.muted))),
                 SkillControl::Create => t
                     .button(id, self.t(Key::AddSkill), false)
                     .bg(rgb(t.surface)),
@@ -87,10 +91,12 @@ impl Desktop {
             };
             button
                 .debug_selector(move || id.into())
-                .when(skills.cursor == Some(control), |b| match control {
-                    SkillControl::Market => b.border_2().border_color(rgb(t.focus)),
-                    _ => t.focused_row(b),
-                })
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .when(
+                    w.last_input_was_keyboard() && skills.cursor == Some(control),
+                    |b| b.border_color(rgb(t.focus)),
+                )
                 .on_click(cx.listener(move |s, _, _, cx| s.activate_skill_control(control, cx)))
         });
         let toolbar = bar()

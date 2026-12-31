@@ -719,8 +719,8 @@ or redo stack. Sending a draft or switching to a new question resets the
 corresponding field's history. API key fields disable copy, cut and history.
 
 Open **Skills** above **Workspaces** in the sidebar or choose **View → Skills**.
-The [Skills page](skill-market.md) lists installed skills and offers **Create
-skill** and **Skill marketplace**. The workspace sidebar stays available.
+The [Skills page](skill-market.md) lists installed skills and offers **Open
+marketplace** and **Create skill**. The workspace sidebar stays available.
 Use the back arrow or Esc to go back one level. From the installed list this
 returns to your conversation with its draft intact.
 

@@ -194,11 +194,15 @@ fn sidebar_skills_opens_the_local_catalog_and_restores_the_draft(cx: &mut TestAp
         ] {
             assert!(run.app.debug_bounds(selector).is_none(), "{selector}");
         }
+        let market_bounds = run.app.debug_bounds("skill-market");
         run.app.simulate_keystrokes("tab");
         run.step("Focus the marketplace button", |d, _, _| {
-            assert_eq!(d.skills.as_ref()?.cursor, Some(SkillControl::Market));
+            let skills = d.skills.as_ref()?;
+            assert_eq!(skills.cursor, Some(SkillControl::Market));
+            assert!(skills.market.is_none());
             Some(())
         })?;
+        assert_eq!(run.app.debug_bounds("skill-market"), market_bounds);
         run.app.simulate_keystrokes("tab enter");
         run.step("Start creating a skill", |d, w, cx| {
             let form = d.skills.as_ref()?.form.as_ref()?;

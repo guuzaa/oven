@@ -6,14 +6,14 @@ The page opens the local catalog even before you select a workspace. Use
 button or ⌘S on macOS and Ctrl+S on Windows and Linux. The list refreshes
 after saving. New skills are available in new sessions.
 
-Tab moves between **Skill marketplace**, **Create skill** and **Reload**.
+Tab moves between **Open marketplace**, **Create skill** and **Reload**.
 Press Enter to activate the focused button. The back arrow and Esc return
 one level at a time. From the installed list they return to the conversation
 or welcome screen. You can also switch conversations in the sidebar.
 
 ## Install a public skill
 
-1. Select **Skill marketplace** on the Skills page. This starts the first network request.
+1. Select **Open marketplace** on the Skills page. This starts the first network request.
 2. Browse pages, or type a search and press Enter. Submit a blank search to return to browsing.
    Use Up and Down to select a result, Enter to review it, and Page Up and Page Down to switch pages.
 3. Check the publisher and skill ID, the license when available, the actual instructions and the

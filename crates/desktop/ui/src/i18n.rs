@@ -538,6 +538,7 @@ catalog! {
     SkillExists:"已有同名技能目录。请换个名字","A skill folder with this name already exists. Choose another name.","同じ名前のスキルフォルダがあります。別の名前を入力してください。","같은 이름의 스킬 폴더가 있습니다. 다른 이름을 입력하세요.";
     AddSkill:"新建技能","Create skill","スキルを作成","스킬 만들기";
     SkillMarket:"技能市场","Skill marketplace","スキルマーケット","스킬 마켓";
+    OpenSkillMarket:"打开技能市场","Open marketplace","マーケットを開く","마켓 열기";
     MarketSearch:"搜索 ModelScope 技能","Search ModelScope skills","ModelScope のスキルを検索","ModelScope 스킬 검색";
     MarketEmpty:"未找到匹配的技能，请尝试其他关键词","No matching skills. Try another search.","該当するスキルがありません。別のキーワードをお試しください。","일치하는 스킬이 없습니다. 다른 키워드로 검색하세요.";
     MarketDownloads:"下载量","Downloads","ダウンロード数","다운로드 수";
