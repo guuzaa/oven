@@ -402,9 +402,9 @@ catalog! {
     PermissionFollowHint:"仅在已明确授权的目录中允许本机环境。旧版工作区设置本身不会授信。","Only explicitly trusted folders can use Native. A legacy Workspace setting alone grants no trust.","明示的に信頼したフォルダのみネイティブを使用できます。従来のワークスペース設定だけでは許可されません。","명시적으로 신뢰한 폴더만 네이티브를 사용할 수 있습니다. 기존 작업 공간 설정만으로는 신뢰가 부여되지 않습니다.";
     PermissionSandbox:"启动时强制沙箱","Require sandbox at startup","起動時にサンドボックスを必須にする","시작 시 샌드박스 필수";
     PermissionSandboxHint:"已信任的项目也以沙箱或只读方式启动。关闭后仍须有目录授权才能使用本机环境。","Start even trusted projects in Sandbox or Read Only. Turning this off still requires explicit folder consent for Native.","信頼済みのプロジェクトもサンドボックスか読み取り専用で起動します。オフにしてもネイティブにはフォルダごとの許可が必要です。","신뢰한 프로젝트도 샌드박스 또는 읽기 전용으로 시작합니다. 끄더라도 네이티브는 폴더별 동의가 필요합니다.";
-    ProjectNativeHint:"信任项目集成，允许命令以当前系统用户的权限运行。","Trust project integrations and allow commands to run as your OS user.","プロジェクトの連携機能を信頼し、現在のユーザー権限でコマンドを実行します。","프로젝트 연동을 신뢰하고 현재 시스템 사용자 권한으로 명령을 실행합니다.";
+    ProjectNativeHint:"信任此项目，允许以你的身份在本机运行命令。","Trust this project and allow commands to run locally under your account.","このプロジェクトを信頼し、現在のユーザー権限でローカルコマンドの実行を許可します。","이 프로젝트를 신뢰하고 현재 사용자 권한으로 이 컴퓨터에서 명령을 실행하도록 허용합니다.";
     ProjectTrust:"信任此目录并在本机运行？","Trust this folder and run natively?","このフォルダを信頼してネイティブで実行しますか？","이 폴더를 신뢰하고 네이티브로 실행할까요?";
-    ProjectRisk:"将允许项目集成和本机命令使用当前用户的文件、凭据和网络权限。同一用户的进程可修改 Oven 设置，操作系统不会将这些设置与命令隔离。","Project integrations and native commands can use your files, credentials and network. The OS does not isolate Oven settings from commands running as your user.","プロジェクトの連携機能とコマンドが現在のユーザーのファイル、認証情報、ネットワークを利用できます。OS は同じユーザーのコマンドから Oven の設定を隔離しません。","프로젝트 연동과 명령은 현재 사용자의 파일, 인증 정보 및 네트워크를 사용할 수 있습니다. 운영체제는 같은 사용자가 실행하는 명령으로부터 Oven 설정을 격리하지 않습니다.";
+    ProjectRisk:"信任此目录后，项目中的工具和本机命令都能访问你的文件、凭据和网络。这些命令也能修改 Oven 设置。","If you trust this folder, project tools and local commands can access your files, credentials and network. These commands can also change Oven settings.","このフォルダを信頼すると、プロジェクトのツールやローカルコマンドがあなたのファイル、認証情報、ネットワークにアクセスできます。これらのコマンドは Oven の設定も変更できます。","이 폴더를 신뢰하면 프로젝트의 도구와 로컬 명령이 사용자의 파일, 자격 증명 및 네트워크에 접근할 수 있습니다. 이 명령으로 Oven 설정도 변경할 수 있습니다.";
     TrustDirectory:"信任此目录","Trust this folder","このフォルダを信頼","이 폴더 신뢰";
     ProjectSaved:"已保存","Saved","保存済み","저장됨";
     ProjectReview:"查看或更改","Review or change","確認・変更","확인 또는 변경";
