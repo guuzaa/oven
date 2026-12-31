@@ -237,6 +237,13 @@ fn base_prompt(app: &AppBuilder) -> String {
     app.system_without_memory()
 }
 
+fn memory_prompt_config() -> AppConfig {
+    // Keep the general role's prompt independent of the host's sandbox probe.
+    let mut config = AppConfig::default();
+    config.runtime.disable_tools.push("bash".into());
+    config
+}
+
 fn main_prompt(common: &str) -> String {
     format!("{}\n\n{common}", TOP_LEVEL_PROMPT.trim())
 }
@@ -289,7 +296,7 @@ async fn headless_query_requires_a_selected_provider() {
 async fn catalog_reaches_driver_and_role_prompts() {
     let tmp = tempdir::TempDir::new("memory-prompt").unwrap();
     write_workspace_memory(tmp.path());
-    let captured = capture(tmp.path(), AppConfig::default()).await;
+    let captured = capture(tmp.path(), memory_prompt_config()).await;
     assert!(
         captured.driver.contains(&format!("\n\n{MEMORY_TAG}\n")),
         "catalog is separated by a blank line"
@@ -309,6 +316,18 @@ async fn catalog_reaches_driver_and_role_prompts() {
     assert!(captured.general.contains(CATALOG_ENTRY));
     assert!(!captured.explore.contains(TOP_LEVEL_PROMPT.trim()));
     assert!(!captured.general.contains(TOP_LEVEL_PROMPT.trim()));
+}
+
+#[tokio::test]
+async fn only_the_general_role_needs_guidance_when_shell_is_blocked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let captured = capture(tmp.path(), AppConfig::default()).await;
+    let blocked = crate::sandbox_status().unavailable();
+    let notice = "Shell commands are unavailable";
+    assert!(!has_tool(&captured.explore_tools, "bash"));
+    assert!(!captured.explore.contains(notice));
+    assert_eq!(has_tool(&captured.general_tools, "bash"), !blocked);
+    assert_eq!(captured.general.contains(notice), blocked);
 }
 
 #[tokio::test]
@@ -338,9 +357,9 @@ async fn guidance_precedes_catalog() {
 #[tokio::test]
 async fn empty_store_adds_guidance_without_catalog() {
     let tmp = tempdir::TempDir::new("memory-prompt-empty").unwrap();
-    let app = isolated_app(tmp.path(), AppConfig::default()).await;
+    let app = isolated_app(tmp.path(), memory_prompt_config()).await;
     let common = super::append_block(base_prompt(&app), MEMORY_PROMPT);
-    let empty = capture(tmp.path(), AppConfig::default()).await;
+    let empty = capture_app(app).await;
     assert_eq!(empty.driver, main_prompt(&common));
     assert!(!empty.driver.contains(MEMORY_TAG));
     assert_eq!(
@@ -358,7 +377,7 @@ async fn unloaded_matches_prompt_without_memory() {
     let tmp = tempdir::TempDir::new("memory-prompt-off").unwrap();
     write_workspace_memory(tmp.path());
     let app = AppBuilder::legacy_fixture(tmp.path())
-        .with_config(AppConfig::default())
+        .with_config(memory_prompt_config())
         .await;
     let common = base_prompt(&app);
     let disabled = capture_app(app).await;

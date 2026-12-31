@@ -173,10 +173,25 @@ impl Agent {
         }
         let mut builder = Request::builder().set_messages(messages);
         let mut system = self.system_prompt(mode);
+        self.append_command_guidance(&mut system);
+        if let Some(system) = system {
+            builder = builder.system(system);
+        }
+        (builder.build(), visible)
+    }
+
+    fn append_command_guidance(&self, system: &mut Option<String>) {
         let permissions = self.selection.permissions();
-        if permissions.profile != oven_proto::PermissionProfile::ReadOnly
-            && !permissions.commands_available(crate::sandbox_status(), self.selection.ask())
+        // Check mounted tools before permission filtering hides blocked commands.
+        if permissions.profile == oven_proto::PermissionProfile::ReadOnly
+            || !self
+                .tools
+                .iter()
+                .any(|tool| tool.caps().permission == oven_proto::ToolPermission::Execute)
         {
+            return;
+        }
+        if !permissions.commands_available(crate::sandbox_status(), self.selection.ask()) {
             prompt_template::append_section(
                 system.get_or_insert_default(),
                 "command_availability",
@@ -193,10 +208,6 @@ impl Agent {
                 ),
             );
         }
-        if let Some(system) = system {
-            builder = builder.system(system);
-        }
-        (builder.build(), visible)
     }
 
     /// Check the draft alone before considering a summary of the older messages.
@@ -624,6 +635,22 @@ async fn complete_unstreamed(
 mod tests {
     use super::{Agent, ToolCallGate, is_tool_call_envelope};
     use oven_llm::{ModelId, ReasoningEffort, Router};
+
+    #[test]
+    fn command_policy_does_not_add_a_prompt_without_tools() {
+        use oven_proto::{PermissionProfile, PermissionSettings};
+
+        let mut agent = Agent::new(Router::new(), Vec::new());
+        for profile in [PermissionProfile::FilesOnly, PermissionProfile::Limited] {
+            let mut selection = agent.selection();
+            selection.set_permissions(PermissionSettings {
+                profile,
+                ..Default::default()
+            });
+            agent.set_selection(selection);
+            assert_eq!(agent.build_request().system, None, "{profile:?}");
+        }
+    }
 
     #[test]
     fn restricted_requests_skip_ambient_tool_notes_even_after_a_live_switch() {
