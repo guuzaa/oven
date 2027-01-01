@@ -54,7 +54,9 @@ replacement directory or a link pointing at a new target needs its own choice.
 Press Esc to cancel before opening the session. When the record cannot be read
 or saved safely, you can open the project Read Only for this visit.
 
-Open **Project environment** in the mode and permissions menu or select
+From the shield beside the model picker, choose **More permission settings →
+Project environment**. The dialog opens over the current conversation. Press
+Esc or choose **Cancel** to return to your draft. You can also open it from
 **Settings → Limits & permissions → Project environment → Review or change**.
 The settings page shows the current session's access, and the directory
 review marks the saved choice. Change it or select **Forget choice** to
@@ -636,8 +638,12 @@ generic options the provider may reject. **Set up provider** opens connection
 settings for an unconfigured provider. For the current model, click the
 reasoning level beside its name to adjust it directly.
 
-Open the mode menu beside the model to pick **Agent** or [**PTC**](ptc-mode.md)
-where available. Use ↑/↓ and Enter to choose, or Esc to dismiss.
+Open the shield beside the model and choose **Mode** to pick **Agent** or
+[**PTC**](ptc-mode.md) where available. **Access level** changes the current
+session's scope. Under **More permission settings** you can change the approval
+policy, review the project environment and check access details in the chat.
+**Temporary grants** appears when there are grants to review or revoke.
+Use ↑/↓ and Enter to choose, or Esc to dismiss.
 To start new chats in PTC, choose **Settings → General → Default mode → PTC**.
 The mode menu shows the isolation used by the current session. On supported
 macOS and Linux systems, PTC runs JavaScript with operating-system isolation.

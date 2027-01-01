@@ -1,5 +1,5 @@
 //! A session menu only submits requests. The runtime owns policy and grants.
-use super::{Desktop, Key, Locale, Panel, Section, Session, commands::keyboard::next_index};
+use super::{Desktop, Key, Locale, Panel, Session, commands::keyboard::next_index};
 use crate::model::Frame;
 use gpui::{Context, Keystroke, ScrollHandle};
 use oven_app::{
@@ -28,6 +28,7 @@ pub(super) struct Menu {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Action {
     Open(Page),
+    Back(Page),
     Project,
     Modes,
     Close,
@@ -59,8 +60,19 @@ impl Row {
         Self::new(
             "permission-back",
             lang.get(Key::PermissionMenu),
-            Action::Open(Page::Main),
+            Action::Back(Page::Main),
         )
+    }
+
+    pub fn value(&self, frame: &Frame, lang: Locale) -> Option<String> {
+        let p = &frame.levels.permissions;
+        Some(match self.action {
+            Action::Modes => mode_label(&frame.levels),
+            Action::Open(Page::Access) => lang.get(effective_key(p)).into(),
+            Action::Open(Page::Info | Page::Approval) => lang.get(approval_key(p)).into(),
+            Action::Open(Page::Grants) => grant_count(p).to_string(),
+            _ => return None,
+        })
     }
 
     fn hint(mut self, hint: impl Into<String>) -> Self {
@@ -223,50 +235,29 @@ impl Menu {
         let t = |key| lang.get(key);
         let mut info = Row::new(
             "permission-info",
-            t(Key::PermissionInfo),
+            t(Key::PermissionMore),
             Action::Open(Page::Info),
         );
         if c.sandbox_unavailable() {
             info = info.hint(t(workspace_hint(&c.frame.levels)));
         }
-        vec![
+        let mut rows = vec![
             Row::new("permission-modes", t(Key::MenuMode), Action::Modes),
             Row::new(
                 "permission-access",
                 t(Key::PermissionProfile),
                 Action::Open(Page::Access),
             ),
-            Row::new(
-                "permission-approval",
-                t(Key::PermissionApproval),
-                Action::Open(Page::Approval),
-            ),
-            Row::new(
+            info,
+        ];
+        if grant_count(&c.frame.levels.permissions) > 0 {
+            rows.push(Row::new(
                 "permission-grants",
                 t(Key::PermissionGrants),
                 Action::Open(Page::Grants),
-            ),
-            info,
-            Row::new(
-                "permission-project",
-                t(Key::ProjectEnvironment),
-                Action::Project,
-            ),
-        ]
-    }
-
-    pub fn value(&self, row: &Row, frame: &Frame, lang: Locale) -> Option<String> {
-        let p = &frame.levels.permissions;
-        if self.page != Page::Main {
-            return None;
+            ));
         }
-        Some(match row.action {
-            Action::Modes => mode_label(&frame.levels),
-            Action::Open(Page::Access) => lang.get(effective_key(p)).into(),
-            Action::Open(Page::Approval) => lang.get(approval_key(p)).into(),
-            Action::Open(Page::Grants) => grant_count(p).to_string(),
-            _ => return None,
-        })
+        rows
     }
 
     fn access_rows(frame: &Frame, lang: Locale) -> Vec<Row> {
@@ -365,36 +356,36 @@ impl Menu {
         } else {
             Key::PermissionPrivacy
         };
-        let mut rows = vec![Row::back(lang)];
-        if c.sandbox_unavailable() {
-            if let Some(row) = host_row(c, lang) {
-                rows.push(row);
-            } else {
-                rows.push(Row::new(
-                    "permission-host-off",
-                    t(Key::PermissionHostOff),
-                    Action::Disabled,
-                ));
-            }
+        let mut rows = vec![
+            Row::back(lang),
+            Row::new(
+                "permission-approval",
+                t(Key::PermissionApproval),
+                Action::Open(Page::Approval),
+            )
+            .hint(t(approval)),
+            Row::new(
+                "permission-project",
+                t(Key::ProjectEnvironment),
+                Action::Project,
+            ),
+        ];
+        if let Some(row) = host_row(c, lang) {
+            rows.push(row);
+        } else if c.sandbox_unavailable() {
+            rows.push(Row::new(
+                "permission-host-off",
+                t(Key::PermissionHostOff),
+                Action::Disabled,
+            ));
         }
-        rows.extend([
+        rows.push(
             Row::new("permission-current", t(effective_key(p)), Action::Disabled).hint(format!(
                 "{}\n{}",
                 c.root.display(),
                 t(access)
             )),
-            Row::new(
-                "permission-policy",
-                t(approval_key(p)),
-                Action::Open(Page::Approval),
-            )
-            .hint(t(approval)),
-            Row::new(
-                "permission-current-grants",
-                format!("{} · {}", t(Key::PermissionGrants), grant_count(p)),
-                Action::Open(Page::Grants),
-            ),
-        ]);
+        );
         rows
     }
 
@@ -425,7 +416,9 @@ impl Menu {
                 submit("workspace"),
             ));
         }
-        rows.extend(host_row(c, lang));
+        if p.settings.allow_host_exception {
+            rows.extend(host_row(c, lang));
+        }
         for origin in &p.web_origins {
             rows.push(
                 Row::new(
@@ -449,7 +442,11 @@ impl Menu {
             Page::Info => Self::detail_rows(c, lang),
             Page::Grants => Self::grant_rows(c, lang),
             Page::Approval => vec![
-                Row::back(lang),
+                Row::new(
+                    "permission-back",
+                    t(Key::PermissionMore),
+                    Action::Back(Page::Info),
+                ),
                 Row::new(
                     "permission-on-request",
                     t(Key::PermissionAsk),
@@ -633,6 +630,8 @@ impl Session {
                         && next.full_access_challenge.is_none()))
         {
             self.permission_menu = None;
+        } else if menu.page == Page::Main && grant_count(prev) > 0 && grant_count(next) == 0 {
+            self.change_permission_page(Page::Main);
         }
     }
 }
@@ -663,14 +662,12 @@ impl Desktop {
         match action {
             Action::Disabled => {}
             Action::Project => {
-                c.close_permissions();
-                self.show_settings(cx);
-                self.show_section(Section::Config, cx);
+                self.dismiss_transient_controls();
                 self.edit_project(id, cx);
             }
             Action::Modes => c.open_modes(),
             Action::Close => c.close_permissions(),
-            Action::Open(page) => c.change_permission_page(*page),
+            Action::Open(page) | Action::Back(page) => c.change_permission_page(*page),
             Action::Submit(args) => {
                 c.permission_menu = None;
                 c.slash("permissions", args.clone());

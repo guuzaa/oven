@@ -1,5 +1,6 @@
 use super::{Scenario, Section, TestAppContext, common, isolated, isolated_untrusted};
 use crate::desktop::gpui_tests::fixture;
+use crate::i18n::Key;
 use crate::{desktop::sessions::Target, ui::input::inline::Item};
 use anyhow::Result;
 use gpui::{px, size};
@@ -34,6 +35,124 @@ fn review(run: &mut Scenario) -> Result<()> {
     run.app.update(|w, cx| w.simulate_next_frame(cx));
     assert!(run.app.debug_bounds("project-path").is_some());
     Ok(())
+}
+
+fn review_from_chat(run: &mut Scenario) -> Result<()> {
+    run.click("mode");
+    run.click("permission-info");
+    run.click("permission-project");
+    review(run)?;
+    assert!(run.app.debug_bounds("composer").is_some());
+    assert!(run.app.debug_bounds("settings-page").is_none());
+    assert!(run.app.debug_bounds("permission-project").is_none());
+    run.perform("review stays in the conversation", |d, _, _| {
+        assert!(!d.in_settings());
+        assert!(d.preferences.config.is_none());
+        assert!(d.active_session().unwrap().permission_menu.is_none());
+    })
+}
+
+#[gpui::test]
+fn chat_environment_dialog_preserves_the_conversation_and_draft(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, |run| {
+        let root = env::current_dir()?.canonicalize()?;
+        run.perform("open saved conversation", |d, _, cx| {
+            d.select_session(Target::Saved(root.clone(), "upgrade-fixture".into()), cx)
+        })?;
+        let (id, field, history) = run.step("draft in a saved conversation", |d, _, cx| {
+            let s = d.active_session()?;
+            if !s.idle() || !s.frame.levels.permissions.sandbox_probed {
+                return None;
+            }
+            s.set_draft("未发送的草稿", cx);
+            Some((
+                d.active?,
+                s.composer.draft.clone(),
+                s.frame.history.blocks.len(),
+            ))
+        })?;
+        run.app.simulate_resize(crate::minimum_size());
+        review_from_chat(run)?;
+        run.click("mode");
+        run.app.simulate_keystrokes("x secondary-,");
+        run.perform("background controls stay inactive", |d, _, _| {
+            assert!(!d.in_settings());
+            assert!(d.project_review.is_some());
+            assert!(d.sessions[&id].permission_menu.is_none());
+        })?;
+        run.click("project-native");
+        assert!(run.app.debug_bounds("composer").is_some());
+        run.app.simulate_keystrokes("escape");
+        run.perform("cancel restores composer focus", |d, w, cx| {
+            assert!(!d.in_settings() && d.project_review.is_none());
+            assert_eq!(d.active, Some(id));
+            assert!(field.read(cx).focus.is_focused(w));
+            assert_eq!(field.read(cx).text, "未发送的草稿");
+        })?;
+        assert_eq!(decision(&root)?, Some(Environment::Sandbox));
+        review_from_chat(run)?;
+        run.click("project-read-only");
+        run.perform("reconnect in place", |d, _, cx| {
+            assert!(!d.in_settings() && d.project_review.is_none());
+            assert_eq!(d.active, Some(id));
+            let s = &d.sessions[&id];
+            assert_eq!(
+                s.frame.levels.permissions.settings.profile,
+                PermissionProfile::ReadOnly
+            );
+            assert_eq!(s.saved_id(), Some("upgrade-fixture"));
+            assert_eq!(s.frame.history.blocks.len(), history);
+            assert_eq!(s.composer.draft, field);
+            assert_eq!(s.draft(cx).text, "未发送的草稿");
+        })?;
+        assert_eq!(decision(&root)?, Some(Environment::ReadOnly));
+        review_from_chat(run)?;
+        run.click("project-forget");
+        run.perform("forget without leaving the conversation", |d, _, cx| {
+            assert!(!d.in_settings() && d.project_review.is_none());
+            assert_eq!(d.active, Some(id));
+            assert_eq!(d.sessions[&id].draft(cx).text, "未发送的草稿");
+        })?;
+        assert!(run.app.debug_bounds("confirmation-toast").is_some());
+        assert_eq!(decision(&root)?, None);
+        Ok(())
+    });
+}
+
+#[gpui::test]
+fn chat_environment_dialog_rechecks_the_controller_and_project_activity(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, |run| {
+        let root = env::current_dir()?.canonicalize()?;
+        run.session("ready to edit", |s, _, _| {
+            (s.idle() && s.frame.levels.permissions.sandbox_probed).then_some(())
+        })?;
+        review_from_chat(run)?;
+        run.click("project-native");
+        run.session("replace the controller", |s, _, _| {
+            s.frame.levels.permissions.controller_epoch += 1;
+            Some(())
+        })?;
+        run.click("project-confirm-native");
+        assert_eq!(decision(&root)?, Some(Environment::Sandbox));
+        review_from_chat(run)?;
+        run.session("a task started during review", |s, _, _| {
+            s.frame.start_turn();
+            Some(())
+        })?;
+        run.click("project-read-only");
+        run.wait("show the busy warning in chat", |d, _, _| {
+            assert!(!d.in_settings() && d.project_review.is_none());
+            assert!(d.preferences.project_status.is_none());
+            assert_eq!(
+                d.error.as_ref()?.message.render(d.lang),
+                d.lang.get(Key::ProjectWait)
+            );
+            Some(())
+        })?;
+        assert!(run.app.debug_bounds("copy-open-error").is_some());
+        assert_eq!(decision(&root)?, Some(Environment::Sandbox));
+        Ok(())
+    });
 }
 
 #[gpui::test]

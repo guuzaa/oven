@@ -572,11 +572,12 @@ impl Render for Desktop {
         let visible = self.visible_sidebar(w);
         let settings = self.in_settings();
         let root = self.window_surface(cx);
-        let root = if let Some(review) = &self.project_review {
+        let review = self.project_review.as_deref();
+        let root = if review.is_some_and(|r| !r.over_session()) {
             for session in self.sessions.values() {
                 session.dock.browser.hide();
             }
-            root.child(self.project_dialog(review, w, cx))
+            root
         } else if self.navigation.starting && self.guide.is_none() && !settings {
             root.child(self.startup_surface(cx))
         } else if let Some(guide) = &self.guide {
@@ -629,6 +630,7 @@ impl Render for Desktop {
                 )
             }
         };
+        let root = root.children(review.map(|r| self.project_dialog(r, w, cx)));
         #[cfg(target_os = "macos")]
         let root = root.children(
             self.active_session()
@@ -650,7 +652,11 @@ impl Render for Desktop {
             let viewport = size(viewport.width, viewport.height - px(app_menu::TITLE_HEIGHT));
             root.child(self.image_preview(image, viewport, cx))
         });
-        let root = root.children(self.copy_feedback.is_some().then(|| self.copied_toast()));
+        let root = root.children(
+            self.confirmation
+                .as_ref()
+                .map(|(key, _)| self.confirmation_toast(*key)),
+        );
         #[cfg(windows)]
         let root = {
             let title = bar()

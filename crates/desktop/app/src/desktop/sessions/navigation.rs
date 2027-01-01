@@ -69,7 +69,7 @@ impl Desktop {
             }
             self.preview = None;
             self.text_preview = None;
-            self.copy_feedback = None;
+            self.confirmation = None;
             self.pictures.clear(cx);
             for (id, visible) in [(previous, false), (next, true)] {
                 if let Some(session) = id.and_then(|i| self.sessions.get(&i)) {

@@ -381,6 +381,7 @@ catalog! {
     MessageGroup:"消息显示","Messages","メッセージ表示","메시지 표시";
     Brightness:"明暗模式","Color mode","外観モード","화면 모드";
     PermissionMenu:"模式与权限","Mode and permissions","モードと権限","모드 및 권한";
+    PermissionMore:"更多权限设置","More permission settings","その他の権限設定","추가 권한 설정";
     ProjectEnvironment:"项目运行环境","Project environment","プロジェクトの実行環境","프로젝트 실행 환경";
     ProjectHint:"选择此目录的运行方式。Oven 会记住选择，已有权限限制仍然有效。","Choose how to work in this folder. Oven remembers your choice and keeps existing restrictions.","このフォルダの実行方法を選んでください。選択は保存され、既存の制限も引き続き適用されます。","이 폴더의 실행 방식을 선택하세요. Oven은 선택을 기억하며 기존 제한은 유지됩니다.";
     ProjectSandbox:"沙箱","Sandbox","サンドボックス","샌드박스";
@@ -421,6 +422,7 @@ catalog! {
     ProjectSaved:"已保存","Saved","保存済み","저장됨";
     ProjectReview:"查看或更改","Review or change","確認・変更","확인 또는 변경";
     ForgetEnvironment:"撤销选择","Forget choice","選択を解除","선택 취소";
+    ProjectForgotten:"已撤销此目录的选择。下次打开时会再次询问。","Choice forgotten. Oven will ask again next time you open this folder.","このフォルダの選択を解除しました。次回開くときに再度確認します。","이 폴더의 선택을 취소했습니다. 다음에 열 때 다시 묻습니다.";
     ProjectStop:"项目授权已失效。只能停止任务或撤回排队消息，完成后请重新打开项目。","Project access changed. You can only stop tasks or withdraw queued messages. Reopen the project afterward.","プロジェクトの権限が変更されました。タスクの停止と送信待ちの取り消しのみ可能です。その後、プロジェクトを開き直してください。","프로젝트 권한이 변경되었습니다. 작업 중지와 대기 메시지 취소만 가능합니다. 이후 프로젝트를 다시 여세요.";
     ProjectBusy:"运行环境已更改。请等当前任务完成后重新打开项目。","The environment changed. Wait for the current task to finish, then reopen the project.","実行環境が変更されました。処理が完了してからプロジェクトを開き直してください。","실행 환경이 변경되었습니다. 현재 작업이 끝나면 프로젝트를 다시 여세요.";
     ProjectReopen:"重新打开项目以应用新选择。撤销后，下次打开会再次询问。","Reopen the project to apply a new choice. Forgetting it brings back this prompt on the next open.","新しい選択を適用するにはプロジェクトを開き直してください。解除すると次回また確認します。","새 선택을 적용하려면 프로젝트를 다시 여세요. 선택을 취소하면 다음에 다시 묻습니다.";

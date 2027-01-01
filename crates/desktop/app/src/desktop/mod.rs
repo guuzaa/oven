@@ -84,7 +84,7 @@ pub struct Desktop {
     pictures: images::Pictures,
     preview: Option<images::Preview>,
     text_preview: Option<view::TextPreview>,
-    copy_feedback: Option<Task<()>>,
+    confirmation: Option<(Key, Task<()>)>,
 }
 
 impl Desktop {

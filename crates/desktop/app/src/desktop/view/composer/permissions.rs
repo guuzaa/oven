@@ -89,7 +89,7 @@ impl Desktop {
             let enabled = row.action != Action::Disabled;
             let focused = menu.cursor == i && w.last_input_was_keyboard();
             let page = menu.page;
-            let value = menu.value(&row, &c.frame, self.lang);
+            let value = row.value(&c.frame, self.lang);
             let accessible = value
                 .as_ref()
                 .map_or_else(|| row.label.clone(), |v| format!("{} · {v}", row.label));
@@ -129,7 +129,9 @@ impl Desktop {
                 .py_1()
                 .gap_2()
                 .when(row.danger, |b| b.text_color(rgb(t.bad)))
-                .when(id == "permission-back", |b| b.child(Icon::Back.draw(14.)))
+                .when(matches!(action, Action::Back(_)), |b| {
+                    b.child(Icon::Back.draw(14.))
+                })
                 .child(label)
                 .when_some(value, |b, v| b.child(t.muted(v).max_w(px(172.)).truncate()))
                 .child(if nested {
@@ -162,7 +164,7 @@ impl Desktop {
         rows.id("permissions-list")
             .debug_selector(|| "permissions-menu".into())
             .w_full()
-            .max_h(if menu.page == Page::Full {
+            .max_h(if matches!(menu.page, Page::Info | Page::Full) {
                 self.session_layout
                     .composer_bounds
                     .get()

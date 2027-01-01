@@ -9,7 +9,11 @@ use std::{io, path::Path, rc::Rc};
 
 enum Target {
     Open(OpenRequest),
-    Settings(LocalSessionId, u64),
+    Edit {
+        id: LocalSessionId,
+        epoch: u64,
+        from_settings: bool,
+    },
     Recovery(LocalSessionId, u64),
 }
 
@@ -40,6 +44,16 @@ pub(super) struct Review {
 }
 
 impl Review {
+    pub(super) fn over_session(&self) -> bool {
+        matches!(
+            self.target,
+            Target::Edit {
+                from_settings: false,
+                ..
+            }
+        )
+    }
+
     fn choices(&self) -> &'static [Choice] {
         use Choice::{Cancel, ConfirmNative, Forget, Limited, Native, ReadOnly, Sandbox};
         match (&self.source, self.confirming, self.saved) {
@@ -250,16 +264,26 @@ impl Desktop {
         let epoch = session.frame.levels.permissions.controller_epoch;
         match inspect(&session.root) {
             Ok((project, saved)) => self.show_review(
-                Target::Settings(id, epoch),
+                Target::Edit {
+                    id,
+                    epoch,
+                    from_settings: self.in_settings(),
+                },
                 Source::Verified(project),
                 saved,
                 cx,
             ),
-            Err(error) => {
-                self.preferences.project_status = Some((id, reason(&error)));
-                cx.notify();
-            }
+            Err(error) => self.project_error(id, reason(&error), cx),
         }
+    }
+
+    fn project_error(&mut self, id: LocalSessionId, error: Key, cx: &mut Context<Self>) {
+        if self.in_settings() {
+            self.preferences.project_status = Some((id, error));
+        } else {
+            self.error = Some(error.into());
+        }
+        cx.notify();
     }
 
     fn show_review(
@@ -274,13 +298,14 @@ impl Desktop {
         self.app_menu = None;
         self.preview = None;
         self.text_preview = None;
+        self.confirmation = None;
         self.error = None;
         self.refocus = true;
         let confirming = matches!(target, Target::Recovery(..));
         let sandbox = match target {
             Target::Open(_) if cx.is_test() => SandboxStatus::Ready,
             Target::Open(_) => oven_app::sandbox_status(),
-            Target::Settings(id, _) | Target::Recovery(id, _) => {
+            Target::Edit { id, .. } | Target::Recovery(id, _) => {
                 self.sessions[&id].frame.levels.permissions.sandbox_status()
             }
         };
@@ -324,9 +349,13 @@ impl Desktop {
         if !review.choices().contains(&choice) || choice == Choice::Cancel {
             return;
         }
-        if let Target::Settings(id, epoch) = review.target
+        if let Target::Edit {
+            id,
+            epoch,
+            from_settings,
+        } = review.target
             && (self.active != Some(id)
-                || !self.in_settings()
+                || self.in_settings() != from_settings
                 || self.sessions[&id].read_only()
                 || self.sessions[&id].frame.levels.permissions.controller_epoch != epoch)
         {
@@ -367,11 +396,11 @@ impl Desktop {
         if value == review.saved {
             return;
         }
-        if let Target::Settings(id, _) = review.target
+        if let Target::Edit { id, .. } = review.target
             && value.is_some()
             && self.sidebar.project_busy(project.path(), &self.sessions)
         {
-            self.preferences.project_status = Some((id, Key::ProjectWait));
+            self.project_error(id, Key::ProjectWait, cx);
             return;
         }
         let result = match value {
@@ -389,14 +418,21 @@ impl Desktop {
             Target::Recovery(id, _) => {
                 self.apply_project_change(id, result.and_then(|_| project.grant()), cx);
             }
-            Target::Settings(id, _) if value.is_some() && result.is_ok() => {
-                self.preferences.project_status = None;
-                self.apply_project_change(id, project.grant(), cx);
-            }
-            Target::Settings(id, _) => {
-                let status = result.map_or_else(|error| reason(&error), |()| Key::ProjectReopen);
-                self.preferences.project_status = Some((id, status));
-            }
+            Target::Edit {
+                id, from_settings, ..
+            } => match result {
+                Err(error) => self.project_error(id, reason(&error), cx),
+                Ok(()) if value.is_some() => {
+                    if from_settings {
+                        self.preferences.project_status = None;
+                    }
+                    self.apply_project_change(id, project.grant(), cx);
+                }
+                Ok(()) if from_settings => {
+                    self.preferences.project_status = Some((id, Key::ProjectReopen));
+                }
+                Ok(()) => self.show_confirmation(Key::ProjectForgotten, cx),
+            },
         }
     }
 

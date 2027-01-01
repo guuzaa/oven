@@ -1585,13 +1585,24 @@ fn permissions_picker_preserves_mode_draft_and_separates_grants(cx: &mut TestApp
     let (mut ui, mut rx) = permission_fixture(cx);
     assert!(!ui.visible("permissions"));
     ui.click("mode");
-    ui.assert_visible(&["permission-modes", "permission-access"]);
+    ui.assert_visible(&["permission-modes", "permission-access", "permission-info"]);
+    ui.assert_hidden(&[
+        "permission-approval",
+        "permission-grants",
+        "permission-project",
+    ]);
     ui.cx.simulate_keystrokes("escape");
     ui.click("mode");
     ui.click("permission-info");
-    assert!(ui.visible("permission-current"));
+    ui.assert_visible(&[
+        "permission-current",
+        "permission-approval",
+        "permission-project",
+    ]);
     assert!(rx.try_recv().is_err());
+    ui.click("permission-approval");
     ui.click("permission-back");
+    ui.assert_visible(&["permission-approval", "permission-project"]);
     ui.click("permission-approval");
     ui.click("permission-never");
     fixture::assert_slash(&mut rx, "permissions", "never");
@@ -1659,6 +1670,7 @@ fn permissions_picker_respects_the_startup_ceiling_and_controller_change(cx: &mu
     ui.click("permission-workspace");
     ui.click("permission-full");
     ui.click("permission-back");
+    ui.click("permission-info");
     ui.click("permission-approval");
     ui.click("permission-on-request");
     ui.session(|c, _, cx| {

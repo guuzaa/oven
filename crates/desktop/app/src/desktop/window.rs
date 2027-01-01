@@ -293,7 +293,7 @@ impl Desktop {
             pictures: Default::default(),
             preview: None,
             text_preview: None,
-            copy_feedback: None,
+            confirmation: None,
             refocus: false,
             workbench_return: None,
         };

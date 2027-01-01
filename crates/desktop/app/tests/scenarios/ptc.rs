@@ -125,12 +125,19 @@ fn native_revoke_and_sandbox_defaults_preserve_the_users_ptc_choice(cx: &mut Tes
         assert_eq!(trust::decision(&root)?, Some(Environment::Native));
         assert_eq!(ptc::configured()?, Isolation::Auto);
         run.click("mode");
-        run.app.simulate_keystrokes("up enter");
-        run.step("keyboard opens project review", |d, _, _| {
-            assert_eq!(d.preferences.section, Some(Section::Config));
-            d.project_review.as_ref().map(|_| ())
-        })?;
+        run.app.simulate_keystrokes("up enter up enter");
+        run.step(
+            "keyboard opens project review over the current chat",
+            |d, _, _| {
+                assert!(!d.in_settings());
+                d.project_review.as_ref().map(|_| ())
+            },
+        )?;
         run.app.simulate_keystrokes("escape");
+        run.perform("open settings independently", |d, _, cx| {
+            assert!(d.project_review.is_none() && !d.in_settings());
+            d.open_settings_section(Section::Config, cx);
+        })?;
         run.app.simulate_resize(size(px(1100.), px(1700.)));
         run.step("user settings loaded", |d, _, _| {
             d.preferences.config.as_ref().map(|_| ())

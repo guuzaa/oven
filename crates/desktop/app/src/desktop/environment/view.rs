@@ -117,9 +117,13 @@ impl Desktop {
                     .on_click(clicked),
             );
         }
-        ui::overlay().child(
-            t.modal_surface()
-                .debug_selector(|| "project-environment".into())
+        let overlay = ui::overlay().when(review.over_session(), |layer| {
+            layer.child(ui::modal_backdrop())
+        });
+        overlay.child(
+            ui::named(t.modal_surface(), "project-environment")
+                .role(Role::Dialog)
+                .aria_label(lang.get(title))
                 .p_5()
                 .gap_3()
                 .max_w(px(570.))
@@ -143,7 +147,7 @@ impl Desktop {
                         .child(path),
                 )
                 .child(body)
-                .when(matches!(review.target, Target::Settings(..)), |panel| {
+                .when(matches!(review.target, Target::Edit { .. }), |panel| {
                     panel.child(text(Key::ProjectApply))
                 })
                 .child(actions),

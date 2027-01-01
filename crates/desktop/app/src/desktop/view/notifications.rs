@@ -1,4 +1,5 @@
 use super::{Desktop, LocalSessionId, Panel, Session, TextPreview, bindings, permissions};
+use crate::desktop::NOTICE_DURATION;
 use crate::i18n::{Caption, Key, Locale, notice::localized};
 use crate::model::notice;
 use crate::ui::{self, Icon, Scrollable, Theme, bar, column};
@@ -103,22 +104,36 @@ impl Desktop {
 
     pub(in crate::desktop) fn copy_item(&mut self, item: ClipboardItem, cx: &mut Context<Self>) {
         cx.write_to_clipboard(item);
-        // Replacing the task restarts the timeout for consecutive copies.
-        let timer = cx.background_executor().timer(Duration::from_millis(1500));
-        self.copy_feedback = Some(cx.spawn(async move |view, cx| {
+        self.show_confirmation(Key::Copied, cx);
+    }
+
+    pub(in crate::desktop) fn show_confirmation(&mut self, key: Key, cx: &mut Context<Self>) {
+        let duration = if key == Key::Copied {
+            Duration::from_millis(1500)
+        } else {
+            NOTICE_DURATION
+        };
+        let timer = cx.background_executor().timer(duration);
+        let task = cx.spawn(async move |view, cx| {
             timer.await;
             let _ = view.update(cx, |s, cx| {
-                s.copy_feedback = None;
+                s.confirmation = None;
                 cx.notify();
             });
-        }));
+        });
+        self.confirmation = Some((key, task));
         cx.notify();
     }
 
     // Non-interactive so another selection can start immediately, including
     // when an error banner or a text preview is open underneath.
-    pub(super) fn copied_toast(&self) -> Div {
+    pub(super) fn confirmation_toast(&self, key: Key) -> Div {
         let t = self.theme;
+        let id = if key == Key::Copied {
+            "copied-toast"
+        } else {
+            "confirmation-toast"
+        };
         column()
             .absolute()
             .left_0()
@@ -132,9 +147,9 @@ impl Desktop {
             })
             .items_center()
             .child(
-                ui::named(bar(), "copied-toast")
+                ui::named(bar(), id)
                     .role(Role::Status)
-                    .aria_label(self.t(Key::Copied))
+                    .aria_label(self.t(key))
                     .px_3()
                     .py_2()
                     .bg(rgb(t.page))
@@ -144,7 +159,7 @@ impl Desktop {
                     .border_color(rgb(t.line))
                     .shadow_md()
                     .child(Icon::Check.tinted(15., t.good))
-                    .child(self.t(Key::Copied)),
+                    .child(self.t(key)),
             )
     }
 

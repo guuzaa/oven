@@ -19,7 +19,7 @@ impl Theme {
         focused: bool,
     ) -> Stateful<Div> {
         let row = self
-            .control(id)
+            .base_control(id, if selected { self.selected } else { self.hover })
             .justify_start()
             .min_w_0()
             .px_2()

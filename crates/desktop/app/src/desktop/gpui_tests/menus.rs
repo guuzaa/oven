@@ -836,7 +836,7 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
     ui.step(|_, _, _| {});
     ui.cx.dispatch_action(commands::CopyText);
     crate::ui::assert_clipboard(&ui.cx, "my title");
-    ui.step(|d, _, _| assert!(d.copy_feedback.is_none()));
+    ui.step(|d, _, _| assert!(d.confirmation.is_none()));
     // Cut must still act on the selection after copying from an editable field.
     ui.cx.dispatch_action(commands::Cut);
     ui.step(|d, _, cx| assert!(d.editor.as_ref().unwrap().field.read(cx).text.is_empty()));
