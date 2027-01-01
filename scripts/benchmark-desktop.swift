@@ -6,8 +6,9 @@ let rounds = 12
 let idleSeconds = 5
 let apps = ["Oven", "DeepSeek Harness"]
 let files = FileManager.default
-let root = files.temporaryDirectory.appendingPathComponent("oven-bench-\(UUID())")
-try files.createDirectory(at: root, withIntermediateDirectories: true)
+// The default macOS temporary path plus a UUID exceeds the Unix socket limit.
+let root = URL(fileURLWithPath: "/private/tmp/oven-bench-\(UUID())", isDirectory: true)
+try files.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
 defer { try? files.removeItem(at: root) }
 
 struct Sample: Codable {
@@ -27,10 +28,11 @@ struct Report: Codable {
     let samples: [Sample]
 }
 
-func output(_ path: String, _ arguments: [String]) throws -> String {
+func output(_ path: String, _ arguments: [String], environment: [String: String]? = nil) throws -> String {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: path)
     task.arguments = arguments
+    task.environment = environment
     let pipe = Pipe()
     task.standardOutput = pipe
     try task.run()
@@ -84,18 +86,31 @@ func measure(_ name: String, _ bundle: Bundle) throws -> Sample {
     let task = Process()
     task.executableURL = bundle.executableURL
     task.currentDirectoryURL = home
-    task.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path,
-                        "DSH_HOME": home.appendingPathComponent(".dsh").path,
-                        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/zsh"]
+    let environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path,
+                       "DSH_HOME": home.appendingPathComponent(".dsh").path,
+                       "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/zsh"]
+    task.environment = environment
     if name == "DeepSeek Harness" {
         task.arguments = ["--user-data-dir=\(home.path)/electron"]
     }
     task.standardOutput = FileHandle.nullDevice
     task.standardError = FileHandle.nullDevice
+    // Desktop leaves its server running. Stop only the isolated profile after sampling.
+    func stopServer() throws {
+        guard name == "Oven", files.fileExists(atPath: home.appendingPathComponent(".oven/run/pid").path) else {
+            return
+        }
+        let cli = bundle.bundleURL.appendingPathComponent("Contents/Helpers/oven")
+        _ = try output(cli.path, ["stop-server"], environment: environment)
+    }
     let start = ProcessInfo.processInfo.systemUptime
     try task.run()
     let pid = task.processIdentifier
-    defer { if task.isRunning { kill(pid, SIGTERM) } }
+    var stopped = false
+    defer {
+        if task.isRunning { kill(pid, SIGTERM) }
+        if !stopped { try? stopServer() }
+    }
     while !visible(pid) {
         guard task.isRunning, ProcessInfo.processInfo.systemUptime - start < 30 else {
             throw BenchError.failed("No visible window for \(name)")
@@ -109,7 +124,11 @@ func measure(_ name: String, _ bundle: Bundle) throws -> Sample {
     // Signal only the main process so Electron can shut down its own helpers.
     kill(pid, SIGTERM)
     for _ in 0..<200 {
-        if !task.isRunning && ids.allSatisfy({ kill($0, 0) != 0 }) {
+        if !task.isRunning && !stopped {
+            try stopServer()
+            stopped = true
+        }
+        if stopped && ids.allSatisfy({ kill($0, 0) != 0 }) {
             return Sample(app: name, windowMs: (ms * 10).rounded() / 10, rssKiB: rss, processes: ids.count)
         }
         Thread.sleep(forTimeInterval: 0.1)

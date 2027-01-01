@@ -80,12 +80,11 @@ By default the script uses both macOS app bundles in `/Applications`. Set
 The standalone `dsh` launcher has its own version. The comparison reads each app's
 `CFBundleShortVersionString` and measures desktop launches only.
 
-The Oven v0.4.0 samples used a local release build of commit `c9ee0abb5`.
-The source archive had the workspace version set to `0.4.0` in `Cargo.toml`
-and the matching package entries in `Cargo.lock`. The macOS packaging script
-built the bundle with local signing. The comparison used this bundle via
-`OVEN_APP="$PWD/target/release/Oven.app"` and DeepSeek Harness 0.3.0-rc.4
-from `/Applications`.
+The 2027-01-01 run used the [Oven v0.4.6 macOS arm64 release](https://github.com/guuzaa/oven/releases/download/v0.4.6/Oven-macOS-arm64.zip)
+and DeepSeek Harness 0.4.0-rc.2 from `/Applications` on an Apple M3 Max with
+36 GiB of RAM and macOS 27.2. `OVEN_APP` pointed to the unmodified, extracted
+`Oven.app`. Each snapshot included two Oven processes (Desktop and its server)
+or six DeepSeek Harness processes.
 
 | Approach | Startup | Resident memory | Artifact size | User steps |
 | --- | --- | --- | --- | --- |
@@ -107,8 +106,12 @@ The script runs each bundle executable directly with a separate temporary
 home and no account, project or prompt. One unmeasured launch per app initializes
 its profile. Twelve paired rounds alternate which app goes first, with only
 one app running at a time. Profiles and OS file caches persist between runs.
-The script waits for the sampled processes to exit. A timeout invalidates the
-run. No measured samples are discarded.
+Each profile uses a short path under `/private/tmp` so the local socket fits
+within the macOS path limit. After each Oven snapshot the script stops the
+desktop process and runs the bundled `oven stop-server` with the test profile.
+Both the UI and the server start fresh each time. The script waits for all
+sampled processes to exit before launching the next app. A timeout invalidates
+the run. No measured samples are discarded.
 
 - **Process cold start** runs from just before launching the executable until
   WindowServer reports a visible, nontransparent, normal-layer window owned
@@ -126,6 +129,6 @@ Astro derives the medians and relative changes from the
 `100 × (Oven median / DeepSeek Harness median − 1)`, rounded after division.
 One MiB is 1,024 KiB. The startup animation lasts the displayed number of
 milliseconds. The memory chart divides the DeepSeek Harness median RSS by
-the Oven median RSS before rounding to one decimal place. Each full block
-represents one Oven median. The last block shows the fractional remainder.
+the Oven median RSS using the unrounded values. Each full block represents
+one Oven median. The last block shows the fractional remainder.
 The blocks appear one by one to illustrate the ratio. No allocation timeline is sampled.
