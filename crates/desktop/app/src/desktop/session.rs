@@ -15,7 +15,7 @@ pub(super) mod trace;
 
 use super::preferences::{
     memory::Notes,
-    provider::{ProviderForm, SetupMode},
+    provider::{ProviderForm, ProviderPicker, SetupMode},
 };
 use super::{
     Desktop, Dock, Field, FileList, LocalSessionId, Reading, Tool, runtime,
@@ -152,9 +152,7 @@ pub(super) struct Session {
     pub(super) rename: Option<mpsc::UnboundedSender<runtime::Rename>>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
     pub(super) model: Entity<Field>,
-    pub(super) provider_filter: Entity<Field>,
-    pub(super) provider_cursor: Option<oven_llm::ProviderName>,
-    pub(super) provider_scroll: ScrollHandle,
+    pub(super) provider_picker: ProviderPicker,
     pub(super) model_menu: bool,
     pub(super) effort_cursor: Option<usize>,
     pub(super) model_cursor: Option<String>,
@@ -235,17 +233,6 @@ impl Session {
             }
         })
         .detach();
-        let provider_filter = Field::new(Key::FilterProviders, false, cx);
-        cx.observe(&provider_filter, |s, field, cx| {
-            if let Some(session) = s.active_session_mut()
-                && session.provider_filter == field
-            {
-                session.provider_cursor = None;
-                session.provider_scroll.set_offset(Default::default());
-            }
-            cx.notify();
-        })
-        .detach();
         let setup = ProviderForm::new(cx);
         cx.observe(&setup.model, |_, _, cx| cx.notify()).detach();
         cx.observe(&setup.provider, |_, _, cx| cx.notify()).detach();
@@ -290,9 +277,7 @@ impl Session {
             archive: Default::default(),
             panels: PanelNavigation::new(Panel::Session),
             model,
-            provider_filter,
-            provider_cursor: None,
-            provider_scroll: ScrollHandle::new(),
+            provider_picker: ProviderPicker::new(cx),
             model_menu: false,
             effort_cursor: None,
             model_cursor: None,

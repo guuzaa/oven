@@ -1,12 +1,12 @@
-use super::preferences::provider::connection_choices;
-use super::{
-    Desktop, Field, Key, Locale, Panel, keyboard, preferences::provider::ProviderForm, runtime,
-};
-use gpui::{App, Context, Entity, FocusHandle, Keystroke, ScrollHandle, Window};
+use super::preferences::provider::{ProviderForm, ProviderPicker};
+use super::{Desktop, Field, Key, Locale, Panel, keyboard, runtime};
+use gpui::{App, Context, FocusHandle, Keystroke, ScrollHandle, Window};
 use oven_app::config::{AppConfig, ProviderConfig};
 use oven_llm::ProviderName;
 use runtime::preferences::Onboarding;
 use std::{path::PathBuf, time::Duration};
+
+const HOME_RECENTS: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
@@ -18,7 +18,7 @@ pub(super) enum Step {
 
 pub(super) struct Guide {
     pub step: Step,
-    pub filter: Entity<Field>,
+    pub picker: ProviderPicker,
     pub scroll: ScrollHandle,
     pub cursor: Option<usize>,
     pub language_cursor: Option<usize>,
@@ -29,24 +29,13 @@ pub(super) struct Guide {
 
 impl Guide {
     fn new(step: Step, cx: &mut Context<Desktop>) -> Self {
-        let filter = Field::new(Key::FilterProviders, false, cx);
-        cx.observe(&filter, |s, field, cx| {
-            if let Some(g) = &mut s.guide
-                && g.filter == field
-            {
-                g.cursor = None;
-                g.scroll.set_offset(Default::default());
-                cx.notify();
-            }
-        })
-        .detach();
         let form = ProviderForm::new(cx);
         for input in [&form.model, &form.provider, &form.endpoint] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
         Self {
             step,
-            filter,
+            picker: ProviderPicker::new(cx),
             scroll: ScrollHandle::new(),
             cursor: None,
             language_cursor: None,
@@ -57,15 +46,14 @@ impl Guide {
     }
 
     pub fn providers(&self, cx: &App) -> Vec<ProviderName> {
-        let mut choices =
-            connection_choices(&oven_models::snapshot(), &[], &self.filter.read(cx).text);
+        let mut choices = self.picker.choices(&oven_models::snapshot(), &[], cx);
         choices.push(ProviderName::Custom(String::new()));
         choices
     }
 
     pub fn focus(&self, root: &FocusHandle, w: &mut Window, cx: &mut App) {
         let target = match self.step {
-            Step::Providers => Some(&self.filter),
+            Step::Providers => Some(&self.picker.query),
             Step::Setup if !self.form.configuring => self
                 .form
                 .invalid
@@ -122,6 +110,67 @@ impl Desktop {
             && !self.navigation.loading()
     }
 
+    pub(super) fn recent_workspaces(&self) -> &[PathBuf] {
+        let recent = &self.sidebar.recent;
+        if self.guide.is_some() {
+            recent
+        } else {
+            &recent[..recent.len().min(HOME_RECENTS)]
+        }
+    }
+
+    fn workspace_picker_visible(&self) -> bool {
+        if self.guide.is_some() {
+            return self.choosing_workspace() && self.project_review.is_none();
+        }
+        self.active.is_none()
+            && !self.navigation.loading()
+            && self.showing_workspace()
+            && self.title_controls_available()
+            && self.menu.is_none()
+            && self.app_menu.is_none()
+    }
+
+    pub(super) fn workspace_picker_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
+        if !self.workspace_picker_visible()
+            || k.modifiers.platform
+            || k.modifiers.control
+            || k.modifiers.alt
+        {
+            return;
+        }
+        let recent = self.recent_workspaces();
+        let cursor = self.sidebar.recent_cursor.as_ref();
+        match k.key.as_str() {
+            "tab" | "up" | "down" => {
+                // The open-folder button is the extra stop between the last and first rows.
+                let index = recent
+                    .iter()
+                    .position(|path| Some(path) == cursor)
+                    .unwrap_or(recent.len());
+                let row =
+                    keyboard::next_index(recent.len() + 1, Some(index), keyboard::backwards(k))
+                        .filter(|&i| i < recent.len());
+                if let (Some(guide), Some(i)) = (&self.guide, row) {
+                    guide.scroll.scroll_to_item(i);
+                }
+                self.sidebar.recent_cursor = row.map(|i| recent[i].clone());
+                cx.notify();
+            }
+            "enter" | "space" if !k.modifiers.shift => {
+                if let Some(path) = cursor {
+                    if recent.contains(path) {
+                        self.switch_workspace(path.clone(), cx);
+                    }
+                } else {
+                    self.choose(cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
     fn remember_guide(&self, state: Onboarding, cx: &mut Context<Self>) {
         self.persist(
             runtime::Preference::Onboarding(state),
@@ -146,9 +195,11 @@ impl Desktop {
             g.form.key.update(cx, Field::clear);
         }
         g.step = step;
+        self.sidebar.recent_cursor = None;
         g.issue = None;
         g.cursor = None;
         g.language_cursor = None;
+        g.picker.reset_cursor();
         g.scroll.set_offset(Default::default());
         let state = match step {
             Step::Welcome => Onboarding::Welcome,
@@ -229,6 +280,7 @@ impl Desktop {
             return;
         }
         self.guide = None;
+        self.sidebar.recent_cursor = None;
         if self
             .error
             .as_ref()
@@ -314,13 +366,20 @@ impl Desktop {
         }
     }
 
-    pub(super) fn guide_drop(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        if !self.choosing_workspace() {
+    pub(super) fn drop_workspace(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if !self.workspace_picker_visible() {
             return;
         }
         if let [path] = paths
             && path.is_dir()
         {
+            if self
+                .error
+                .as_ref()
+                .is_some_and(|e| e.message == Key::DropFolder.into())
+            {
+                self.error = None;
+            }
             self.switch_workspace(path.clone(), cx);
         } else {
             self.error = Some(Key::DropFolder.into());
@@ -337,7 +396,7 @@ impl Desktop {
             || g.form
                 .fields()
                 .into_iter()
-                .chain([&g.filter])
+                .chain([&g.picker.query])
                 .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
         {
             return;
@@ -347,28 +406,20 @@ impl Desktop {
             (Step::Welcome, _) => return self.welcome_key(k, cx),
             (_, "escape") => self.guide_back(cx),
             (Step::Providers, "enter") => {
-                if let Some(p) = g.providers(cx).into_iter().nth(g.cursor.unwrap_or(0)) {
-                    self.guide_provider(p, cx);
+                let choices = g.providers(cx);
+                if let Some(i) = g.picker.selected(&choices, true, cx) {
+                    self.guide_provider(choices[i].clone(), cx);
                 }
             }
-            (Step::Workspace, "enter") => {
-                if let Some(path) = g.cursor.and_then(|i| self.sidebar.recent.get(i)).cloned() {
-                    self.switch_workspace(path, cx);
-                } else {
-                    self.choose(cx);
-                }
-            }
-            (Step::Providers | Step::Workspace, "tab" | "up" | "down") => {
-                let count = if g.step == Step::Providers {
-                    g.providers(cx).len()
-                } else {
-                    self.sidebar.recent.len()
-                };
-                g.cursor = keyboard::next_index(count, g.cursor, reverse);
-                if let Some(i) = g.cursor
-                    && (g.step == Step::Workspace || i + 1 < count)
-                {
-                    g.scroll.scroll_to_item(i);
+            (Step::Workspace, _) => return self.workspace_picker_key(k, cx),
+            (Step::Providers, "tab" | "up" | "down") => {
+                let choices = g.providers(cx);
+                let selected = g.picker.selected(&choices, true, cx);
+                if let Some(i) = keyboard::next_index(choices.len(), selected, reverse) {
+                    g.picker.cursor = Some(choices[i].clone());
+                    if i + 1 < choices.len() {
+                        g.picker.scroll.scroll_to_item(i);
+                    }
                 }
                 cx.notify();
             }

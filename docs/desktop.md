@@ -441,7 +441,10 @@ Use the language menu in the upper-right corner of the welcome screen,
 then select **Get started**. The remaining steps use your selected language.
 You can change it later in **Settings → General → Language**.
 
-1. Choose a provider or **Custom provider**. Enter your API key and review
+1. Search for a provider by name. Switch between **Coding plan** and
+   **Pay-as-you-go API** without losing the name you typed. Press Enter to
+   choose the highlighted result. If there are no matches, select **Clear
+   filters** or choose **Custom provider** explicitly. Enter your API key and review
    the model ID and endpoint. **Verify and save** sends a short test request
    to that endpoint, which may incur a small charge. On success Oven saves
    the provider in `~/.oven/config.toml`, shared with the CLI. If the request
@@ -450,7 +453,10 @@ You can change it later in **Settings → General → Language**.
 2. Select **Open workspace** (打开工作区), drop a folder or choose a recent
    workspace. Use **⌘O** on macOS or **Ctrl+O** on Windows and Linux.
    Choose a trusted folder where Oven can read and write files and run
-   commands. Canceling the picker keeps this step open.
+   commands. Canceling the picker keeps this step open. After you skip the
+   guide, you can still drop a single folder onto the welcome screen or
+   reopen one of the three most recent workspaces. Use ↑/↓ or Tab to move
+   between the folder button and recent workspaces, then press Enter.
 
 A configured CLI user starts at workspace selection. An existing desktop
 installation keeps its normal startup behavior. **Set up later** dismisses
@@ -472,7 +478,7 @@ or the most recent available desktop workspace. To switch workspaces in a new
 session, use the folder button above the draft. Oven loads `~/.oven/config.toml`,
 the workspace's `.oven.toml`, memory and configured integrations.
 
-If you skipped setup, the composer shows **Select a model**. You can write
+If you skipped setup, choose **Connect a model** in an empty session or write
 your first message right away. When you press **Send**, Oven asks you to
 choose a provider and keeps your draft. After setup, press **Send** again
 to send the message.
@@ -766,10 +772,14 @@ other clients have released it.
 
 Use the search icon to browse sessions across all folders, including collapsed
 folders and sessions beyond the sidebar's current page. **All** matches workspace
-names, session titles and quick actions. Choose **Session** to match titles only.
+names, session titles and quick actions. Combine a workspace name and words
+from a title, such as `tiny-cli JSON`, in either order. Choose **Session** to
+match titles only. Tab and Shift+Tab cycle through the search scopes and
+keep the query. **Clear search** removes the query within the current scope.
 After renaming a result, you can continue typing in the search field.
-Type a query, use ↑/↓ to select a session and press Enter
-to open it. Enter defaults to the first match. Shift+F10 opens the selected
+Typing a query highlights the first match. Use ↑/↓ to change the selection
+and press Enter to open it. If the selected session disappears, select
+another result before pressing Enter. Shift+F10 opens the selected
 session’s menu. In session, workspace and message menus, use ↑/↓ or Tab to choose
 an action, Enter to activate it and Esc to dismiss the menu. Esc in the
 search field clears the filter and restores the workspace list's previous

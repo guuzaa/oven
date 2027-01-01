@@ -1,42 +1,121 @@
 use super::reasoning::{ReasoningForm, ReasoningMode};
-use crate::desktop::{Field, Key, Locale, Panel, Session};
-use gpui::{App, Entity, ScrollHandle, Window, px};
+use crate::desktop::{Desktop, Field, Key, Locale, Panel, Session};
+use gpui::{App, Context, Entity, ScrollHandle, Window, px};
 use oven_llm::{ModelId, ProviderKind, ProviderName};
 use oven_models::{Billing, Catalog, billing};
+
+pub(in crate::desktop) fn billing_label(access: &Billing) -> Key {
+    match access {
+        Billing::CodingPlan => Key::CodingPlan,
+        Billing::Metered => Key::MeteredApi,
+    }
+}
 
 pub(in crate::desktop) fn billing_key(
     provider: &ProviderName,
     endpoint: Option<&str>,
 ) -> Option<Key> {
-    billing(provider, endpoint).map(|access| match access {
-        Billing::CodingPlan => Key::CodingPlan,
-        Billing::Metered => Key::MeteredApi,
-    })
+    billing(provider, endpoint).as_ref().map(billing_label)
 }
 
-pub(in crate::desktop) fn connection_choices(
-    catalog: &Catalog,
-    saved: &[String],
-    query: &str,
-) -> Vec<ProviderName> {
-    let query = query.trim();
-    let filter = [Key::CodingPlan, Key::MeteredApi].into_iter().find(|key| {
-        Locale::ALL
-            .into_iter()
-            .any(|lang| lang.get(*key).eq_ignore_ascii_case(query))
-    });
-    let query = match query {
-        "智谱" => "zhipu",
-        "阿里" | "百炼" | "阿里云" => "bailian",
-        "火山" | "火山方舟" => "volcengine",
-        _ if filter.is_some() => "",
-        _ => query,
-    };
-    let mut choices = catalog.choices(saved, query);
-    if let Some(key) = filter {
-        choices.retain(|p| billing_key(p, catalog.connection(p).endpoint) == Some(key));
+pub(in crate::desktop) struct ProviderPicker {
+    pub query: Entity<Field>,
+    pub billing: Option<Billing>,
+    pub cursor: Option<ProviderName>,
+    pub scroll: ScrollHandle,
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn provider_picker_mut(
+        &mut self,
+        field: &Entity<Field>,
+    ) -> Option<&mut ProviderPicker> {
+        let picker = match &mut self.guide {
+            Some(guide) => &mut guide.picker,
+            None => &mut self.sessions.get_mut(&self.active?)?.provider_picker,
+        };
+        (picker.query == *field).then_some(picker)
     }
-    choices
+}
+
+impl ProviderPicker {
+    pub fn new(cx: &mut Context<Desktop>) -> Self {
+        let query = Field::new(Key::FilterProviders, false, cx);
+        let mut last = String::new();
+        cx.observe(&query, move |s, field, cx| {
+            let text = &field.read(cx).text;
+            if *text != last {
+                last.clone_from(text);
+                if let Some(picker) = s.provider_picker_mut(&field) {
+                    picker.reset_cursor();
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+        Self {
+            query,
+            billing: None,
+            cursor: None,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    pub fn reset_cursor(&mut self) {
+        self.cursor = None;
+        self.scroll.set_offset(Default::default());
+    }
+
+    pub fn clear(&mut self, cx: &mut App) {
+        self.query.update(cx, Field::clear);
+        self.billing = None;
+        self.reset_cursor();
+    }
+
+    pub fn filtered(&self, cx: &App) -> bool {
+        self.billing.is_some() || !self.query.read(cx).text.trim().is_empty()
+    }
+
+    // The last row adds a custom endpoint. Never treat it as an implicit match.
+    pub fn selected(&self, choices: &[ProviderName], guide: bool, cx: &App) -> Option<usize> {
+        if self.query.read(cx).composing() {
+            return None;
+        }
+        if let Some(cursor) = &self.cursor {
+            return choices.iter().position(|p| p == cursor);
+        }
+        (choices.len() > 1 && (guide || self.filtered(cx))).then_some(0)
+    }
+
+    pub fn choices(&self, catalog: &Catalog, saved: &[String], cx: &App) -> Vec<ProviderName> {
+        let query = self.query.read(cx).text.trim();
+        // Keep localized billing names searchable, including after switching language.
+        let filter = [Billing::CodingPlan, Billing::Metered]
+            .into_iter()
+            .find(|access| {
+                !query.is_empty()
+                    && Locale::ALL
+                        .into_iter()
+                        .any(|lang| lang.get(billing_label(access)).eq_ignore_ascii_case(query))
+            });
+        if let (Some(scope), Some(typed)) = (&self.billing, &filter)
+            && scope != typed
+        {
+            return vec![];
+        }
+        let query = match query {
+            "智谱" => "zhipu",
+            "阿里" | "百炼" | "阿里云" => "bailian",
+            "火山" | "火山方舟" => "volcengine",
+            _ if filter.is_some() => "",
+            _ => query,
+        };
+        let mut choices = catalog.choices(saved, query);
+        if let Some(scope) = self.billing.as_ref().or(filter.as_ref()) {
+            choices.retain(|p| billing(p, catalog.connection(p).endpoint).as_ref() == Some(scope));
+        }
+        choices
+    }
 }
 
 #[derive(PartialEq, Eq)]

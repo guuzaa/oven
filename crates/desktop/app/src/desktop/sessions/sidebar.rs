@@ -13,6 +13,12 @@ use std::{
 };
 
 pub(in crate::desktop) const SESSION_PAGE: usize = 6;
+pub(in crate::desktop) const SEARCH_SCOPES: [Key; 4] = [
+    Key::NoteAll,
+    Key::MenuSession,
+    Key::QuickActions,
+    Key::Attention,
+];
 
 // History arrives newest first. Include one extra saved row for “Show more”
 // and keep all live rows so running and selected sessions are always reachable.
@@ -81,6 +87,13 @@ impl Group {
         self.sessions.len().max(1)
     }
 
+    pub fn result_target(&self, index: usize) -> SearchTarget {
+        match self.sessions.get(index) {
+            Some(item) => SearchTarget::Session(item.target.clone()),
+            None => SearchTarget::NewSession(self.root.clone()),
+        }
+    }
+
     pub fn result_position(&self, target: &SearchTarget) -> Option<usize> {
         match target {
             SearchTarget::Action(_) => None,
@@ -136,7 +149,8 @@ pub(in crate::desktop) struct Sidebar {
     // Hide deleted sessions even when an older history scan finishes later.
     removed: HashSet<String>,
     pub(in crate::desktop) recent: Arc<Vec<PathBuf>>,
-    loading_history: bool,
+    pub recent_cursor: Option<PathBuf>,
+    pub loading_history: bool,
     expanded: HashSet<PathBuf>,
     pins: Pins,
     groups: OnceCell<Vec<Group>>,
@@ -160,9 +174,15 @@ pub(in crate::desktop) fn name(path: &Path) -> String {
 
 impl Sidebar {
     pub fn new(saved: std::collections::BTreeSet<String>, cx: &mut Context<Desktop>) -> Self {
-        let search = Field::new(Key::Search, false, cx);
-        cx.observe(&search, |s, _, cx| {
-            s.sidebar.reset_results();
+        let search = Field::new(Key::SearchAll, false, cx);
+        let mut query = String::new();
+        cx.observe(&search, move |s, field, cx| {
+            // Moving the caret or selecting text must not discard a keyboard selection.
+            let text = &field.read(cx).text;
+            if *text != query {
+                query.clone_from(text);
+                s.sidebar.reset_results();
+            }
             cx.notify()
         })
         .detach();
@@ -174,6 +194,7 @@ impl Sidebar {
             open: cx.global::<runtime::preferences::Layout>().sidebar_open,
             filtering: false,
             recent: Default::default(),
+            recent_cursor: None,
             loading_history: true,
             remote: Vec::new(),
             unread: HashMap::new(),
@@ -565,6 +586,7 @@ impl Sidebar {
             .collect())
     }
     pub fn activate(&mut self, root: &PathBuf) -> bool {
+        self.recent_cursor = None;
         self.invalidate();
         self.expanded.insert(root.clone());
         if self.recent.contains(root) {
@@ -678,6 +700,9 @@ impl Sidebar {
         self.saved.remove(root);
         self.expanded.remove(root);
         self.session_limits.remove(root);
+        if self.recent_cursor.as_deref() == Some(root) {
+            self.recent_cursor = None;
+        }
         Arc::make_mut(&mut self.recent).retain(|p| p != root);
         for id in ids {
             self.last_outcome.remove(&id);
@@ -938,8 +963,12 @@ impl Sidebar {
                     label = oven_host::display_path(root);
                 }
                 let expanded = self.expanded.contains(root) || search.is_some();
-                let folder_match =
-                    !titles_only && (query.is_empty() || label.to_lowercase().contains(query));
+                let folder = (!titles_only && !query.is_empty()).then(|| label.to_lowercase());
+                let terms: Vec<_> = query
+                    .split_whitespace()
+                    .filter(|term| folder.as_ref().is_none_or(|name| !name.contains(term)))
+                    .collect();
+                let folder_match = !titles_only && terms.is_empty();
                 let mut group = Group {
                     root: root.clone(),
                     name: label.into(),
@@ -951,7 +980,11 @@ impl Sidebar {
                 }
                 let sessions = &mut group.sessions;
                 let matches = |title: &str| {
-                    query.is_empty() || folder_match || title.to_lowercase().contains(query)
+                    if terms.is_empty() {
+                        return true;
+                    }
+                    let title = title.to_lowercase();
+                    terms.iter().all(|term| title.contains(term))
                 };
                 let mut live_ids = HashSet::new();
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
@@ -1087,10 +1120,10 @@ mod tests {
         for (index, expected) in [1, 2, 3, 5].into_iter().enumerate() {
             let (row, group, local) = result_at(&groups, index).unwrap();
             assert_eq!(row, expected);
-            let target = match group.sessions.get(local) {
-                Some(item) => SearchTarget::Session(item.target.clone()),
-                None => SearchTarget::NewSession("empty".into()),
-            };
+            let target = group.result_target(local);
+            if index == 2 {
+                assert!(target == SearchTarget::NewSession("empty".into()));
+            }
             assert_eq!(group.result_position(&target), Some(local));
         }
         assert!(result_at(&groups, 4).is_none());

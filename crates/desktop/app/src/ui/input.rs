@@ -186,6 +186,11 @@ impl Field {
         self.placeholder.get().unwrap_or(self.hint)
     }
 
+    pub(crate) fn set_hint(&mut self, hint: Key, cx: &mut Context<Self>) {
+        self.hint = hint;
+        cx.notify();
+    }
+
     fn enter_inserts_newline(&self) -> bool {
         matches!(
             self.hint,

@@ -63,7 +63,7 @@ fn notice_shortcut_in_the_provider_dialog_returns_to_the_dialog(cx: &mut TestApp
         assert!(d.in_settings());
         let c = d.active_session().unwrap();
         assert!(c.panel() == Panel::Providers);
-        assert!(c.provider_filter.read(cx).focus.is_focused(w));
+        assert!(c.provider_picker.query.read(cx).focus.is_focused(w));
     });
 }
 

@@ -40,7 +40,8 @@ impl Desktop {
             .rounded_full()
             .text_size(px(ui::LABEL))
             .min_w(px(40.))
-            .max_w(px(if compact { 136. } else { 222. }))
+            .max_w(px(if compact { 180. } else { 222. }))
+            .flex_shrink(1.)
             .when_else(compact, |b| b.px_1(), |b| b.px_2())
             .gap_1()
             .text_color(rgb(color))
@@ -66,12 +67,14 @@ impl Desktop {
                     }
                 }),
             );
-        self.picker_pill("mode").child(HoverMenu {
-            button,
-            open,
-            theme: t,
-            hover_group: Some("mode"),
-        })
+        self.picker_pill("mode")
+            .when(compact && !elevated, |pill| pill.max_w(relative(0.46)))
+            .child(HoverMenu {
+                button,
+                open,
+                theme: t,
+                hover_group: Some("mode"),
+            })
     }
 
     pub(super) fn permission_menu(

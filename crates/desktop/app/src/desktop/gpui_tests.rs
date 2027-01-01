@@ -5,6 +5,8 @@ mod agent_workbench;
 mod cache;
 #[cfg(debug_assertions)]
 mod composer_commands;
+#[cfg(debug_assertions)]
+mod discovery;
 mod draft_recovery;
 mod events;
 pub(super) mod fixture;

@@ -685,6 +685,14 @@ catalog! {
 
     QuickActions:"快捷操作","Quick actions","クイック操作","빠른 작업";
     Search:"搜索工作区或会话","Search workspaces and sessions","ワークスペースやセッションを検索","작업 공간 및 세션 검색";
+    SearchAll:"搜索工作区、会话或操作","Search workspaces, sessions or actions","ワークスペース、セッション、操作を検索","작업 공간, 세션 또는 작업 검색";
+    SearchTitles:"搜索会话标题","Search session titles","セッションのタイトルを検索","세션 제목 검색";
+    SearchActions:"搜索快捷操作","Search quick actions","クイック操作を検索","빠른 작업 검색";
+    SearchAttention:"搜索待处理的工作区或会话","Search workspaces or sessions needing attention","対応が必要なワークスペースやセッションを検索","확인이 필요한 작업 공간 또는 세션 검색";
+    SearchKeys:"Tab 切换范围　↑↓ 选择　↵ 打开","Tab change scope   ↑↓ select   ↵ open","Tab 範囲切替　↑↓ 選択　↵ 開く","Tab 범위 전환　↑↓ 선택　↵ 열기";
+    ClearSearch:"清除搜索","Clear search","検索をクリア","검색 지우기";
+    SearchEmpty:"还没有会话","No sessions yet","まだセッションがありません","아직 세션이 없습니다";
+    SearchNoResultsHint:"试试更短的关键词，或切换搜索范围","Try fewer words or change the search scope.","キーワードを減らすか、検索範囲を変えてください。","검색어를 줄이거나 검색 범위를 바꿔 보세요.";
     NoMatch:"未找到匹配项","No matches found","該当する項目がありません","검색 결과 없음";
     LoadingSession:"正在加载会话...","Loading session…","セッションを読み込み中…","세션 불러오는 중…";
     Opening:"正在打开工作区...","Opening workspace…","ワークスペースを開いています…","작업 공간 여는 중…";
@@ -862,12 +870,14 @@ catalog! {
     NoDetail:"无详细内容","No details","詳細なし","세부 정보 없음";
     NoSessionChanges:"本次会话暂无智能体文件操作","No agent edits in this session","このセッションでのエージェントの編集はありません","이 세션에 에이전트의 파일 수정이 없습니다";
     ChangesHint:"查看编辑器和终端对已跟踪文件的修改，请打开「Git 差异」。","Open Git diff to see changes to tracked files from the editor and terminal.","エディターやターミナルでの追跡ファイルの変更は「Git 差分」で確認できます。","편집기와 터미널에서 수정한 추적 파일은 Git 차이에서 확인하세요.";
-    Start:"今天想在 {workspace} 中做什么？","What would you like to do in {workspace} today?","今日は {workspace} で何をしますか？","오늘 {workspace}에서 무엇을 할까요?";
+    Start:"今天想在 {workspace} 中做什么？","What would you like to do in {workspace}?","今日は {workspace} で何をしますか？","오늘 {workspace}에서 무엇을 할까요?";
+    StartTask:"今天想做什么？","What would you like to do?","今日は何をしますか？","오늘은 무엇을 할까요?";
     PtcHelp:"批量处理文件，可一次完成查找、修改和验证","Find, edit and verify changes across files in one step.","複数ファイルの検索、編集、検証をまとめて実行します。","여러 파일의 검색, 수정, 검증을 한 번에 처리합니다.";
     AgentHelp:"直接执行任务，可以修改文件、运行命令","Runs tasks directly. Can edit files and run commands.","すぐに作業を始めます。ファイルの編集やコマンドの実行ができます。","바로 작업을 시작합니다. 파일을 수정하고 명령을 실행할 수 있습니다.";
     PlanHelp:"先列步骤，再跟踪进度。可以修改文件、运行命令","Lists the steps and tracks progress. Can edit files and run commands.","手順を整理し、進捗を記録します。ファイルの編集やコマンドの実行もできます。","작업 순서를 정하고 진행 상황을 기록합니다. 파일 수정과 명령 실행도 가능합니다.";
     AskHelp:"可读取文件并回答问题。每次运行命令前都会请您确认","Reads the workspace to answer questions. Asks before running commands.","ワークスペースを調べて質問に答えます。コマンドの実行前に許可を求めます。","작업 공간을 살펴보고 질문에 답합니다. 명령을 실행하기 전에 허락을 구합니다.";
     Draft:"描述任务，用 @ 引用文件","Describe a task or type @ to reference a file…","依頼内容を入力。@ でファイルを指定…","할 일을 입력하세요. @로 파일을 참조할 수 있습니다…";
+    SetupKeepsDraft:"草稿已保留。连接模型后，请再次点击发送。","Your draft is still here. After connecting a model, press Send again.","下書きは保持されています。モデルの接続後、もう一度送信してください。","초안이 유지됩니다. 모델 연결 후 보내기를 다시 누르세요.";
     DraftBeforeSetup:"先描述任务，发送时再选择服务商","Describe a task, then choose a provider…","依頼内容を入力し、送信時にプロバイダーを選択","할 일을 입력한 뒤 제공업체를 선택하세요";
     ManagePlugins:"查看和管理插件","View and manage plugins","プラグインを表示・管理","플러그인 보기 및 관리";
     CommandModel:"选择本次对话使用的模型","Choose a model for this conversation","この会話のモデルを選択","이 대화에 사용할 모델 선택";
@@ -1046,7 +1056,8 @@ catalog! {
     AwaitingReply:"正在等待回复…","Waiting for a reply…","返信を待っています…","응답을 기다리는 중…";
     Review:"确认请求","Review request","リクエストを確認","요청 검토";
     AskQuestion:"请回答","Question","回答が必要です","답변 필요";
-    FilterProviders:"搜索全部服务商","Search all providers","すべてのプロバイダーを検索","모든 제공업체 검색";
+    FilterProviders:"搜索服务商","Search providers","プロバイダーを検索","제공업체 검색";
+    ClearFilters:"清除筛选","Clear filters","絞り込みを解除","필터 지우기";
     NeedsEndpoint:"需填写服务地址","Endpoint required","接続先が必要です","서비스 주소 필요";
     FilterModels:"搜索或输入模型 ID","Search or enter a model ID","モデル ID を検索または入力","모델 ID 검색 또는 입력";
 }

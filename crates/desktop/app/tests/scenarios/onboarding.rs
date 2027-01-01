@@ -56,7 +56,7 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
                 assert_eq!(g.issue, None);
                 assert!(s.choosing_workspace() && g.form.key.read(cx).text.is_empty());
                 assert!(home.join(".oven/config.toml").is_file());
-                s.guide_drop(std::slice::from_ref(&invalid), cx);
+                s.drop_workspace(std::slice::from_ref(&invalid), cx);
                 Some(())
             })?;
             run.wait("review before loading the invalid config", |s, _, _| {
@@ -68,7 +68,7 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
                 |s, _, cx| {
                     assert!(s.choosing_workspace() && s.active.is_none());
                     assert!(s.error.as_ref().is_some_and(|error| error.retry.is_some()));
-                    s.guide_drop(std::slice::from_ref(&project), cx);
+                    s.drop_workspace(std::slice::from_ref(&project), cx);
                     Some(())
                 },
             )?;

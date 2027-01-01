@@ -6,6 +6,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const SHOW_LATEST_DISTANCE: f32 = 120.;
 const HIDE_LATEST_DISTANCE: f32 = 48.;
+const INTRO_SIZE: f32 = 28.;
 
 impl Session {
     pub(in crate::desktop) fn remeasure_transcript(&self) {
@@ -262,41 +263,6 @@ impl Render for Transcript {
 }
 
 impl Desktop {
-    pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme;
-        let shortcut = bindings::current(cx).primary(Shortcut::Open);
-        column()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .px_6()
-            .gap_3()
-            .child(Icon::Oven.tinted(36., t.ink))
-            .child(heading(self.t(Key::WorkspaceRequired)).text_center())
-            .child(
-                t.muted(self.t(Key::ChooseHint))
-                    .text_size(px(ui::LABEL))
-                    .max_w(px(380.))
-                    .text_center(),
-            )
-            .child(
-                t.base_control("session-workspace", t.pressed)
-                    .debug_selector(|| "open-workspace".into())
-                    .aria_label(self.t(Key::Open))
-                    .aria_description(self.t(Key::ChooseHint))
-                    .mt_2()
-                    .h(px(38.))
-                    .px_4()
-                    .bg(rgb(t.primary))
-                    .text_color(rgb(t.page))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(Icon::FolderOpen.tinted(17., t.page))
-                    .child(self.t(Key::Open))
-                    .child(div().text_size(px(12.)).opacity(0.8).child(shortcut))
-                    .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-            )
-    }
-
     pub(super) fn workspace_picker(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let root = &self.active_session().unwrap().root;
@@ -305,58 +271,82 @@ impl Desktop {
             open: false,
             theme: t,
             hover_group: None,
-            button: bar()
-                .id("session-workspace")
+            button: ui::named(bar(), "session-workspace")
                 .h(px(ui::CONTROL))
                 .aria_label(format!("{} · {workspace}", self.t(Key::Open)))
+                .tooltip(ui::hint(t, oven_host::display_path(root)))
                 .px_2()
                 .max_w(relative(0.9))
                 .text_size(px(14.))
-                .child(
-                    div()
-                        .id("workspace-path")
-                        .flex_shrink_0()
-                        .tooltip(ui::hint(t, oven_host::display_path(root)))
-                        .child(Icon::FolderOpen.tinted(17., t.muted)),
-                )
+                .child(Icon::FolderOpen.tinted(17., t.muted).flex_shrink_0())
                 .child(t.row_label(workspace))
                 .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
         })
     }
 
-    pub(super) fn empty_session(&self, session: &Session, cx: &Context<Self>) -> Div {
-        let t = self.theme;
+    fn intro_title(&self, session: &Session, w: &Window, cx: &App) -> SharedString {
         let workspace = crate::desktop::sidebar::name(&session.root);
+        let title: SharedString = self.t(Key::Start).replace("{workspace}", &workspace).into();
+        // A long directory name can split the question mid-word. The folder
+        // button above the draft always keeps the full name and path available.
+        let width = self.session_width(w) - w.rem_size() * 3.;
+        let mut style = w.text_style();
+        if let Some(family) = &cx.global::<runtime::preferences::General>().font_family {
+            style.font_family = family.clone().into();
+        }
+        if title.contains(['\n', '\r'])
+            || w.text_system()
+                .shape_line(
+                    title.clone(),
+                    px(INTRO_SIZE),
+                    &[style.to_run(title.len())],
+                    None,
+                )
+                .width
+                > width
+        {
+            self.t(Key::StartTask).into()
+        } else {
+            title
+        }
+    }
+
+    pub(super) fn empty_session(&self, session: &Session, w: &Window, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let setup = session.draft_placeholder() == Some(Key::DraftBeforeSetup)
+            && !session.reconnecting
+            && !session.setup.configuring;
         let intro = column()
             .debug_selector(|| "intro".into())
             .w_full()
             .px_6()
             .items_center()
             .gap_6()
+            .when(setup, |intro| intro.gap_4())
             .child(Icon::Oven.draw(48.).text_color(rgb(t.muted).opacity(0.46)))
             .child(
                 div()
                     .w_full()
                     .text_center()
-                    .text_size(px(28.))
+                    .text_size(px(INTRO_SIZE))
                     .line_height(px(38.))
                     .font_weight(FontWeight::NORMAL)
                     .line_clamp(2)
-                    .child(self.t(Key::Start).replace("{workspace}", &workspace)),
+                    .child(self.intro_title(session, w, cx)),
             )
             .children(
                 (match session.frame.levels.permissions.settings.profile {
                     oven_app::PermissionProfile::Workspace
                     | oven_app::PermissionProfile::Limited
                     | oven_app::PermissionProfile::FilesOnly => Some(format!(
-                        "{} {}",
+                        "{}\n{}",
                         self.t(crate::desktop::permissions::workspace_hint(
                             &session.frame.levels
                         )),
                         self.t(Key::PermissionPrivacy)
                     )),
                     oven_app::PermissionProfile::ReadOnly => Some(format!(
-                        "{} {}",
+                        "{}\n{}",
                         self.t(Key::PermissionReadHint),
                         self.t(Key::PermissionPrivacy)
                     )),
@@ -374,10 +364,22 @@ impl Desktop {
                 .map(|notice| {
                     t.muted(notice)
                         .text_size(px(ui::LABEL))
-                        .max_w(px(440.))
+                        .max_w(px(480.))
                         .text_center()
                 }),
-            );
+            )
+            .when(setup, |intro| {
+                intro.child(
+                    self.panel_button(
+                        "connect-model",
+                        self.t(Key::ConnectModel),
+                        Panel::Providers,
+                        cx,
+                    )
+                    .bg(rgb(t.faint))
+                    .child(Icon::Forward.tinted(14., t.muted)),
+                )
+            });
         column()
             .flex_1()
             .justify_center()

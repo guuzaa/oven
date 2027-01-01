@@ -434,7 +434,7 @@ impl Desktop {
                 main.child(header).child(content)
             };
         } else if !self.navigation.loading() {
-            main = main.child(self.welcome(cx));
+            main = main.child(self.workspace_chooser(None, cx));
         }
         main.children(
             ((self.navigation.loading() && self.navigation.popup.is_none()) || self.branching)
@@ -468,7 +468,7 @@ impl Desktop {
             Panel::Session => {
                 let composer = self.composer(w, session, cx);
                 let body = if session.show_empty_session() {
-                    self.empty_session(session, cx).into_any_element()
+                    self.empty_session(session, w, cx).into_any_element()
                 } else {
                     self.messages(session, cx)
                 };
@@ -529,6 +529,20 @@ impl Desktop {
                 |root, family| root.font_family(family),
             )
             .track_focus(&self.focus)
+            .on_drag_move::<ExternalPaths>(|drag, w, cx| {
+                // GPUI converts platform file drags to mouse moves after deciding
+                // input modality. After a keystroke, drop hit testing stays disabled
+                // until the first pointer move is reported as such.
+                if !w.last_input_was_keyboard() {
+                    return;
+                }
+                let event = drag.event.clone();
+                w.defer(cx, move |w, cx| {
+                    if w.last_input_was_keyboard() && cx.has_active_drag() {
+                        w.dispatch_event(event.to_platform_input(), cx);
+                    }
+                });
+            })
             .capture_key_down(cx.listener(Self::project_key))
             .capture_key_down(cx.listener(Self::image_key))
             .on_key_down(cx.listener(Self::key))
@@ -569,6 +583,7 @@ impl Render for Desktop {
         self.sync_trace(cx);
         self.restore_focus(w, cx);
         self.sync_notice_timer(cx);
+        self.sync_search_target(cx);
         let visible = self.visible_sidebar(w);
         let settings = self.in_settings();
         let root = self.window_surface(cx);

@@ -187,7 +187,7 @@ impl Desktop {
                 &c.notes.search,
                 &c.notes.description,
                 &c.notes.body,
-                &c.provider_filter,
+                &c.provider_picker.query,
                 &c.model,
             ]
             .into_iter()
@@ -302,6 +302,10 @@ impl Desktop {
         if self.workspace_shortcut(k, w, cx) {
             return;
         }
+        if self.active.is_none() && self.focus.is_focused(w) {
+            self.workspace_picker_key(k, cx);
+            return;
+        }
         if !cmd && self.picker_key(k, cx) {
             cx.notify();
             cx.stop_propagation();
@@ -403,6 +407,15 @@ impl Desktop {
         cx.stop_propagation();
     }
     fn search_key(&mut self, k: &Keystroke, w: &Window, cx: &mut Context<Self>) {
+        if k.key == "tab" && !k.modifiers.alt && !k.modifiers.control && !k.modifiers.platform {
+            let scopes = sidebar::SEARCH_SCOPES;
+            let current = scopes.iter().position(|&scope| scope == self.sidebar.scope);
+            if let Some(next) = next_index(scopes.len(), current, k.modifiers.shift) {
+                self.set_search_scope(scopes[next], cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if !(matches!(k.key.as_str(), "up" | "down" | "enter")
             || (k.key == "f10" && k.modifiers.shift))
         {
@@ -469,10 +482,7 @@ impl Desktop {
                 self.sidebar
                     .result_scroll
                     .scroll_to_item(row, ScrollStrategy::Nearest);
-                self.sidebar.search_target = Some(match item {
-                    Some(item) => SearchTarget::Session(item.target.clone()),
-                    None => SearchTarget::NewSession(root.clone()),
-                });
+                self.sidebar.search_target = Some(group.result_target(index));
             }
         }
         cx.notify();

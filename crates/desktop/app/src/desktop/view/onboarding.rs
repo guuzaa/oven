@@ -97,7 +97,7 @@ impl Desktop {
                                 .on_click(cx.listener(|s, _, _, cx| s.guide_verify(cx))),
                         ),
                 ),
-            Step::Workspace => self.guide_workspace(guide, cx),
+            Step::Workspace => self.workspace_chooser(Some(guide), cx),
         };
         page.child(content.w_full().max_w(px(584.))).pb_5()
     }
@@ -204,21 +204,26 @@ impl Desktop {
         let catalog = oven_models::snapshot();
         let mut list = column()
             .id("guide-providers")
-            .scrollable_with(&guide.scroll)
+            .scrollable_with(&guide.picker.scroll)
             .flex_1()
             .gap_1();
+        let providers = guide.providers(cx);
+        let selected = guide.picker.selected(&providers, true, cx);
+        if providers.len() == 1 {
+            list = list.child(self.no_providers(&guide.picker, cx));
+        }
         let mut custom_row = None;
-        for (i, provider) in guide.providers(cx).into_iter().enumerate() {
+        for (i, provider) in providers.into_iter().enumerate() {
             let custom = provider.slug().is_empty();
+            let focused = selected == Some(i);
             let row = self
-                .provider_row(None, &catalog, &provider, i, guide.cursor == Some(i))
+                .provider_row(None, &catalog, &provider, i, focused)
                 .h(px(40.))
                 .on_click(cx.listener(move |s, _, _, cx| s.guide_provider(provider.clone(), cx)));
             if custom {
                 custom_row = Some(
                     row.debug_selector(|| "guide-custom".into())
-                        .border_1()
-                        .border_color(rgb(t.line)),
+                        .when(!focused, |b| b.border_color(rgb(t.line))),
                 );
             } else {
                 list = list.child(row);
@@ -231,58 +236,119 @@ impl Desktop {
             .gap_3()
             .child(heading(self.t(Key::Providers)))
             .child(t.muted(self.t(Key::GuideProvider)))
-            .child(self.billing_filters(&guide.filter, cx))
-            .child(t.field(&guide.filter, w, cx))
+            .child(self.billing_filters(&guide.picker, cx))
+            .child(t.field(&guide.picker.query, w, cx))
             .child(list)
             .children(custom_row)
     }
 
-    fn guide_workspace(&self, guide: &Guide, cx: &Context<Self>) -> Div {
+    pub(super) fn workspace_chooser(&self, guide: Option<&Guide>, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let recent = &self.sidebar.recent;
-        let mut list = column()
-            .id("guide-recent")
-            .scrollable_with(&guide.scroll)
-            .max_h(px(210.))
-            .gap_1();
-        for (i, path) in recent.iter().enumerate() {
-            let path = path.clone();
-            let title = oven_host::display_path(&path);
-            let focused = guide.cursor == Some(i);
-            list = list.child(
-                t.nav(("guide-recent", i), Icon::Folder, title)
-                    .h(px(36.))
-                    .aria_selected(focused)
-                    .when(focused, |b| t.focused_row(b))
-                    .on_click(cx.listener(move |s, _, _, cx| s.switch_workspace(path.clone(), cx))),
-            );
-        }
-        column()
+        let recent = self.recent_workspaces();
+        let shortcut = bindings::current(cx).primary(Shortcut::Open);
+        let id = if guide.is_some() {
+            "guide-open"
+        } else {
+            "open-workspace"
+        };
+        let open = t
+            .base_control(id, t.pressed)
+            .aria_label(self.t(Key::Open))
+            .aria_description(self.t(Key::ChooseHint))
+            .mt_2()
+            .h(px(38.))
+            .px_4()
+            .bg(rgb(t.primary))
+            .text_color(rgb(t.page))
+            .font_weight(FontWeight::MEDIUM)
+            .child(Icon::FolderOpen.tinted(17., t.page))
+            .child(self.t(Key::Open))
+            .when(!shortcut.is_empty(), |b| {
+                b.child(div().text_size(px(12.)).opacity(0.8).child(shortcut))
+            })
+            .on_click(cx.listener(|s, _, _, cx| s.choose(cx)));
+        let icon = if guide.is_some() {
+            Icon::FolderOpen
+        } else {
+            Icon::Oven
+        };
+        let intro = column()
+            .flex_shrink_0()
+            .items_center()
+            .gap_3()
+            .child(icon.tinted(40., t.ink))
+            .child(heading(self.t(Key::WorkspaceRequired)).text_center())
+            .child(
+                t.muted(self.t(Key::ChooseHint))
+                    .max_w(px(420.))
+                    .text_center(),
+            )
+            .child(open)
+            .child(t.muted(self.t(Key::OrDropFolder)));
+        let panel = column()
+            .debug_selector(|| "workspace-chooser".into())
             .flex_1()
             .px_6()
+            .items_center()
             .justify_center()
-            .gap_3()
-            .on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| s.guide_drop(paths.paths(), cx)))
-            .child(
-                column()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_3()
-                    .py_4()
-                    .child(Icon::FolderOpen.tinted(40., t.ink))
-                    .child(heading(self.t(Key::WorkspaceRequired)))
-                    .child(t.muted(self.t(Key::ChooseHint)).text_center())
-                    .child(
-                        self.button("guide-open", Key::Open, true)
-                            .h(px(38.))
-                            .px_6()
-                            .mt_2()
-                            .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-                    )
-                    .child(t.muted(self.t(Key::OrDropFolder))),
+            .gap_6()
+            .drag_over::<ExternalPaths>(move |area, _, _, _| area.bg(rgb(t.faint)))
+            .on_drop(
+                cx.listener(|s, paths: &ExternalPaths, _, cx| s.drop_workspace(paths.paths(), cx)),
             )
-            .when(!recent.is_empty(), |b| {
-                b.child(t.muted(self.t(Key::MenuRecent))).child(list)
-            })
+            .child(intro);
+        if recent.is_empty() {
+            return panel;
+        }
+        let mut list = column().w_full().gap_1();
+        for (i, path) in recent.iter().enumerate() {
+            let selected = self.sidebar.recent_cursor.as_ref() == Some(path);
+            let full = oven_host::display_path(path);
+            let path = path.clone();
+            let row = t
+                .control(("recent-workspace", i))
+                .aria_label(full.clone())
+                .aria_selected(selected)
+                .tooltip(ui::hint(t, full))
+                .justify_start()
+                .h(px(36.))
+                .px_2()
+                .gap_2()
+                .border_1()
+                .border_color(transparent_black())
+                .when(selected, |b| t.focused_row(b))
+                .child(Icon::Folder.tinted(16., t.muted))
+                .child(
+                    t.row_label(crate::desktop::sidebar::name(&path))
+                        .max_w(relative(0.55))
+                        .font_weight(FontWeight::MEDIUM),
+                )
+                .children(path.parent().map(|parent| {
+                    t.muted_marquee(oven_host::display_path(parent))
+                        .min_w_0()
+                        .truncate()
+                        .text_ellipsis_start()
+                        .flex_1()
+                }))
+                .child(Icon::Forward.tinted(14., t.muted).ml_auto())
+                .on_click(cx.listener(move |s, _, _, cx| s.switch_workspace(path.clone(), cx)));
+            list = list.child(row);
+        }
+        let list = if let Some(guide) = guide {
+            list.id("guide-recent")
+                .scrollable_with(&guide.scroll)
+                .max_h(px(168.))
+                .into_any_element()
+        } else {
+            list.into_any_element()
+        };
+        panel.child(
+            column()
+                .w_full()
+                .max_w(px(420.))
+                .gap_1()
+                .child(t.muted(self.t(Key::MenuRecent)).px_2())
+                .child(list),
+        )
     }
 }

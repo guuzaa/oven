@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::super::{
     sessions::{Group, Item, Target},
-    sidebar::SearchTarget,
+    sidebar::{SEARCH_SCOPES, SearchTarget},
 };
 
 #[derive(Clone, Copy)]
@@ -222,8 +222,7 @@ impl Desktop {
                         )
                         .on_click(cx.listener(|s, _, w, cx| {
                             s.show_search(w, cx);
-                            s.sidebar.scope = Key::Attention;
-                            s.sidebar.reset_results();
+                            s.set_search_scope(Key::Attention, cx);
                         })),
                 )
             })
@@ -353,6 +352,8 @@ impl Desktop {
     pub(super) fn search_overlay(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let actions = self.search_actions(cx);
+        let field = self.sidebar.search.read(cx);
+        let has_query = !field.text.trim().is_empty();
         let groups = self.sidebar.results(&self.sessions, self.lang, cx);
         let header = bar()
             .h(px(50.))
@@ -368,6 +369,16 @@ impl Desktop {
                     .overflow_hidden()
                     .child(self.sidebar.search.clone()),
             )
+            .when(!field.text.is_empty(), |b| {
+                b.child(
+                    self.button("search-clear", Key::ClearSearch, false)
+                        .text_color(rgb(t.muted))
+                        .on_click(cx.listener(|s, _, w, cx| {
+                            s.sidebar.search.update(cx, Field::clear);
+                            s.sidebar.search.read(cx).focus.clone().focus(w, cx);
+                        })),
+                )
+            })
             .child(
                 self.icon_button("close-filter", Key::Dismiss, Icon::Close.draw(15.))
                     .w(px(26.))
@@ -376,7 +387,7 @@ impl Desktop {
         let mut body = column().flex_1().p_1().overflow_hidden();
         if !actions.is_empty() {
             body = body.child(t.muted(self.t(Key::QuickActions)).px_2().py_1());
-            for (i, key) in actions.into_iter().enumerate() {
+            for (i, key) in actions.iter().copied().enumerate() {
                 let (icon, action) = if key == Key::New {
                     (Icon::Plus, Shortcut::New)
                 } else {
@@ -389,42 +400,50 @@ impl Desktop {
                         .px_2()
                         .aria_label(self.t(key))
                         .aria_selected(selected)
-                        .when(selected, |b| b.bg(rgb(t.selected)))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .when(selected, |b| t.focused_row(b))
                         .child(icon.draw(16.))
                         .child(div().flex_1().child(self.t(key)))
                         .when(!shortcut.is_empty(), |row| row.child(t.shortcut(shortcut)))
                         .on_click(cx.listener(move |s, _, w, cx| s.run_search_action(key, w, cx))),
                 );
             }
-        } else if groups.is_empty() {
-            let empty = if self.sidebar.scope == Key::Attention
-                && self.sidebar.search.read(cx).text.trim().is_empty()
-            {
-                Key::NoAttention
-            } else {
-                Key::NoMatch
-            };
-            body = body.child(t.muted(self.t(empty)).p_4());
         }
-        if !groups.is_empty() {
+        if self.sidebar.loading_history && self.sidebar.scope != Key::QuickActions {
+            body = body.child(t.empty_state(
+                Icon::Clock.tinted(22., t.muted),
+                self.t(Key::LoadingSession),
+            ));
+        } else if !groups.is_empty() {
             body = body.child(self.search_results(groups, cx));
+        } else if actions.is_empty() {
+            let empty = match (has_query, self.sidebar.scope) {
+                (false, Key::Attention) => Key::NoAttention,
+                (false, Key::MenuSession) => Key::SearchEmpty,
+                _ => Key::NoMatch,
+            };
+            body = body.child(
+                column()
+                    .debug_selector(|| "search-empty".into())
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(Icon::Search.tinted(24., t.muted))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(self.t(empty)))
+                    .when(has_query, |b| {
+                        b.child(t.muted(self.t(Key::SearchNoResultsHint)))
+                    }),
+            );
         }
         let mut scopes = t.segmented();
-        for (i, key) in [
-            Key::NoteAll,
-            Key::MenuSession,
-            Key::QuickActions,
-            Key::Attention,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, key) in SEARCH_SCOPES.into_iter().enumerate() {
             let selected = self.sidebar.scope == key;
             scopes = scopes.child(
                 t.segment(("search-scope", i), self.t(key), selected)
                     .on_click(cx.listener(move |s, _, w, cx| {
-                        s.sidebar.scope = key;
-                        s.sidebar.reset_results();
+                        s.set_search_scope(key, cx);
                         s.sidebar.search.read(cx).focus.clone().focus(w, cx);
                         cx.notify();
                     })),
@@ -449,7 +468,10 @@ impl Desktop {
                             .border_t_1()
                             .border_color(rgb(t.line))
                             .p_1()
-                            .child(scopes),
+                            .pr_3()
+                            .justify_between()
+                            .child(scopes)
+                            .child(t.muted(self.t(Key::SearchKeys)).truncate().min_w_0()),
                     ),
             )
     }
@@ -465,18 +487,32 @@ impl Desktop {
         if row == start {
             let t = self.theme;
             let path = group.root.clone();
-            let highlighted =
-                self.sidebar.search_target == Some(SearchTarget::NewSession(path.clone()));
+            if group.sessions.is_empty() {
+                let selected =
+                    self.sidebar.search_target == Some(SearchTarget::NewSession(path.clone()));
+                return t
+                    .control(("search-workspace", i))
+                    .aria_label(format!("{} · {}", self.t(Key::New), group.name))
+                    .aria_selected(selected)
+                    .px_2()
+                    .border_1()
+                    .border_color(transparent_black())
+                    .when(selected, |b| t.focused_row(b))
+                    .child(Icon::Folder.draw(15.))
+                    .child(t.row_label(group.name.clone()).flex_1())
+                    .child(self.t(Key::New))
+                    .child(Icon::Forward.tinted(14., t.muted))
+                    .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)))
+                    .into_any_element();
+            }
             bar()
                 .id(("search-workspace", i))
                 .h(px(ui::CONTROL))
                 .px_2()
-                .rounded(px(ui::RADIUS))
                 .text_size(px(ui::LABEL))
                 .text_color(rgb(t.muted))
                 .child(Icon::Folder.draw(15.))
                 .child(t.row_label(group.name.clone()).flex_1())
-                .when(highlighted, |b| b.bg(rgb(t.selected)))
                 .children((self.sidebar.scope == Key::NoteAll).then(|| {
                     self.button("search-new-session", Key::New, false)
                         .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)))
@@ -713,7 +749,10 @@ impl Desktop {
                 item.title.clone()
             })
             .aria_selected(selected || highlighted)
-            .when(highlighted, |b| b.bg(rgb(t.selected)))
+            .when(search_result, |b| {
+                b.border_1().border_color(transparent_black())
+            })
+            .when(highlighted, |b| t.focused_row(b))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -728,7 +767,11 @@ impl Desktop {
             .pl(px(if nested { 56. } else { 32. }))
             .pr_1()
             .gap_1()
-            .text_color(rgb(if selected { t.ink } else { t.muted }))
+            .text_color(rgb(if selected || highlighted {
+                t.ink
+            } else {
+                t.muted
+            }))
             .when(selected, |b| b.bg(rgb(t.selected)))
             .children(match row {
                 SessionRow::Tree { last, .. } | SessionRow::Side { last, .. } => Some(
@@ -772,6 +815,14 @@ impl Desktop {
                         cx.stop_propagation();
                         cx.notify();
                     }));
+                if search_result {
+                    return b
+                        .children(item.modified.filter(|_| status.is_none()).map(|time| {
+                            t.muted(self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
+                                .flex_shrink_0()
+                        }))
+                        .child(actions);
+                }
                 if status.is_some() || item.pinned {
                     return b.child(hover.controls(bar().child(actions)));
                 }
@@ -782,20 +833,12 @@ impl Desktop {
                     .gap_1()
                     .px_1()
                     .rounded(px(ui::RADIUS))
-                    .bg(rgb(if selected || highlighted {
-                        t.selected
-                    } else {
-                        t.hover
-                    }))
+                    .bg(rgb(if selected { t.selected } else { t.hover }))
                     .children(item.modified.map(|time| {
                         t.muted(self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
                     }))
                     .child(actions);
-                if highlighted {
-                    b.child(overlay)
-                } else {
-                    b.child(hover.controls(overlay))
-                }
+                b.child(hover.controls(overlay))
             })
             .on_click(cx.listener(move |s, _, _, cx| s.select_session(item.target.clone(), cx)));
         hover.row(row).into_any_element()

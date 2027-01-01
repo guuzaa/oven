@@ -294,13 +294,28 @@ impl Desktop {
         self.sidebar.search.read(cx).focus.clone().focus(w, cx);
         cx.notify()
     }
+    pub(super) fn set_search_scope(&mut self, scope: Key, cx: &mut Context<Self>) {
+        self.sidebar.reset_results();
+        if self.sidebar.scope == scope {
+            return;
+        }
+        self.sidebar.scope = scope;
+        let hint = match scope {
+            Key::MenuSession => Key::SearchTitles,
+            Key::QuickActions => Key::SearchActions,
+            Key::Attention => Key::SearchAttention,
+            _ => Key::SearchAll,
+        };
+        self.sidebar.search.update(cx, |f, cx| f.set_hint(hint, cx));
+        cx.notify();
+    }
+
     pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.filtering {
             self.sidebar.open = cx.global::<runtime::preferences::Layout>().sidebar_open;
         }
         self.sidebar.filtering = false;
-        self.sidebar.scope = Key::NoteAll;
-        self.sidebar.reset_results();
+        self.set_search_scope(Key::NoteAll, cx);
         if !self.sidebar.search.read(cx).text.is_empty() {
             self.sidebar.search.update(cx, Field::clear);
         }
@@ -318,6 +333,29 @@ impl Desktop {
         self.clear_search(cx);
         cx.notify();
     }
+    pub(super) fn sync_search_target(&mut self, cx: &App) {
+        use sidebar::SearchTarget;
+        if !self.sidebar.filtering || self.sidebar.search_target.is_some() {
+            return;
+        }
+        let field = self.sidebar.search.read(cx);
+        if field.text.trim().is_empty() || field.composing() {
+            return;
+        }
+        // Keep Enter bound to the row we show even if a background reply reorders the list.
+        self.sidebar.search_target = self
+            .search_actions(cx)
+            .first()
+            .copied()
+            .map(SearchTarget::Action)
+            .or_else(|| {
+                self.sidebar
+                    .results(&self.sessions, self.lang, cx)
+                    .first()
+                    .map(|group| group.result_target(0))
+            });
+    }
+
     pub(super) fn search_actions(&self, cx: &App) -> Vec<Key> {
         let query = self.sidebar.search.read(cx).text.trim().to_lowercase();
         [Key::New, Key::Open]
@@ -325,7 +363,10 @@ impl Desktop {
             .filter(|key| {
                 matches!(self.sidebar.scope, Key::NoteAll | Key::QuickActions)
                     && (*key != Key::New || self.active.is_some())
-                    && self.lang.get(*key).to_lowercase().contains(&query)
+                    && {
+                        let label = self.lang.get(*key).to_lowercase();
+                        query.split_whitespace().all(|word| label.contains(word))
+                    }
             })
             .collect()
     }

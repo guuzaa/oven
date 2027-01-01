@@ -142,7 +142,7 @@ impl Desktop {
                 }
             }
             Panel::Session if c.model_menu => Some(&c.model),
-            Panel::Providers => Some(&c.provider_filter),
+            Panel::Providers => Some(&c.provider_picker.query),
             Panel::Files | Panel::Patch | Panel::Trace => None,
             Panel::Session if c.picker_open() => None,
             Panel::Session => Some(c.composer_field()),

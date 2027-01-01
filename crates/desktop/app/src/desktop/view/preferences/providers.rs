@@ -1,20 +1,19 @@
 use super::*;
 use crate::desktop::preferences::provider::{
-    LocalModels, ProviderForm, SetupMode, billing_key, configured, connection_choices,
+    LocalModels, ProviderForm, ProviderPicker, SetupMode, billing_key, billing_label, configured,
 };
 use crate::desktop::preferences::reasoning::ReasoningMode;
 use oven_llm::{EffortSupport, ProviderKind, ProviderName};
+use oven_models::Billing;
 
 pub(in crate::desktop::view) fn provider_choices(
     c: &Session,
     catalog: &oven_models::Catalog,
     cx: &App,
 ) -> Vec<ProviderName> {
-    let mut choices = connection_choices(
-        catalog,
-        &c.frame.levels.configured_providers,
-        &c.provider_filter.read(cx).text,
-    );
+    let mut choices = c
+        .provider_picker
+        .choices(catalog, &c.frame.levels.configured_providers, cx);
     if c.in_settings() {
         choices.retain(|provider| !configured(&c.frame.levels, provider));
     } else {
@@ -25,32 +24,67 @@ pub(in crate::desktop::view) fn provider_choices(
 }
 
 impl Desktop {
-    pub(in crate::desktop::view) fn billing_filters(&self, field: &Entity<Field>, cx: &App) -> Div {
+    pub(in crate::desktop::view) fn billing_filters(
+        &self,
+        picker: &ProviderPicker,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let mut filters = bar().flex_wrap().gap_1();
-        for (id, key) in [
-            ("all-connections", Key::NoteAll),
-            ("plan-connections", Key::CodingPlan),
-            ("metered-connections", Key::MeteredApi),
+        for (id, scope) in [
+            ("all-connections", None),
+            ("plan-connections", Some(Billing::CodingPlan)),
+            ("metered-connections", Some(Billing::Metered)),
         ] {
-            let text = self.t(key);
-            let value = if key == Key::NoteAll { "" } else { text };
-            let selected = field.read(cx).text.trim().eq_ignore_ascii_case(value);
-            let field = field.clone();
+            let label = self.t(scope.as_ref().map_or(Key::NoteAll, billing_label));
+            let selected = picker.billing == scope;
+            let field = picker.query.clone();
             filters = filters.child(
-                t.button(id, text, false)
+                t.button(id, label, false)
                     .aria_selected(selected)
                     .bg(rgb(if selected { t.selected } else { t.faint }))
                     .h(px(28.))
                     .px_2()
                     .child(t.menu_check(selected))
-                    .on_click(move |_, w, cx| {
-                        field.update(cx, |f, cx| f.set(value.into(), cx));
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        let Some(picker) = s.provider_picker_mut(&field) else {
+                            return;
+                        };
+                        if picker.billing != scope {
+                            picker.billing = scope.clone();
+                            picker.reset_cursor();
+                            cx.notify();
+                        }
                         field.read(cx).focus.clone().focus(w, cx);
-                    }),
+                    })),
             );
         }
         filters
+    }
+
+    pub(in crate::desktop::view) fn no_providers(
+        &self,
+        picker: &ProviderPicker,
+        cx: &Context<Self>,
+    ) -> Div {
+        let field = picker.query.clone();
+        bar()
+            .justify_center()
+            .gap_2()
+            .py_2()
+            .child(self.theme.muted(self.t(Key::NoMatch)))
+            .child(
+                self.button("clear-provider-filters", Key::ClearFilters, false)
+                    .bg(rgb(self.theme.faint))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        let Some(picker) = s.provider_picker_mut(&field) else {
+                            return;
+                        };
+                        picker.clear(cx);
+                        field.read(cx).focus.clone().focus(w, cx);
+                        cx.notify();
+                    })),
+            )
     }
 
     pub(in crate::desktop::view) fn connection_label(
@@ -109,6 +143,8 @@ impl Desktop {
         };
         t.nav((id, index), Icon::provider(provider.slug()), label)
             .aria_selected(focused)
+            .border_1()
+            .border_color(transparent_black())
             .when(focused, |row| t.focused_row(row))
             .child(t.muted_marquee(hint).truncate())
             .child(Icon::Forward.draw(15.))
@@ -129,13 +165,17 @@ impl Desktop {
         }
         let mut list = column()
             .id("providers")
-            .scrollable_with(&c.provider_scroll)
+            .scrollable_with(&c.provider_picker.scroll)
             .flex_auto()
             .gap_1();
         let catalog = oven_models::snapshot();
         let providers = provider_choices(c, &catalog, cx);
+        let selected = c.provider_picker.selected(&providers, false, cx);
+        if providers.len() == 1 && c.provider_picker.filtered(cx) {
+            list = list.child(self.no_providers(&c.provider_picker, cx));
+        }
         for (i, provider) in providers.into_iter().enumerate() {
-            let focused = c.provider_cursor.as_ref() == Some(&provider);
+            let focused = selected == Some(i);
             let custom = provider.slug().is_empty();
             let row = self
                 .provider_row(Some(c), &catalog, &provider, i, focused)
@@ -155,9 +195,28 @@ impl Desktop {
             .p_6()
             .gap_3()
             .children((!c.in_settings()).then(|| heading(self.t(Key::Providers))))
+            .children(
+                (!c.in_settings() && c.draft_needs_setup(cx) && c.can_submit_message(cx)).then(
+                    || {
+                        bar()
+                            .debug_selector(|| "setup-keeps-draft".into())
+                            .rounded(px(ui::RADIUS))
+                            .bg(rgb(t.faint))
+                            .px_3()
+                            .py_2()
+                            .child(Icon::Check.tinted(15., t.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(ui::LABEL))
+                                    .child(self.t(Key::SetupKeepsDraft)),
+                            )
+                    },
+                ),
+            )
             .child(t.muted(self.t(Key::ProviderKeyHint)))
-            .child(self.billing_filters(&c.provider_filter, cx))
-            .child(t.field(&c.provider_filter, w, cx))
+            .child(self.billing_filters(&c.provider_picker, cx))
+            .child(t.field(&c.provider_picker.query, w, cx))
             .child(list)
     }
 

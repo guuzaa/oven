@@ -484,6 +484,7 @@ fn external_drop_inserts_mixed_files_once_and_focuses_draft(cx: &mut TestAppCont
         d.focus.focus(w, cx);
     });
     let position = ui.bounds("composer").center();
+    ui.cx.simulate_keystrokes("left");
     let paths = ExternalPaths(vec![file.clone(), image].into());
     ui.cx.simulate_event(FileDropEvent::Entered {
         position,

@@ -132,20 +132,15 @@ impl Desktop {
         }
         if c.panel() == Panel::Providers && !c.setup.configuring {
             let choices = preferences::provider_choices(c, &oven_models::snapshot(), cx);
-            let current = choices
-                .iter()
-                .position(|p| Some(p) == c.provider_cursor.as_ref());
+            let current = c.provider_picker.selected(&choices, false, cx);
             if confirm {
-                if let Some(i) = current.or_else(|| {
-                    (choices.len() > 1 && !c.provider_filter.read(cx).text.trim().is_empty())
-                        .then_some(0)
-                }) {
+                if let Some(i) = current {
                     c.configure(choices[i].clone(), cx);
                     self.refocus = true;
                 }
             } else if let Some(i) = keyboard::next_index(choices.len(), current, reverse) {
-                c.provider_cursor = Some(choices[i].clone());
-                c.provider_scroll.scroll_to_item(i);
+                c.provider_picker.cursor = Some(choices[i].clone());
+                c.provider_picker.scroll.scroll_to_item(i);
             }
             return true;
         }

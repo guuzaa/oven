@@ -55,6 +55,10 @@ fn fallback_model_stays_unselected_until_setup(cx: &mut TestAppContext) {
     assert!(!before.iter().any(|s| s.contains("deepseek")));
     assert!(!ui.visible("effort"));
     let send = ui.bounds("send");
+    ui.click("connect-model");
+    ui.session(|c, _, _| assert_eq!(c.panel(), Panel::Providers));
+    assert!(!ui.visible("setup-keeps-draft"));
+    ui.cx.simulate_keystrokes("escape");
     let model = ui.bounds("model");
     ui.cx.simulate_click(model.center(), Default::default());
     ui.advance_frame(160);
@@ -75,6 +79,7 @@ fn fallback_model_stays_unselected_until_setup(cx: &mut TestAppContext) {
     ui.cx.simulate_input("My task");
     ui.cx.simulate_click(send.center(), Default::default());
     ui.session(|c, _, _| assert_eq!(c.panel(), Panel::Providers));
+    assert!(ui.visible("setup-keeps-draft"));
     ui.cx.simulate_keystrokes("escape");
     ui.session(|c, _, cx| {
         assert_eq!(c.draft(cx).text, "My task");
@@ -82,6 +87,7 @@ fn fallback_model_stays_unselected_until_setup(cx: &mut TestAppContext) {
         assert_eq!(c.current_provider(), Some("deepseek"));
     });
     let after = labels(&mut ui);
+    assert!(!ui.visible("connect-model"));
     assert!(after.iter().any(|s| s == "deepseek/deepseek-v4-flash"));
     assert!(after.iter().any(|s| s == Locale::En.get(Key::Draft)));
     assert!(ui.visible("effort"));
@@ -264,7 +270,7 @@ fn long_provider_list_scrolls_inside_settings_dialog(cx: &mut TestAppContext) {
     assert!(dialog.size.width <= px(640.));
     assert!((dialog.size.height - size.height * 0.85).abs() <= px(1.));
     ui.session(|session, _, _| {
-        let scroll = &session.provider_scroll;
+        let scroll = &session.provider_picker.scroll;
         assert!(scroll.bounds().is_contained_within(&dialog));
         assert!(scroll.bounds().size.height > px(0.) && scroll.max_offset().y > px(0.));
     });
@@ -306,8 +312,9 @@ fn settings_navigation_restores_chat_and_nested_provider_focus(cx: &mut TestAppC
         d.open_panel(Panel::Providers, cx);
     });
     ui.session(|s, w, cx| {
-        assert!(s.provider_filter.read(cx).focus.is_focused(w));
-        s.provider_filter
+        assert!(s.provider_picker.query.read(cx).focus.is_focused(w));
+        s.provider_picker
+            .query
             .update(cx, |f, cx| f.set("DeepSeek".into(), cx));
     });
     ui.cx.simulate_keystrokes("enter");
@@ -328,7 +335,7 @@ fn settings_navigation_restores_chat_and_nested_provider_focus(cx: &mut TestAppC
     ui.session(|s, w, cx| {
         assert_eq!(s.panel(), Panel::Providers);
         assert!(s.in_settings() && s.setup.key.read(cx).text.is_empty());
-        assert!(s.provider_filter.read(cx).focus.is_focused(w));
+        assert!(s.provider_picker.query.read(cx).focus.is_focused(w));
     });
     ui.cx.simulate_keystrokes("escape");
     ui.step(|d, _, cx| {
@@ -366,7 +373,6 @@ fn settings_navigation_restores_chat_and_nested_provider_focus(cx: &mut TestAppC
 #[gpui::test]
 #[cfg(debug_assertions)]
 fn plan_and_metered_filters_keep_names_keys_and_endpoints_separate(cx: &mut TestAppContext) {
-    use crate::desktop::preferences::provider::connection_choices;
     use crate::runtime::preferences::Appearance;
     use oven_llm::ProviderName;
     let mut ui = Ui::new(cx);
@@ -375,6 +381,7 @@ fn plan_and_metered_filters_keep_names_keys_and_endpoints_separate(cx: &mut Test
         d.open_settings_section(Section::Models, cx);
         d.open_panel(Panel::Providers, cx);
     });
+    ui.cx.simulate_input("智谱");
     for appearance in [Appearance::Light, Appearance::Dark] {
         ui.set_appearance(appearance);
         for viewport in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
@@ -388,10 +395,15 @@ fn plan_and_metered_filters_keep_names_keys_and_endpoints_separate(cx: &mut Test
                 ui.cx.update(|w, cx| w.simulate_next_frame(cx));
                 let modal = ui.bounds("settings-dialog");
                 for (id, key, include, exclude) in [
-                    ("plan-connections", Key::CodingPlan, "zhipu-coding", "zhipu"),
+                    (
+                        "plan-connections",
+                        oven_models::Billing::CodingPlan,
+                        "zhipu-coding",
+                        "zhipu",
+                    ),
                     (
                         "metered-connections",
-                        Key::MeteredApi,
+                        oven_models::Billing::Metered,
                         "zhipu",
                         "zhipu-coding",
                     ),
@@ -400,10 +412,12 @@ fn plan_and_metered_filters_keep_names_keys_and_endpoints_separate(cx: &mut Test
                     assert!(bounds.is_contained_within(&modal));
                     ui.cx.simulate_click(bounds.center(), Default::default());
                     ui.session(|s, w, cx| {
-                        let filter = s.provider_filter.read(cx);
+                        let filter = s.provider_picker.query.read(cx);
                         assert!(filter.focus.is_focused(w));
-                        assert_eq!(filter.text, lang.get(key));
-                        let choices = connection_choices(&catalog, &[], &filter.text);
+                        assert_eq!(filter.text, "智谱");
+                        assert_eq!(s.provider_picker.billing.as_ref(), Some(&key));
+                        let choices = s.provider_picker.choices(&catalog, &[], cx);
+                        assert!(choices.iter().all(|p| p.slug().contains("zhipu")));
                         assert!(choices.contains(&ProviderName::from(include)));
                         assert!(!choices.contains(&ProviderName::from(exclude)));
                     });
@@ -436,9 +450,10 @@ fn search_featured_provider_and_submit_defaults(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|desktop, _, cx| desktop.open_panel(Panel::Providers, cx));
     ui.session(|session, w, cx| {
-        assert!(session.provider_filter.read(cx).focus.is_focused(w));
+        assert!(session.provider_picker.query.read(cx).focus.is_focused(w));
         session
-            .provider_filter
+            .provider_picker
+            .query
             .update(cx, |f, cx| f.set("MiMo".into(), cx));
     });
     ui.step(|desktop, w, cx| desktop.key(&key("enter"), w, cx));
@@ -557,7 +572,7 @@ fn onboarding_minimum_window_skip_cancel_and_reopen(cx: &mut TestAppContext) {
         window.run_until_parked();
         view.update(&mut window, |s, cx| {
             assert!(s.choosing_workspace() && s.active.is_none());
-            s.guide_drop(&[], cx);
+            s.drop_workspace(&[], cx);
             assert!(s.error.is_some());
         });
         click(&mut window, "guide-skip");
@@ -809,7 +824,8 @@ fn configured_providers_are_manageable_without_discovery(cx: &mut TestAppContext
     click(&mut ui, "settings-provider");
     ui.session(|s, _, cx| {
         assert_eq!(s.panel(), Panel::Providers);
-        s.provider_filter
+        s.provider_picker
+            .query
             .update(cx, |f, cx| f.set("ollama".into(), cx));
     });
     ui.cx.simulate_keystrokes("enter");

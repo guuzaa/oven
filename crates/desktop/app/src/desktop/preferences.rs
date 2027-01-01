@@ -405,9 +405,7 @@ impl Desktop {
             return;
         };
         if panel == Panel::Providers {
-            session.provider_filter.update(cx, Field::clear);
-            session.provider_cursor = None;
-            session.provider_scroll.set_offset(Default::default());
+            session.provider_picker.clear(cx);
         }
         session.open_panel(panel, preferences_open);
         self.close_dropdown(cx);
