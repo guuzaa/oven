@@ -175,6 +175,7 @@ mod events {
             call_id: ToolCallId(call),
             name: name.into(),
             view: ToolView {
+                activity_title: None,
                 summary: summary.into(),
                 collapse: true,
                 detail: None,

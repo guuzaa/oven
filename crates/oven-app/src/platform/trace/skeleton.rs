@@ -147,6 +147,7 @@ pub fn skeleton(envelope: &AgentEventEnvelope) -> Option<AgentEventEnvelope> {
 
 fn empty_view(view: &ToolView) -> ToolView {
     ToolView {
+        activity_title: None,
         summary: String::new(),
         collapse: view.collapse,
         detail: None,

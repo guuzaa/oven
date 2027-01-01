@@ -333,6 +333,15 @@ impl Agent {
             None
         };
         let caps = tool.as_ref().map(|tool| tool.caps());
+        let view = tool
+            .as_ref()
+            .map_or_else(|| ToolView::named(&name), |tool| tool.view(&input));
+        // The original arguments stay in history. Only presentation consumes the title.
+        if view.activity_title.is_some()
+            && let Some(args) = input.as_object_mut()
+        {
+            args.remove("activity_title");
+        }
         let todos = tool
             .as_ref()
             .and_then(|tool| tool.effect(&input))
@@ -342,9 +351,7 @@ impl Agent {
         PlannedCall {
             id: call.id().to_string(),
             call_id: ToolCallId::next(),
-            view: tool
-                .as_ref()
-                .map_or_else(|| ToolView::named(&name), |tool| tool.view(&input)),
+            view,
             name,
             input,
             todos,

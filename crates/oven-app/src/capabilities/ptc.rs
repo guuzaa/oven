@@ -131,9 +131,9 @@ impl Program {
                     .push_str(" Optional second argument: regex string to select matching files.");
             }
         }
-        let schema = Arc::new(
+        let schema = super::view::activity_schema(Arc::new(
             json!({"type":"object","properties":{"code":{"type":"string"}},"required":["code"],"additionalProperties":false}),
-        );
+        ));
         let workspace = Workspace::new(root);
         let can_edit = allow_edits
             && functions.iter().any(|(name, _)| *name == "read")

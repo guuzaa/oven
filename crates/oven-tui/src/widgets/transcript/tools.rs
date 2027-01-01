@@ -1,3 +1,4 @@
+use oven_app::ToolView;
 use std::collections::HashMap;
 
 use super::collapsible::{Collapsible, Section};
@@ -60,31 +61,44 @@ struct ToolGroup {
 #[derive(Default)]
 pub(super) struct ToolBurst {
     /// Indices point directly into the row, including intervening thoughts.
-    pending: HashMap<String, usize>,
+    pending: HashMap<String, (usize, bool)>,
     groups: Vec<ToolGroup>,
-    failed: usize,
+    pub(super) failed: usize,
 }
 
 impl ToolBurst {
-    pub(super) fn start(
+    #[cfg(test)]
+    fn start(
         &mut self,
         body: &mut Collapsible,
         call_id: String,
         summary: &str,
         detail: Option<&str>,
     ) {
-        let label = normalize(summary);
-        let kind = action_of(&label).into();
-        if let Some(group) = self.groups.iter_mut().find(|group| group.kind == kind) {
-            group.count += 1;
+        let mut view = ToolView::named(summary);
+        view.detail = detail.map(str::to_owned);
+        self.start_call(body, call_id, &view)
+    }
+
+    pub(super) fn start_call(&mut self, body: &mut Collapsible, call_id: String, view: &ToolView) {
+        let intent = view.activity_title();
+        let mut label = normalize(&view.summary);
+        if let Some(title) = intent {
+            label = format!("{title} · {label}");
         } else {
-            self.groups.push(ToolGroup {
-                kind,
-                count: SINGLE_CALL,
-            });
+            let kind = action_of(&label).into();
+            if let Some(group) = self.groups.iter_mut().find(|group| group.kind == kind) {
+                group.count += 1;
+            } else {
+                self.groups.push(ToolGroup {
+                    kind,
+                    count: SINGLE_CALL,
+                });
+            }
         }
-        self.pending.insert(call_id, body.sections().len());
-        body.sections_mut().push(match detail {
+        self.pending
+            .insert(call_id, (body.sections().len(), intent.is_none()));
+        body.sections_mut().push(match view.detail.as_deref() {
             Some(text) => Section::Item {
                 kind: LineKind::Diff,
                 title: label,
@@ -103,14 +117,16 @@ impl ToolBurst {
         failed: bool,
         error: Option<&str>,
     ) -> Option<bool> {
-        let idx = self.pending.remove(call_id)?;
+        let (idx, grouped) = self.pending.remove(call_id)?;
         let section = &mut body.sections_mut()[idx];
         if failed {
             self.failed += 1;
-            let label = match section {
-                Section::Text(label) | Section::Item { title: label, .. } => label,
-            };
-            self.drop_action(action_of(label).into());
+            if grouped {
+                let label = match section {
+                    Section::Text(label) | Section::Item { title: label, .. } => label,
+                };
+                self.drop_action(action_of(label).into());
+            }
         }
         let mut redraw = failed;
         if let Some(text) = landed.filter(|s| !s.is_empty()) {
@@ -181,7 +197,10 @@ fn normalize(summary: &str) -> String {
 }
 
 fn action_of(label: &str) -> &str {
-    label.split_once(' ').map_or(label, |(action, _)| action)
+    match label {
+        "Run script" => label,
+        _ => label.split_once(' ').map_or(label, |(action, _)| action),
+    }
 }
 
 #[cfg(test)]

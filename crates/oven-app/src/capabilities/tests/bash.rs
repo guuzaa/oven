@@ -67,7 +67,16 @@ async fn bash_timeout_defaults_to_300_seconds() {
 fn a_command_asked_for_reads_in_the_future_tense() {
     let tmp = tmp_dir();
     let bash = BashTool::new(tmp.path());
-    let input = json!({ "command": "ls -la" });
+    let input = json!({ "command": "ls -la", "activity_title": "Inspect project files" });
+    assert_eq!(
+        bash.schema()["properties"]["activity_title"]["type"],
+        "string"
+    );
+    assert_eq!(
+        bash.view(&input).activity_title(),
+        Some("Inspect project files")
+    );
+    assert_eq!(bash.request_view(&input).activity_title, None);
 
     assert_eq!(bash.view(&input).summary, "Ran ls -la");
     assert_eq!(bash.request_view(&input).summary, "run ls -la");

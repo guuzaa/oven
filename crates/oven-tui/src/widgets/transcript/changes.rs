@@ -1,6 +1,8 @@
 //! File changes belong to a turn, even when prose splits its tool bursts.
 //! Bodies stay in the row. Positions are stable because edits only append.
+use oven_app::ToolView;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::collapsible::{Collapsible, Section};
 use super::kinds::{LineKind, Row};
@@ -60,6 +62,7 @@ pub(super) struct ChangeSet {
     latest: Option<usize>,
     totals: Totals,
     successful_files: usize,
+    intent: Option<Arc<String>>,
 }
 
 fn item(section: &mut Section) -> (&mut String, &mut Collapsible) {
@@ -77,8 +80,8 @@ fn diff(title: String, detail: Collapsible) -> Section {
     }
 }
 
-fn edit_title(index: usize, text: &str, status: &str) -> String {
-    let mut title = format!("Edit {}", index + 1);
+fn edit_title(pending: &str, text: &str, status: &str) -> String {
+    let mut title = pending.trim_end_matches(" · pending").to_owned();
     if let Some((line, _)) = text
         .lines()
         .next()
@@ -120,15 +123,19 @@ impl ChangeSet {
         row: &mut Row,
         id: &str,
         path: &str,
-        label: &str,
+        view: &ToolView,
         patch: &str,
     ) -> usize {
         let previous = self.clear_preview(row);
+        self.intent.clone_from(&view.activity_title);
         let body = row.collapsible.as_mut().unwrap();
         let index = *self.paths.entry(path.into()).or_insert_with(|| {
             let index = self.files.len();
             self.files.push(FileChange {
-                label: label.into(),
+                label: match view.activity_title() {
+                    Some(title) => format!("{} · {title}", view.summary),
+                    None => view.summary.clone(),
+                },
                 totals: Totals::default(),
                 first_title: String::new(),
             });
@@ -139,7 +146,10 @@ impl ChangeSet {
         let file = &mut self.files[index];
         let detail = body.item_mut(index).unwrap();
         let edit = file.totals.edits + file.totals.failed + file.totals.pending;
-        let title = format!("Edit {} · pending", edit + 1);
+        let title = match view.activity_title() {
+            Some(title) => format!("{title} · pending"),
+            None => format!("Edit {} · pending", edit + 1),
+        };
         if edit == 0 {
             file.first_title = title;
         } else {
@@ -196,13 +206,13 @@ impl ChangeSet {
                     removed += 1;
                 }
             }
-            *title = edit_title(edit, numbered, &format!("  +{added} -{removed}"));
+            *title = edit_title(title, numbered, &format!("  +{added} -{removed}"));
             if file.totals.edits == 0 {
                 self.successful_files += 1;
             }
             Some((added, removed))
         } else {
-            *title = edit_title(edit, numbered, " · failed");
+            *title = edit_title(title, numbered, " · failed");
             patch.append("\n");
             patch.append(output);
             None
@@ -223,6 +233,10 @@ impl ChangeSet {
             1 if self.files.len() == 1 && file.label.starts_with("Wrote ") => "Wrote 1 file".into(),
             1 => "Edited 1 file".into(),
             _ => format!("Edited {n} files"),
+        };
+        let label = match &self.intent {
+            Some(intent) => format!("{intent} · {label}"),
+            None => label,
         };
         row.text = self.totals.summary(label, n);
     }

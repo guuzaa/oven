@@ -130,7 +130,9 @@ fn activity_label(row: &Block, lang: crate::i18n::Locale) -> String {
             format!("{} · {:.1} s", lang.get(Key::Thought), *ms as f64 / 1000.)
         }
         BlockKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
-        BlockKind::Tool(s) => Activity::tool_label(s, lang),
+        BlockKind::Tool(s) => {
+            Activity::tool_label(row.activity_title.as_deref().unwrap_or(s), lang)
+        }
         _ => lang.get(Key::Tool).to_owned(),
     }
 }

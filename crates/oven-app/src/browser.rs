@@ -50,7 +50,7 @@ impl Tool for BrowserTool {
     }
 
     fn schema(&self) -> Arc<Value> {
-        Arc::new(
+        crate::capabilities::view::activity_schema(Arc::new(
             json!({"type":"object","additionalProperties":false,"required":["action"],
             "properties":{
                 "action":{"type":"string","enum":["navigate","snapshot","click","fill","select","scroll","wait","back","forward","reload","console","network","style","screenshot","tabs","new_tab","switch_tab","close_tab","upload","download","pointer","press"]},
@@ -64,7 +64,7 @@ impl Tool for BrowserTool {
                 "y":{"type":"integer","minimum":0},
                 "key":{"type":"string","enum":["Enter","Escape","Tab","ArrowDown","ArrowUp","ArrowLeft","ArrowRight","Backspace","Space"]}
             }}),
-        )
+        ))
     }
 
     fn caps(&self) -> ToolCaps {
@@ -76,10 +76,7 @@ impl Tool for BrowserTool {
     }
 
     fn view(&self, args: &Value) -> ToolView {
-        ToolView::named(format!(
-            "browser {}",
-            args["action"].as_str().unwrap_or_default()
-        ))
+        crate::present_tool(self.name(), args)
     }
 
     async fn run(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {

@@ -124,9 +124,9 @@ impl Apply {
         Self {
             workspace,
             pending: Default::default(),
-            schema: Arc::new(
+            schema: crate::capabilities::view::activity_schema(Arc::new(
                 json!({"type":"object","properties":{"proposal":{"type":"string"}},"required":["proposal"],"additionalProperties":false}),
-            ),
+            )),
         }
     }
 

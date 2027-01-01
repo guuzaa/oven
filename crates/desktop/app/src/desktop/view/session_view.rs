@@ -591,16 +591,35 @@ fn status(index: usize, style: &TranscriptContext, waiting: bool) -> AnyElement 
 }
 
 fn process_label(
-    single_tool: Option<&Block>,
+    tool: Option<&Block>,
+    tools: usize,
     failed: usize,
     duration_ms: Option<u64>,
     lang: Locale,
     label: &str,
 ) -> String {
-    if duration_ms.is_some() || failed > 0 || single_tool.is_some_and(|row| row.failed) {
+    if let Some(row) = tool
+        && let Some(intent) = &row.activity_title
+    {
+        let mut text = intent.clone();
+        if tools > 1 {
+            text.push_str(&format!("  +{}", tools - 1));
+        }
+        if let Some(status) = row.tool_status {
+            text = format!("{} · {text}", lang.get(status));
+        }
+        if failed > 0 {
+            text = format!("{} {failed} · {text}", lang.get(Key::Failed));
+        }
+        if duration_ms.is_some() {
+            text.push_str(&format!(" · {}", Activity::title(duration_ms, lang)));
+        }
+        return text;
+    }
+    if duration_ms.is_some() || failed > 0 || tool.is_some_and(|row| row.failed) {
         return Activity::title(duration_ms, lang);
     }
-    match single_tool {
+    match tool {
         Some(Block {
             kind: BlockKind::Tool(name),
             tool_status: Some(status),
@@ -762,6 +781,7 @@ fn summary_row(c: &Session, item: Item, pane: &TranscriptView) -> AnyElement {
     let t = style.theme;
     let Item::Summary {
         first,
+        intent,
         duration_ms,
         thoughts,
         messages,
@@ -781,7 +801,10 @@ fn summary_row(c: &Session, item: Item, pane: &TranscriptView) -> AnyElement {
     {
         label = format!("{label} · {}", style.lang.get(status));
     }
-    let title = process_label(single_tool, failed, duration_ms, style.lang, &label);
+    let tool = intent
+        .and_then(|index| Activity::block(&c.frame, index))
+        .or(single_tool);
+    let title = process_label(tool, tools, failed, duration_ms, style.lang, &label);
     let active = live
         && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
         && c.frame.levels.phase.is_active()

@@ -91,6 +91,7 @@ impl Tool for StubTool {
     fn request_view(&self, _input: &Value) -> ToolView {
         match &self.request {
             Some(summary) => ToolView {
+                activity_title: None,
                 summary: summary.clone(),
                 collapse: true,
                 detail: None,

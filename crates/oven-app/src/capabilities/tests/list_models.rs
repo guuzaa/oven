@@ -54,7 +54,9 @@ async fn says_so_when_nothing_is_available() {
 }
 
 #[test]
-fn the_schema_takes_no_arguments() {
+fn only_the_optional_activity_title_is_declared() {
     let schema = tool(Vec::new()).schema();
-    assert!(schema["properties"].as_object().unwrap().is_empty());
+    assert_eq!(schema["properties"].as_object().unwrap().len(), 1);
+    assert_eq!(schema["properties"]["activity_title"]["type"], "string");
+    assert!(schema.get("required").is_none());
 }

@@ -219,6 +219,7 @@ fn row_texts(t: &Transcript) -> Vec<&str> {
 /// The view an approval carries: the call named before it runs.
 fn request_view(summary: &str) -> ToolView {
     ToolView {
+        activity_title: None,
         summary: summary.to_string(),
         collapse: true,
         detail: None,
@@ -2096,6 +2097,51 @@ fn failed_edit_counts_and_explains_itself() {
         "Edited src/main.rs · 1 failed",
         &format!("- old\n+ new\n{EDIT_ERROR}"),
     );
+}
+
+#[test]
+fn activity_titles_keep_intent_separate_from_tool_details_and_failures() {
+    let read = serde_json::json!({"path":"lib.rs","activity_title":"Read API configuration"});
+    let program = serde_json::json!({"code":"return 42", "activity_title":"检查 API 变更"});
+    let mut live = with_event(tool_start(1, "file_read", read.clone()));
+    assert_eq!(live.rows[0].text, "Read API configuration");
+    live.on_event(&tool_start(2, "run_code", program.clone()));
+    assert_eq!(live.rows[0].text, "检查 API 变更  +1");
+    live.on_event(&tool_end(1, false, "missing"));
+    live.on_event(&tool_end(2, true, "42"));
+    let replay = seeded(&[
+        Message::assistant(vec![
+            ContentBlock::tool_use("a", "file_read", read),
+            ContentBlock::tool_use("b", "run_code", program),
+        ]),
+        Message::tool_result("a", "missing", true),
+        Message::tool_result("b", "42", false),
+    ]);
+    for t in [&live, &replay] {
+        assert_eq!(t.rows[0].text, "检查 API 变更  +1 · 1 failed");
+        assert!(
+            t.detail(0)
+                .body()
+                .contains("Read API configuration · Read lib.rs")
+        );
+        t.assert_diff("检查 API 变更 · Run script", "return 42");
+    }
+    let legacy = with_event(tool_start(
+        1,
+        "run_code",
+        serde_json::json!({"code":"return 42"}),
+    ));
+    assert_eq!(legacy.rows[0].text, "Run script");
+}
+
+#[test]
+fn activity_title_preserves_change_paths_and_counts() {
+    let mut input = file_edit_input();
+    input["activity_title"] = "修复登录判断".into();
+    let mut t = with_event(tool_start(1, "file_edit", input));
+    t.on_event(&tool_end(1, true, EDIT_SUCCESS));
+    assert_eq!(t.rows[0].text, "修复登录判断 · Edited 1 file  +1 -1");
+    t.assert_diff("Edited src/main.rs · 修复登录判断  +1 -1", "- old\n+ new");
 }
 
 #[test]

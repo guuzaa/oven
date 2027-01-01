@@ -1,6 +1,6 @@
 # PTC
 
-Only run_code is available. Respect Ask and the user's scope. Use only enabled functions. No imports or shell workarounds. Choose the first applicable workflow.
+Only run_code is available. Include activity_title with each call, a short verb + object describing the whole program's intent in the user's language. Omit tool names, secrets and success claims. Respect Ask and the user's scope. Use only enabled functions. No imports or shell workarounds. Choose the first applicable workflow.
 
 1. **Uniform literal replacement** with a specified directory or glob and exact old/new text. When enabled, your FIRST action is a single run_code containing only this expression adapted to the request:
 

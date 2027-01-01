@@ -3,22 +3,63 @@
 
 use oven_proto::ToolView;
 use oven_proto::{APPLY_EDITS, PTC_TOOL};
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const MAX_TITLE_CHARS: usize = 72;
+
+pub(crate) fn activity_schema(mut schema: Arc<Value>) -> Arc<Value> {
+    Arc::make_mut(&mut schema)["properties"]["activity_title"] = json!({
+        "type": "string",
+        "description": "Brief intent in the user's language (verb + object).",
+        "maxLength": MAX_TITLE_CHARS
+    });
+    schema
+}
+
+pub(super) fn activity_view(mut view: ToolView, input: &Value) -> ToolView {
+    if let Some(raw) = input["activity_title"].as_str() {
+        let mut title = String::new();
+        for ch in raw.trim().chars().take(MAX_TITLE_CHARS) {
+            if ch.is_whitespace() || ch.is_control() {
+                if !title.is_empty() && !title.ends_with(' ') {
+                    title.push(' ');
+                }
+            } else {
+                title.push(ch);
+            }
+        }
+        if title.ends_with(' ') {
+            title.pop();
+        }
+        if !title.is_empty() && !title.eq_ignore_ascii_case("PTC") {
+            view.activity_title = Some(Arc::new(title));
+        }
+    }
+    view
+}
 
 pub fn present_tool(name: &str, input: &Value) -> ToolView {
-    if name == APPLY_EDITS {
-        return ToolView::named(format!(
+    let (name, input) = match (name, input["name"].as_str()) {
+        ("tool_invoke", Some(target)) => (target, &input["arguments"]),
+        _ => (name, input),
+    };
+    let view = match name {
+        APPLY_EDITS => ToolView::named(format!(
             "Apply edits · {}",
             input["proposal"].as_str().unwrap_or_default()
-        ));
-    }
-    if name == PTC_TOOL {
-        return ToolView {
+        )),
+        PTC_TOOL => ToolView {
             detail: input["code"].as_str().map(str::to_owned),
-            ..ToolView::named("PTC")
-        };
-    }
-    super::js::present(name, input, false)
+            ..ToolView::named("Run script")
+        },
+        "browser" => ToolView::named(format!(
+            "browser {}",
+            input["action"].as_str().unwrap_or_default()
+        )),
+        _ => return super::js::present(name, input, false),
+    };
+    activity_view(view, input)
 }
 
 #[cfg(test)]
@@ -26,6 +67,29 @@ mod tests {
     use super::super::compat::*;
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn activity_titles_are_bounded_and_never_replace_the_operation() {
+        let args = json!({"command":"cargo test", "activity_title":"  检查\n  API\t变更  "});
+        let call = present_tool("bash", &args);
+        assert_eq!(call.summary, "Ran cargo test");
+        assert_eq!(call.activity_title(), Some("检查 API 变更"));
+        assert_eq!(
+            present_tool("tool_invoke", &json!({"name":"bash", "arguments":args})),
+            call
+        );
+        let input = json!({"code":"return 42", "activity_title":"测".repeat(100)});
+        let program = present_tool(PTC_TOOL, &input);
+        assert_eq!(
+            program.activity_title.unwrap().chars().count(),
+            MAX_TITLE_CHARS
+        );
+        assert_eq!(program.detail.as_deref(), Some("return 42"));
+        for title in [json!(null), json!(42), json!("  \n"), json!("PTC")] {
+            let fallback = present_tool(PTC_TOOL, &json!({"activity_title":title}));
+            assert_eq!(fallback, ToolView::named("Run script"));
+        }
+    }
 
     #[test]
     fn present_tool_uses_command_and_path() {

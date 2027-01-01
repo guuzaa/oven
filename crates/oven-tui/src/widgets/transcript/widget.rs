@@ -631,33 +631,13 @@ impl Transcript {
             }
             let changes = self.changes.as_mut().unwrap();
             let idx = changes.row;
-            let first = changes.start(&mut self.rows[idx], call_id, path, &view.summary, patch);
+            let first = changes.start(&mut self.rows[idx], call_id, path, view, patch);
             self.rewrap_suffix(idx, first, true);
             return;
         }
         let row = self.ensure_activity();
-        if !view.collapse {
-            let kind = if view.detail.is_some() {
-                LineKind::Diff
-            } else {
-                LineKind::Tool
-            };
-            let body = view.detail.clone().unwrap_or_default();
-            self.activity.start_standalone(
-                &mut self.rows[row],
-                call_id.to_string(),
-                kind,
-                view.summary.clone(),
-                body,
-            );
-        } else {
-            self.activity.start_call(
-                &mut self.rows[row],
-                call_id.to_string(),
-                &view.summary,
-                view.detail.as_deref(),
-            );
-        }
+        self.activity
+            .start_call(&mut self.rows[row], call_id.to_owned(), view);
         self.rewrap_activity_tail(row, true);
     }
 

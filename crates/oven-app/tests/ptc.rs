@@ -147,7 +147,10 @@ async fn session() {
             return records.filter(r=>r.lines[0].startsWith("E")).map(r=>[r.path,r.offset,r.lines[0].trim()]);
         "#,
         ),
-        code("return await editFile('a.txt','E42','fixed')"),
+        call(
+            "run_code",
+            json!({"activity_title":"修复错误标记","code":"return await editFile('a.txt','E42','fixed')"}),
+        ),
         json!({"content":"fixed"}),
         call("file_write", json!({"path":"forbidden","content":"no"})),
         code(
@@ -219,7 +222,20 @@ async fn session() {
         .wait_for(|s| s.levels.planning && s.levels.phase.is_idle())
         .await
         .unwrap();
+    let mut events = app.subscribe();
     assert_eq!(app.prompt("fix").await.unwrap(), "fixed");
+    let mut saw_title = false;
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::Agent(env) = &event.kind
+            && let AgentEvent::Tool(ToolEvent::Started { name, view, .. }) = &env.event
+            && name == "run_code"
+            && view.activity_title() == Some("修复错误标记")
+        {
+            assert!(view.detail.as_deref().unwrap().contains("editFile"));
+            saw_title = true;
+        }
+    }
+    assert!(saw_title);
     assert_eq!(
         fs::read_to_string(root.join("a.txt")).unwrap(),
         "internal marker\nfixed\n"
@@ -290,6 +306,11 @@ async fn session() {
         .iter()
         .find(|t| t["function"]["name"] == "run_code")
         .unwrap();
+    assert_eq!(
+        declaration["function"]["parameters"]["properties"]["activity_title"]["type"],
+        "string"
+    );
+    assert!(requests[2]["messages"].to_string().contains("修复错误标记"));
     let description = declaration["function"]["description"].as_str().unwrap();
     assert!(description.contains("readMany") && description.contains("Omit options"));
     assert!(!description.contains("limit=all"));

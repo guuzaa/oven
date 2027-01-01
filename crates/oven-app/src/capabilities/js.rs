@@ -32,7 +32,13 @@ pub(crate) fn present(name: &str, input: &Value, preview: bool) -> ToolView {
     {
         ctx["summary"] = list.summary().into();
     }
-    bundled::inspect(name, "view", input, preview, &ctx).unwrap_or_else(|_| ToolView::named(name))
+    let view = bundled::inspect(name, "view", input, preview, &ctx)
+        .unwrap_or_else(|_| ToolView::named(name));
+    if preview || !bundled::DEFINITIONS.contains_key(name) {
+        view
+    } else {
+        super::view::activity_view(view, input)
+    }
 }
 
 #[derive(Clone)]
@@ -80,6 +86,9 @@ impl JsTool {
         };
         if let Some(text) = binding.and_then(|b| b.description.clone()) {
             d.description = text;
+        }
+        if binding.is_none() && name != "answer" {
+            d.parameters = super::view::activity_schema(d.parameters);
         }
         let operations: Vec<Operation> =
             serde_json::from_value(json!(d.operations)).map_err(|e| format!("{name}: {e}"))?;

@@ -1,4 +1,6 @@
+use oven_app::ToolView;
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 use super::collapsible::{Collapsible, Section};
 use super::kinds::{LineKind, Row};
@@ -10,6 +12,8 @@ use super::wrap::RESULT_LABEL;
 #[derive(Default)]
 pub(super) struct Activity {
     burst: ToolBurst,
+    intent: Option<Arc<String>>,
+    calls: usize,
     /// Section indices are stable until this activity is sealed.
     pub(super) pinned: BTreeSet<usize>,
     pending: HashSet<String>,
@@ -106,6 +110,16 @@ impl Activity {
     }
 
     fn title(&self) -> String {
+        if let Some(intent) = &self.intent {
+            let mut text = intent.to_string();
+            if self.calls > 1 {
+                text.push_str(&format!("  +{}", self.calls - 1));
+            }
+            if self.burst.failed > 0 {
+                text.push_str(&format!(" · {} failed", self.burst.failed));
+            }
+            return text;
+        }
         let burst = self.burst.title();
         if self.standalone_titles.is_empty() {
             return burst;
@@ -117,16 +131,32 @@ impl Activity {
         parts.join(TITLE_SEPARATOR)
     }
 
-    pub(super) fn start_call(
-        &mut self,
-        row: &mut Row,
-        call_id: String,
-        summary: &str,
-        detail: Option<&str>,
-    ) {
+    pub(super) fn start_call(&mut self, row: &mut Row, call_id: String, view: &ToolView) {
         self.before_call(row);
-        self.burst_slot.get_or_insert(self.standalone_titles.len());
-        self.burst.start(body(row), call_id, summary, detail);
+        self.calls += 1;
+        if let Some(title) = &view.activity_title {
+            self.intent = Some(title.clone());
+        }
+        if view.collapse {
+            self.burst_slot.get_or_insert(self.standalone_titles.len());
+            self.burst.start_call(body(row), call_id, view);
+        } else {
+            self.pending.insert(call_id);
+            let title = match &view.activity_title {
+                Some(intent) => format!("{intent} · {}", view.summary),
+                None => view.summary.clone(),
+            };
+            self.standalone_titles.push(title.clone());
+            sections(row).push(Section::Item {
+                kind: if view.detail.is_some() {
+                    LineKind::Diff
+                } else {
+                    LineKind::Tool
+                },
+                title,
+                detail: Collapsible::collapsed(view.detail.as_deref().unwrap_or_default()),
+            });
+        }
         row.text = self.title();
     }
 
@@ -149,25 +179,6 @@ impl Activity {
         Some(redraw)
     }
 
-    pub(super) fn start_standalone(
-        &mut self,
-        row: &mut Row,
-        call_id: String,
-        kind: LineKind,
-        title: String,
-        body: String,
-    ) {
-        self.before_call(row);
-        self.pending.insert(call_id);
-        self.standalone_titles.push(title.clone());
-        sections(row).push(Section::Item {
-            kind,
-            title,
-            detail: Collapsible::collapsed(body),
-        });
-        row.text = self.title();
-    }
-
     pub(super) fn finish_standalone(
         &mut self,
         row: &mut Row,
@@ -178,7 +189,11 @@ impl Activity {
         if !self.pending.remove(call_id) {
             return false;
         }
-        let Some(output) = output else { return false };
+        if !ok && self.intent.is_some() {
+            self.burst.failed += 1;
+            row.text = self.title();
+        }
+        let Some(output) = output else { return !ok };
         sections(row).push(Section::Item {
             kind: LineKind::ToolResult(ok),
             title: RESULT_LABEL.into(),
@@ -211,11 +226,20 @@ mod tests {
         activity.start_call(
             &mut row,
             "1".into(),
-            "Edited src/a.rs",
-            Some("- old\n+ new"),
+            &ToolView {
+                detail: Some("- old\n+ new".into()),
+                ..ToolView::named("Edited src/a.rs")
+            },
         );
         activity.push_thinking(&mut row, "Thought for 1s", "again", false);
-        activity.start_call(&mut row, "2".into(), "Edited src/b.rs", Some("- x\n+ y"));
+        activity.start_call(
+            &mut row,
+            "2".into(),
+            &ToolView {
+                detail: Some("- x\n+ y".into()),
+                ..ToolView::named("Edited src/b.rs")
+            },
+        );
 
         assert_eq!(row.text, "Edited 2 files");
     }
@@ -224,9 +248,9 @@ mod tests {
     fn a_thought_between_calls_stays_out_of_the_title() {
         let mut row = empty_row();
         let mut activity = Activity::default();
-        activity.start_call(&mut row, "1".into(), "Ran ls", None);
+        activity.start_call(&mut row, "1".into(), &ToolView::named("Ran ls"));
         activity.push_thinking(&mut row, "Thought for 1.5s", "hmm", false);
-        activity.start_call(&mut row, "2".into(), "Ran pwd", None);
+        activity.start_call(&mut row, "2".into(), &ToolView::named("Ran pwd"));
 
         let title = &row.text;
         assert_eq!(title, "Ran 2 commands");

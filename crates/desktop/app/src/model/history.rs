@@ -34,6 +34,7 @@ pub struct Block {
     pub images: Vec<oven_llm::ImageRef>,
     pub body: String,
     pub failed: bool,
+    pub activity_title: Option<String>,
     pub tool_status: Option<crate::i18n::Key>,
     pub running: bool,
     pub detail: Option<String>,
@@ -128,6 +129,7 @@ impl Block {
             view.summary.drain(..4);
         }
         let mut row = Self::new(BlockKind::Tool(view.summary), "");
+        row.activity_title = view.activity_title.map(Arc::unwrap_or_clone);
         row.detail = view.detail;
         if name == "task" {
             row.outcome = Some(Arc::new(Outcome::Task(source)));
@@ -159,6 +161,7 @@ impl Block {
             images: Vec::new(),
             body: body.into(),
             failed: false,
+            activity_title: None,
             tool_status: None,
             running: false,
             detail: None,
@@ -454,6 +457,7 @@ impl HistoryCache {
                 std::mem::size_of::<Block>()
                     + row.workspace.as_ref().map_or(0, |w| w.bytes())
                     + row.body.capacity()
+                    + row.activity_title.as_ref().map_or(0, String::capacity)
                     + row.outcome.as_ref().map_or(0, |o| o.bytes())
                     + row.detail.as_ref().map_or(0, String::capacity)
             })
@@ -818,6 +822,35 @@ mod tests {
 
     fn tool_result(id: &str, text: impl Into<String>, failed: bool) -> Arc<Message> {
         Arc::new(Message::tool_result(id, text, failed))
+    }
+
+    #[test]
+    fn activity_titles_survive_replay_without_replacing_commands_or_code() {
+        let rows = HistoryCache::default().project_test(
+            &[
+                tool_call(
+                    "a",
+                    "bash",
+                    json!({"command":"cargo test","activity_title":"运行单元测试"}),
+                ),
+                tool_result("a", "ok", false),
+                tool_call(
+                    "b",
+                    "run_code",
+                    json!({"code":"return 42","activity_title":"检查返回值"}),
+                ),
+                tool_result("b", "error", true),
+            ],
+            &[],
+        );
+        let [a, b] = rows.blocks.as_slice() else {
+            panic!("missing tool rows")
+        };
+        assert_eq!(a.activity_title.as_deref(), Some("运行单元测试"));
+        assert_eq!(a.kind, BlockKind::Tool("cargo test".into()));
+        assert_eq!(b.activity_title.as_deref(), Some("检查返回值"));
+        assert_eq!(b.detail.as_deref(), Some("return 42"));
+        assert!(b.failed);
     }
 
     #[test]

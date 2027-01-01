@@ -90,6 +90,7 @@ mod tests {
                     name: "bash".into(),
                     call_id,
                     view: ToolView {
+                        activity_title: None,
                         summary: "Ran cargo check\nsecond line".into(),
                         detail: Some("secret".into()),
                         collapse: true,

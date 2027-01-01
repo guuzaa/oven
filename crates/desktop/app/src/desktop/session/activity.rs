@@ -18,6 +18,7 @@ pub(in crate::desktop) enum Item {
     Waiting,
     Summary {
         first: usize,
+        intent: Option<usize>,
         duration_ms: Option<u64>,
         thoughts: usize,
         tools: usize,
@@ -78,12 +79,16 @@ fn task_links_changed(frame: &Frame, previous: &Frame) -> bool {
 
 fn summary<'a>(
     first: usize,
-    rows: impl Iterator<Item = &'a Arc<Block>>,
+    rows: impl Iterator<Item = (usize, &'a Arc<Block>)>,
     duration_ms: Option<u64>,
     open: bool,
 ) -> Item {
     let (mut thoughts, mut tools, mut messages, mut failed) = (0, 0, 0, 0);
-    for row in rows {
+    let mut intent = None;
+    for (index, row) in rows {
+        if row.activity_title.is_some() {
+            intent = Some(index);
+        }
         match row.kind {
             BlockKind::Thinking(_) => thoughts += 1,
             BlockKind::Tool(_) => tools += 1,
@@ -93,6 +98,7 @@ fn summary<'a>(
     }
     Item::Summary {
         first,
+        intent,
         duration_ms,
         thoughts,
         tools,
@@ -246,7 +252,7 @@ impl Activity {
         let open = self.expand_steps ^ self.toggled.contains(&first);
         self.items.push(summary(
             first,
-            steps.clone().map(|i| &turn[i]),
+            steps.clone().map(|i| (start + i, &turn[i])),
             duration,
             open,
         ));
@@ -503,7 +509,8 @@ impl Activity {
                     && matches!(run[0].kind, BlockKind::Thinking(_)))
             {
                 let open = self.expand_steps ^ self.live_toggled.contains(&first);
-                self.live.push(summary(first, run.iter(), None, open));
+                self.live
+                    .push(summary(first, (first..).zip(run), None, open));
                 if !open {
                     continue;
                 }
@@ -726,6 +733,7 @@ mod tests {
     fn folded(first: usize, thoughts: usize, tools: usize, messages: usize, failed: usize) -> Item {
         Item::Summary {
             first,
+            intent: None,
             thoughts,
             tools,
             messages,
